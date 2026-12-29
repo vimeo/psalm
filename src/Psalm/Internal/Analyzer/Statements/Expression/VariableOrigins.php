@@ -12,7 +12,11 @@ use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
 use Psalm\Internal\Provider\NodeDataProvider;
 
+use function array_all;
 use function array_any;
+use function array_fill_keys;
+use function array_key_exists;
+use function array_keys;
 use function array_map;
 use function is_string;
 use function strtolower;
@@ -24,7 +28,8 @@ final class VariableOrigins
 {
     private const ATTRIBUTE = 'variableOrigins';
 
-    private const PASSED_ATTRIBUTE = 'passedVariables';
+    /** Stands for the variable `$$name` names, which may be any */
+    private const ANY_VARIABLE = '$';
 
     /**
      * Whether the function-like creates the objects the variable holds: true when it only assigns objects it creates to
@@ -35,57 +40,102 @@ final class VariableOrigins
      */
     public static function isCreated(FunctionLike $function, string $var_id, NodeDataProvider $node_data): ?bool
     {
-        /** @var array<string, bool>|null $origins */
-        $origins = $function->getAttribute(self::ATTRIBUTE);
+        ['given' => $given, 'values' => $values, 'passed' => $passed] = self::find($function);
 
-        $origins ??= self::find($function);
+        if (isset($given[$var_id])) {
+            return !array_key_exists($var_id, $values)
+                && !array_any($passed[$var_id] ?? [], $node_data->isWrittenByReference(...))
+                    ? $given[$var_id]
+                    : null;
+        }
 
-        /** @var array<string, non-empty-list<Variable>> $passed */
-        $passed = $function->getAttribute(self::PASSED_ATTRIBUTE, []);
+        $assigned = self::getAssignedValues($function, $var_id, $node_data);
 
-        return isset($origins[$var_id])
-            && !array_any($passed[$var_id] ?? [], $node_data->isWrittenByReference(...))
-                ? $origins[$var_id]
+        return $assigned !== null
+            && array_all(
+                $assigned,
+                static fn(Expr $value): bool => $value instanceof Expr\New_ || $value instanceof Expr\Clone_,
+            )
+                ? true
                 : null;
     }
 
     /**
-     * What the assignments of the function-like tell. The variables it passes to calls are kept apart: only the
-     * analysis of a call tells whether it takes them by reference.
+     * The only values the variable may hold: those the function-like assigns to it. Null when it may get others: from
+     * the caller, by reference, from a loop...
      *
-     * @return array<string, bool>
+     * @param NodeDataProvider $node_data tells which arguments the calls analysed so far took by reference
+     * @return non-empty-list<Expr>|null
+     */
+    public static function getAssignedValues(
+        FunctionLike $function,
+        string $var_id,
+        NodeDataProvider $node_data,
+    ): ?array {
+        ['given' => $given, 'values' => $values, 'passed' => $passed] = self::find($function);
+
+        return !isset($given[$var_id])
+            && !array_any($passed[$var_id] ?? [], $node_data->isWrittenByReference(...))
+                ? $values[$var_id] ?? null
+                : null;
+    }
+
+    /**
+     * What the assignments of the function-like tell: the values it assigns to each variable, null when it may get
+     * others. The variables it is given, and those it passes to calls, are kept apart: only the analysis of a call
+     * tells whether it takes them by reference.
+     *
+     * @return array{
+     *     given: array<string, bool>,
+     *     values: array<string, non-empty-list<Expr>|null>,
+     *     passed: array<string, non-empty-list<Variable>>,
+     * }
      */
     private static function find(FunctionLike $function): array
     {
-        $origins = [
+        /**
+         * @var array{
+         *     given: array<string, bool>,
+         *     values: array<string, non-empty-list<Expr>|null>,
+         *     passed: array<string, non-empty-list<Variable>>,
+         * }|null $origins
+         */
+        $origins = $function->getAttribute(self::ATTRIBUTE);
+
+        if ($origins !== null) {
+            return $origins;
+        }
+
+        // whether the function-like creates the object
+        $given = [
             '$this' => $function instanceof Stmt\ClassMethod && strtolower($function->name->name) === '__construct',
         ];
 
-        $assigned = [];
+        $values = [];
         $passed = [];
 
-        foreach ([...$function->getParams(), ...($function instanceof Expr\Closure ? $function->uses : [])] as $given) {
-            if (!$given->var instanceof Variable || !is_string($given->var->name)) {
+        foreach ([...$function->getParams(), ...($function instanceof Expr\Closure ? $function->uses : [])] as $param) {
+            if (!$param->var instanceof Variable || !is_string($param->var->name)) {
                 continue;
             }
 
-            if ($given->byRef) {
+            $id = '$' . $param->var->name;
+            $given[$id] = false;
+
+            if ($param->byRef) {
                 // may be assigned elsewhere
-                $assigned['$' . $given->var->name] = false;
-            } else {
-                $origins['$' . $given->var->name] = false;
+                $values[$id] = null;
             }
         }
 
         $finder = new NodeFinder();
 
         foreach ($finder->find($function->getStmts() ?? [], self::mayAssign(...)) as $node) {
-            if ($node instanceof Expr\Assign && $node->var instanceof Variable) {
-                if (is_string($node->var->name)) {
-                    $id = '$' . $node->var->name;
-                    $assigned[$id] = ($assigned[$id] ?? true)
-                        && !isset($origins[$id])
-                        && ($node->expr instanceof Expr\New_ || $node->expr instanceof Expr\Clone_);
+            if ($node instanceof Expr\Assign && $node->var instanceof Variable && is_string($node->var->name)) {
+                $id = '$' . $node->var->name;
+
+                if (!array_key_exists($id, $values) || $values[$id] !== null) {
+                    $values[$id][] = $node->expr;
                 }
 
                 continue;
@@ -99,23 +149,23 @@ final class VariableOrigins
                 continue;
             }
 
+            if (ExpressionIdentifier::mayWriteAnyVariable($node)) {
+                $values[self::ANY_VARIABLE] = null;
+            }
+
             foreach (self::getTargets($node) as $target) {
                 foreach (self::getAssignedVariables($target) as $id) {
-                    $assigned[$id] = false;
+                    $values[$id] = null;
                 }
             }
         }
 
-        foreach ($assigned as $id => $is_created) {
-            if ($is_created) {
-                $origins[$id] = true;
-            } else {
-                unset($origins[$id]);
-            }
+        if (array_key_exists(self::ANY_VARIABLE, $values)) {
+            $values = array_fill_keys(array_keys($values), null);
         }
 
+        $origins = ['given' => $given, 'values' => $values, 'passed' => $passed];
         $function->setAttribute(self::ATTRIBUTE, $origins);
-        $function->setAttribute(self::PASSED_ATTRIBUTE, $passed);
 
         return $origins;
     }
@@ -133,6 +183,8 @@ final class VariableOrigins
             || $node instanceof Stmt\Global_
             || $node instanceof Stmt\Static_
             || $node instanceof Node\Arg
+            // a `$$name` that is only read writes nothing
+            || (!$node instanceof Variable && ExpressionIdentifier::mayWriteAnyVariable($node))
             || (($node instanceof Node\ClosureUse || $node instanceof Node\ArrayItem) && $node->byRef);
     }
 
@@ -169,7 +221,7 @@ final class VariableOrigins
     private static function getAssignedVariables(Node $target): array
     {
         if ($target instanceof Variable) {
-            return is_string($target->name) ? ['$' . $target->name] : [];
+            return [is_string($target->name) ? '$' . $target->name : self::ANY_VARIABLE];
         }
 
         $ids = [];

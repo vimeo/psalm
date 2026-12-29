@@ -171,7 +171,10 @@ final class PseudoMethodParser
                 );
             }
 
-            $written_return_type = self::printReturnType($return_type, $aliases, $param_template_map);
+            // the type of `$this` is `static`, which says less
+            $written_return_type = $return_tree instanceof Value && $return_tree->is_this
+                ? '$this'
+                : self::printReturnType($return_type, $aliases, $param_template_map);
         }
 
         $docblock_lines = $written_return_type !== null ? ['@return ' . $written_return_type] : [];
