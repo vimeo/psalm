@@ -1008,6 +1008,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                             $stmt->getArgs(),
                             $statements_analyzer->node_data,
                             $context->strict_types,
+                            $context,
+                            $codebase,
                         ),
                         $codebase,
                         $context,
@@ -1106,6 +1108,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt->getArgs(),
                 $statements_analyzer->node_data,
                 $context->strict_types,
+                $context,
+                $statements_analyzer->codebase,
             ),
         );
     }
