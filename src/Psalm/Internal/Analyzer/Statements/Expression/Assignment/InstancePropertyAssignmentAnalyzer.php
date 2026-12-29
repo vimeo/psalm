@@ -3076,7 +3076,8 @@ final class InstancePropertyAssignmentAnalyzer
     }
 
     /**
-     * A variable, or a chain of properties with identifier names and array items with literal keys on it
+     * A variable, a static property with a plain class and property name, or a chain of properties with identifier
+     * names and array items on it, whose keys are literals or such paths themselves
      *
      * @psalm-capabilities read-props
      */
@@ -3092,8 +3093,14 @@ final class InstancePropertyAssignmentAnalyzer
 
         if ($expr instanceof Expr\ArrayDimFetch) {
             return ($expr->dim instanceof PhpParser\Node\Scalar\String_
-                    || $expr->dim instanceof PhpParser\Node\Scalar\Int_)
+                    || $expr->dim instanceof PhpParser\Node\Scalar\Int_
+                    || ($expr->dim !== null && self::isSideEffectFreePath($expr->dim)))
                 && self::isSideEffectFreePath($expr->var);
+        }
+
+        if ($expr instanceof Expr\StaticPropertyFetch) {
+            return $expr->class instanceof PhpParser\Node\Name
+                && $expr->name instanceof PhpParser\Node\VarLikeIdentifier;
         }
 
         return false;
@@ -3101,7 +3108,8 @@ final class InstancePropertyAssignmentAnalyzer
 
     /**
      * Whether analysing the expression again cannot change anything: a string, a number, a constant, or an array
-     * or a concatenation made of those only
+     * or a concatenation made of those only. The values of an array may also be closures that do not capture by
+     * reference, and arrow functions
      *
      * @psalm-capabilities read-props
      */
@@ -3116,7 +3124,7 @@ final class InstancePropertyAssignmentAnalyzer
                 if ($item->unpack
                     || $item->byRef
                     || ($item->key !== null && !self::isSideEffectFreeLiteral($item->key))
-                    || !self::isSideEffectFreeLiteral($item->value)
+                    || !self::canReanalyzeAssignmentValue($item->value)
                 ) {
                     return false;
                 }
