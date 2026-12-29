@@ -62,6 +62,7 @@ use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\CheckType;
+use Psalm\Issue\CodeIssue;
 use Psalm\Issue\ComplexFunction;
 use Psalm\Issue\ComplexMethod;
 use Psalm\Issue\InvalidDocblock;
@@ -198,10 +199,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private readonly bool $counts_mixed;
 
     /**
-     * The issues of the file when this analyzer is built, which this analysis does not remove: a method is analysed
-     * again for each class using its trait, and for the constructors calling it and the classes inheriting it
+     * The issues when this analyzer is built, which this analysis does not remove: a method is analysed again for
+     * each class using its trait, and for the constructors calling it and the classes inheriting it
      *
-     * @var list<IssueData>
+     * @var array{list<IssueData>, array<int, array<int, CodeIssue>>}
      */
     private readonly array $issues_before;
 
@@ -323,7 +324,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public readonly bool $owns_type_variable_tracker;
 
     /**
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals
      */
     public function __construct(
         protected SourceAnalyzer $source,
@@ -346,7 +347,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 ? $function_source->counts_mixed
                 : !$function_source instanceof TraitAnalyzer);
 
-        $this->issues_before = IssueBuffer::getIssuesDataForFile($this->file_path);
+        $this->issues_before = IssueBuffer::getIssuesSoFar($this->file_path);
 
         if ($function_source instanceof self) {
             $this->type_variable_tracker = $function_source->type_variable_tracker;
@@ -2320,12 +2321,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
             $this->codebase->analyzer->decrementMixedCount($this->getFilePath());
         }
 
-        IssueBuffer::remove(
+        IssueBuffer::removeSince(
+            $this->issues_before,
             $this->getFilePath(),
             'MixedAssignment',
             $offset,
             $enclosing_loops,
-            $this->issues_before,
         );
     }
 

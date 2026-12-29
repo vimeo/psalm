@@ -18,6 +18,7 @@ use function array_map;
 use function array_values;
 use function basename;
 use function str_contains;
+use function str_replace;
 use function str_starts_with;
 
 final class AssignmentTest extends TestCase
@@ -810,13 +811,16 @@ final class AssignmentTest extends TestCase
      * it or, for its taints, for a class inheriting it, does not remove the issue
      *
      * @param array<string, string> $files in the order they are analysed in
+     * @param array<string, string> $included_files not analysed by themselves
      */
     #[DataProvider('providerCodeAnalysedAgain')]
     public function testMixedAssignmentOfCodeAnalysedAgainIsReportedOnce(
         array $files,
         string $issue_location,
         bool $track_taints = false,
+        array $included_files = [],
     ): void {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $this->testConfig->throw_exception = false;
 
         if ($track_taints) {
@@ -825,6 +829,10 @@ final class AssignmentTest extends TestCase
 
         $codebase = $this->project_analyzer->getCodebase();
         $file_paths = [];
+
+        foreach ($included_files as $file_name => $code) {
+            $this->addFile(self::$src_dir_path . $file_name, $code);
+        }
 
         foreach ($files as $file_name => $code) {
             $file_path = self::$src_dir_path . $file_name;
@@ -841,21 +849,20 @@ final class AssignmentTest extends TestCase
                 ->analyze();
         }
 
-        $issue_locations = [];
+        $issues = [];
 
         foreach (IssueBuffer::getIssuesData() as $file_issues) {
             foreach ($file_issues as $issue) {
-                if ($issue->type === 'MixedAssignment') {
-                    $issue_locations[] = basename($issue->file_name) . ':' . $issue->line_from;
-                }
+                $issues[] = $issue->type . ' ' . basename($issue->file_name) . ':' . $issue->line_from;
             }
         }
 
-        self::assertSame([$issue_location], $issue_locations);
+        self::assertSame(['MixedAssignment ' . $issue_location], $issues);
+        self::assertSame(1, IssueBuffer::getErrorCount());
     }
 
     /**
-     * @return iterable<string, array{0: array<string, string>, 1: string, 2?: bool}>
+     * @return iterable<string, array{0: array<string, string>, 1: string, 2?: bool, 3?: array<string, string>}>
      * @psalm-pure
      */
     public static function providerCodeAnalysedAgain(): iterable
@@ -945,6 +952,68 @@ final class AssignmentTest extends TestCase
         yield 'trait of two classes, the second types the variable' => [
             $has_title + $leaves_it_mixed + $types_it,
             'HasTitle.php:5',
+        ];
+        yield 'trait of three classes, the second types the variable' => [
+            $has_title + $leaves_it_mixed + $types_it
+                + ['Comment.php' => str_replace('Post', 'Comment', $leaves_it_mixed['Post.php'])],
+            'HasTitle.php:5',
+        ];
+        yield 'trait of three classes, the second leaves the variable mixed' => [
+            $has_title + $types_it + $leaves_it_mixed
+                + ['Comment.php' => str_replace('Page', 'Comment', $types_it['Page.php'])],
+            'HasTitle.php:5',
+        ];
+
+        $loop = static fn(string $first, string $second): array => ['loop.php' => '<?php
+            function register(int $i): void {
+                do {
+                    $first = new class {
+                        use HasTitle;
+                        ' . $first . '
+                    };
+                    $second = new class {
+                        use HasTitle;
+                        ' . $second . '
+                    };
+                    $first->title([]);
+                    $second->title([]);
+                } while ($i++ < 3);
+            }'];
+        $types = '/** @psalm-assert-if-true string $title */
+                        private function accepts(mixed $title): bool { return is_string($title); }';
+        $leaves_mixed = 'private function accepts(mixed $title): bool { return $title !== ""; }';
+        yield 'trait of two classes in a loop, the first types the variable' => [
+            $has_title + $loop($types, $leaves_mixed),
+            'HasTitle.php:5',
+        ];
+        yield 'trait of two classes in a loop, the second types the variable' => [
+            $has_title + $loop($leaves_mixed, $types),
+            'HasTitle.php:5',
+        ];
+
+        yield 'file included twice, the second time typing the variable' => [
+            ['page.php' => '<?php
+                class Title {
+                    public function accepts(mixed $title): bool { return $title !== ""; }
+                }
+                final class StringTitle extends Title {
+                    /** @psalm-assert-if-true string $title */
+                    public function accepts(mixed $title): bool { return is_string($title); }
+                }
+                /** @param array<string, mixed> $options */
+                function page(array $options): void {
+                    $check = new Title();
+                    include __DIR__ . "/title.php";
+                    $check = new StringTitle();
+                    include __DIR__ . "/title.php";
+                }'],
+            'title.php:2',
+            false,
+            ['title.php' => '<?php
+                $title = $options["title"];
+                if (!$check->accepts($title)) {
+                    return;
+                }'],
         ];
     }
 
