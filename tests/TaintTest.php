@@ -27581,6 +27581,25 @@ final class TaintTest extends TestCase
                     f(["a" => "b"], 1);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintACaseWritesToTheVariableTheConditionTestsWithoutChangingItsType' => [
+                'code' => '<?php
+                    function f(bool $show, ?string $x, int $n): void {
+                        if ($show && $x !== null) {
+                            switch ($n) {
+                                case 1:
+                                    $x = (string) $_GET["a"];
+                                    break;
+                                case 2:
+                                    echo "z";
+                            }
+                        }
+
+                        echo $x ?? "";
+                    }
+
+                    f(true, "a", 1);',
+                'error_message' => 'TaintedHtml',
+            ],
             'closureFromCallableOfABuiltinSink' => [
                 'code' => '<?php // --taint-analysis
                     $f = Closure::fromCallable("shell_exec");
