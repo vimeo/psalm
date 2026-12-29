@@ -4591,6 +4591,30 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'mixedObjectWithACheckedKeyOrAnArrayIsNotTheDeclaredArray' => [
+                'code' => '<?php
+                    /** @param mixed $value */
+                    function f($value, bool $b): array {
+                        if (isset($value["a"]) && is_object($value)) {
+                            return $b ? $value : [];
+                        }
+
+                        return [];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'mixedValueWithACheckedKeyThatIsNoArrayOrAnArrayIsNotTheDeclaredArray' => [
+                'code' => '<?php
+                    /** @param mixed $value */
+                    function f($value, bool $b): array {
+                        if (isset($value["a"]) && !is_array($value)) {
+                            return $b ? $value : [];
+                        }
+
+                        return [];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'mixedObjectWithACheckedKeyIsNotTheDeclaredArray' => [
                 'code' => '<?php
                     /** @param mixed $value */
