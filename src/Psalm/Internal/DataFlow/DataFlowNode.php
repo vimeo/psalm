@@ -7,6 +7,7 @@ namespace Psalm\Internal\DataFlow;
 use InvalidArgumentException;
 use Override;
 use Psalm\CodeLocation;
+use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\MethodIdentifier;
@@ -215,8 +216,8 @@ final class DataFlowNode implements Stringable
     }
 
     /**
-     * The id of the function-like of $storage in data-flow and mutation-level nodes: a user-declared free function
-     * includes a hash of its declaring file so that same-name functions in separate files do not share nodes.
+     * The id of the function-like of $storage in data-flow and mutation-level nodes: a file-local user-declared free
+     * function includes a hash of its declaring file so that same-name functions in separate files do not share nodes.
      *
      * @return lowercase-string
      * @psalm-mutation-free
@@ -228,7 +229,10 @@ final class DataFlowNode implements Stringable
             && $storage->cased_name !== null
             && $storage->location !== null
         ) {
-            return strtolower($storage->cased_name . '@' . hash('xxh3', strtolower($storage->location->file_path)));
+            /** @psalm-suppress ImpureMethodCall global function table is fixed after scanning */
+            if (!Functions::isGlobalFunction($storage->cased_name)) {
+                return strtolower($storage->cased_name . '@' . hash('xxh3', strtolower($storage->location->file_path)));
+            }
         }
 
         return strtolower($cased_method_id);
@@ -243,10 +247,9 @@ final class DataFlowNode implements Stringable
     public static function getForStaticVariable(
         string $function_id,
         string $var_id,
-        ?FunctionLikeStorage $storage = null,
+        FunctionLikeStorage $storage,
     ): self {
-        $id = ($storage !== null ? self::getFunctionLikeId($function_id, $storage) : strtolower($function_id))
-            . ' static ' . $var_id;
+        $id = self::getFunctionLikeId($function_id, $storage) . ' static ' . $var_id;
 
         return self::make($id, $function_id . ' static ' . $var_id, null);
     }
@@ -1112,12 +1115,10 @@ final class DataFlowNode implements Stringable
         string $cased_method_id,
         int $param_offset,
         ?CodeLocation $specialization_location,
-        ?FunctionLikeStorage $storage = null,
+        FunctionLikeStorage $storage,
     ): self {
         $label = 'store read for the callables of ' . $cased_method_id . '#' . ($param_offset + 1);
-        $method_id = $storage !== null
-            ? self::getFunctionLikeId($cased_method_id, $storage)
-            : strtolower($cased_method_id);
+        $method_id = self::getFunctionLikeId($cased_method_id, $storage);
 
         return self::make(
             'store read for the callables of ' . $method_id . '#' . ($param_offset + 1),

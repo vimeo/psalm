@@ -778,10 +778,8 @@ final class CodeUseGraph
             : $info;
         $this->mutation_levels = null;
 
-        if (!$this->record_edges) {
-            // stale info is pruned by file, which addReference() notes only while edges are recorded
-            $this->noteNodeFile($node_id, $info['location']->file_path);
-        }
+        // stale info is pruned by file, which addReference() notes only for nodes with outgoing edges
+        $this->noteNodeFile($node_id, $info['location']->file_path);
     }
 
     /**
@@ -1442,15 +1440,6 @@ final class CodeUseGraph
         foreach ($this->file_nodes[$file_path] ?? [] as $node_id => $_) {
             if (!isset($keep_nodes[$node_id])) {
                 $this->removeReferencesFrom($node_id);
-            }
-        }
-
-        if ($this->record_edges) {
-            foreach ($this->mutation_info as $node_id => $info) {
-                if ($info['location']->file_path === $file_path && !isset($keep_nodes[$node_id])) {
-                    unset($this->mutation_info[$node_id]);
-                    $this->mutation_levels = null;
-                }
             }
         }
     }

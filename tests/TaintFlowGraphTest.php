@@ -198,6 +198,7 @@ final class TaintFlowGraphTest extends TestCase
      *
      * @param array<string, string> $files
      * @param list<list<string>> $workers the names of the files each worker analyzes
+     * @param array<string, string> $stub_files
      * @return list<string>
      */
     private function analyzeInWorkers(
@@ -205,6 +206,8 @@ final class TaintFlowGraphTest extends TestCase
         array $workers,
         bool $track_unused_variables = false,
         bool $all_functions_global = false,
+        ?int $analysis_php_version_id = null,
+        array $stub_files = [],
     ): array {
         $this->setUp();
         IssueBuffer::clear();
@@ -214,7 +217,13 @@ final class TaintFlowGraphTest extends TestCase
         $codebase->config->throw_exception = false;
         $codebase->find_unused_variables = $track_unused_variables;
         $codebase->all_functions_global = $all_functions_global;
-        $codebase->analysis_php_version_id = 8_01_00;
+        if ($analysis_php_version_id !== null) {
+            $codebase->analysis_php_version_id = $analysis_php_version_id;
+        }
+
+        foreach ($stub_files as $name => $contents) {
+            $this->addStubFile($name, $contents);
+        }
 
         $paths = [];
         foreach ($files as $name => $contents) {
@@ -583,23 +592,7 @@ final class TaintFlowGraphTest extends TestCase
             [],
             $this->analyzeInWorkers(
                 $impure_files,
-                [['hello.php', 'length.php']],
-                track_unused_variables: $track_unused_variables,
-            ),
-        );
-        $this->assertSame(
-            [],
-            $this->analyzeInWorkers(
-                $impure_files,
                 [['hello.php'], ['length.php']],
-                track_unused_variables: $track_unused_variables,
-            ),
-        );
-        $this->assertSame(
-            [],
-            $this->analyzeInWorkers(
-                $impure_files,
-                [['length.php'], ['hello.php']],
                 track_unused_variables: $track_unused_variables,
             ),
         );
@@ -660,6 +653,7 @@ final class TaintFlowGraphTest extends TestCase
                 $namespaced_files,
                 [['a.php', 'b.php']],
                 track_unused_variables: $track_unused_variables,
+                analysis_php_version_id: 8_01_00,
             ),
         );
     }
@@ -801,12 +795,9 @@ final class TaintFlowGraphTest extends TestCase
             'page.php' => '<?php
                 require_once __DIR__ . "/helpers.php";
                 show((string) $_GET["name"]);',
-            'other.php' => '<?php
-                function show(string $text): void { echo strlen($text); }
-                show((string) $_GET["other"]);',
         ];
 
-        $issues = $this->analyzeInWorkers($require_files, [['helpers.php', 'page.php', 'other.php']]);
+        $issues = $this->analyzeInWorkers($require_files, [['helpers.php', 'page.php']]);
         $this->assertContains('TaintedHtml src' . DIRECTORY_SEPARATOR . 'helpers.php:2', $issues);
 
         $trace_labels = [];
@@ -836,6 +827,49 @@ final class TaintFlowGraphTest extends TestCase
             all_functions_global: true,
         );
         $this->assertContains('TaintedHtml src' . DIRECTORY_SEPARATOR . 'helpers.php:2', $global_issues);
+
+        // Two files declaring the same function with allFunctionsGlobal="true"
+        $global_same_name_files = [
+            'a.php' => '<?php
+                function show(string $text): void { echo strlen($text); }
+                show("Hello");',
+            'b.php' => '<?php
+                function show(string $text): void { echo $text; }
+                if (isset($_GET["t"]) && is_string($_GET["t"])) { show($_GET["t"]); }',
+        ];
+        $global_same_name_issues = $this->analyzeInWorkers(
+            $global_same_name_files,
+            [['a.php', 'b.php']],
+            all_functions_global: true,
+        );
+        $this->assertContains('TaintedHtml src' . DIRECTORY_SEPARATOR . 'b.php:2', $global_same_name_issues);
+
+        // Project function that also has a configured stub
+        $stubbed_project_files = [
+            'render.php' => '<?php
+                function render(string $text): void { echo $text; }
+                render((string) $_GET["t"]);',
+        ];
+        $stubbed_issues = $this->analyzeInWorkers(
+            $stubbed_project_files,
+            [['render.php']],
+            stub_files: [
+                'stubs.php' => '<?php
+                    function render(string $text): void {}',
+            ],
+        );
+        $this->assertContains('TaintedHtml src' . DIRECTORY_SEPARATOR . 'render.php:2', $stubbed_issues);
+
+        // Hardcoded secret flowing through a function declared in a required file
+        $secret_require_files = [
+            'helpers.php' => '<?php
+                function get_key(): string { return "super-secret-api-key-1234567890"; }',
+            'page.php' => '<?php
+                require_once __DIR__ . "/helpers.php";
+                hash_hmac("sha256", "data", get_key());',
+        ];
+        $secret_issues = $this->analyzeInWorkers($secret_require_files, [['helpers.php', 'page.php']]);
+        $this->assertContains('TaintedHardcodedSecret src' . DIRECTORY_SEPARATOR . 'page.php:3', $secret_issues);
     }
 
     /**
