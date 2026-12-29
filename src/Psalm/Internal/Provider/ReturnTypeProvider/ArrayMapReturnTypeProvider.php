@@ -52,7 +52,6 @@ use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -60,6 +59,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_diff;
 use function array_fill;
 use function array_filter;
@@ -381,9 +381,12 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             $arg_types = ArrayAnalyzer::getUnpackedType($statements_analyzer->codebase, $array_arg_union_type)
                 ->getAtomicTypes();
 
-            // a mixed next to the array may be any array (`$mixed ?? ["a" => 1]`)
+            // a mixed, an iterable or a callable next to the array may be any array (`$mixed ?? ["a" => 1]`)
             if (isset($arg_types['array'])
-                && !array_filter($arg_types, static fn(Atomic $type): bool => $type instanceof TMixed)
+                && array_all(
+                    $arg_types,
+                    static fn(Atomic $type, string $key): bool => $key === 'array' || AtomicKind::isNeverArray($type),
+                )
             ) {
                 $array_arg_atomic_type = $arg_types['array'];
 
