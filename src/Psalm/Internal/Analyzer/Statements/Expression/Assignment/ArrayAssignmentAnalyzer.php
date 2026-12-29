@@ -2663,8 +2663,16 @@ final class ArrayAssignmentAnalyzer
                 $statements_analyzer,
             );
             $location = new CodeLocation($statements_analyzer, $fetch->var);
-            $array_node = DataFlowNode::getForAssignment($var_id ?? 'assignment', $location);
+            $assignment_node = DataFlowNode::getForAssignment($var_id ?? 'assignment', $location);
+            // a node of its own: the fetch may have created the variable, whose uses are those of the assignment node
+            $array_node = DataFlowNode::getForAssignment(
+                ($var_id ?? 'assignment') . ' bound by reference',
+                $location,
+                label: $assignment_node->label,
+            );
             $graph->addNode($array_node);
+            $graph->addNode($assignment_node);
+            $graph->addPath($array_node, $assignment_node, '=');
             $statements_analyzer->variable_use_graph?->addTaintOnlySource($array_node);
 
             if ($has_key_taint && $fetch->dim) {
