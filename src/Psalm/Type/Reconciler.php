@@ -4368,7 +4368,16 @@ class Reconciler
             }
 
             $properties = $shape->properties;
-            $common_type = self::getItemTypeAmong($codebase, $property, $result_type, $narrow_item);
+            // shapes that only differ by the bound of a template are taken for the same one where branches join
+            $common_type = $property->hasTemplate()
+                && UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    $property,
+                    $result_type,
+                    allow_float_int_equality: false,
+                )
+                ? $property
+                : self::getItemTypeAmong($codebase, $property, $result_type, $narrow_item);
 
             if ($common_type === null) {
                 continue;
@@ -4879,7 +4888,8 @@ class Reconciler
         Union $type,
         ?Closure $narrow_item,
     ): ?Union {
-        if ($narrow_item !== null) {
+        // $type already is what the assertions leave of a mixed item
+        if ($narrow_item !== null && !$item_type->hasMixed()) {
             $item_type = $narrow_item($item_type);
 
             if ($item_type === null) {
