@@ -822,6 +822,53 @@ final class TraitTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'staticOfAFinalClassInTheBoundOfItsTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    /** @template T of Box<static> */
+                    final class FinalNode
+                    {
+                        /** @param Box<static> $a */
+                        public function add(Box $a): void
+                        {
+                            echo $a::class;
+                        }
+                    }',
+            ],
+            'staticOfAFinalClassNestedInTheTypeArgumentsOfReturnAndVarTypes' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @template T of Box<Leaf> */
+                    class LeafFactory {}
+
+                    final class Leaf {
+                        /** @return LeafFactory<Box<static>> */
+                        public function native(): LeafFactory {
+                            /** @var LeafFactory<Box<static>> $factory */
+                            $factory = new LeafFactory();
+
+                            return $factory;
+                        }
+
+                        /** @return LeafFactory<Box<static>> */
+                        public function docblockOnly() {
+                            return $this->native();
+                        }
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return (T is LeafFactory<Box<static>> ? int : string)
+                         */
+                        public function conditional($value) {
+                            return $value instanceof LeafFactory ? 1 : "";
+                        }
+                    }',
+            ],
             'staticInTheTypeArgumentsOfAUsedTrait' => [
                 'code' => '<?php
                     class Model {}
@@ -1931,6 +1978,37 @@ final class TraitTemplateTest extends TestCase
 
                     /** @extends Model<PostBoxFactory<Box<static>>> */
                     final class Comment extends Model {}',
+                'error_message' => 'InvalidTemplateParam',
+            ],
+            'staticOfAClassThatIsNotFinalInTheTypeArgumentsOfAReturnType' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @template T of Box<Leaf> */
+                    class LeafFactory {}
+
+                    abstract class Leaf {
+                        /** @return LeafFactory<Box<static>> */
+                        abstract public function factory(): LeafFactory;
+                    }',
+                'error_message' => 'InvalidTemplateParam',
+            ],
+            'staticOfAClassThatIsNotFinalInTheTypeArgumentsOfAVar' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {}
+
+                    /** @template T of Box<Leaf> */
+                    class LeafFactory {}
+
+                    class Leaf {
+                        public function factory(): void {
+                            /** @var LeafFactory<Box<static>> $factory */
+                            $factory = new LeafFactory();
+                            echo $factory::class;
+                        }
+                    }',
                 'error_message' => 'InvalidTemplateParam',
             ],
             'traitMethodPassesItsCallableOfAnotherUseTypeToATemplatedFunction' => [

@@ -744,6 +744,7 @@ final class TypeChecker extends TypeVisitor
                             $defining_class,
                             $defining_class,
                             null,
+                            final: $codebase->classlikes->getStorageFor($defining_class)?->final === true,
                         ),
                         $bound_result,
                         $codebase,
