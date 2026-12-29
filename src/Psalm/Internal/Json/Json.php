@@ -55,9 +55,7 @@ final class Json
      */
     public static function encode(array $data, ?int $options = null): string
     {
-        if ($options === null) {
-            $options = self::DEFAULT;
-        }
+        $options ??= self::DEFAULT;
 
         $result = json_encode($data, $options);
 

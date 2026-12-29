@@ -1130,6 +1130,85 @@ public static function bar() : int { return 1; }
                     'Ns1\A::Foo' => 'Ns2\Ns3\B::Fe',
                 ],
             ],
+            'moveStaticMethodWithAnAnonymousClassAcrossNamespaces' => [
+                'input' => '<?php
+                    namespace Ns1 {
+                        class D {
+                            public static int $p = 1;
+                            const C = 1;
+                            public static function dm(): void {}
+                        }
+
+                        class A {
+                            public static function make(): object {
+                                return new class extends D {
+                                    const Q = "q";
+                                    public static function helper(): void {}
+                                    /** @return D */
+                                    public function same(D $d, string $name): D {
+                                        echo self::class;
+                                        self::$p = 2;
+                                        echo static::$p;
+                                        echo self::Q . static::Q;
+                                        static::helper();
+                                        echo parent::$p;
+                                        echo parent::C;
+                                        parent::dm();
+                                        echo isset(D::${$name}) ? "set" : "unset";
+                                        return new D();
+                                    }
+                                };
+                            }
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns1 {
+                        class D {
+                            public static int $p = 1;
+                            const C = 1;
+                            public static function dm(): void {}
+                        }
+
+                        class A {
+
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+
+                            public static function make(): object {
+                                return new class extends \Ns1\D {
+                                    const Q = "q";
+                                    public static function helper(): void {}
+                                    /** @return \Ns1\D */
+                                    public function same(\Ns1\D $d, string $name): \Ns1\D {
+                                        echo self::class;
+                                        self::$p = 2;
+                                        echo static::$p;
+                                        echo self::Q . static::Q;
+                                        static::helper();
+                                        echo parent::$p;
+                                        echo parent::C;
+                                        parent::dm();
+                                        echo isset(\Ns1\D::${$name}) ? "set" : "unset";
+                                        return new \Ns1\D();
+                                    }
+                                };
+                            }
+                        }
+                    }',
+                'migrations' => [
+                    'Ns1\A::make' => 'Ns2\B::make',
+                ],
+            ],
             'moveStaticMethodAndReferencesAcrossNamespacesWithExistingUse' => [
                 'input' => '<?php
                     namespace Ns1 {
