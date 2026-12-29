@@ -728,7 +728,7 @@ final class InstancePropertyFetchAnalyzer
         $context->vars_in_scope[$var_id] = $context->inside_isset
             || (!$in_assignment
                 && $prop_name !== null
-                && InstancePropertyAssignmentAnalyzer::isPossiblyInitialized($context, $prop_name))
+                && InstancePropertyAssignmentAnalyzer::isPossiblyInitialized($context, $prop_name, false))
             ? $stmt_type->setProperties(['initialized' => $was_initialized])
             : $stmt_type;
     }
@@ -791,8 +791,12 @@ final class InstancePropertyFetchAnalyzer
             return $stmt_type->setProperties(['initialized' => true, 'ignore_isset' => true]);
         }
 
-        if (InstancePropertyAssignmentAnalyzer::isPossiblyInitialized($context, $prop_name)) {
-            return $stmt_type->setProperties(['initialized' => true]);
+        if (InstancePropertyAssignmentAnalyzer::isPossiblyInitialized(
+            $context,
+            $prop_name,
+            $property_storage?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE,
+        )) {
+            return $in_assignment ? $stmt_type : $stmt_type->setProperties(['initialized' => true]);
         }
 
         IssueBuffer::maybeAdd(
