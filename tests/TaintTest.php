@@ -25834,6 +25834,21 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintTheKeyOfAnItemBoundByReferenceInASwitchCreatingTheArray' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                /** @psalm-suppress UnsupportedReferenceUsage */
+                                $r = &$created[trim((string) $_GET["k"])];
+                                $r = 1;
+                                break;
+                        }
+
+                        echo json_encode($created ?? []);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintTheKeyOfANestedItemBoundByReference' => [
                 'code' => '<?php
                     /** @param array{group: array<string, list<int>>} $a */
@@ -27543,6 +27558,61 @@ final class TaintTest extends TestCase
 
                         echo $a["k"] ?? "";
                     }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAForeachWritesToAnItemOfTheMixedValueTheConditionTests' => [
+                'code' => '<?php
+                    function f(mixed $value, int $n): void {
+                        if (is_array($value)) {
+                            foreach ($value as $k => $_) {
+                                $value[$k] = $_GET["a"];
+                            }
+                        }
+                        if (is_array($value)) {
+                            echo (string) $value["a"];
+                        }
+                    }
+
+                    f(["a" => "b"], 1);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintACaseWritesToAnItemOfTheMixedValueTheConditionTests' => [
+                'code' => '<?php
+                    function f(mixed $value, int $n): void {
+                        if (is_array($value)) {
+                            switch ($n) {
+                                case 1:
+                                    $value["a"] = $_GET["a"];
+                                    break;
+                                case 2:
+                                    echo "z";
+                            }
+                        }
+                        if (is_array($value)) {
+                            echo (string) $value["a"];
+                        }
+                    }
+
+                    f(["a" => "b"], 1);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintACaseWritesToTheVariableTheConditionTestsWithoutChangingItsType' => [
+                'code' => '<?php
+                    function f(bool $show, ?string $x, int $n): void {
+                        if ($show && $x !== null) {
+                            switch ($n) {
+                                case 1:
+                                    $x = (string) $_GET["a"];
+                                    break;
+                                case 2:
+                                    echo "z";
+                            }
+                        }
+
+                        echo $x ?? "";
+                    }
+
+                    f(true, "a", 1);',
                 'error_message' => 'TaintedHtml',
             ],
             'closureFromCallableOfABuiltinSink' => [
@@ -32036,6 +32106,30 @@ final class TaintTest extends TestCase
 
                     remember((string) $_GET["role"]);',
                 'error_message' => 'TaintedShell',
+            ],
+            'taintedSessionItemReadBackByReference' => [
+                'code' => '<?php
+                    function remember(): void {
+                        $_SESSION["user"] = (string) $_GET["user"];
+                    }
+
+                    function show(): void {
+                        $user = &$_SESSION["user"];
+                        echo (string) $user;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedItemOfAGlobalOfAnotherFileReadByReference' => [
+                'code' => '<?php
+                    function init(): void {
+                        global $config;
+                        $config["user"] = (string) $_GET["user"];
+                    }
+
+                    /** @psalm-suppress UndefinedGlobalVariable, MixedArrayAccess */
+                    $user = &$config["user"];
+                    echo (string) $user;',
+                'error_message' => 'TaintedHtml',
             ],
             'sessionItemEscapedForAnotherReader' => [
                 'code' => '<?php

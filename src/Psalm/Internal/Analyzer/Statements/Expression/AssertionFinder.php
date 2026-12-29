@@ -2404,6 +2404,11 @@ final class AssertionFinder
                 $names_one_class = $stmt_class_type->isSingleAtomic();
 
                 foreach ($stmt_class_type->getAtomicTypes() as $atomic_type) {
+                    // instanceof throws for these
+                    if ($atomic_type instanceof TNull || $atomic_type instanceof TFalse) {
+                        continue;
+                    }
+
                     // a class-string only bounds the class: the object may be of any subclass of it, so the
                     // check isn't redundant, and its negation tells nothing; the same for one class of several
                     if ($atomic_type instanceof TLiteralClassString) {
@@ -2419,6 +2424,12 @@ final class AssertionFinder
                         $literal_class_strings[] = new IsIdentical(
                             $atomic_type->as_type ?: new TNamedObject($atomic_type->as),
                         );
+                    } elseif ($atomic_type instanceof TNamedObject) {
+                        // the class of the object, or one of its subclasses
+                        $literal_class_strings[] = new IsIdentical(new TNamedObject($atomic_type->value));
+                    } else {
+                        // any other class: an instance of it is an object
+                        $literal_class_strings[] = new IsIdentical(new TObject());
                     }
                 }
 
@@ -6214,9 +6225,7 @@ final class AssertionFinder
         // a generic array may lack any of the keys its type lists, so a key it doesn't have may still be one of them
         $keys_may_be_missing = false;
 
-        if (isset($args[0])
-            && isset($args[1])
-            && $first_var_type
+        if ($first_var_type
             && $first_var_name !== null
             && !$args[0]->value instanceof PhpParser\Node\Expr\ClassConstFetch
             && $source instanceof StatementsAnalyzer
@@ -6315,7 +6324,7 @@ final class AssertionFinder
                 )
                 : null;
 
-            if ($array_root && isset($args[0])) {
+            if ($array_root) {
                 if ($args[0]->value instanceof PhpParser\Node\Scalar\String_
                     || $args[0]->value instanceof PhpParser\Node\Scalar\Int_
                     || $args[0]->value instanceof PhpParser\Node\Expr\ConstFetch
@@ -6407,8 +6416,14 @@ final class AssertionFinder
         );
 
         if ($literal_value_position !== false && $literal_value_comparison !== null) {
+            $operand = $literal_value_position === self::ASSIGNMENT_TO_RIGHT ? $conditional->left : $conditional->right;
+
+            if (self::isClassConstantWithOneIntValue($operand, $source)) {
+                return [];
+            }
+
             $var_name = self::getComparedVarId(
-                $literal_value_position === self::ASSIGNMENT_TO_RIGHT ? $conditional->left : $conditional->right,
+                $operand,
                 $literal_value_position === self::ASSIGNMENT_TO_RIGHT ? $conditional->right : null,
                 $this_class_name,
                 $source,
@@ -6436,6 +6451,20 @@ final class AssertionFinder
         }
 
         return self::getIntBoundComparisonAssertions($conditional, $source, $this_class_name);
+    }
+
+    /**
+     * Whether a comparison has nothing to narrow in the operand, a class constant the reconciler does not look at. It
+     * does look at the one of `static`, and a constant read in a trait may differ in another class using it.
+     */
+    private static function isClassConstantWithOneIntValue(PhpParser\Node\Expr $expr, FileSource $source): bool
+    {
+        return $expr instanceof PhpParser\Node\Expr\ClassConstFetch
+            && $expr->class instanceof PhpParser\Node\Name
+            && $expr->class->toLowerString() !== 'static'
+            && $source instanceof StatementsAnalyzer
+            && !$source->isInTrait()
+            && $source->node_data->getType($expr)?->isSingleIntLiteral();
     }
 
     /**
@@ -6805,49 +6834,52 @@ final class AssertionFinder
                     ? $source->node_data->getType($conditional->expr)
                     : null;
 
-                foreach ($instanceof_assertions as $instanceof_assertion) {
-                    $instanceof_type = $instanceof_assertion->getAtomicType();
+                if ($codebase
+                    && $var_type
+                    && $inside_negation
+                    && $source instanceof StatementsAnalyzer
+                ) {
+                    // the check is only decided when none of the classes it may name is possible
+                    $impossible_types = [];
 
-                    if (!$instanceof_type instanceof TNamedObject) {
-                        continue;
+                    foreach ($instanceof_assertions as $instanceof_assertion) {
+                        $instanceof_type = $instanceof_assertion->getAtomicType();
+
+                        // a class that is missing may be an interface
+                        if (!$instanceof_type instanceof TNamedObject
+                            || $codebase->interfaceExists($instanceof_type->value)
+                            || !$codebase->classOrInterfaceOrEnumExists($instanceof_type->value)
+                            // instanceof only checks the class: compared with the type arguments, the bare
+                            // class would not fit an `Iterator<K, V>` whose K is a template
+                            || UnionTypeComparator::canExpressionTypesBeIdentical(
+                                $codebase,
+                                new Union([$instanceof_type]),
+                                self::withoutTypeArguments($var_type),
+                            )
+                        ) {
+                            $impossible_types = [];
+                            break;
+                        }
+
+                        $impossible_types[] = $instanceof_type;
                     }
 
-                    if ($codebase
-                        && $var_type
-                        && $inside_negation
-                        && $source instanceof StatementsAnalyzer
-                    ) {
-                        // a class that is missing may be an interface
-                        if ($codebase->interfaceExists($instanceof_type->value)
-                            || !$codebase->classOrInterfaceOrEnumExists($instanceof_type->value)
-                        ) {
-                            continue;
-                        }
+                    if ($impossible_types !== []) {
+                        $instanceof_type = new Union($impossible_types);
+                        $from_docblock = self::isComparisonGivenByDocblock($var_type, $instanceof_type);
 
-                        $instanceof_type = new Union([$instanceof_type]);
-
-                        // instanceof only checks the class: compared with the type arguments, the bare
-                        // class would not fit an `Iterator<K, V>` whose K is a template
-                        if (!UnionTypeComparator::canExpressionTypesBeIdentical(
-                            $codebase,
-                            $instanceof_type,
-                            self::withoutTypeArguments($var_type),
-                        )) {
-                            $from_docblock = self::isComparisonGivenByDocblock($var_type, $instanceof_type);
-
-                            IssueBuffer::maybeAdd(
-                                ConditionIssueFactory::create(
-                                    true,
-                                    $from_docblock,
-                                    $var_type->getId()
-                                        . ($from_docblock ? ' does not contain ' : ' cannot be identical to ')
-                                        . $instanceof_type->getId(),
-                                    new CodeLocation($source, $conditional),
-                                    $var_type->getId() . ' ' . $instanceof_type->getId(),
-                                ),
-                                $source->getSuppressedIssues(),
-                            );
-                        }
+                        IssueBuffer::maybeAdd(
+                            ConditionIssueFactory::create(
+                                true,
+                                $from_docblock,
+                                $var_type->getId()
+                                    . ($from_docblock ? ' does not contain ' : ' cannot be identical to ')
+                                    . $instanceof_type->getId(),
+                                new CodeLocation($source, $conditional),
+                                $var_type->getId() . ' ' . $instanceof_type->getId(),
+                            ),
+                            $source->getSuppressedIssues(),
+                        );
                     }
                 }
             } elseif (($coalesced_var_name = self::getNullCoalescedOrNullsafeVarId(

@@ -59,6 +59,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\ClasslikeReplacer;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
@@ -305,7 +306,10 @@ final class ArgumentsAnalyzer
                 ? self::getParamOfArg($function_params, $arg, $argument_offset)
                 : null;
 
-            if (!$in_call_map && !($param && $param->by_ref)) {
+            if (!$in_call_map
+                && !($param && $param->by_ref)
+                && !self::isReflectionReferenceArray($method_id, $arg, $argument_offset)
+            ) {
                 CallAnalyzer::forgetVarsBoundByReferenceInto($statements_analyzer, $context, $arg->value);
             }
 
@@ -361,6 +365,19 @@ final class ArgumentsAnalyzer
         ) !== false;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isReflectionReferenceArray(
+        ?string $method_id,
+        PhpParser\Node\Arg $arg,
+        int $argument_offset,
+    ): bool {
+        return $method_id !== null
+            && strtolower($method_id) === 'reflectionreference::fromarrayelement'
+            && ($arg->name ? $arg->name->name === 'array' : $argument_offset === 0);
+    }
+
     private static function markArgumentExpression(
         StatementsAnalyzer $statements_analyzer,
         ?string $method_id,
@@ -407,6 +424,12 @@ final class ArgumentsAnalyzer
             && ($arg->name ? $arg->name->name === 'command' : $argument_offset === 0)
         ) {
             $arg->value->setAttribute(ShellCommandTaints::COMMAND_ATTRIBUTE, true);
+        }
+
+        if ($arg->value instanceof PhpParser\Node\Expr\Array_
+            && self::isReflectionReferenceArray($method_id, $arg, $argument_offset)
+        ) {
+            $arg->value->setAttribute(ArrayAnalyzer::READ_ONLY_REF_ARRAY_ATTRIBUTE, true);
         }
     }
 
@@ -2464,6 +2487,9 @@ final class ArgumentsAnalyzer
             )
                 ? $codebase->methods->getAppearingMethodId($call_method_id)?->fq_class_name
                 : null;
+        $parent_class = $declaring_class !== null && $call_method_id !== null
+            ? $codebase->methods->getParentClassInSignature($call_method_id)
+            : null;
         $expand_static = static fn(Union $type, string|TNamedObject|null $static_type, bool $final): Union =>
             $static_type !== null
                 ? TypeExpander::expandStatic($codebase, $type, $static_type, $final, $declaring_class)
@@ -2592,6 +2618,8 @@ final class ArgumentsAnalyzer
             $replace_once,
             $star_inputs,
             $codebase,
+            $declaring_class,
+            $parent_class,
         ): Union {
             if ($star_inputs !== null) {
                 $type = TemplateInferredTypeReplacer::replace($type, $star_inputs, $codebase);
@@ -2600,7 +2628,18 @@ final class ArgumentsAnalyzer
             $resolved = [];
             self::resolveUninferredBounds($type, $bounds, $uninferred, $template_result, $resolved, $replace_once);
 
-            return $replace_once($type, $bounds);
+            $type = $replace_once($type, $bounds);
+
+            // the types of a trait keep `self` and `parent`, which are those of the class using it
+            if ($declaring_class !== null) {
+                (new ClasslikeReplacer('self', $declaring_class))->traverse($type);
+            }
+
+            if ($parent_class !== null) {
+                (new ClasslikeReplacer('parent', $parent_class))->traverse($type);
+            }
+
+            return $type;
         };
 
         // a closure param takes the declared types with `static` of the call, as the argument is checked against
