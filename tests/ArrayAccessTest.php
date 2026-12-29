@@ -7699,6 +7699,18 @@ final class ArrayAccessTest extends TestCase
                     }',
                 'error_message' => 'InvalidArrayOffset',
             ],
+            'intOffsetOfStringKeysReadInAnUnset' => [
+                'code' => '<?php
+                    function find(string $name): stdClass {
+                        return (object) ["entry" => $name];
+                    }
+
+                    /** @param array<string, string> $names */
+                    function remove(array $names): void {
+                        unset(find($names[3])->entry);
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
             'intOffsetOfStringKeysOutsideIsset' => [
                 'code' => '<?php
                     /** @param array<string, string> $names */
