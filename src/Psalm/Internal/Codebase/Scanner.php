@@ -1138,6 +1138,12 @@ final class Scanner
 
         foreach ($file_storage->never_declared_classlikes as $fq_classlike_name_lc => $_) {
             $this->codebase->classlikes->addNeverDeclaredClassLike($fq_classlike_name_lc);
+            $this->addRuntimeAliasOfNeverDeclaredClassLike(
+                $file_storage->file_path,
+                $this->codebase->classlike_storage_provider->has($fq_classlike_name_lc)
+                    ? $this->codebase->classlike_storage_provider->get($fq_classlike_name_lc)->name
+                    : $fq_classlike_name_lc,
+            );
         }
     }
 
@@ -1288,8 +1294,8 @@ final class Scanner
      */
     private static function getClassAliasedBy(string $file_path, string $name): ?string
     {
-        if (!in_array($file_path, get_included_files(), true)
-            || !(class_exists($name, false) || interface_exists($name, false) || trait_exists($name, false))
+        if (!(class_exists($name, false) || interface_exists($name, false) || trait_exists($name, false))
+            || !in_array($file_path, get_included_files(), true)
         ) {
             return null;
         }
@@ -1297,6 +1303,20 @@ final class Scanner
         $aliased_name = (new ReflectionClass($name))->getName();
 
         return strtolower($aliased_name) === strtolower($name) ? null : $aliased_name;
+    }
+
+    /**
+     * A declaration under `if (false)` documents a name that the file may give with class_alias() in a way that a scan
+     * can't follow: if the autoloader of the project has run the file, the class-like it gave the name to is that name
+     */
+    public function addRuntimeAliasOfNeverDeclaredClassLike(string $file_path, string $name): void
+    {
+        $aliased_name = self::getClassAliasedBy($file_path, $name);
+
+        if ($aliased_name !== null) {
+            $this->codebase->classlikes->addClassAlias($aliased_name, $name);
+            $this->queueClassLikeForScanning($aliased_name);
+        }
     }
 
     /**
@@ -1322,8 +1342,8 @@ final class Scanner
             $composer_file_path = self::getRealPath($composer_file_path);
 
             // a file the autoloader of the project has run may give the name with class_alias() in a way that a scan
-            // can't follow: the class it gives the name to is looked for too, and the file is still scanned for what
-            // it declares of the name under `if (false)`, such as `@deprecated`
+            // can't follow: the class it gives the name to is looked for too. The file is still scanned for what it
+            // declares of the name under `if (false)`, such as `@deprecated`, unless a `return` before ends the scan
             $aliased_name = self::getClassAliasedBy($composer_file_path, $fq_class_name);
 
             if ($aliased_name !== null) {
