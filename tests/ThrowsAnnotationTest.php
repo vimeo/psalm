@@ -797,6 +797,34 @@ final class ThrowsAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testThrowOfAConditionInAGroupOfSwitchTrueCases(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('MissingThrowsDocblock');
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @throws RuntimeException */
+                function a(int $i): bool {
+                    return $i > 1 ? true : throw new RuntimeException();
+                }
+
+                function f(int $i): int {
+                    switch (true) {
+                        case a($i):
+                        case $i === 3:
+                            return 1;
+                        default:
+                            return 2;
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testThrowOfAnImpossibleDefaultIsNotReported(): void
     {
         Config::getInstance()->check_for_throws_docblock = true;
