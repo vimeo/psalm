@@ -3141,6 +3141,91 @@ final class MagicMethodAnnotationTest extends TestCase
                 'ignored_issues' => ['UndefinedMagicMethod'],
                 'php_version' => '8.0',
             ],
+            'correlatedCallOfAMethodTheSealedMagicCallRefusesReturnsOnlyWhatTheOtherClassReturns' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): string {
+                            return $name;
+                        }
+
+                        public function a(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class B {
+                        public function b(): int {
+                            return 2;
+                        }
+                    }
+
+                    function f(A|B $r): int {
+                        $m = $r instanceof A ? "a" : "b";
+                        return $r->$m();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'memoizedCallOnAUnionWithAClassWhoseSealedMagicCallRefusesItKeepsItsNarrowing' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Magic {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): ?string {
+                            return null;
+                        }
+                    }
+
+                    /** @psalm-immutable */
+                    final class Real {
+                        public function __construct(private ?string $name) {}
+
+                        public function getName(): ?string {
+                            return $this->name;
+                        }
+                    }
+
+                    function g(Magic|Real $o): int {
+                        if ($o->getName() !== null) {
+                            return strlen($o->getName());
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedMagicMethod'],
+                'php_version' => '8.0',
+            ],
+            'conditionOnAMemoizedCallThatASealedMagicCallRefusesCanHoldWhatTheMagicCallReturns' => [
+                'code' => '<?php
+                    final class Dao {}
+
+                    /** @psalm-immutable */
+                    final class Sql {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): Dao {
+                            return new Dao();
+                        }
+                    }
+
+                    /** @psalm-immutable */
+                    final class Builder {
+                        public function where(): self {
+                            return $this;
+                        }
+                    }
+
+                    function h(Sql|Builder $o): void {
+                        if ($o->where() instanceof Dao) {
+                            echo "dao";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedMagicMethod'],
+                'php_version' => '8.0',
+            ],
             'fullyQualifiedParam' => [
                 'code' => '<?php
                     namespace Foo {

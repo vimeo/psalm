@@ -778,12 +778,15 @@ final class MissingMethodCallHandler
     ): ?Union {
         $call_method_id = new MethodIdentifier($method_id->fq_class_name, '__call');
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($call_method_id);
-        $self_class = null;
-        $return_type = $declaring_method_id !== null
-            ? $codebase->methods->getMethodReturnType($codebase, $call_method_id, $self_class)
-            : null;
 
-        if ($declaring_method_id === null || $return_type === null || $return_type->isMixed()) {
+        if ($declaring_method_id === null) {
+            return null;
+        }
+
+        $self_class = null;
+        $return_type = $codebase->methods->getMethodReturnType($codebase, $call_method_id, $self_class);
+
+        if ($return_type === null || $return_type->isMixed()) {
             return null;
         }
 

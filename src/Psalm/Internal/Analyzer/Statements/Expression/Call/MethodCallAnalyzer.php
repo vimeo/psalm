@@ -217,6 +217,18 @@ final class MethodCallAnalyzer extends CallAnalyzer
             return false;
         }
 
+        // a method that another type of the receiver has is still run by the sealed `__call()` that refuses it
+        if ($result->undefined_magic_method_return_type !== null
+            && $result->existent_method_ids
+            && $result->return_type !== null
+        ) {
+            $result->return_type = Type::combineUnionTypes(
+                $result->return_type,
+                $result->undefined_magic_method_return_type,
+                $codebase,
+            );
+        }
+
         if ($method_var_id !== null) {
             self::memoizeReturnType($codebase, $stmt, $context, $method_var_id, $memoized_type, $result);
         }
@@ -278,18 +290,6 @@ final class MethodCallAnalyzer extends CallAnalyzer
                     (string) $error_method_id,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
-            );
-        }
-
-        // a call another type of the receiver answers may be one that a sealed `__call()` refuses, but runs
-        if ($result->undefined_magic_method_return_type !== null
-            && $result->existent_method_ids
-            && $result->return_type !== null
-        ) {
-            $result->return_type = Type::combineUnionTypes(
-                $result->return_type,
-                $result->undefined_magic_method_return_type,
-                $codebase,
             );
         }
 
