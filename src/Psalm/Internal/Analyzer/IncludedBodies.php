@@ -56,6 +56,9 @@ final class IncludedBodies
     /** @var ?array<string, array{Closure, bool, mixed}> null when no body is recorded */
     private static ?array $answers = null;
 
+    /** @var array<string, mixed> the last answer to each question, for the bodies getting the same to share it */
+    private static array $last_answers = [];
+
     /** @var list<Context|FileAnalyzer> */
     private static array $sealed = [];
 
@@ -79,6 +82,7 @@ final class IncludedBodies
     public static function clearCache(): void
     {
         self::$analyses = [];
+        self::$last_answers = [];
         self::$included_files = [];
     }
 
@@ -204,9 +208,15 @@ final class IncludedBodies
                 return $given;
             }
 
-            self::$answers[$question] = [$answer, $includer instanceof Context, $given];
+            if (!self::isSame(self::$last_answers[$question] ?? null, $given)) {
+                self::$last_answers[$question] = $given;
+            }
 
-            return $given;
+            self::$answers[$question] = [
+                $answer,
+                $includer instanceof Context,
+                self::$last_answers[$question] ?? null,
+            ];
         }
 
         /** @var TAnswer */
