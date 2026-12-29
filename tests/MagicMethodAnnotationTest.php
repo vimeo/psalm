@@ -119,6 +119,31 @@ final class MagicMethodAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testSelfInPhpDocMethodOfATraitWithoutMagicCall(): void
+    {
+        Config::getInstance()->use_phpdoc_method_without_magic_or_parent = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @method self me()
+                 */
+                trait Tags {}
+
+                class Item {
+                    use Tags;
+                }
+
+                final class SmallItem extends Item {}
+
+                $me = (new SmallItem())->me();
+                /** @psalm-check-type-exact $me = Item */;',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testAnnotationWithoutCallConfig(): void
     {
         $this->expectExceptionMessage('UndefinedMethod');
@@ -3931,6 +3956,157 @@ final class MagicMethodAnnotationTest extends TestCase
                     '$c===' => 'int',
                     '$d===' => 'int',
                 ],
+            ],
+            'selfInMethodTagOfTraitIsTheClassUsingIt' => [
+                'code' => '<?php
+                    /**
+                     * @method void each(callable(self): void $callback)
+                     * @method self me()
+                     */
+                    trait Magic {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Item {
+                        use Magic;
+
+                        public function use(): void {}
+                    }
+
+                    final class SmallItem extends Item {}
+
+                    function run(Item $item, SmallItem $small): void {
+                        $item->each(function ($checked): void {
+                            $checked->use();
+                        });
+                        $item->each(function (Item $checked): void {
+                            $checked->use();
+                        });
+                        $item->me()->use();
+
+                        $small->each(function ($checked): void {
+                            /** @psalm-check-type-exact $checked = Item */;
+                        });
+                        $me = $small->me();
+                        /** @psalm-check-type-exact $me = Item */;
+                        $closure = $small->me(...);
+                        $closure()->use();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'selfInMethodTagOfTraitUsedAgainByAChildOrThroughAnotherTrait' => [
+                'code' => '<?php
+                    /**
+                     * @method self me()
+                     */
+                    trait Magic {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Item {
+                        use Magic;
+                    }
+
+                    final class Again extends Item {
+                        use Magic;
+                    }
+
+                    trait Outer {
+                        use Magic;
+                    }
+
+                    final class Nested {
+                        use Outer;
+                    }
+
+                    $again = (new Again())->me();
+                    $nested = (new Nested())->me();',
+                'assertions' => [
+                    '$again===' => 'Again',
+                    '$nested===' => 'Nested',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'parentInMethodTagOfTraitIsTheParentOfTheClassUsingIt' => [
+                'code' => '<?php
+                    /**
+                     * @method void withParent(callable(parent): void $callback)
+                     * @method parent up()
+                     */
+                    trait Magic {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Base {
+                        public function ofBase(): void {}
+                    }
+
+                    final class Item extends Base {
+                        use Magic;
+                    }
+
+                    function run(Item $item): void {
+                        $item->withParent(function ($checked): void {
+                            $checked->ofBase();
+                        });
+                        $item->up()->ofBase();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInMethodTagOfTraitOfAMixin' => [
+                'code' => '<?php
+                    /**
+                     * @method void each(callable(self): void $callback)
+                     * @method self me()
+                     */
+                    trait Magic {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    final class Target {
+                        use Magic;
+
+                        public function use(): void {}
+                    }
+
+                    /**
+                     * @mixin Target
+                     */
+                    final class Host {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    function run(Host $host): void {
+                        $host->me()->use();
+
+                        $each = $host->each(...);
+                        $each(function (Target $checked): void {
+                            $checked->use();
+                        });
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'parentPseudoMethodYieldsToMethodOfATraitOfTheChild' => [
                 'code' => '<?php

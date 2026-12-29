@@ -1975,7 +1975,7 @@ final class MethodComparator
      *
      * @psalm-capabilities read-props
      */
-    private static function getSelfStorage(
+    public static function getSelfStorage(
         Codebase $codebase,
         ClassLikeStorage $declaring,
         ClassLikeStorage $class,
