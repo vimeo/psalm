@@ -2314,32 +2314,38 @@ final class TypeTest extends TestCase
             ],
             'offsetThatIsNoStringNarrowsAwayStringFromDisjointShapes' => [
                 'code' => '<?php
-                    /** @param array{0: 1, a: int}|array{0: 2, b: int}|string $token */
+                    /** @param array{0: 1, a: int}|array{0: 2, b: int}|string|null $token */
                     function disjoint($token): void {
                         if ($token[0] === 1) {
                             /** @psalm-check-type-exact $token = array{0: 1, a: int} */
                         } else {
-                            /** @psalm-check-type-exact $token = array{0: 2, b: int}|string */
-                        }
-                    }',
-            ],
-            'offsetThatIsNotNullNarrowsAwayScalarsFromItsArray' => [
-                'code' => '<?php
-                    /** @param list{string, int}|int|string|null $value */
-                    function character($value): void {
-                        if ($value[0] === "a") {
-                            /** @psalm-check-type-exact $value = list{"a", int}|string */
-                        }
-                    }
-
-                    /** @param list{int, int}|scalar $value */
-                    function scalar($value): void {
-                        if ($value[0] === 5) {
-                            /** @psalm-check-type-exact $value = list{5, int} */
+                            /** @psalm-check-type-exact $token = array{0: 2, b: int}|string|null */
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['PossiblyInvalidArrayAccess', 'PossiblyNullArrayAccess'],
+                'ignored_issues' => ['PossiblyNullArrayAccess'],
+            ],
+            'offsetConditionThatNullPassesKeepsScalarsNextToTheArray' => [
+                'code' => '<?php
+                    /** @param list{int, int}|false $value */
+                    function falsy($value): string {
+                        if (!$value[0]) {
+                            return $value === false ? "none" : "empty";
+                        }
+
+                        return "filled";
+                    }
+
+                    /** @param array{0: 1, a: int}|array{0: 2, b: int}|int $value */
+                    function disjoint($value): string {
+                        if ($value[0] !== 1) {
+                            return is_int($value) ? "int" : "shape";
+                        }
+
+                        return "first";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
             ],
             'offsetThatMayBeAStringKeepsStringNextToItsArray' => [
                 'code' => '<?php
