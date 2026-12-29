@@ -467,7 +467,7 @@ final class CodeUseGraphTest extends TestCase
         self::assertSame([], $graph->getAllReferences());
     }
 
-    public function testGraphWithEdgesNotesTheFilesOfItsReferencesOnly(): void
+    public function testGraphWithEdgesNotesTheFilesOfItsReferencesAndMutationInfo(): void
     {
         $method = CodeUseGraph::functionLikeNode('a\\c::m');
         $graph = new CodeUseGraph();
@@ -475,11 +475,10 @@ final class CodeUseGraphTest extends TestCase
 
         self::assertTrue($graph->getCacheData()['edges_recorded']);
 
-        // the file of a node with mutation info comes from its references
         $other_method = CodeUseGraph::functionLikeNode('b\\c::m');
         $graph->addMutationInfo($other_method, self::mutationInfo('/b.php'));
         self::assertSame('/a.php', $graph->getNodeFile($method));
-        self::assertNull($graph->getNodeFile($other_method));
+        self::assertSame('/b.php', $graph->getNodeFile($other_method));
     }
 
     public function testCachedEdgesAreNotLoadedIntoAGraphWithoutEdges(): void

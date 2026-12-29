@@ -16,7 +16,6 @@ use Psalm\Codebase;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Storage\Capabilities;
-use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Type\Atomic\Scalar as ScalarType;
@@ -99,9 +98,6 @@ final class WrittenCode
 
     /** @var array<string, list<FunctionStorage>> the functions declared in the code, by their lowercase name */
     private array $functions_by_name = [];
-
-    /** @var array<lowercase-string, FileStorage> the scanned file storages, by lowercase path */
-    private array $file_storages = [];
 
     /** @var array<string, ?WrittenExpr> the values of the global constants */
     private array $constants = [];
@@ -580,7 +576,7 @@ final class WrittenCode
     /**
      * The lowercase name of the builtin function $call calls, null if it calls anything else
      *
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
     public function getBuiltinFunction(Expr\FuncCall $call, string $file_path): ?string
     {
@@ -598,7 +594,7 @@ final class WrittenCode
     /**
      * The id of the function declared in the code $call calls, null if it calls anything else
      *
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
     public function getDeclaredFunction(Expr\FuncCall $call, string $file_path): ?string
     {
@@ -613,9 +609,6 @@ final class WrittenCode
             $this->getFunction('');
         }
 
-        $stubbed_functions = $this->codebase->functions->getAllStubbedFunctions();
-        $file_storage = $this->file_storages[strtolower($file_path)] ?? null;
-
         foreach ([$resolved_name, $namespaced_name, $call->name->toString()] as $name) {
             $function_id = is_string($name) ? strtolower($name) : '';
 
@@ -623,20 +616,17 @@ final class WrittenCode
                 continue;
             }
 
-            if (isset($stubbed_functions[$function_id])) {
-                $storage = $stubbed_functions[$function_id];
+            $storage = $this->codebase->functions->findStorage(null, $function_id, $file_path, $file_path);
 
+            if ($storage !== null) {
                 if (!$storage->builtin && $storage->location !== null) {
-                    return DataFlowNode::getFunctionLikeId($function_id, $storage);
-                }
+                    if (InternalCallMapHandler::inCallMap($function_id)
+                        && !Functions::isGlobalFunction($function_id)
+                        && strtolower($storage->location->file_path) !== strtolower($file_path)
+                    ) {
+                        continue;
+                    }
 
-                continue;
-            }
-
-            if ($file_storage !== null && isset($file_storage->functions[$function_id])) {
-                $storage = $file_storage->functions[$function_id];
-
-                if (!$storage->builtin && $storage->location !== null) {
                     return DataFlowNode::getFunctionLikeId($function_id, $storage);
                 }
 
@@ -645,15 +635,6 @@ final class WrittenCode
 
             if (InternalCallMapHandler::inCallMap($function_id)) {
                 continue;
-            }
-
-            if ($file_storage !== null && isset($file_storage->declaring_function_ids[$function_id])) {
-                $declaring_path = strtolower($file_storage->declaring_function_ids[$function_id]);
-                $storage = $this->file_storages[$declaring_path]->functions[$function_id] ?? null;
-
-                if ($storage !== null && !$storage->builtin && $storage->location !== null) {
-                    return DataFlowNode::getFunctionLikeId($function_id, $storage);
-                }
             }
 
             if (isset($this->functions_by_name[$function_id]) && count($this->functions_by_name[$function_id]) === 1) {
@@ -672,10 +653,7 @@ final class WrittenCode
         if ($this->functions === null) {
             $this->functions = [];
             $this->functions_by_name = [];
-            $this->file_storages = [];
             foreach (FileStorageProvider::getAll() as $storage) {
-                $this->file_storages[strtolower($storage->file_path)] = $storage;
-
                 foreach ($storage->functions as $id => $function_storage) {
                     if (!$function_storage->builtin && $function_storage->location !== null) {
                         $this->functions[DataFlowNode::getFunctionLikeId($id, $function_storage)] = $function_storage;
