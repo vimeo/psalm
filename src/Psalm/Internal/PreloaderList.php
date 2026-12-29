@@ -649,6 +649,8 @@ final class PreloaderList {
         \Psalm\Internal\Analyzer\FunctionLike\ReturnTypeAnalyzer::class,
         \Psalm\Internal\Analyzer\FunctionLike\ReturnTypeCollector::class,
         \Psalm\Internal\Analyzer\HasSuppressedIssues::class,
+        \Psalm\Internal\Analyzer\IncludedBodies::class,
+        \Psalm\Internal\Analyzer\IncluderState::class,
         \Psalm\Internal\Analyzer\InheritedMethodTaints::class,
         \Psalm\Internal\Analyzer\InterfaceAnalyzer::class,
         \Psalm\Internal\Analyzer\IssetGuardedProperties::class,
