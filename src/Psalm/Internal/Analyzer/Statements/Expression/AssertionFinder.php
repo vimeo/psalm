@@ -6418,8 +6418,14 @@ final class AssertionFinder
         );
 
         if ($literal_value_position !== false && $literal_value_comparison !== null) {
+            $operand = $literal_value_position === self::ASSIGNMENT_TO_RIGHT ? $conditional->left : $conditional->right;
+
+            if (self::isClassConstantWithOneIntValue($operand, $source)) {
+                return [];
+            }
+
             $var_name = self::getComparedVarId(
-                $literal_value_position === self::ASSIGNMENT_TO_RIGHT ? $conditional->left : $conditional->right,
+                $operand,
                 $literal_value_position === self::ASSIGNMENT_TO_RIGHT ? $conditional->right : null,
                 $this_class_name,
                 $source,
@@ -6447,6 +6453,20 @@ final class AssertionFinder
         }
 
         return self::getIntBoundComparisonAssertions($conditional, $source, $this_class_name);
+    }
+
+    /**
+     * Whether a comparison has nothing to narrow in the operand, a class constant the reconciler does not look at. It
+     * does look at the one of `static`, and a constant read in a trait may differ in another class using it.
+     */
+    private static function isClassConstantWithOneIntValue(PhpParser\Node\Expr $expr, FileSource $source): bool
+    {
+        return $expr instanceof PhpParser\Node\Expr\ClassConstFetch
+            && $expr->class instanceof PhpParser\Node\Name
+            && $expr->class->toLowerString() !== 'static'
+            && $source instanceof StatementsAnalyzer
+            && !$source->isInTrait()
+            && $source->node_data->getType($expr)?->isSingleIntLiteral();
     }
 
     /**
