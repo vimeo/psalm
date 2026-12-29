@@ -3064,14 +3064,7 @@ final class ArgumentAnalyzer
     }
 
     /**
-     * The node of the parameter that the argument $expr at $offset of a call takes, null for a callable without
-     * storage.
-     *
-     * The node id (`Class::method#offset`) is shared by every call of the method, so its location and sink taints
-     * must be a function of that identity -- derived from the method's single (declaring) storage. The node is keyed
-     * by the parameter's declared index (see getParameterOffset() / getForMethodArgumentById()), not by its position
-     * in this call, so a named argument resolves to the same node as the equivalent positional one (and as the method
-     * body's parameter node). When the caller has no storage it is resolved from the cased method id.
+     * @psalm-capabilities read-props
      */
     private static function getCasedParameterMethodId(
         Codebase $codebase,
@@ -3087,6 +3080,16 @@ final class ArgumentAnalyzer
         return $cased_method_id;
     }
 
+    /**
+     * The node of the parameter that the argument $expr at $offset of a call takes, null for a callable without
+     * storage.
+     *
+     * The node id (`Class::method#offset`) is shared by every call of the method, so its location and sink taints
+     * must be a function of that identity -- derived from the method's single (declaring) storage. The node is keyed
+     * by the parameter's declared index (see getParameterOffset() / getForMethodArgumentById()), not by its position
+     * in this call, so a named argument resolves to the same node as the equivalent positional one (and as the method
+     * body's parameter node). When the caller has no storage it is resolved from the cased method id.
+     */
     public static function getParameterNode(
         StatementsAnalyzer $statements_analyzer,
         string $cased_method_id,
