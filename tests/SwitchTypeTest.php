@@ -2295,6 +2295,101 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'switchOnlySomeCasesOfWhichWriteAVariableTheConditionAroundItTests' => [
+                'code' => '<?php
+                    function replace(bool $show, int $n): bool {
+                        $rows = [];
+                        if (rand(0, 1)) {
+                            $rows["a"] = 1;
+                        }
+                        if (rand(0, 1)) {
+                            $rows["b"] = 2;
+                        }
+
+                        if ($show && $rows) {
+                            switch ($n) {
+                                case 1:
+                                    $rows = ["c" => 3];
+                                    break;
+                                case 2:
+                                    echo "z";
+                            }
+                        }
+
+                        /** @psalm-check-type-exact $rows = array{a?: 1, b?: 2}|array{c: 3} */
+                        return isset($rows["c"]);
+                    }
+
+                    function replaceInACondition(bool $show, int $n): bool {
+                        $rows = [];
+                        if (rand(0, 1)) {
+                            $rows["a"] = 1;
+                        }
+                        if (rand(0, 1)) {
+                            $rows["b"] = 2;
+                        }
+
+                        if ($show && $rows) {
+                            switch (true) {
+                                case ($rows = ["c" => $n]) && $n > 2:
+                                    return true;
+                                case $n === 1:
+                                    return false;
+                            }
+                        }
+
+                        return isset($rows["c"]);
+                    }
+
+                    function replaceInAConditionBeforeACaseThatBreaks(bool $show, int $n): bool {
+                        $rows = [];
+                        if (rand(0, 1)) {
+                            $rows["a"] = 1;
+                        }
+                        if (rand(0, 1)) {
+                            $rows["b"] = 2;
+                        }
+
+                        if ($show && $rows) {
+                            switch (true) {
+                                case ($rows = ["c" => $n]) && $n > 2:
+                                    return true;
+                                case $n === 1:
+                                    echo "z";
+                            }
+                        }
+
+                        return isset($rows["c"]);
+                    }',
+            ],
+            'switchThatLeavesAVariableTheConditionAroundItTestsAsItIs' => [
+                'code' => '<?php
+                    /** @param array{a?: int, b?: string}|list<int> $x */
+                    function f(array $x, int $n): int {
+                        if (array_is_list($x)) {
+                            switch ($n) {
+                                case 1:
+                                    if ($x === []) {
+                                        echo "empty";
+                                    }
+                                    break;
+                                case 2:
+                                    if ($x !== []) {
+                                        break;
+                                    }
+                                    return 2;
+                                case 3:
+                                    $x = [];
+                                    return 1;
+                            }
+                        }
+
+                        return $x[0] ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'offsetOfAnArrayReassignedInACaseConditionIsForgotten' => [
                 'code' => '<?php
                     /**
