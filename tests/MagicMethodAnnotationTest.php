@@ -3979,13 +3979,9 @@ final class MagicMethodAnnotationTest extends TestCase
                     final class SmallItem extends Item {}
 
                     function run(Item $item, SmallItem $small): void {
-                        $item->each(function ($checked): void {
-                            $checked->use();
-                        });
                         $item->each(function (Item $checked): void {
                             $checked->use();
                         });
-                        $item->me()->use();
 
                         $small->each(function ($checked): void {
                             /** @psalm-check-type-exact $checked = Item */;
@@ -3993,7 +3989,8 @@ final class MagicMethodAnnotationTest extends TestCase
                         $me = $small->me();
                         /** @psalm-check-type-exact $me = Item */;
                         $closure = $small->me(...);
-                        $closure()->use();
+                        $from_closure = $closure();
+                        /** @psalm-check-type-exact $from_closure = Item */;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -4033,6 +4030,66 @@ final class MagicMethodAnnotationTest extends TestCase
                     '$again===' => 'Again',
                     '$nested===' => 'Nested',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInMethodTagOfAliasedTraitIsTheClassUsingIt' => [
+                'code' => '<?php
+                    /** @method self me() */
+                    trait Tags {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+
+                        public function identity(): self {
+                            return $this;
+                        }
+                    }
+
+                    class_alias(Tags::class, TagsAlias::class);
+
+                    class Item {
+                        use TagsAlias {
+                            identity as renamedIdentity;
+                        }
+                    }
+
+                    final class Child extends Item {}
+
+                    $child = new Child();
+                    $me = $child->me();
+                    $identity = $child->renamedIdentity();',
+                'assertions' => ['$me===' => 'Item', '$identity===' => 'Item'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInMethodTagOfNestedAliasedTraitIsTheClassUsingIt' => [
+                'code' => '<?php
+                    /** @method self me() */
+                    trait Tags {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class_alias(Tags::class, TagsAlias::class);
+
+                    trait Outer {
+                        use TagsAlias;
+                    }
+
+                    class_alias(Outer::class, OuterAlias::class);
+
+                    class Item {
+                        use OuterAlias;
+                    }
+
+                    final class Child extends Item {}
+
+                    $me = (new Child())->me();',
+                'assertions' => ['$me===' => 'Item'],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],

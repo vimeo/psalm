@@ -2058,14 +2058,14 @@ final class MethodComparator
         $seen_traits = [];
 
         while ($used_traits) {
-            if (isset($used_traits[$trait_name_lc])) {
-                return true;
-            }
-
             $seen_traits += $used_traits;
             $nested_traits = [];
 
-            foreach ($used_traits as $used_trait) {
+            foreach ($used_traits as $used_trait_lc => $used_trait) {
+                if ($codebase->classlikes->getUnAliasedNameLc($used_trait_lc) === $trait_name_lc) {
+                    return true;
+                }
+
                 $nested_traits += $codebase->classlikes->getStorageFor($used_trait)->used_traits ?? [];
             }
 
