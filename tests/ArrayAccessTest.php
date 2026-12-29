@@ -3250,6 +3250,109 @@ final class ArrayAccessTest extends TestCase
                         return $attributes["href"];
                     }',
             ],
+            'issetOfADomNodeListOffsetKeepsTheCollection' => [
+                'code' => '<?php
+                    /** @param DOMNodeList<DOMNode> $nodes */
+                    function countWhenPresent(DOMNodeList $nodes): int {
+                        if (isset($nodes[0])) {
+                            return $nodes->length;
+                        }
+
+                        return 0;
+                    }',
+            ],
+            'issetOfAnOffsetKeepsADomNodeListInAnArrayUnion' => [
+                'code' => '<?php
+                    /** @param DOMNodeList<DOMNode>|array<int, DOMNode> $nodes */
+                    function countCollectionWhenPresent(DOMNodeList|array $nodes): int {
+                        if (isset($nodes[0]) && $nodes instanceof DOMNodeList) {
+                            return $nodes->length;
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfANamedDomNodeMapOffsetKeepsTheCollection' => [
+                'code' => '<?php
+                    function countWhenNamedAttributeIsPresent(DOMNamedNodeMap $attributes): int {
+                        if (isset($attributes["href"])) {
+                            return $attributes->length;
+                        }
+
+                        return 0;
+                    }',
+            ],
+            'issetOfAPositionalDomNodeMapOffsetKeepsTheCollection' => [
+                'code' => '<?php
+                    function countWhenPositionalAttributeIsPresent(DOMNamedNodeMap $attributes): int {
+                        if (isset($attributes[0])) {
+                            return $attributes->length;
+                        }
+
+                        return 0;
+                    }',
+            ],
+            'issetOfAnOffsetKeepsADomCollectionTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of DOMNodeList<DOMNode>
+                     * @param T $nodes
+                     * @return T
+                     */
+                    function withCount(DOMNodeList $nodes): DOMNodeList {
+                        if (isset($nodes[0])) {
+                            echo $nodes->length;
+                        }
+
+                        return $nodes;
+                    }',
+            ],
+            'issetOfAPositionalOffsetKeepsAModernDomNodeList' => [
+                'code' => '<?php
+                    /** @param Dom\NodeList<Dom\Node> $nodes */
+                    function countModernNodes(Dom\NodeList $nodes): int {
+                        if (isset($nodes[0])) {
+                            return $nodes->length;
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'issetOfNamedOffsetsKeepsModernDomCollections' => [
+                'code' => '<?php
+                    function countNamedAttributes(Dom\NamedNodeMap $attributes): int {
+                        if (isset($attributes["class"])) {
+                            return $attributes->length;
+                        }
+
+                        return 0;
+                    }
+
+                    function countNamedDtdEntities(Dom\DtdNamedNodeMap $entities): int {
+                        if (isset($entities["example"])) {
+                            return $entities->length;
+                        }
+
+                        return 0;
+                    }
+
+                    function countNamedElements(Dom\HTMLCollection $elements): int {
+                        if (isset($elements["main"])) {
+                            return $elements->length;
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'issetOfASealedArrayWithATemplateOffsetBoundedByAUnion' => [
                 'code' => '<?php
                     final class Types {
