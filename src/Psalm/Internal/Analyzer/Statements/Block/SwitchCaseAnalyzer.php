@@ -40,6 +40,7 @@ use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\Scalar\VirtualInt;
+use Psalm\Node\Stmt\VirtualElseIf;
 use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualArrayItem;
@@ -64,6 +65,9 @@ use function array_filter;
 use function array_intersect;
 use function array_intersect_key;
 use function array_key_first;
+use function array_map;
+use function array_pop;
+use function array_reverse;
 use function array_slice;
 use function array_values;
 use function count;
@@ -190,17 +194,6 @@ final class SwitchCaseAnalyzer
                 $vars_before_cond,
             );
 
-            if (AssertionFinder::isBoolLiteral($stmt->cond, true)) {
-                self::checkGroupedCaseCondition(
-                    $statements_analyzer,
-                    $switch_scope,
-                    $case->cond,
-                    $case_context,
-                    $entry_formula,
-                    !$has_leaving_statements && !$is_last,
-                );
-            }
-
             TimingComparisonAnalyzer::analyzeComparison(
                 $statements_analyzer,
                 $case->cond,
@@ -242,16 +235,6 @@ final class SwitchCaseAnalyzer
             );
 
             return null;
-        }
-
-        // checkGroupedCaseCondition() checked the conditions, and they assign nothing that the body could see
-        if ($fall_through_if
-            && !$fall_through_if->stmts
-            && !$switch_scope->cond_vars_in_scope
-            && AssertionFinder::isBoolLiteral($stmt->cond, true)
-        ) {
-            $fall_through_if = null;
-            $case_stmts = $case->stmts;
         }
 
         $last_label_expr = $case_equality_expr;
@@ -318,6 +301,7 @@ final class SwitchCaseAnalyzer
                 $switch_condition,
                 $switch_var_id,
                 $case_context,
+                $switch_scope,
             );
         }
 
@@ -1006,56 +990,6 @@ final class SwitchCaseAnalyzer
     }
 
     /**
-     * Checks a condition of a group of cases of `switch (true)` where the conditions before it in the group are false.
-     * A chain of `||` would tell the same, but the clauses of its left side multiply with each `&&` in the group.
-     *
-     * @param list<Clause> $entry_formula
-     */
-    private static function checkGroupedCaseCondition(
-        StatementsAnalyzer $statements_analyzer,
-        SwitchScope $switch_scope,
-        PhpParser\Node\Expr $cond,
-        Context $case_context,
-        array $entry_formula,
-        bool $falls_through,
-    ): void {
-        $fall_through_if = $switch_scope->fall_through_if;
-
-        // the condition of the statements the cases fall through is checked with them
-        if ($switch_scope->cond_vars_in_scope
-            || ($fall_through_if ? $fall_through_if->stmts : !$falls_through)
-        ) {
-            return;
-        }
-
-        $check_context = clone $case_context;
-        self::narrowForCaseCondition($statements_analyzer, $switch_scope, $check_context, $entry_formula);
-
-        $check_context->clauses = Algebra::simplifyCNF(array_values(array_filter(
-            [...$entry_formula, ...$switch_scope->fall_through_negated_clauses],
-            static fn(Clause $clause): bool
-                => !FormulaGenerator::mentionsAnyAssigned($clause, $switch_scope->vars_changed_by_conditions),
-        )));
-
-        // the last condition may be all that the others leave, as in reconcileCaseClauses()
-        $added_suppressions = $falls_through ? [] : array_diff_key(
-            [
-                'RedundantCondition' => 'RedundantCondition',
-                'RedundantConditionGivenDocblockType' => 'RedundantConditionGivenDocblockType',
-            ],
-            $statements_analyzer->getSuppressedIssues(),
-        );
-
-        $statements_analyzer->addSuppressedIssues($added_suppressions);
-        IfElseAnalyzer::analyze(
-            $statements_analyzer,
-            new VirtualIf($cond, [], $cond->getAttributes()),
-            $check_context,
-        );
-        $statements_analyzer->removeSuppressedIssues($added_suppressions);
-    }
-
-    /**
      * Applies the negations of the conditions that fell through to the case context
      *
      * @param list<Clause> $entry_formula
@@ -1619,7 +1553,17 @@ final class SwitchCaseAnalyzer
         PhpParser\Node\Expr $switch_condition,
         ?string $switch_var_id,
         Context $case_context,
+        SwitchScope $switch_scope,
     ): array {
+        if (AssertionFinder::isBoolLiteral($switch_condition, true)) {
+            // `||` and `elseif` don't give the variables their conditions assign the same types
+            if ($fall_through_if->stmts === [] && $switch_scope->cond_vars_in_scope === []) {
+                self::splitFallThroughCondition($fall_through_if);
+            }
+
+            return $case_stmts;
+        }
+
         if ($switch_condition instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
             $switch_var_id = self::compareCoalescedVarInFallThroughIfs(
                 $statements_analyzer,
@@ -1642,6 +1586,22 @@ final class SwitchCaseAnalyzer
                 $case_context->vars_in_scope[$switch_var_id],
             )
             : $case_stmts;
+    }
+
+    /**
+     * Turns `if ($a || $b || $c) {}` into `if ($a) {} elseif ($b) {} elseif ($c) {}`, which evaluates the same
+     * conditions: the clauses of the chain, computed again for each operand, multiply with each `&&` in it
+     */
+    private static function splitFallThroughCondition(VirtualIf $fall_through_if): void
+    {
+        $conditions = self::getOredTerms($fall_through_if->cond);
+
+        $fall_through_if->cond = array_pop($conditions);
+        $fall_through_if->elseifs = array_map(
+            static fn(PhpParser\Node\Expr $condition): VirtualElseIf
+                => new VirtualElseIf($condition, [], $condition->getAttributes()),
+            array_reverse($conditions),
+        );
     }
 
     /**
