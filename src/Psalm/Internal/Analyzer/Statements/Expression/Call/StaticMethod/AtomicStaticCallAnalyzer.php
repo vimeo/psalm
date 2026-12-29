@@ -37,6 +37,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\MixedMethodCall;
+use Psalm\Issue\ParentNotFound;
 use Psalm\Issue\UndefinedClass;
 use Psalm\Issue\UndefinedMethod;
 use Psalm\IssueBuffer;
@@ -287,6 +288,21 @@ final class AtomicStaticCallAnalyzer
         }
 
         $codebase = $statements_analyzer->codebase;
+
+        // a docblock type keeps `parent` when the class has no parent
+        if ($fq_class_name === 'parent') {
+            IssueBuffer::maybeAdd(
+                new ParentNotFound(
+                    'Cannot call method on parent as this class does not extend another',
+                    new CodeLocation($statements_analyzer, $stmt->class),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+
+            $class_is_missing = true;
+
+            return;
+        }
 
         $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
 

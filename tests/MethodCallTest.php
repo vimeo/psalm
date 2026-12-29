@@ -12946,6 +12946,50 @@ final class MethodCallTest extends TestCase
                     }',
                 'error_message' => 'ParentNotFound',
             ],
+            'noParentForTheParentOfATraitDocblockInAClosureParam' => [
+                'code' => '<?php
+                    trait Checks {
+                        /** @param callable(parent): void $callback */
+                        public function withParent(callable $callback): void {}
+                    }
+
+                    final class NoParent {
+                        use Checks;
+                    }
+
+                    function run(NoParent $item): void {
+                        $item->withParent(function ($checked): void {
+                            $checked->anything();
+                        });
+                    }',
+                'error_message' => 'ParentNotFound - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:29',
+            ],
+            'noParentForTheParentOfADocblockReturn' => [
+                'code' => '<?php
+                    interface HasNoParent {
+                        /** @return parent */
+                        public function get();
+                    }
+
+                    function run(HasNoParent $item): void {
+                        $item->get()->anything();
+                    }',
+                'error_message' => 'ParentNotFound - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
+            ],
+            'noParentForTheClassStringOfParentInADocblock' => [
+                'code' => '<?php
+                    final class NoParent {
+                        /** @param callable(class-string<parent>): void $callback */
+                        public function withName(callable $callback): void {}
+                    }
+
+                    function run(NoParent $item): void {
+                        $item->withName(function ($name): void {
+                            $name::anything();
+                        });
+                    }',
+                'error_message' => 'ParentNotFound - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29',
+            ],
             'noParentWhateverTheCaseOfTheKeyword' => [
                 'code' => '<?php
                     class Foo {

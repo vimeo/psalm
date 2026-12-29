@@ -1,6 +1,7 @@
 # ParentNotFound
 
-Emitted when using `parent::` in a class without a parent class.
+Emitted when using `parent::` in a class without a parent class, or when calling a method on a value that a docblock
+types as `parent` of such a class.
 
 ```php
 <?php
