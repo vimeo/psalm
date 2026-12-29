@@ -3410,13 +3410,17 @@ final class TaintFlowResolution
         while ($queue) {
             $id = array_pop($queue);
 
-            foreach ([
-                ...(array) ($this->reverse_edges[$id] ?? []),
-                ...(array) ($this->specialization_links[$id] ?? []),
-            ] as $from_id) {
+            foreach ((array) ($this->reverse_edges[$id] ?? []) as $from_id) {
                 if (!isset($leading[$from_id])) {
                     $leading[$from_id] = true;
                     $queue[] = $from_id;
+                }
+            }
+
+            foreach ((array) ($this->specialization_links[$id] ?? []) as $linked_id) {
+                if (!isset($leading[$linked_id])) {
+                    $leading[$linked_id] = true;
+                    $queue[] = $linked_id;
                 }
             }
         }
