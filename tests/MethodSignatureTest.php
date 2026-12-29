@@ -5528,6 +5528,28 @@ final class MethodSignatureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'conditionalReturnOnOneShapeOfAUnionWithAnotherTypeThanTheInheritedOne' => [
+                'code' => '<?php
+                    interface Guide {
+                        /**
+                         * @param array{a: int, b: int}|array{z: int} $p
+                         * @return string
+                         */
+                        public function get(array $p): mixed;
+                    }
+
+                    abstract class Impl implements Guide {
+                        /**
+                         * @param array{a: int, b: int}|array{z: int} $p
+                         * @return ($p is array{a: int, b: int} ? int : string)
+                         */
+                        #[Override]
+                        abstract public function get(array $p): mixed;
+                    }',
+                'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:36',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'toStringObjectDocblockReturnForStringDocblockReturn' => [
                 'code' => '<?php
                     final class Foo {

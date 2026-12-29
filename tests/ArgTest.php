@@ -47,6 +47,37 @@ final class ArgTest extends TestCase
         self::assertSame(['InvalidNamedArgument', 'TooFewArguments'], $types);
     }
 
+    /**
+     * A closure taking one shape of a union of shapes can take some of the values array_filter() gives it, while the
+     * closure itself, with its narrower param, is not the callable array_filter() expects
+     */
+    public function testClosureParamTakingOneShapeOfAUnionForArrayFilterIsAPossiblyInvalidArgument(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param list<array{a: int, b: int}|array{z: int}> $shapes */
+                function filter(array $shapes): void {
+                    $_r = array_filter(
+                        $shapes,
+                        /** @param array{a: int, b: int} $s */
+                        static fn(array $s): bool => $s["a"] > 0,
+                    );
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $types = array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type');
+        sort($types);
+
+        self::assertSame(['InvalidArgument', 'PossiblyInvalidArgument'], $types);
+    }
+
     public function testArgumentMismatchHasNoReasonsThatWouldNotSayWhyItFails(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -339,7 +370,6 @@ final class ArgTest extends TestCase
                     . ' but array{id: int, typo: string} provided'
                     . "\n  extra key 'typo'",
                 // the shape that fits has the key
-                // one shape of the union fits
                 'Argument 1 of tab expects array{a: int, b: int, t: string},'
                     . ' but possibly different type array{a: int, b: int, t: \'x\'}|array{a: int, t: \'y\'} provided'
                     . "\n  key 'b' is possibly undefined",
@@ -2951,6 +2981,51 @@ final class ArgTest extends TestCase
                         $p->point = $shape;
                     }',
                 'error_message' => 'PossiblyInvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:37',
+            ],
+            'templateBoundedByAUnionOfShapesOneOfWhichFitsIsAPossiblyInvalidArgument' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int} $p */
+                    function takes(array $p): void {}
+
+                    /**
+                     * @template T of array{a: int, b: int}|array{z: int}
+                     * @param T $s
+                     */
+                    function template(array $s): void {
+                        takes($s);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:31',
+            ],
+            'initialValueOfArrayReduceOneShapeOfWhichTheClosureTakesIsAPossiblyInvalidArgument' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $l
+                     * @param array{a: int, b: int}|array{z: int} $init
+                     */
+                    function reduce(array $l, array $init): void {
+                        $_r = array_reduce(
+                            $l,
+                            /** @param array{a: int, b: int} $c */
+                            static fn(array $c, int $_i): array => $c,
+                            $init,
+                        );
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:40',
+            ],
+            'valueOfACallableOfATemplateOneShapeOfWhichTheCallableTakesIsAPossiblyInvalidArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @param callable(T): void $f
+                     */
+                    function apply(mixed $v, callable $f): void {}
+
+                    /** @param array{a: int, b: int}|array{z: int} $s */
+                    function callIt(array $s): void {
+                        apply($s, /** @param array{a: int, b: int} $x */ static function (array $x): void {});
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:25',
             ],
             'unionOfShapesNoneOfWhichFitsIsAnInvalidArgument' => [
                 'code' => '<?php
