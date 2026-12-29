@@ -94,6 +94,7 @@ use function is_string;
 use function min;
 use function reset;
 use function str_contains;
+use function strcasecmp;
 use function strtolower;
 
 use const ARRAY_FILTER_USE_BOTH;
@@ -1100,7 +1101,15 @@ final class TypeExpander
         }
 
         if ($return_type instanceof TLiteralClassString) {
-            return [$this->replaceSelfAndParent($return_type)];
+            if ($this->self_class !== null && strcasecmp($return_type->value, 'self') === 0) {
+                return [$return_type->setValue($this->self_class)];
+            }
+
+            if ($this->parent_class !== null && strcasecmp($return_type->value, 'parent') === 0) {
+                return [$return_type->setValue($this->parent_class)];
+            }
+
+            return [$return_type];
         }
 
         if ($return_type instanceof TClassConstant) {
@@ -1362,7 +1371,14 @@ final class TypeExpander
                 $shapes = [...$shapes, ...$this->expandPart($shape)];
             }
             if ($shapes !== $members) {
-                return array_values(TypeCombiner::combine($shapes, $this->codebase)->getAtomicTypes());
+                $types = TypeCombiner::combine($shapes, $this->codebase)->getAtomicTypes();
+                if (($types['array'] ?? null) instanceof TKeyedArray) {
+                    $types['array'] = $types['array']
+                        ->setRefinesNativeArray($return_type->refines_native_array)
+                        ->setFromDocblock($return_type->from_docblock);
+                }
+
+                return array_values($types);
             }
         } elseif ($return_type instanceof TKeyedArray) {
             if (isset($return_type->class_strings['self']) || isset($return_type->class_strings['parent'])) {
@@ -2354,14 +2370,14 @@ final class TypeExpander
     }
 
     /**
-     * @template T of TClassConstant|TKeyedArray|TLiteralClassString|TPropertiesOf
+     * @template T of TClassConstant|TKeyedArray|TPropertiesOf
      * @param T $type
      * @return T
      * @psalm-mutation-free
      */
     private function replaceSelfAndParent(
-        TClassConstant|TKeyedArray|TLiteralClassString|TPropertiesOf $type,
-    ): TClassConstant|TKeyedArray|TLiteralClassString|TPropertiesOf {
+        TClassConstant|TKeyedArray|TPropertiesOf $type,
+    ): TClassConstant|TKeyedArray|TPropertiesOf {
         if ($this->self_class !== null) {
             $type = $type->replaceClassLike('self', $this->self_class);
         }
