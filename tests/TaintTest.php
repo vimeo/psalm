@@ -27545,6 +27545,61 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintAForeachWritesToAnItemOfTheMixedValueTheConditionTests' => [
+                'code' => '<?php
+                    function f(mixed $value, int $n): void {
+                        if (is_array($value)) {
+                            foreach ($value as $k => $_) {
+                                $value[$k] = $_GET["a"];
+                            }
+                        }
+                        if (is_array($value)) {
+                            echo (string) $value["a"];
+                        }
+                    }
+
+                    f(["a" => "b"], 1);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintACaseWritesToAnItemOfTheMixedValueTheConditionTests' => [
+                'code' => '<?php
+                    function f(mixed $value, int $n): void {
+                        if (is_array($value)) {
+                            switch ($n) {
+                                case 1:
+                                    $value["a"] = $_GET["a"];
+                                    break;
+                                case 2:
+                                    echo "z";
+                            }
+                        }
+                        if (is_array($value)) {
+                            echo (string) $value["a"];
+                        }
+                    }
+
+                    f(["a" => "b"], 1);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintACaseWritesToTheVariableTheConditionTestsWithoutChangingItsType' => [
+                'code' => '<?php
+                    function f(bool $show, ?string $x, int $n): void {
+                        if ($show && $x !== null) {
+                            switch ($n) {
+                                case 1:
+                                    $x = (string) $_GET["a"];
+                                    break;
+                                case 2:
+                                    echo "z";
+                            }
+                        }
+
+                        echo $x ?? "";
+                    }
+
+                    f(true, "a", 1);',
+                'error_message' => 'TaintedHtml',
+            ],
             'closureFromCallableOfABuiltinSink' => [
                 'code' => '<?php // --taint-analysis
                     $f = Closure::fromCallable("shell_exec");

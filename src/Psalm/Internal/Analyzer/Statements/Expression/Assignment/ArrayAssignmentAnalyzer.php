@@ -1803,8 +1803,10 @@ final class ArrayAssignmentAnalyzer
         foreach ($child_stmt_type->getAtomicTypes() as $type) {
             $old_type = $type;
             if ($type instanceof TNull) {
-                // null becomes an array holding only the assigned offset
-                $had_null = true;
+                // null becomes an array holding only the assigned offset, unless it is one to ignore
+                $had_null = $had_null
+                    || !$child_stmt_type->ignore_nullable_issues
+                    || $child_stmt_type->isSingleAtomic();
                 $changed = true;
                 continue;
             }
@@ -3894,7 +3896,7 @@ final class ArrayAssignmentAnalyzer
             );
         }
 
-        if ($item_may_be_missing || $array_type->isNullable()) {
+        if ($item_may_be_missing || ($array_type->isNullable() && !$array_type->ignore_nullable_issues)) {
             $new_child_type = self::withAnArrayOfTheWrittenOffsetOnly($new_child_type, $array_assignment_type);
         }
 
