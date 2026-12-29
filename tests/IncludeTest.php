@@ -2452,6 +2452,7 @@ final class IncludeTest extends TestCase
         array $counts,
         bool $taint,
         string $include = 'require_once __DIR__ . "/library.php";',
+        ?string $last_include = null,
     ): void {
         if ($taint) {
             $this->project_analyzer->trackTaintedInputs();
@@ -2480,7 +2481,14 @@ final class IncludeTest extends TestCase
         IncludedBodies::$check = null;
 
         $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($directory . 'clean.php', '<?php
+            function clean(string $s): string {
+                return $s;
+            }
+        ');
         $this->addFile($directory . 'library.php', '<?php
+            require_once __DIR__ . "/clean.php";
+
             const LIMIT = 5 * 2;
 
             function shorten(string $s): string {
@@ -2491,7 +2499,7 @@ final class IncludeTest extends TestCase
 
             final class Text {
                 public function getLength(string $s): int {
-                    return strlen(shorten($s));
+                    return strlen(shorten(clean($s)));
                 }
             }
         ');
@@ -2500,7 +2508,7 @@ final class IncludeTest extends TestCase
             $this->addFile($directory . $name . '.php', '<?php
                 const SUFFIX = "...";
                 $prefix = "' . $name . '";
-                ' . $include . '
+                ' . ($name === 'third' ? $last_include ?? $include : $include) . '
                 echo (new Text())->getLength($prefix);
             ');
         }
@@ -2512,7 +2520,7 @@ final class IncludeTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{0: list<string>, 1: array<string, int>, 2: bool, 3?: string}>
+     * @return iterable<string, array{0: list<string>, 1: array<string, int>, 2: bool, 3?: string, 4?: string}>
      * @psalm-pure
      */
     public static function providerIncludersInFileOrders(): iterable
@@ -2521,12 +2529,12 @@ final class IncludeTest extends TestCase
         foreach (['' => false, ', with taints' => true] as $suffix => $taint) {
             yield 'included file first' . $suffix => [
                 ['library.php', 'first.php', 'second.php', 'third.php'],
-                ['shorten' => 1, 'strlen' => 1, 'substr' => 2],
+                ['clean' => 1, 'shorten' => 1, 'strlen' => 1, 'substr' => 2],
                 $taint,
             ];
             yield 'included file last' . $suffix => [
                 ['first.php', 'second.php', 'third.php', 'library.php'],
-                ['shorten' => 2, 'strlen' => 2, 'substr' => 2],
+                ['clean' => 2, 'shorten' => 2, 'strlen' => 2, 'substr' => 2],
                 $taint,
             ];
         }
@@ -2534,8 +2542,17 @@ final class IncludeTest extends TestCase
         // the scan doesn't know that the library is included: its own analysis is not kept
         yield 'path only the analysis knows' => [
             ['library.php', 'first.php', 'second.php', 'third.php'],
-            ['shorten' => 2, 'strlen' => 2, 'substr' => 2],
+            ['clean' => 2, 'shorten' => 2, 'strlen' => 2, 'substr' => 2],
             false,
+            '$library = "library.php"; require_once $library;',
+        ];
+
+        // which doesn't know either that clean() is declared for that file
+        yield 'path only the analysis knows for one file' => [
+            ['library.php', 'first.php', 'second.php', 'third.php'],
+            ['clean' => 1, 'shorten' => 1, 'strlen' => 1, 'substr' => 2],
+            false,
+            'require_once __DIR__ . "/library.php";',
             '$library = "library.php"; require_once $library;',
         ];
     }
@@ -2688,6 +2705,50 @@ final class IncludeTest extends TestCase
                 'library.php: UndefinedFunction@2',
             ],
         ];
+    }
+
+    /**
+     * What a body analysed for one file adds to the graph is kept when it is analysed for another
+     *
+     * @param list<string> $file_names
+     */
+    #[DataProvider('providerIncludersOfABodyWithTaints')]
+    public function testTaintsOfABodyAreKeptForEachFileIncludingIt(array $file_names): void
+    {
+        $this->project_analyzer->trackTaintedInputs();
+
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($directory . 'library.php', '<?php
+            function getCount(): string {
+                global $count;
+
+                return (string) $count;
+            }
+
+            function isKnown(array $request): bool {
+                global $names;
+
+                return in_array($request["name"], $names, true);
+            }
+        ');
+        $include = 'require_once __DIR__ . "/library.php";';
+        $this->addFile($directory . 'typed.php', '<?php $count = 1; $names = [(string) getenv("NAME")]; ' . $include);
+        $this->addFile($directory . 'untyped.php', '<?php ' . $include);
+        $this->addFile($directory . 'other_untyped.php', '<?php ' . $include);
+
+        // IncludedBodies::$check fails for what is not in the graph
+        $this->assertNotNull(IncludedBodies::$check);
+        $this->analyzeFilesInOrder($file_names);
+    }
+
+    /**
+     * @return iterable<string, array{list<string>}>
+     * @psalm-pure
+     */
+    public static function providerIncludersOfABodyWithTaints(): iterable
+    {
+        yield 'typed between' => [['untyped.php', 'typed.php', 'other_untyped.php']];
+        yield 'typed first' => [['typed.php', 'untyped.php', 'other_untyped.php']];
     }
 
     public function testBodyOfAReloadedFileIsAnalysedAgain(): void
