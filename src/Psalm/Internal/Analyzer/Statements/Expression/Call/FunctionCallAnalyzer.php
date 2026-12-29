@@ -259,11 +259,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                                 $item->value,
                                 $item->byRef,
                                 false,
-                                $item->getAttributes(),
+                                [ArgumentAnalyzer::GIVEN_BY_CODE_ATTRIBUTE => true] + $item->getAttributes(),
                             ),
                             $list->items,
                         )
-                        : [new VirtualArg($list, false, true)],
+                        : [new VirtualArg($list, false, true, [ArgumentAnalyzer::GIVEN_BY_CODE_ATTRIBUTE => true])],
                     $stmt->getAttributes(),
                 );
             }

@@ -43,6 +43,7 @@ use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\CallableByReferenceMismatch;
+use Psalm\Issue\DeprecatedParameter;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\InvalidLiteralArgument;
@@ -159,6 +160,12 @@ final class ArgumentAnalyzer
     public const NON_VIRTUAL_CALL_ATTRIBUTE = 'nonVirtualCallArgument';
 
     /**
+     * Set to true on a virtual argument that stands for one the code gives (`$a |> f(...)`,
+     * `call_user_func_array('f', $args)`), not for one of a call PHP makes itself
+     */
+    public const GIVEN_BY_CODE_ATTRIBUTE = 'argumentGivenByCode';
+
+    /**
      * @param  array<string, array<string, Union>> $class_generic_params
      * @param  array<int, FunctionLikeParameter> $function_params
      */
@@ -202,6 +209,29 @@ final class ArgumentAnalyzer
                 new PositionalArgumentNotAllowed(
                     'Argument for ' . ($function_param->is_optional ? 'optional ' : '') . 'parameter $'
                         . $function_param->name . ' of ' . $cased_method_id . ' must be passed by name',
+                    new CodeLocation($statements_analyzer, $arg->value),
+                    $cased_method_id,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        if ($function_param->deprecated
+            && (!$arg instanceof VirtualArg || $arg->getAttribute(self::GIVEN_BY_CODE_ATTRIBUTE) === true)
+            && self::isAlwaysPassed(
+                $codebase,
+                $function_param,
+                $arg,
+                $arg_value_type,
+                $unpacked_position_known ? $unpacked_argument_offset : null,
+                $function_params,
+            )
+        ) {
+            IssueBuffer::maybeAdd(
+                new DeprecatedParameter(
+                    'Parameter $' . $function_param->name
+                        . ((string) $cased_method_id === '' ? '' : ' of ' . (string) $cased_method_id)
+                        . ' has been marked as deprecated',
                     new CodeLocation($statements_analyzer, $arg->value),
                     $cased_method_id,
                 ),
@@ -380,6 +410,80 @@ final class ArgumentAnalyzer
 
             // the first value goes to the first parameter, the positions of the others are not known
             if ($unpacked_argument_offset === 0 && $key_type->isInt()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the argument gives the parameter a value: an unpacked array only does if its shape says so
+     *
+     * @param int|null $unpacked_argument_offset see isPassedByPosition(), null if it is not known
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function isAlwaysPassed(
+        Codebase $codebase,
+        FunctionLikeParameter $function_param,
+        PhpParser\Node\Arg $arg,
+        ?Union $arg_value_type,
+        ?int $unpacked_argument_offset,
+        array $function_params,
+    ): bool {
+        if (!$arg->unpack) {
+            return true;
+        }
+
+        if (!$arg_value_type) {
+            return false;
+        }
+
+        foreach (ArrayAnalyzer::getUnpackedType($codebase, $arg_value_type)->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TKeyedArray
+                || !self::hasValueForParam($atomic_type, $function_param, $unpacked_argument_offset, $function_params)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether an unpacked shape always gives the parameter a value, by position or by name
+     *
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @psalm-capabilities read-props
+     */
+    private static function hasValueForParam(
+        TKeyedArray $array,
+        FunctionLikeParameter $function_param,
+        ?int $unpacked_argument_offset,
+        array $function_params,
+    ): bool {
+        $key_at_position = $unpacked_argument_offset !== null
+            ? self::getKeyAtPosition($array, $unpacked_argument_offset)
+            : null;
+
+        foreach ($array->properties as $key => $property) {
+            if ($property->possibly_undefined) {
+                continue;
+            }
+
+            if ($key === $key_at_position || $key === $function_param->name) {
+                return true;
+            }
+
+            // a variadic parameter collects the names of no other parameter
+            if ($function_param->is_variadic
+                && is_string($key)
+                && !array_any(
+                    $function_params,
+                    static fn(FunctionLikeParameter $param): bool => $param->name === $key,
+                )
+            ) {
                 return true;
             }
         }
