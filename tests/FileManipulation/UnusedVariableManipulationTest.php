@@ -301,6 +301,384 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'safe_types' => true,
             ],
 
+            'keepTheCallOfAUnionWhereOneTypeHasAnEffect' => [
+                'input' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    final class Without {}
+                    final class Magic {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): int { echo $name; return 3; }
+                    }
+
+                    function readsFirst(Reads|Writes $o): void { $x = $o->go(); }
+                    function writesFirst(Writes|Reads $o): void { $x = $o->go(); }
+                    function writes(Writes $o): void { $x = $o->go(); }
+                    function magic(Reads|Magic $o): void { $x = $o->go(); }
+                    function without(Reads|Without $o): void { $x = $o->go(); }
+                    function names(Reads $o, bool $b): void { $name = $b ? "go" : "stop"; $x = $o->$name(); }
+                    /** @param class-string<Quiet>|class-string<Loud> $c */
+                    function classes(string $c): void { $x = new $c(); }',
+                'output' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    final class Without {}
+                    final class Magic {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): int { echo $name; return 3; }
+                    }
+
+                    function readsFirst(Reads|Writes $o): void { $o->go(); }
+                    function writesFirst(Writes|Reads $o): void { $o->go(); }
+                    function writes(Writes $o): void { $o->go(); }
+                    function magic(Reads|Magic $o): void { $o->go(); }
+                    function without(Reads|Without $o): void { $o->go(); }
+                    function names(Reads $o, bool $b): void { $name = $b ? "go" : "stop"; $o->$name(); }
+                    /** @param class-string<Quiet>|class-string<Loud> $c */
+                    function classes(string $c): void { new $c(); }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheCallThatHasAnEffectInALaterPassOfALoop' => [
+                'input' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    function method(): void {
+                        $o = new Reads();
+                        foreach ([1, 2] as $_) { $x = $o->go(); $o = new Writes(); }
+                    }
+                    function constructor(): void {
+                        $c = Quiet::class;
+                        foreach ([1, 2] as $_) { $x = new $c(); $c = Loud::class; }
+                    }
+                    function named(string $s): void {
+                        $f = "strlen";
+                        foreach ([1, 2] as $_) { $x = $f($s); $f = "printf"; }
+                    }
+                    function closure(string $s): void {
+                        $f = "strlen";
+                        foreach ([1, 2] as $_) {
+                            $x = $f($s);
+                            $f = static function (string $s): int { echo $s; return 1; };
+                        }
+                    }
+                    function callback(): void {
+                        $f = static fn(string $s): int => strlen($s);
+                        foreach ([1, 2] as $_) {
+                            $x = array_map($f, ["a"]);
+                            $f = static function (string $s): int { echo $s; return 1; };
+                        }
+                    }',
+                'output' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    function method(): void {
+                        $o = new Reads();
+                        foreach ([1, 2] as $_) { $o->go(); $o = new Writes(); }
+                    }
+                    function constructor(): void {
+                        $c = Quiet::class;
+                        foreach ([1, 2] as $_) { new $c(); $c = Loud::class; }
+                    }
+                    function named(string $s): void {
+                        $f = "strlen";
+                        foreach ([1, 2] as $_) { $f($s); $f = "printf"; }
+                    }
+                    function closure(string $s): void {
+                        $f = "strlen";
+                        foreach ([1, 2] as $_) {
+                            $f($s);
+                            $f = static function (string $s): int { echo $s; return 1; };
+                        }
+                    }
+                    function callback(): void {
+                        $f = static fn(string $s): int => strlen($s);
+                        foreach ([1, 2] as $_) {
+                            array_map($f, ["a"]);
+                            $f = static function (string $s): int { echo $s; return 1; };
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheCallThatHasAnEffectInTheFirstClassUsingATrait' => [
+                'input' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    trait Runs {
+                        private function run(): void { $x = $this->o->go(); }
+                    }
+                    final class WithWrites {
+                        use Runs;
+                        public function __construct(private Writes $o) { $this->run(); }
+                    }
+                    final class WithReads {
+                        use Runs;
+                        public function __construct(private Reads $o) { $this->run(); }
+                    }',
+                'output' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    trait Runs {
+                        private function run(): void { $this->o->go(); }
+                    }
+                    final class WithWrites {
+                        use Runs;
+                        public function __construct(private Writes $o) { $this->run(); }
+                    }
+                    final class WithReads {
+                        use Runs;
+                        public function __construct(private Reads $o) { $this->run(); }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheCallThatWritesAnArgumentPassedByReference' => [
+                'input' => '<?php
+                    final class Getter {
+                        /** @psalm-mutation-free */
+                        public function get(int &$out): int { $out = 5; return 1; }
+                    }
+                    /** @psalm-immutable */
+                    final class Filler { public function __construct(int &$out) { $out = 4; } }
+
+                    function method(Getter $o): void { $x = $o->get($i); echo $i; }
+                    function constructor(): void { $x = new Filler($i); echo $i; }
+                    function named(string $s): void { $x = preg_match("/a/", $s, $m); echo count($m); }',
+                'output' => '<?php
+                    final class Getter {
+                        /** @psalm-mutation-free */
+                        public function get(int &$out): int { $out = 5; return 1; }
+                    }
+                    /** @psalm-immutable */
+                    final class Filler { public function __construct(int &$out) { $out = 4; } }
+
+                    function method(Getter $o): void { $o->get($i); echo $i; }
+                    function constructor(): void { new Filler($i); echo $i; }
+                    function named(string $s): void { preg_match("/a/", $s, $m); echo count($m); }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheCallThatNeverReturns' => [
+                'input' => '<?php
+                    final class Fails {
+                        /** @psalm-mutation-free */
+                        public function fail(): never { throw new LogicException(); }
+                    }
+                    /** @psalm-pure */
+                    function fail(): never { throw new LogicException(); }
+
+                    function method(Fails $o): void { $x = $o->fail(); }
+                    function named(): void { $x = fail(); }',
+                'output' => '<?php
+                    final class Fails {
+                        /** @psalm-mutation-free */
+                        public function fail(): never { throw new LogicException(); }
+                    }
+                    /** @psalm-pure */
+                    function fail(): never { throw new LogicException(); }
+
+                    function method(Fails $o): void { $o->fail(); }
+                    function named(): void { fail(); }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeTheCallThatDoesNothingForAnyTypeOfItsReceiver' => [
+                'input' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    interface Go {
+                        /** @psalm-mutation-free */
+                        public function go(): int;
+                    }
+                    interface Other {}
+
+                    function reads(Reads $o): void { $x = $o->go(); }
+                    function union(Reads|Go $o): void { $x = $o->go(); }
+                    function nullable(?Reads $o): void { $x = $o->go(); }
+                    function invalid(Reads|int $o): void { $x = $o->go(); }
+                    function first(Go&Other $o): void { $x = $o->go(); }
+                    function last(Other&Go $o): void { $x = $o->go(); }
+                    function condition(Reads $o): void { $x = $o->go() ? 1 : 2; }',
+                'output' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    interface Go {
+                        /** @psalm-mutation-free */
+                        public function go(): int;
+                    }
+                    interface Other {}
+
+                    function reads(Reads $o): void {  }
+                    function union(Reads|Go $o): void {  }
+                    function nullable(?Reads $o): void {  }
+                    function invalid(Reads|int $o): void {  }
+                    function first(Go&Other $o): void {  }
+                    function last(Other&Go $o): void {  }
+                    function condition(Reads $o): void {  }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeTheCallThatDoesNothingInAnyPassOfALoop' => [
+                'input' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    function same(): void {
+                        $o = new Reads();
+                        foreach ([1, 2] as $_) { $x = $o->go(); $o = new Reads(); }
+                    }
+                    function method(): void {
+                        $o = null;
+                        foreach ([1, 2] as $_) { if ($o !== null) { $x = $o->go(); } $o = new Reads(); }
+                    }
+                    function constructor(): void {
+                        $c = null;
+                        foreach ([1, 2] as $_) { if ($c !== null) { $x = new $c(); } $c = Quiet::class; }
+                    }
+                    function named(string $s): void {
+                        $f = null;
+                        foreach ([1, 2] as $_) { if ($f !== null) { $x = $f($s); } $f = "strlen"; }
+                    }',
+                'output' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    function same(): void {
+                        $o = new Reads();
+                        foreach ([1, 2] as $_) {  $o = new Reads(); }
+                    }
+                    function method(): void {
+                        $o = null;
+                        foreach ([1, 2] as $_) { if ($o !== null) {  } $o = new Reads(); }
+                    }
+                    function constructor(): void {
+                        $c = null;
+                        foreach ([1, 2] as $_) { if ($c !== null) {  } $c = Quiet::class; }
+                    }
+                    function named(string $s): void {
+                        $f = null;
+                        foreach ([1, 2] as $_) { if ($f !== null) {  } $f = "strlen"; }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeTheCallOfAPureFunctionWhateverItsForm' => [
+                'input' => '<?php
+                    function plain(string $s): void { $x = strlen($s); }
+                    function condition(string $s): void { $x = strlen($s) ? 1 : 2; }
+                    function namedArgument(string $s): void { $x = strlen(string: $s); }
+                    function callUserFunc(string $s): void { $x = call_user_func("strlen", $s); }
+                    trait Initializes {
+                        private int $i;
+                        public function __construct() { $this->init(); echo $this->i; }
+                        private function init(): void { $x = strlen("a"); $this->i = 1; }
+                    }
+                    /** @psalm-suppress UnusedVariable */
+                    final class First { use Initializes; }
+                    final class Second { use Initializes; }',
+                'output' => '<?php
+                    function plain(string $s): void {  }
+                    function condition(string $s): void {  }
+                    function namedArgument(string $s): void {  }
+                    function callUserFunc(string $s): void {  }
+                    trait Initializes {
+                        private int $i;
+                        public function __construct() { $this->init(); echo $this->i; }
+                        private function init(): void {  $this->i = 1; }
+                    }
+                    /** @psalm-suppress UnusedVariable */
+                    final class First { use Initializes; }
+                    final class Second { use Initializes; }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
             'removeUnusedVariableFunctionCallAndStrLiteral' => [
                 'input' => '<?php
                     class A {

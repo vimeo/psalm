@@ -15172,6 +15172,47 @@ final class CapabilitiesTest extends TestCase
         );
     }
 
+    public function testNewObjectIsFreshOnlyInThePassOfTheLoopThatKnowsItsClass(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, '<?php
+            /** @psalm-external-mutation-free */
+            final class A {
+                private int $i = 0;
+                public function inc(): int { return ++$this->i; }
+            }
+            final class Shared {
+                public static ?Shared $last = null;
+                private int $i = 0;
+                public function __construct() { self::$last = $this; }
+                /** @psalm-external-mutation-free */
+                public function inc(): int { return ++$this->i; }
+            }
+            /** @psalm-pure */
+            function f(): int {
+                $class = A::class;
+                $n = 0;
+                foreach ([1, 2] as $_) {
+                    $n += (new $class())->inc();
+                    $class = Shared::class;
+                }
+                return $n;
+            }
+        ');
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertContains(
+            'The context is pure but method Shared::inc requires write-props|write-globals',
+            array_map(
+                static fn(IssueData $issue): string => $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testComparisonWithAValueThatMayBeAStringCallsToString(): void
     {
         $this->testConfig->throw_exception = false;

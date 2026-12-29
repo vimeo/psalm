@@ -13,6 +13,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer as AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
@@ -91,8 +92,7 @@ final class MethodCallPurityAnalyzer
             return false;
         }
 
-        return $statements_analyzer->node_data->isPureCompatible($var)
-            || $var->getAttribute('external_mutation_free', false);
+        return $statements_analyzer->node_data->isPureCompatible($var);
     }
 
     /**
@@ -634,8 +634,6 @@ final class MethodCallPurityAnalyzer
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
-                } elseif (!$method_storage->mutation_free_assumed) {
-                    $stmt->setAttribute('pure', true);
                 }
             }
         }
@@ -971,6 +969,18 @@ final class MethodCallPurityAnalyzer
             return;
         }
 
+        $runs_known_method = !$method_storage->mutation_free_assumed
+            || $method_storage->final
+            || $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
+
+        if ($runs_known_method
+            && $codebase->alter_code
+            && !$method_storage->return_type?->isNever()
+            && !ArgumentsAnalyzer::passesByReference($method_storage->params, $stmt->getArgs())
+        ) {
+            $result->target_may_have_effect = false;
+        }
+
         $containing_class_capabilities = $method_storage->containing_class_capabilities;
 
         // the storage of a trait's method is shared by the classes using it, and holds the trait's capabilities only,
@@ -997,9 +1007,7 @@ final class MethodCallPurityAnalyzer
             $containing_class_capabilities,
         );
 
-        if ((!$method_storage->mutation_free_assumed
-                || $method_storage->final
-                || $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE)
+        if ($runs_known_method
             && ($class_is_mutation_free || $config->remember_property_assignments_after_call)
         ) {
             if ($context->inside_conditional
@@ -1009,10 +1017,6 @@ final class MethodCallPurityAnalyzer
                 && ExpressionIdentifier::getRememberedMethodCallArgumentsId($stmt, $context, $codebase) !== null
             ) {
                 $stmt->setAttribute('memoizable', true);
-
-                if ($class_is_mutation_free) {
-                    $stmt->setAttribute('pure', true);
-                }
             }
 
             $result->can_memoize = true;

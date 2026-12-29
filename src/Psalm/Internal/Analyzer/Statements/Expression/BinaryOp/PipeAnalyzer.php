@@ -88,10 +88,6 @@ final class PipeAnalyzer
             $statements_analyzer->node_data->getType($call) ?? Type::getMixed(),
         );
 
-        if ($call->getAttribute('pure', false)) {
-            $stmt->setAttribute('pure', true);
-        }
-
         return true;
     }
 
