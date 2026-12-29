@@ -70,7 +70,7 @@ final class TaintFlowGraphTest extends TestCase
 
     /**
      * @return iterable<string, array{Closure(TaintFlowGraph): void, Closure(TaintFlowGraph): void, string}>
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     public static function providerChanges(): iterable
     {
