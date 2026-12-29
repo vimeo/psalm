@@ -435,11 +435,13 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
 
     public function testAnOldNameAFileTheAutoloaderRanAliasesInALoopKeepsTheDeprecationOfItsDeclarationThatNeverRuns(): void
     {
-        $this->requireAliasesOfClient('PsalmTestDeprecatedLoopAliasLib', '
+        $aliases_path = $this->requireAliasesOfClient('PsalmTestDeprecatedLoopAliasLib', '
             if (false) {
                 /** @deprecated */
                 class OldClient extends Client {}
             }');
+        // as a file of the "files" of the autoloader: scanned before the project, which records the declaration
+        $this->project_analyzer->getCodebase()->scanAutoloadedFiles([$aliases_path => $aliases_path]);
 
         $this->project_analyzer->getConfig()->throw_exception = false;
         $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
@@ -502,7 +504,10 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
      * Runs, as the autoloader does with the files it is given, a file of $namespace that gives the class `Client` the
      * name `OldClient` with class_alias() in a loop, and has the autoloader find it for that name
      */
-    private function requireAliasesOfClient(string $namespace, string $declarations): void
+    /**
+     * @return string the path of the file giving the aliases
+     */
+    private function requireAliasesOfClient(string $namespace, string $declarations): string
     {
         $client_path = $this->writeFileOf($namespace . '\Client', 'Client.php', '<?php
             namespace ' . $namespace . ';
@@ -521,6 +526,8 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
         require_once $client_path;
         /** @psalm-suppress UnresolvableInclude */
         require_once $aliases_path;
+
+        return $aliases_path;
     }
 
     /** A file of the library the autoloader finds for the class-like $name */
