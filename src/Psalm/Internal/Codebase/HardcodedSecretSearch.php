@@ -2043,6 +2043,13 @@ final class HardcodedSecretSearch
     private function addFound(int $state, WrittenExpr $value, string $label): void
     {
         $this->read_literals++;
+        // a string written in a file the taint analysis ignores, e.g. returned by an override or in a constant
+        if ($value->expr instanceof Scalar\String_
+            && !$this->codebase->config->trackTaintsInPath($value->file_path)
+        ) {
+            return;
+        }
+
         $id = $value->file_path . ':' . $value->expr->getStartFilePos() . '-' . $value->expr->getEndFilePos();
         $this->found[$id] ??= [$label, $this->code->getLocation($value), $state];
     }

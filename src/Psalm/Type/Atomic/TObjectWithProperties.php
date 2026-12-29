@@ -211,9 +211,6 @@ final class TObjectWithProperties extends TObject
         return true;
     }
 
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithStandins(
         TemplateResult $template_result,
@@ -226,7 +223,7 @@ final class TObjectWithProperties extends TObject
         bool $replace = true,
         bool $add_lower_bound = false,
         int $depth = 0,
-    ): self {
+    ): static {
         $properties = [];
         $input_properties = $input_type instanceof self ? $input_type->properties : [];
 
@@ -270,14 +267,11 @@ final class TObjectWithProperties extends TObject
             ->setIntersectionTypes($intersection ?? $this->extra_types);
     }
 
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithArgTypes(
         TemplateResult $template_result,
         ?Codebase $codebase,
-    ): self {
+    ): static {
         $properties = $this->properties;
         foreach ($properties as $offset => $property) {
             $properties[$offset] = TemplateInferredTypeReplacer::replace(
