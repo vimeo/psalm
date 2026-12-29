@@ -1575,9 +1575,17 @@ final class AssertionFinder
         );
         if ($native_symbol_guard !== null) {
             $if_types[Context::PHP_SYMBOL_GUARD_VAR_ID] = [[$native_symbol_guard]];
+
+            if ($function_id === 'defined'
+                && isset($args[0])
+                && $args[0]->value instanceof PhpParser\Node\Scalar\String_
+            ) {
+                $if_types[Context::PHP_CONSTANT_VAR_ID_PREFIX . ltrim($args[0]->value->value, '\\')]
+                    = [[new IsType(new TTrue())]];
+            }
         }
 
-        $config = $codebase !== null ? $codebase->config : Config::getInstance();
+        $config = $codebase->config ?? Config::getInstance();
         $lowest_php_version_id = $config->getLowestComposerPhpVersionIdOf($source->getFilePath());
         $checked_extensions = self::getCheckedExtensions($args, $function_id, $lowest_php_version_id);
         foreach ($checked_extensions as $checked_extension) {

@@ -4000,7 +4000,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
         'handlername=' => 'string',
@@ -4008,7 +4008,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
         'handler=' => 'string',
@@ -4032,7 +4032,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
         'handlername=' => 'string',
@@ -4040,7 +4040,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
         'handler=' => 'string',
@@ -23502,14 +23502,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'connection_id' => 'resource',
         'query' => 'string',
         'flags=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'odbc' => 'resource',
         'query' => 'string',
       ),
@@ -23544,14 +23544,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'connection_id' => 'resource',
         'query' => 'string',
         'flags=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'odbc' => 'resource',
         'query' => 'string',
       ),
@@ -23765,13 +23765,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'connection_id' => 'resource',
         'data_type=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'odbc' => 'resource',
         'data_type=' => 'int',
       ),
@@ -25351,6 +25351,88 @@ return array (
       array (
         0 => 'false|string',
         'name=' => 'null|string',
+      ),
+    ),
+    'pdo::pgsqlcopyfromarray' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'table_name' => 'string',
+        'rows' => 'array<array-key, mixed>',
+        'delimiter=' => 'string',
+        'null_as=' => 'string',
+        'fields=' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'tableName' => 'string',
+        'rows' => 'array<array-key, mixed>',
+        'separator=' => 'string',
+        'nullAs=' => 'string',
+        'fields=' => 'null|string',
+      ),
+    ),
+    'pdo::pgsqlcopyfromfile' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'table_name' => 'string',
+        'filename' => 'string',
+        'delimiter=' => 'string',
+        'null_as=' => 'string',
+        'fields=' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'tableName' => 'string',
+        'filename' => 'string',
+        'separator=' => 'string',
+        'nullAs=' => 'string',
+        'fields=' => 'null|string',
+      ),
+    ),
+    'pdo::pgsqlcopytoarray' => 
+    array (
+      'old' => 
+      array (
+        0 => 'array<array-key, mixed>|false',
+        'table_name' => 'string',
+        'delimiter=' => 'string',
+        'null_as=' => 'string',
+        'fields=' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'array<array-key, mixed>|false',
+        'tableName' => 'string',
+        'separator=' => 'string',
+        'nullAs=' => 'string',
+        'fields=' => 'null|string',
+      ),
+    ),
+    'pdo::pgsqlcopytofile' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'table_name' => 'string',
+        'filename' => 'string',
+        'delimiter=' => 'string',
+        'null_as=' => 'string',
+        'fields=' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'tableName' => 'string',
+        'filename' => 'string',
+        'separator=' => 'string',
+        'nullAs=' => 'string',
+        'fields=' => 'null|string',
       ),
     ),
     'pdo::prepare' => 
@@ -33615,7 +33697,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'null|resource',
+        0 => 'false|resource',
         'addr' => 'resource',
       ),
       'new' => 
@@ -33628,7 +33710,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'addr' => 'resource',
       ),
       'new' => 
@@ -40290,7 +40372,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'encoding=' => 'string',
       ),
       'new' => 
@@ -40303,7 +40385,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'encoding=' => 'string',
         'sep=' => 'string',
       ),

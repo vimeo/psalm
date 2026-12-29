@@ -127,6 +127,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_combine;
 use function array_diff_key;
 use function array_filter;
 use function array_key_first;
@@ -2961,7 +2962,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $extension_requirement = $codebase->classlikes->getUnAliasedName(
                     $trait_storage->extension_requirement,
                 );
-                $extensionRequirementMet = in_array($extension_requirement, $storage->parent_classes, true)
+                $extension_requirement_lc = strtolower($extension_requirement);
+                $extensionRequirementMet = ($extension_requirement_lc === strtolower($storage->name)
+                        || isset($storage->parent_classes[$extension_requirement_lc]))
                     && self::requirementTypeArgumentsAreMet(
                         $codebase,
                         $storage,
@@ -4627,9 +4630,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $required_name = $codebase->classlikes->getUnAliasedName($required->value);
         $required_storage = $codebase->classlike_storage_provider->get($required_name);
-        $given_params = $storage->template_extended_params[$required_storage->name] ?? null;
 
-        if ($given_params === null || $required_storage->template_types === null) {
+        if ($required_storage->template_types === null) {
+            return true;
+        }
+
+        $given_params = $required_storage->name === $storage->name
+            ? array_combine(
+                array_keys($required_storage->template_types),
+                TemplateStandinTypeReplacer::getOwnTemplateParams($required_storage->template_types),
+            )
+            : $storage->template_extended_params[$required_storage->name] ?? null;
+
+        if ($given_params === null) {
             return true;
         }
 
