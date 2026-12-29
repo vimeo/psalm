@@ -66586,35 +66586,35 @@ return array (
     0 => 'bool',
     'table_name' => 'string',
     'rows' => 'array<array-key, mixed>',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'delimiter=' => 'string',
+    'null_as=' => 'string',
+    'fields=' => 'string',
   ),
   'pdo::pgsqlcopyfromfile' => 
   array (
     0 => 'bool',
     'table_name' => 'string',
     'filename' => 'string',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'delimiter=' => 'string',
+    'null_as=' => 'string',
+    'fields=' => 'string',
   ),
   'pdo::pgsqlcopytoarray' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'table_name' => 'string',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'delimiter=' => 'string',
+    'null_as=' => 'string',
+    'fields=' => 'string',
   ),
   'pdo::pgsqlcopytofile' => 
   array (
     0 => 'bool',
     'table_name' => 'string',
     'filename' => 'string',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'delimiter=' => 'string',
+    'null_as=' => 'string',
+    'fields=' => 'string',
   ),
   'pdo::pgsqlgetnotify' => 
   array (
@@ -66628,7 +66628,7 @@ return array (
   ),
   'pdo::pgsqllobcreate' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
   ),
   'pdo::pgsqllobopen' => 
   array (

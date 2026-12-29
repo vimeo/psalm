@@ -860,6 +860,15 @@ final class FunctionLikeNodeScanner
         );
     }
 
+    private static function isDeprecated(PhpParser\Node\Param $param): bool
+    {
+        $doc_comment = $param->getDocComment();
+
+        return $doc_comment !== null
+            && str_contains($doc_comment->getText(), '@deprecated')
+            && isset(DocComment::parsePreservingLength($doc_comment, true)->tags['deprecated']);
+    }
+
     /**
      * The `@var` docblock of a promoted parameter, which documents its property
      */
@@ -1948,6 +1957,7 @@ final class FunctionLikeNodeScanner
             // the docblock of a promoted parameter is its property's, see addPromotedProperties()
             if (!$param->isPromoted()) {
                 $param_storage->taint_source_types = $this->getTaintSources($param, $storage) ?? 0;
+                $param_storage->deprecated = self::isDeprecated($param);
             }
 
             if (isset($overridden_params[$param_storage->name])) {
@@ -1957,6 +1967,7 @@ final class FunctionLikeNodeScanner
                 $param_storage->key_sinks = $overridden_param->key_sinks;
                 $param_storage->declares_sinks = $overridden_param->declares_sinks;
                 $param_storage->assert_untainted = $overridden_param->assert_untainted;
+                $param_storage->deprecated = $param_storage->deprecated || $overridden_param->deprecated;
             }
 
             $param_storage->attributes = $this->getAttributes($param->attrGroups);

@@ -69,6 +69,36 @@ final class IssueSuppressionTest extends TestCase
         $this->analyzeFile((string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php', new Context());
     }
 
+    public function testSuppressionOfAnIssueThatAGroupOfSwitchTrueCasesNoLongerHas(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('UnusedPsalmSuppress');
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @param mixed $m
+                 * @psalm-suppress RedundantCondition
+                 */
+                function f($m): int {
+                    switch (true) {
+                        case is_int($m) && $m > 3:
+                        case is_string($m) && $m !== "":
+                        case is_array($m) && $m !== []:
+                        case $m === null:
+                            return 1;
+                        default:
+                            return 2;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testIssueSuppressedOnStatement(): void
     {
         $this->expectException(CodeException::class);
