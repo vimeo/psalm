@@ -1854,6 +1854,12 @@ final class InstancePropertyAssignmentAnalyzer
             return [];
         }
 
+        if ($lhs_type->isNever()) {
+            ExpressionAnalyzer::reportNoValue($statements_analyzer, $lhs_type, $stmt->var, 'property assignment');
+
+            return [];
+        }
+
         if ($lhs_type->isNullable() && !$lhs_type->ignore_nullable_issues) {
             IssueBuffer::maybeAdd(
                 new PossiblyNullPropertyAssignment(
@@ -1947,9 +1953,7 @@ final class InstancePropertyAssignmentAnalyzer
             }
         }
 
-        if ($lhs_type->isNever()) {
-            ExpressionAnalyzer::reportNoValue($statements_analyzer, $lhs_type, $stmt->var, 'property assignment');
-        } elseif ($invalid_assignment_type !== null) {
+        if ($invalid_assignment_type !== null) {
             if (!$has_valid_assignment_type) {
                 IssueBuffer::maybeAdd(
                     new InvalidPropertyAssignment(

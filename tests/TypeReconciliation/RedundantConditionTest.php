@@ -334,7 +334,9 @@ final class RedundantConditionTest extends TestCase
         yield 'array unpacked in an array' => ['return [...$v];'];
         yield 'unpacked argument' => ['return max(...$v);'];
         yield 'property assignment' => ['$v->p = 1; return 1;'];
+        yield 'bitwise not' => ['return ~$v;'];
         yield 'clone' => ['return clone $v;'];
+        yield 'properties of a clone' => ['return clone(new stdClass(), $v);'];
         yield 'variable function' => ['return $v();'];
         yield 'call_user_func()' => ['return call_user_func($v);'];
         yield 'new' => ['return new $v();'];
@@ -345,6 +347,7 @@ final class RedundantConditionTest extends TestCase
     public function testOperationOnAValueOnlyADocblockRulesOut(string $statement): void
     {
         $this->project_analyzer->getConfig()->level = 2;
+        $this->project_analyzer->setPhpVersion('8.5', 'tests');
 
         self::assertSame(['DocblockTypeContradiction', 'NoValueGivenDocblockType'], $this->getIssues(
             '/**
@@ -359,6 +362,7 @@ final class RedundantConditionTest extends TestCase
     public function testOperationOnAValuePhpRulesOut(string $statement): void
     {
         $this->project_analyzer->getConfig()->level = 2;
+        $this->project_analyzer->setPhpVersion('8.5', 'tests');
 
         self::assertSame(['TypeDoesNotContainType', 'NoValue'], $this->getIssues(
             '/** @return mixed */
