@@ -12,7 +12,7 @@ use SimpleXMLElement;
  * does not count.
  *
  * Psalm keys its caches on the contents of these files and refuses an overlay of one. The answer of an overlay analysis
- * lists every enabled plugin in `not_modelled` that does not return PluginFileReads::only().
+ * lists every enabled plugin in `plugins_with_unknown_reads` that does not return PluginFileReads::only().
  *
  * @api
  * @psalm-mutable

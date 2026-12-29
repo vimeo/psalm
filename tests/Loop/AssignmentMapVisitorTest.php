@@ -48,7 +48,7 @@ final class AssignmentMapVisitorTest extends TestCase
         yield 'propertyOfAnObjectReassignedInTheReadingExpressionFeeds'
             => ['$p->b = 1; $x = [$p = f(), $p->b];', ['$p', '$p->b']];
         yield 'propertyOfAnObjectReassignedByTheConditionReadingItFeeds'
-            => ['$p->b = 1; $a[($p = f()) ? ($p->b ? 1 : 2) : 0]++;', ['$p', '$p->b']];
+            => ['$p->b = 1; $a[($p = f()) ? ($p->b ? 1 : 2) : 0]++;', ['$a', '$p', '$p->b']];
         yield 'propertyOfAForeachValueFeeds'
             => ['$p->b = 1; foreach (f() as $p) { $p->a = $p->b; }', ['$p', '$p->b']];
         yield 'propertyOfAnObjectPassedToACallFeeds' => ['$p->b = 1; f($p); $p->a = $p->b;', ['$p', '$p->b']];
@@ -66,6 +66,7 @@ final class AssignmentMapVisitorTest extends TestCase
         yield 'variableReadByAStatementBeforeItsWriteFeeds'
             => ['if (f()) { return $a; } echo $b; f($c); $a = $b = $c = 1;', ['$a', '$b', '$c']];
         yield 'variableOnlyWrittenDoesNotFeed' => ['$a = 1; $b[] = 1; $c .= "s"; [$d, $e[0]] = f(); $i++;', []];
+        yield 'arrayOfAnItemChangedByAnOperatorFeeds' => ['$a[$k] .= "s"; $b[$k]++; --$c[$k]; $d[$k][0] += 1;', ['$a', '$b', '$c', '$d']];
         yield 'variableNestedInItselfDoesNotFeed'
             => ['$a = f() ? ["a" => $a] : [[$a["b"] ?? null]]; $b[1] = [$b[1] ?? $b];'
                 . '$c = match (f()) { 1 => [$c], default => [1] + [$c] };', []];
