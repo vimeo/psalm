@@ -1515,7 +1515,7 @@ final class ReferenceTest extends TestCase
                     function parseIntoStruct(XMLParser $parser, string $data): string {
                         global $result;
                         $result = ["errors" => 0];
-                        xml_parse_into_struct($parser, $data, $values);
+                        \XML_Parse_Into_Struct($parser, $data, $values);
 
                         return $result["errors"] > 0 ? "error" : (string) $result["value"];
                     }
