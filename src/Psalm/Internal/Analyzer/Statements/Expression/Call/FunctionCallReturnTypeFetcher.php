@@ -655,6 +655,8 @@ final class FunctionCallReturnTypeFetcher
         'tidy_parse_string' => true,
         'tidy_repair_string' => true,
         'xml_parse_into_struct' => true,
+        'xml_parser_create' => true,
+        'xml_parser_create_ns' => true,
     ];
 
     /**

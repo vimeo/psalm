@@ -4116,6 +4116,99 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'functionsReturningAResourceMayFail' => [
+                'code' => '<?php
+                    $dba = dba_open("a", "c");
+                    if ($dba === false) {
+                        echo "failed";
+                    }
+                    $persistent = dba_popen("a", "c");
+
+                    /**
+                     * @param resource $odbc
+                     * @param resource $zip
+                     */
+                    function f($odbc, $zip, PDO $pdo): void {
+                        $exec = odbc_exec($odbc, "select 1");
+                        /** @psalm-check-type-exact $exec = resource|false */;
+                        $do = odbc_do($odbc, "select 1");
+                        /** @psalm-check-type-exact $do = resource|false */;
+                        $types = odbc_gettypeinfo($odbc);
+                        /** @psalm-check-type-exact $types = resource|false */;
+                        $entry = zip_read($zip);
+                        /** @psalm-check-type-exact $entry = resource|false */;
+                        $lob = $pdo->pgsqlLOBOpen("1", "r");
+                        /** @psalm-check-type-exact $lob = resource|false */;
+                    }',
+                'assertions' => [
+                    '$persistent===' => 'false|resource',
+                ],
+                'ignored_issues' => ['DeprecatedFunction', 'DeprecatedMethod'],
+                'php_version' => '8.3',
+            ],
+            'socketAndXmlParserFunctionsMayFailBeforePhp80' => [
+                'code' => '<?php
+                    /** @param resource $address */
+                    function f($address): void {
+                        $bound = socket_addrinfo_bind($address);
+                        /** @psalm-check-type-exact $bound = resource|false */;
+                        $connected = socket_addrinfo_connect($address);
+                        /** @psalm-check-type-exact $connected = resource|false */;
+                    }
+
+                    $parser = xml_parser_create("UTF-7");
+                    $ns_parser = xml_parser_create_ns("UTF-7");
+                    // only an unsupported encoding fails: an unchecked parser is not reported
+                    xml_parse(xml_parser_create(), "<a/>");',
+                'assertions' => [
+                    '$parser===' => 'false|resource',
+                    '$ns_parser===' => 'false|resource',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'pdoPgsqlMethodsMayFailAndHaveOptionalParameters' => [
+                'code' => '<?php
+                    function f(PDO $pdo): void {
+                        $oid = $pdo->pgsqlLOBCreate();
+                        /** @psalm-check-type-exact $oid = string|false */;
+                        if ($oid === false) {
+                            echo "failed";
+                        }
+
+                        $rows = $pdo->pgsqlCopyToArray("t");
+                        /** @psalm-check-type-exact $rows = array<array-key, mixed>|false */;
+                        if ($rows === false) {
+                            echo "failed";
+                        }
+
+                        $pdo->pgsqlCopyToArray(tableName: "t", separator: ",", nullAs: "", fields: null);
+                        $pdo->pgsqlCopyFromArray("t", ["1"]);
+                        $pdo->pgsqlCopyFromArray(tableName: "t", rows: ["1"], fields: null);
+                        $pdo->pgsqlCopyFromFile("t", "file");
+                        $pdo->pgsqlCopyFromFile(tableName: "t", filename: "file", fields: null);
+                        $pdo->pgsqlCopyToFile("t", "file");
+                        $pdo->pgsqlCopyToFile(tableName: "t", filename: "file", fields: null);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedMethod'],
+                'php_version' => '8.3',
+            ],
+            'pdoPgsqlMethodsMayFailAndHaveOptionalParametersBeforePhp80' => [
+                'code' => '<?php
+                    function f(PDO $pdo): void {
+                        $oid = $pdo->pgsqlLOBCreate();
+                        /** @psalm-check-type-exact $oid = string|false */;
+                        $rows = $pdo->pgsqlCopyToArray("t");
+                        /** @psalm-check-type-exact $rows = array<array-key, mixed>|false */;
+                        $pdo->pgsqlCopyFromArray("t", ["1"]);
+                        $pdo->pgsqlCopyFromFile("t", "file");
+                        $pdo->pgsqlCopyToFile("t", "file");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedMethod'],
+                'php_version' => '7.4',
+            ],
             'ociLobAndCollectionParametersBeforePhp80' => [
                 'code' => '<?php
                     function lob(OCILob $lob, OCILob $other): void {
@@ -11921,6 +12014,16 @@ final class FunctionCallTest extends TestCase
             'dirWithANullContextBeforePhp80' => [
                 'code' => '<?php
                     dir("a", null);',
+                'error_message' => 'NullArgument',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'pdoPgsqlCopyToArrayDoesNotTakeNullFieldsBeforePhp80' => [
+                'code' => '<?php
+                    function f(PDO $pdo): void {
+                        /** @psalm-suppress DeprecatedMethod */
+                        $pdo->pgsqlCopyToArray("t", ",", "", null);
+                    }',
                 'error_message' => 'NullArgument',
                 'error_levels' => [],
                 'php_version' => '7.4',

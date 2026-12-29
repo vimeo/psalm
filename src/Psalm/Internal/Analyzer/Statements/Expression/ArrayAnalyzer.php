@@ -88,6 +88,8 @@ final class ArrayAnalyzer
      */
     public const MAX_SHAPE_COMBINATIONS = 64;
 
+    public const READ_ONLY_REF_ARRAY_ATTRIBUTE = 'psalm_read_only_ref_array';
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Array_ $stmt,
@@ -104,6 +106,7 @@ final class ArrayAnalyzer
 
         $array_creation_info = new ArrayCreationInfo();
         $array_creation_info->is_command = $stmt->hasAttribute(ShellCommandTaints::COMMAND_ATTRIBUTE);
+        $array_creation_info->is_read_only_ref_array = $stmt->hasAttribute(self::READ_ONLY_REF_ARRAY_ATTRIBUTE);
 
         // the array built with each shape kept apart in the arrays unpacked, once one has such shapes
         $shape_creation_infos = null;
@@ -669,6 +672,25 @@ final class ArrayAnalyzer
     }
 
     /**
+     * Taking a reference to a variable creates it as null where it isn't defined
+     */
+    private static function defineReferencedVariable(Context $context, string $var_id): void
+    {
+        $type = $context->vars_in_scope[$var_id] ?? null;
+
+        if ($type === null) {
+            $context->vars_in_scope[$var_id] = isset($context->vars_possibly_in_scope[$var_id])
+                ? Type::getMixed()
+                : Type::getNull();
+        } elseif ($type->possibly_undefined || $type->possibly_undefined_from_try) {
+            $context->vars_in_scope[$var_id] = $context->check_variables
+                ? Type::combineUnionTypes($type->setPossiblyUndefined(false, false), Type::getNull())
+                // extract() or the including scope may have defined it
+                : Type::getMixed()->setParentNodes($type->parent_nodes);
+        }
+    }
+
+    /**
      * @param non-empty-list<ArrayCreationInfo>|null $shape_creation_infos
      */
     private static function analyzeArrayItem(
@@ -774,16 +796,22 @@ final class ArrayAnalyzer
             );
 
             if ($var_id) {
-                if (isset($context->vars_in_scope[$var_id])) {
-                    $context->removeDescendents(
-                        $var_id,
-                        $context->vars_in_scope[$var_id],
-                        null,
-                        $statements_analyzer,
-                    );
-                }
+                if ($array_creation_info->is_read_only_ref_array) {
+                    if ($item->value instanceof PhpParser\Node\Expr\Variable) {
+                        self::defineReferencedVariable($context, $var_id);
+                    }
+                } else {
+                    if (isset($context->vars_in_scope[$var_id])) {
+                        $context->removeDescendents(
+                            $var_id,
+                            $context->vars_in_scope[$var_id],
+                            null,
+                            $statements_analyzer,
+                        );
+                    }
 
-                $context->vars_in_scope[$var_id] = Type::getMixed();
+                    $context->vars_in_scope[$var_id] = Type::getMixed();
+                }
             }
         }
 
