@@ -1502,6 +1502,37 @@ final class ReferenceTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'globalMayBeWrittenByTheHandlersOfAnXmlParser' => [
+                'code' => '<?php
+                    function parse(XMLParser $parser, string $data): string {
+                        global $result;
+                        $result = ["errors" => 0];
+                        xml_parse($parser, $data, true);
+
+                        return $result["errors"] > 0 ? "error" : (string) $result["value"];
+                    }
+
+                    function parseIntoStruct(XMLParser $parser, string $data): string {
+                        global $result;
+                        $result = ["errors" => 0];
+                        xml_parse_into_struct($parser, $data, $values);
+
+                        return $result["errors"] > 0 ? "error" : (string) $result["value"];
+                    }
+
+                    function parseOrFail(XMLParser $parser, string $data): string {
+                        global $result;
+                        $result = ["errors" => 0];
+                        if (!xml_parse($parser, $data, true)) {
+                            throw new RuntimeException("Bad XML");
+                        }
+
+                        return $result["errors"] > 0 ? "error" : (string) $result["value"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedOperand'],
+                'php_version' => '8.0',
+            ],
             'itemOfAGlobalMayHoldAnotherValueWhenTheFunctionIsCalled' => [
                 'code' => '<?php
                     $config = ["user" => null, "plugins" => [], "db" => ["port" => null], "name" => "a"];
@@ -4836,6 +4867,31 @@ final class ReferenceTest extends TestCase
                         sort($b[0]);
                     }',
                 'error_message' => 'InvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:30 - Cannot access array value on non-array variable $b of type Box',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'globalIsNotWrittenByAnXmlFunctionThatParsesNothing' => [
+                'code' => '<?php
+                    function parse(XMLParser $parser): string {
+                        global $result;
+                        $result = ["errors" => 0];
+                        xml_get_error_code($parser);
+
+                        return $result["errors"] > 0 ? "error" : "";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'localIsNotWrittenByTheHandlersOfAnXmlParser' => [
+                'code' => '<?php
+                    function parse(XMLParser $parser, string $data): string {
+                        $result = ["errors" => 0];
+                        xml_parse($parser, $data, true);
+
+                        return $result["errors"] > 0 ? "error" : "";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
