@@ -113,6 +113,61 @@ final class ExtDomStubTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'cloneNode keeps the class of the node' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function copy_element(DOMElement $element): DOMElement {
+                        $copy = $element->cloneNode(true);
+                        $copy->setAttribute('type', 'a');
+                        return $copy;
+                    }
+
+                    function copy_document(DOMDocument $document): DOMDocument {
+                        return $document->cloneNode();
+                    }
+
+                    function copy_character_data(DOMCharacterData $data): DOMCharacterData {
+                        return $data->cloneNode();
+                    }
+
+                    function copy_comment(DOMComment $comment): DOMComment {
+                        return $comment->cloneNode();
+                    }
+
+                    function copy_section(DOMCdataSection $section): DOMCdataSection {
+                        return $section->cloneNode();
+                    }
+                    PHP,
+            ],
+            'cloneNode keeps the class of a node of the Dom namespace' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function copy_element(Dom\Element $element): Dom\Element {
+                        $copy = $element->cloneNode(true);
+                        $copy->setAttribute('type', 'a');
+                        return $copy;
+                    }
+
+                    function copy_document(Dom\HTMLDocument $document): Dom\HTMLDocument {
+                        return $document->cloneNode();
+                    }
+
+                    function copy_any_document(Dom\Document $document): Dom\Document {
+                        return $document->cloneNode();
+                    }
+
+                    function copy_character_data(Dom\CharacterData $data): Dom\CharacterData {
+                        return $data->cloneNode();
+                    }
+
+                    function copy_comment(Dom\Comment $comment): Dom\Comment {
+                        return $comment->cloneNode();
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'Dom\Node class constant resolves' => [
                 'code' => <<<'PHP'
                     <?php
@@ -140,6 +195,18 @@ final class ExtDomStubTest extends TestCase
                 'error_message' => 'UndefinedClass',
                 'error_levels' => [],
                 'php_version' => '8.3',
+            ],
+            'cloneNode of a class that the document does not register' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Page extends DOMDocument {
+                        public function render(): void {}
+                    }
+
+                    // PHP makes a DOMDocument
+                    (new Page)->cloneNode()->render();
+                    PHP,
+                'error_message' => 'UndefinedMethod',
             ],
             'DOMParentNode is undefined on PHP 7.4' => [
                 'code' => <<<'PHP'

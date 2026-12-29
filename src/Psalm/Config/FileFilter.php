@@ -18,6 +18,7 @@ use function array_shift;
 use function array_slice;
 use function array_values;
 use function count;
+use function file_exists;
 use function glob;
 use function implode;
 use function in_array;
@@ -422,7 +423,7 @@ class FileFilter
     private static function recursiveGlob(array $parts, bool $only_dir): array
     {
         if (count($parts) === 1) {
-            return array_map('realpath', self::globPaths($parts[0], $only_dir));
+            return array_map(realpath(...), self::globPaths($parts[0], $only_dir));
         }
 
         $first_part = array_shift($parts);
@@ -476,7 +477,7 @@ class FileFilter
         }
 
         if ($next_parts === []) {
-            return [...$result, ...array_map('realpath', $matches)];
+            return [...$result, ...array_map(realpath(...), $matches)];
         }
 
         foreach ($matches as $match) {
@@ -497,7 +498,7 @@ class FileFilter
             return [];
         }
 
-        return $only_dir ? $paths : array_values(array_filter($paths, 'file_exists'));
+        return $only_dir ? $paths : array_values(array_filter($paths, file_exists(...)));
     }
 
     /**
