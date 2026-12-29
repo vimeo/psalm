@@ -1602,6 +1602,29 @@ final class SwitchTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'switchTrueGroupFallingIntoDefaultKnowsWhatTheEarlierCasesTested' => [
+                'code' => '<?php
+                    function f(?string $s): int {
+                        switch (true) {
+                            case $s === null:
+                                return 2;
+                            case strlen($s) > 3:
+                            default:
+                                return strlen($s);
+                        }
+                    }
+
+                    function g(?DateTime $d, bool $b): int {
+                        switch (true) {
+                            case !$d:
+                                return 2;
+                            case $d->format("Y") === "2000":
+                            case $b:
+                            default:
+                                return 1;
+                        }
+                    }',
+            ],
             'switchTrueCaseReadAgainAfterAConditionOfTheGroupChangedIt' => [
                 'code' => '<?php
                     final class A {
