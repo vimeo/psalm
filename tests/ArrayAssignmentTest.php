@@ -9766,12 +9766,46 @@ final class ArrayAssignmentTest extends TestCase
                         $known[$key]["a"] = 1;
                         $known[$key]["b"] = 2;
                     }
+
+                    $conditional = ["total" => ["n" => 0]];
+                    if ($flag) {
+                        $conditional[$key]["a"] = 1;
+                    }
+                    if (isset($conditional[$key])) {
+                        $conditional[$key]["b"] = 2;
+                        $y = isset($conditional["x"]);
+                    }
                 PHP,
                 'assertions' => [
                     '$rows===' => 'array{total: array{a?: 1, b?: 2, n: 0}, ...<string, array{a: 1, b: 2, n: 0}>}',
                     '$branches===' => 'array{total: array{a?: 1|3, b?: 2, n: 0}, ...<string, array{a: 1|3, b: 2, n: 0}>}',
                     '$known===' => 'array{total: array{a?: 1, b?: 2, n: int}}',
+                    '$conditional===' => 'array{total: array{a?: 1, b?: 2, n: 0}, ...<string, array{a: 1, n: 0}|array{a?: 1, b: 2, n: 0}>}',
                 ],
+            ],
+            'writeUnderACheckedComputedKeyOfAListInATryAndInItsCatchKeepsTheList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<array{n: int}> $rows
+                     * @return non-empty-list<array{n: int}>
+                     */
+                    function f(array $rows, int $i, int $n, bool $flag): array {
+                        try {
+                            if ($flag) {
+                                throw new RuntimeException();
+                            }
+                            if (!isset($rows[$i])) {
+                                return $rows;
+                            }
+                            $rows[$i]["n"] = $n;
+                        } catch (RuntimeException $_) {
+                            if (isset($rows[$i])) {
+                                $rows[$i]["n"] = $n;
+                            }
+                        }
+
+                        return $rows;
+                    }',
             ],
             'writeUnderACheckedComputedKeyOfAListInALoopKeepsTheList' => [
                 'code' => '<?php
