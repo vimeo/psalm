@@ -2360,7 +2360,34 @@ final class SwitchTypeTest extends TestCase
                         }
 
                         return isset($rows["c"]);
+                    }
+
+                    final class Row {
+                        public string|int|null $id = null;
+
+                        public function setId(): void {
+                            $this->id = 5;
+                        }
+                    }
+
+                    function replaceInACall(Row $row, ?string $id, bool $show, int $n): bool {
+                        $row->id = $id;
+
+                        if ($show && $row->id !== null) {
+                            switch ($n) {
+                                case 1:
+                                    $row->setId();
+                                    break;
+                                case 2:
+                                    echo "z";
+                            }
+                        }
+
+                        return is_int($row->id);
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'switchThatLeavesAVariableTheConditionAroundItTestsAsItIs' => [
                 'code' => '<?php

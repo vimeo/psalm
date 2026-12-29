@@ -525,8 +525,12 @@ final class SwitchAnalyzer
                 );
                 $context->vars_in_scope[$var_id] = $new_type;
 
-                // not a variable that a case only narrows
-                if (!$new_type->equals($previous_type) && $case_writes->mayAssignAsAWhole($var_id, true)) {
+                // a case that only narrows the variable adds nothing to its type; one that writes a part of that type
+                // only adds data flow
+                if ($new_type->possibly_undefined !== $previous_type->possibly_undefined
+                    || $new_type->getId() !== $previous_type->getId()
+                    || (!$new_type->equals($previous_type) && $case_writes->mayAssignAsAWhole($var_id, true))
+                ) {
                     $context->possibly_assigned_var_ids[$var_id] = true;
                 }
             }
