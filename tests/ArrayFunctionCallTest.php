@@ -598,18 +598,20 @@ final class ArrayFunctionCallTest extends TestCase
 
                     /** @psalm-suppress MixedArgument */
                     $types = array_map(fn(mixed $item): string => gettype($item), $config["items"] ?? ["a" => 1]);
-                    /** @psalm-suppress MixedArgument */
-                    $none = array_map(fn(mixed $item): string => gettype($item), $config["items"] ?? []);
-                    $b = $types["b"] ?? "none";
 
-                    /** @var array{a: 1}|null $nullable */
-                    $nullable = null;
-                    $fromNullable = array_map(fn(int $i): string => (string) $i, $nullable ?? ["a" => 1]);',
+                    /** @var iterable<string, int>|null $iterable */
+                    $iterable = null;
+                    /** @psalm-suppress PossiblyInvalidArgument */
+                    $ofIterable = array_map(fn(int $i): string => gettype($i), $iterable ?? ["a" => 1]);
+
+                    /** @var callable|null $callable */
+                    $callable = null;
+                    /** @psalm-suppress PossiblyInvalidArgument */
+                    $ofCallable = array_map(fn(mixed $item): string => gettype($item), $callable ?? ["a" => 1]);',
                 'assertions' => [
                     '$types===' => 'array<array-key, string>',
-                    '$none===' => 'array<array-key, string>',
-                    '$b===' => 'string',
-                    '$fromNullable===' => "array{a: '1'}",
+                    '$ofIterable===' => 'array<array-key, string>',
+                    '$ofCallable===' => 'array<array-key, string>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
