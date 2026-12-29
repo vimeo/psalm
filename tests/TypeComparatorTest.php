@@ -65,6 +65,19 @@ final class TypeComparatorTest extends TestCase
         );
     }
 
+    public function testValueOfHoldingAValueOfATemplateAcceptsItself(): void
+    {
+        $type = Type::parseString(
+            'value-of<array{item: value-of<T>}>',
+            null,
+            ['T' => ['Foo' => Type::parseString('array<int, string>')]],
+        );
+
+        $this->assertTrue(
+            UnionTypeComparator::isContainedBy($this->project_analyzer->getCodebase(), $type, $type),
+        );
+    }
+
     /**
      * @param array<string, TNamedObject|TObjectWithProperties> $input_extra_types
      * @param array<lowercase-string, string> $methods

@@ -589,6 +589,14 @@ Set the php version Psalm should assume when checking and/or fixing the project.
 
 This can be overridden on the command-line using the `--php-version=` flag which takes the highest precedence over both the `phpVersion` setting and the version derived from `composer.json`.
 
+The version applies to the files of `projectFiles`. Psalm reads the other files of a `vendor` directory in the newest PHP version it supports, since an installed package may need a newer version than the oldest one the project supports:
+
+```php
+<?php // phpVersion="7.4"
+// vendor/lib/Level.php: enum Level { case Low; }  // no issue, Level exists
+// src/Level.php:        enum Level { case Low; }  // ParseError
+```
+
 Psalm reads the `composer.json` next to the config file, or else the nearest one above it. The plugins and the extensions of the project come from the same file:
 
 ```
@@ -769,7 +777,7 @@ Defaults to `false`.
 ```
 Whether or not to process files after the first `require_once()` or `include_once()` call.  
 
-By default, Psalm treats `require_once()` and `include_once()` calls as if they were `require()` or `include()` calls in an attempt to consider all possible permutations of file include order.  Respecting `require_once()` and `include_once()` behavior can significantly speed up scans on codebases with circular `require_once()` or `include_once()` calls.  While potentially less comprehensive, this setting aims to more closely mimic PHP's runtime behavior.
+By default, Psalm treats `require_once()` and `include_once()` calls as if they were `require()` or `include()` calls in an attempt to consider all possible permutations of file include order, except for files whose top-level code only declares functions and classes or includes other files.  Respecting `require_once()` and `include_once()` behavior can significantly speed up scans on codebases with circular `require_once()` or `include_once()` calls.  While potentially less comprehensive, this setting aims to more closely mimic PHP's runtime behavior.
 
 Defaults to `false`.
 
