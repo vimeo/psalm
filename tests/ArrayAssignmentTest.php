@@ -517,6 +517,77 @@ final class ArrayAssignmentTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAssignment', 'MixedArrayAccess', 'MixedArgument'],
             ],
+            'readUnderListedOrUnlistedKeyAfterNestedWriteToUnsealedShape' => [
+                'code' => '<?php
+                    /** @param array{thead: array{x: int}, ...} $t */
+                    function write(array $t): int {
+                        $k = rand(0, 1) ? "thead" : "tbody";
+                        $t[$k]["height"] = 0;
+                        $item = $t[$k];
+                        /** @psalm-check-type-exact $t = array{tbody?: mixed, thead: array{height?: 0, x: int}, ...<array-key, mixed>} */;
+                        /** @psalm-check-type-exact $item = array{height: 0, x: int}|mixed */;
+
+                        return count($t[$k]["tr"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment', 'MixedAssignment', 'MixedArrayAccess', 'MixedArgument'],
+            ],
+            'readUnderListedOrUnlistedKeyAfterDeepNestedWriteToUnsealedShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array{thead: array{sub: array{x: int}}, ...} $deep
+                     * @param array{outer: array{thead: array{x: int}, ...}} $nested
+                     * @param array{thead: array{x: int}, ...<int, mixed>} $int_fallback
+                     */
+                    function f(array $deep, array $nested, array $int_fallback): int {
+                        $k = rand(0, 1) ? "thead" : "tbody";
+                        $deep[$k]["sub"]["height"] = 0;
+                        /** @psalm-check-type-exact $deep = array{tbody?: mixed, thead: array{sub: array{height?: 0, x: int}}, ...<array-key, mixed>} */;
+
+                        $nested["outer"][$k]["height"] = 0;
+
+                        $ik = rand(0, 1) ? "thead" : 0;
+                        $int_fallback[$ik]["height"] = 0;
+
+                        return count($deep[$k]["sub"]["tr"])
+                            + count($deep[$k]["other"])
+                            + count($nested["outer"][$k]["tr"])
+                            + count($int_fallback[$ik]["tr"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment', 'MixedArrayAccess', 'MixedArgument'],
+            ],
+            'readUnderListedOrUnlistedKeyAfterNestedWriteToTypedUnsealedShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array{thead: array{x: int, tr: list<string>}, ...<string, array{tr: list<string>}>} $both_tr
+                     * @param array{thead: array{x: int}, ...<string, array{tr: list<string>}>} $typed
+                     */
+                    function f(array $both_tr, array $typed): int {
+                        $k = rand(0, 1) ? "thead" : "tbody";
+                        $both_tr[$k]["height"] = 0;
+
+                        $typed[$k]["height"] = 0;
+                        $tr = $typed[$k]["tr"] ?? [];
+
+                        $typed["tfoot"]["height"] = 0;
+                        $tfoot_tr = $typed["tfoot"]["tr"] ?? [];
+
+                        return count($both_tr[$k]["tr"]) + count($tr) + count($tfoot_tr);
+                    }',
+            ],
+            'nestedWriteUnderListedOrUnlistedKeyKeepsIsArrayNarrowing' => [
+                'code' => '<?php
+                    /** @param array{thead: array{x: int}, ...} $t */
+                    function f(array $t): void {
+                        $k = rand(0, 1) ? "thead" : "tbody";
+                        if (is_array($t[$k])) {
+                            $t[$k]["height"] = 0;
+                            $item = $t[$k];
+                            /** @psalm-check-type-exact $item = array{height: 0, ...<array-key, mixed>} */;
+                        }
+                    }',
+            ],
             'loopWritingBelowEachLiteralKeyWritesAllOfThem' => [
                 'code' => '<?php
                     /** @return array{a: array{n: int}, b: array{n: int}} */
@@ -10720,6 +10791,55 @@ final class ArrayAssignmentTest extends TestCase
                         echo $table[$section]["tr"];
                     }',
                 'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:30',
+            ],
+            'nestedWriteUnderListedOrUnlistedKeyChecksDeepListedNonArray' => [
+                'code' => '<?php
+                    /** @param array{thead: array{a: int}, ...} $table */
+                    function f(array $table): void {
+                        $section = rand(0, 1) ? "thead" : "tbody";
+                        $table[$section]["a"]["b"] = 0;
+                    }',
+                'error_message' => 'InvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
+            ],
+            'nestedWriteUnderListedOrUnlistedKeyOfSealedShapeStillReportsInvalidOffset' => [
+                'code' => '<?php
+                    /** @param array{thead: array{x: int}} $table */
+                    function f(array $table): void {
+                        $section = rand(0, 1) ? "thead" : "tbody";
+                        $table[$section]["height"] = 0;
+                        echo $table[$section]["tr"];
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:30',
+            ],
+            'nestedWriteUnderListedOrUnlistedKeyIncompatibleWithMixedFallbackReportsInvalidOffset' => [
+                'code' => '<?php
+                    /** @param array{thead: array{x: int}, ...<int, mixed>} $table */
+                    function f(array $table): void {
+                        $section = rand(0, 1) ? "thead" : "tbody";
+                        $table[$section]["height"] = 0;
+                        echo $table[$section]["tr"];
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:30',
+            ],
+            'nestedWriteUnderListedOrUnlistedKeyOfUnsealedShapeReportsMixedArrayAssignment' => [
+                'code' => '<?php
+                    /** @param array{thead: array{x: int}, ...} $table */
+                    function f(array $table): void {
+                        $section = rand(0, 1) ? "thead" : "tbody";
+                        $table[$section]["height"] = 0;
+                    }',
+                'error_message' => 'MixedArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
+            ],
+            'nestedWriteUnderListedOrUnlistedKeyKeepsListedKeyStrict' => [
+                'code' => '<?php
+                    /** @param array{thead: array{x: int}, ...} $table */
+                    function f(array $table): void {
+                        $section = rand(0, 1) ? "thead" : "tbody";
+                        $table[$section]["height"] = 0;
+                        echo $table["thead"]["tr"];
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:30',
+                'error_levels' => ['MixedArrayAssignment'],
             ],
             'nestedWriteUnderAnUnlistedKeyOfAShapeWithAMixedFallback' => [
                 'code' => '<?php

@@ -1763,6 +1763,30 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * The value type of the shape's rest for a literal key, or null when the rest cannot hold that key
+     */
+    private static function getFallbackValueTypeForKey(
+        Codebase $codebase,
+        TKeyedArray $type,
+        TLiteralInt|TLiteralString $key_value,
+    ): ?Union {
+        if ($type->fallback_params === null) {
+            return null;
+        }
+
+        $int_key = ArrayAnalyzer::getLiteralArrayKeyInt($key_value->value);
+        $normalized_key = $int_key === false ? $key_value : new TLiteralInt($int_key);
+
+        return UnionTypeComparator::canExpressionTypesBeIdentical(
+            $codebase,
+            new Union([$normalized_key]),
+            $type->fallback_params[0],
+        )
+            ? $type->fallback_params[1]
+            : null;
+    }
+
+    /**
      * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
      * @param (Closure(Union): ?Union)|null $write_below the write below the keys of a nested write, which gives
      *     what $current_type is for the item of one key
@@ -1845,22 +1869,24 @@ final class ArrayAssignmentAnalyzer
                             $type = $type->setIsCallable(false);
                         }
 
+                        $rest_type = self::getFallbackValueTypeForKey($codebase, $type, $key_value);
+
                         $properties[$key_value->value] = self::writeItemUnderOneOfTheKeys(
                             $codebase,
                             $properties[$key_value->value],
                             ($write_below && $has_several_keys
                                 // a key the shape lacks holds an item of its rest, if any
                                 ? $write_below(
-                                    $properties[$key_value->value]->isNever() && $type->fallback_params !== null
-                                        ? $type->fallback_params[1]
+                                    $properties[$key_value->value]->isNever() && $rest_type !== null
+                                        ? $rest_type
                                         : $properties[$key_value->value]->setPossiblyUndefined(false),
                                 )
                                 : null) ?? $current_type,
                             $has_several_keys,
-                            $type->fallback_params[1] ?? null,
+                            $rest_type,
                             $type->is_list,
                             // a loop over the keys writes each of them, and the rest takes back a key a pass added
-                            $in_loop && !$type->is_list && $type->fallback_params !== null,
+                            $in_loop && !$type->is_list && $rest_type !== null,
                         );
                     }
                 }
@@ -1868,14 +1894,16 @@ final class ArrayAssignmentAnalyzer
                 $leaves_a_gap = false;
                 if ($has_matching_objectlike_property && $has_several_keys) {
                     foreach ($key_values as $key_value) {
+                        $rest_type = self::getFallbackValueTypeForKey($codebase, $type, $key_value);
+
                         $properties[$key_value->value] ??= self::writeItemUnderOneOfTheKeys(
                             $codebase,
                             new Union([new TNever()]),
-                            ($write_below && $type->fallback_params === null
+                            ($write_below && $rest_type === null
                                 ? $write_below(Type::getNull())
                                 : null) ?? $current_type,
                             true,
-                            $type->fallback_params[1] ?? null,
+                            $rest_type,
                         );
                         $leaves_a_gap = $leaves_a_gap || (is_int($key_value->value)
                             && $key_value->value > 0
@@ -3178,6 +3206,8 @@ final class ArrayAssignmentAnalyzer
     ): void {
         $var_id_additions = [];
         $existing_offsets = [];
+        $unlisted_mixed_fallback_stmts = [];
+        $mixed_fallback_writes = [];
 
         $root_var = end($child_stmts)->var;
         $previous_dim_is_append = false;
@@ -3227,6 +3257,7 @@ final class ArrayAssignmentAnalyzer
             if ($parent_var_id && !$previous_dim_is_append && isset($context->vars_in_scope[$parent_var_id])) {
                 $array_type = $context->vars_in_scope[$parent_var_id];
                 $statements_analyzer->node_data->setType($child_stmt->var, $array_type);
+                unset($unlisted_mixed_fallback_stmts[spl_object_id($child_stmt->var)]);
             }
 
             $array_type = self::getWrittenArrayType(
@@ -3246,75 +3277,23 @@ final class ArrayAssignmentAnalyzer
 
             $is_last = $i === count($child_stmts) - 1;
 
-            // an item that is an object (an ArrayAccess) is written through its offsetSet(), which reads the array
-            // holding it
-            if ($i > 0 && $array_type->hasObjectType() && $statements_analyzer->data_flow_graph) {
-                foreach ($root_type->parent_nodes as $parent_node) {
-                    $statements_analyzer->data_flow_graph->addPath(
-                        $parent_node,
-                        DataFlowNode::getForVariableUse(),
-                        'use-inside-call',
-                    );
-                }
-            }
-
-            $child_stmt_dim_type_or_int = $child_stmt_dim_type ?? Type::getInt();
-            $child_stmt_type = ArrayFetchAnalyzer::getArrayAccessTypeGivenOffset(
+            $child_stmt_type = self::fetchNestedWriteOffset(
                 $statements_analyzer,
                 $child_stmt,
                 $array_type,
-                $child_stmt_dim_type_or_int,
-                true,
-                ExpressionIdentifier::getExtendedVarId(
-                    $child_stmt->var,
-                    $statements_analyzer->getFQCLN(),
-                    $statements_analyzer,
-                ),
+                $root_type,
+                $child_stmt_dim_type,
+                $offset_type,
                 $context,
                 $assign_value,
-                !$is_last ? null : $assignment_type,
+                $assignment_type,
+                $i > 0,
+                $is_last,
                 $by_reference,
+                $keeps_item,
+                $unlisted_mixed_fallback_stmts,
+                $mixed_fallback_writes,
             );
-            if ($child_stmt->dim) {
-                $statements_analyzer->node_data->setType(
-                    $child_stmt->dim,
-                    $child_stmt_dim_type_or_int,
-                );
-            }
-
-            // the element an append creates holds nothing yet
-            if (!$child_stmt->dim && !$is_last) {
-                $child_stmt_type = Type::getNever();
-            }
-
-            $statements_analyzer->node_data->setType(
-                $child_stmt,
-                $child_stmt_type,
-            );
-
-            if ($is_last) {
-                // we need this slight hack as the type we're putting it has to be
-                // different from the type we're getting out
-                if ($array_type->isSingleAtomic() && $array_type->hasClassStringMap()) {
-                    $assignment_type = $child_stmt_type;
-                }
-
-                $child_stmt_type = $assignment_type;
-                $statements_analyzer->node_data->setType($child_stmt, $assignment_type);
-
-                if ($statements_analyzer->data_flow_graph) {
-                    self::taintNestedArrayAssignment(
-                        $statements_analyzer,
-                        $child_stmt,
-                        $array_type,
-                        $assignment_type,
-                        $offset_type,
-                        $assign_value,
-                        $context,
-                        $keeps_item,
-                    );
-                }
-            }
 
             $statements_analyzer->node_data->setType($child_stmt->var, $array_type);
 
@@ -3336,6 +3315,8 @@ final class ArrayAssignmentAnalyzer
             $parent_var_id = $extended_var_id;
             $previous_dim_is_append = !$child_stmt->dim;
         }
+
+        self::reportMixedFallbackWrites($statements_analyzer, $context, $mixed_fallback_writes, $by_reference);
 
         if ($root_var_id !== null) {
             self::removeAliasedOffsets($codebase, $context, $root_var_id, $written_offsets);
@@ -3382,7 +3363,135 @@ final class ArrayAssignmentAnalyzer
             $current_dim,
             $var_id_additions,
             $write_below,
+            $unlisted_mixed_fallback_stmts,
         );
+    }
+
+    /**
+     * Fetches one offset along a nested write chain, keeping mixed fallback items separate from listed-item checks
+     *
+     * @param array<int, true> $unlisted_mixed_fallback_stmts
+     * @param-out array<int, true> $unlisted_mixed_fallback_stmts
+     * @param list<array{PhpParser\Node\Expr\ArrayDimFetch, ?string}> $mixed_fallback_writes
+     * @param-out list<array{PhpParser\Node\Expr\ArrayDimFetch, ?string}> $mixed_fallback_writes
+     */
+    private static function fetchNestedWriteOffset(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $child_stmt,
+        Union &$array_type,
+        Union $root_type,
+        ?Union $child_stmt_dim_type,
+        TLiteralInt|TLiteralString|null $offset_type,
+        Context $context,
+        ?PhpParser\Node\Expr $assign_value,
+        Union &$assignment_type,
+        bool $is_nested,
+        bool $is_last,
+        bool $by_reference,
+        bool $keeps_item,
+        array &$unlisted_mixed_fallback_stmts,
+        array &$mixed_fallback_writes,
+    ): Union {
+        // an item that is an object (an ArrayAccess) is written through its offsetSet(), which reads the array
+        // holding it
+        if ($is_nested && $array_type->hasObjectType() && $statements_analyzer->data_flow_graph) {
+            foreach ($root_type->parent_nodes as $parent_node) {
+                $statements_analyzer->data_flow_graph->addPath(
+                    $parent_node,
+                    DataFlowNode::getForVariableUse(),
+                    'use-inside-call',
+                );
+            }
+        }
+
+        $child_stmt_dim_type_or_int = $child_stmt_dim_type ?? Type::getInt();
+        $child_var_id = ExpressionIdentifier::getExtendedVarId(
+            $child_stmt->var,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+        $parent_has_mixed_fallback = isset($unlisted_mixed_fallback_stmts[spl_object_id($child_stmt->var)]);
+        if ($parent_has_mixed_fallback && !$array_type->hasMixed()) {
+            $mixed_fallback_writes[] = [$child_stmt, $child_var_id];
+        }
+
+        $has_unlisted_mixed_fallback = false;
+        $child_stmt_type = ArrayFetchAnalyzer::getArrayAccessTypeGivenOffset(
+            $statements_analyzer,
+            $child_stmt,
+            $array_type,
+            $child_stmt_dim_type_or_int,
+            true,
+            $child_var_id,
+            $context,
+            $assign_value,
+            !$is_last ? null : $assignment_type,
+            $by_reference,
+            has_unlisted_mixed_fallback: $has_unlisted_mixed_fallback,
+        );
+        if ($child_stmt->dim) {
+            $statements_analyzer->node_data->setType(
+                $child_stmt->dim,
+                $child_stmt_dim_type_or_int,
+            );
+        }
+
+        // the element an append creates holds nothing yet
+        if (!$child_stmt->dim && !$is_last) {
+            $child_stmt_type = Type::getNever();
+        } elseif (!$is_last && ($has_unlisted_mixed_fallback || $parent_has_mixed_fallback)) {
+            $unlisted_mixed_fallback_stmts[spl_object_id($child_stmt)] = true;
+        }
+
+        $statements_analyzer->node_data->setType($child_stmt, $child_stmt_type);
+
+        if ($is_last) {
+            // we need this slight hack as the type we're putting it has to be
+            // different from the type we're getting out
+            if ($array_type->isSingleAtomic() && $array_type->hasClassStringMap()) {
+                $assignment_type = $child_stmt_type;
+            }
+
+            $child_stmt_type = $assignment_type;
+            $statements_analyzer->node_data->setType($child_stmt, $assignment_type);
+
+            if ($statements_analyzer->data_flow_graph) {
+                self::taintNestedArrayAssignment(
+                    $statements_analyzer,
+                    $child_stmt,
+                    $array_type,
+                    $assignment_type,
+                    $offset_type,
+                    $assign_value,
+                    $context,
+                    $keeps_item,
+                );
+            }
+        }
+
+        return $child_stmt_type;
+    }
+
+    /**
+     * Reported after the nested-write walk so issues on the listed item come first
+     *
+     * @param list<array{PhpParser\Node\Expr\ArrayDimFetch, ?string}> $mixed_fallback_writes
+     */
+    private static function reportMixedFallbackWrites(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        array $mixed_fallback_writes,
+        bool $by_reference,
+    ): void {
+        foreach ($mixed_fallback_writes as [$mixed_stmt, $mixed_var_id]) {
+            ArrayFetchAnalyzer::reportMixedArrayAssignment(
+                $context,
+                $statements_analyzer,
+                $mixed_var_id,
+                $mixed_stmt,
+                $by_reference,
+            );
+        }
     }
 
     /**
@@ -3579,6 +3688,7 @@ final class ArrayAssignmentAnalyzer
      * @param list<string> $var_id_additions
      * @param (Closure(Union): ?Union)|null $write_below
      * @param-out (Closure(Union): ?Union)|null $write_below
+     * @param array<int, true> $unlisted_mixed_fallback_stmts
      */
     private static function updateParentTypes(
         StatementsAnalyzer $statements_analyzer,
@@ -3592,6 +3702,7 @@ final class ArrayAssignmentAnalyzer
         ?PhpParser\Node\Expr &$current_dim,
         array $var_id_additions,
         ?Closure &$write_below,
+        array $unlisted_mixed_fallback_stmts = [],
     ): void {
         $written_child_stmt = array_shift($child_stmts);
         $previous_child_stmt = null;
@@ -3704,9 +3815,15 @@ final class ArrayAssignmentAnalyzer
                     && !($current_dim && $statements_analyzer->node_data->getType($current_dim)?->isObjectType()))
                 ? $new_child_type
                 : $child_stmt_type->setPossiblyUndefined(false);
-            $statements_analyzer->node_data->setType($child_stmt, $child_stmt_type);
+            $stored_child_stmt_type = isset($unlisted_mixed_fallback_stmts[spl_object_id($child_stmt)])
+                ? Type::combineUnionTypes($child_stmt_type, Type::getMixed())
+                : $child_stmt_type;
+            $statements_analyzer->node_data->setType($child_stmt, $stored_child_stmt_type);
 
-            $current_type = $child_stmt_type;
+            $current_type = isset($child_stmts[$i + 1])
+                && isset($unlisted_mixed_fallback_stmts[spl_object_id($child_stmts[$i + 1])])
+                ? $child_stmt_type
+                : $stored_child_stmt_type;
             $current_dim = $child_stmt->dim;
             $previous_child_stmt = $child_stmt;
             ++$level;
@@ -3718,7 +3835,7 @@ final class ArrayAssignmentAnalyzer
             if ($root_var_id) {
                 $extended_var_id = $root_var_id . implode('', $var_id_additions);
                 $parent_array_var_id = $root_var_id . implode('', array_slice($var_id_additions, 0, -1));
-                $context->vars_in_scope[$extended_var_id] = $child_stmt_type;
+                $context->vars_in_scope[$extended_var_id] = $stored_child_stmt_type;
                 $context->possibly_assigned_var_ids[$extended_var_id] = true;
             }
 
@@ -3761,7 +3878,7 @@ final class ArrayAssignmentAnalyzer
             return Type::getNull();
         }
 
-        if ($key_values === []) {
+        if ($key_values === [] || $item_type->isMixed()) {
             return $item_type;
         }
 

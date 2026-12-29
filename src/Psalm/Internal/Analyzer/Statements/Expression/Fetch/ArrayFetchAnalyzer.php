@@ -1048,6 +1048,9 @@ final class ArrayFetchAnalyzer
      *     reporting them, for the caller to report with its own
      * @param array{non_array: list<string>, non_indexable: list<string>} $deferred_non_array_types
      * @param-out array{non_array: list<string>, non_indexable: list<string>} $deferred_non_array_types
+     * @param bool $has_unlisted_mixed_fallback set when a nested write under listed and unlisted keys of an unsealed
+     *     shape may hit a mixed fallback item, which is kept out of the returned type so listed items stay checked
+     * @param-out bool $has_unlisted_mixed_fallback
      */
     public static function getArrayAccessTypeGivenOffset(
         StatementsAnalyzer $statements_analyzer,
@@ -1064,6 +1067,7 @@ final class ArrayFetchAnalyzer
         bool &$has_array_access = false,
         bool $defer_non_array_report = false,
         array &$deferred_non_array_types = ['non_array' => [], 'non_indexable' => []],
+        bool &$has_unlisted_mixed_fallback = false,
     ): Union {
         $offset_type = $offset_type_original;
 
@@ -1253,6 +1257,7 @@ final class ArrayFetchAnalyzer
                     $bound_has_array_access,
                     true,
                     $bound_non_array_types,
+                    $has_unlisted_mixed_fallback,
                 );
 
                 // a bound without offsets has no item (mixed), unless it holds null: the report of the types without
@@ -1397,6 +1402,7 @@ final class ArrayFetchAnalyzer
                     $expected_offset_types,
                     $array_access_type,
                     $has_valid_expected_offset,
+                    $has_unlisted_mixed_fallback,
                 );
 
                 if ($type !== $accessed_type
@@ -1941,6 +1947,30 @@ final class ArrayFetchAnalyzer
         return $atomic_types === [] ? Type::getArrayKey() : $offset_type->setTypes($atomic_types);
     }
 
+    public static function reportMixedArrayAssignment(
+        Context $context,
+        StatementsAnalyzer $statements_analyzer,
+        ?string $extended_var_id,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        bool $by_reference = false,
+    ): void {
+        $statements_analyzer->countMixed($context, true);
+
+        if (!$context->inside_isset
+            && !$by_reference
+            && $stmt->getAttribute(CoalesceAnalyzer::COALESCED_OFFSET_ATTRIBUTE) !== true
+        ) {
+            IssueBuffer::maybeAdd(
+                new MixedArrayAssignment(
+                    'Cannot access array value on mixed variable ' .
+                        self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
+
     /**
      * @param  TMixed|TTemplateParam $type
      */
@@ -2086,6 +2116,7 @@ final class ArrayFetchAnalyzer
      * @param TArray|TKeyedArray|TClassStringMap $type
      * @param-out TArray|TKeyedArray|TClassStringMap $type
      * @param list<TLiteralInt|TLiteralString> $key_values
+     * @param-out bool $has_unlisted_mixed_fallback
      */
     private static function handleArrayAccessOnArray(
         bool $in_assignment,
@@ -2103,6 +2134,7 @@ final class ArrayFetchAnalyzer
         array &$expected_offset_types,
         ?Union &$array_access_type,
         bool &$has_valid_offset,
+        bool &$has_unlisted_mixed_fallback,
     ): void {
         if ($in_assignment) {
             if ($type instanceof TArray) {
@@ -2216,6 +2248,7 @@ final class ArrayFetchAnalyzer
                 $hasMixed,
                 $expected_offset_types,
                 $has_valid_offset,
+                $has_unlisted_mixed_fallback,
             );
         }
     }
@@ -2798,9 +2831,39 @@ final class ArrayFetchAnalyzer
     }
 
     /**
+     * The array or ArrayAccess parts of a shape's non-mixed fallback value type that a nested write into an unlisted
+     * key may already find there.
+     */
+    private static function getIndexableFallbackItemType(Codebase $codebase, Union $item_type): ?Union
+    {
+        $kept = [];
+
+        foreach ($item_type->getAtomicTypes() as $key => $atomic_type) {
+            if ($atomic_type instanceof TArray
+                || $atomic_type instanceof TKeyedArray
+                || $atomic_type instanceof TClassStringMap
+                || ($atomic_type instanceof TNamedObject && self::isIndexableObject($codebase, $atomic_type, false))
+                || ($atomic_type instanceof TObjectWithProperties
+                    && array_any(
+                        $atomic_type->extra_types,
+                        static fn(Atomic $part): bool => $part instanceof TNamedObject
+                            && self::isIndexableObject($codebase, $part, false),
+                    ))
+                || ($atomic_type instanceof TTemplateParam
+                    && self::getIndexableFallbackItemType($codebase, $atomic_type->as) !== null)
+            ) {
+                $kept[$key] = $atomic_type;
+            }
+        }
+
+        return $kept === [] ? null : $item_type->setTypes($kept);
+    }
+
+    /**
      * @param list<string> $expected_offset_types
      * @param list<TLiteralString|TLiteralInt> $key_values
      * @param-out TArray|TKeyedArray $type
+     * @param-out bool $has_unlisted_mixed_fallback
      */
     private static function handleArrayAccessOnKeyedArray(
         StatementsAnalyzer $statements_analyzer,
@@ -2817,6 +2880,7 @@ final class ArrayFetchAnalyzer
         bool $hasMixed,
         array &$expected_offset_types,
         bool &$has_valid_offset,
+        bool &$has_unlisted_mixed_fallback,
     ): void {
         // a write under a literal key goes to each shape
         if ($in_assignment && $stmt->dim && $key_values && $type->disjoint_shapes !== null) {
@@ -2837,6 +2901,7 @@ final class ArrayFetchAnalyzer
                     $hasMixed,
                     $expected_offset_types,
                     $has_valid_offset,
+                    $has_unlisted_mixed_fallback,
                 );
                 $written_shapes[] = $shape;
             }
@@ -2945,20 +3010,31 @@ final class ArrayFetchAnalyzer
                 } elseif ($in_assignment) {
                     $properties[$key_value->value] = $unwritten_item_type;
 
-                    $array_access_type = Type::combineUnionTypes(
-                        $array_access_type,
-                        // the item may be there with any type, as for a single key
-                        !$has_listed_key
-                            && $type->fallback_params !== null
-                            && $type->fallback_params[1]->isMixed()
-                            && UnionTypeComparator::canExpressionTypesBeIdentical(
-                                $codebase,
-                                new Union([$key_value]),
-                                $type->fallback_params[0],
-                            )
-                            ? Type::getMixed()
-                            : Type::getNever(),
-                    );
+                    $can_match_fallback = $type->fallback_params !== null
+                        && !$is_no_key_of_the_list
+                        && UnionTypeComparator::canExpressionTypesBeIdentical(
+                            $codebase,
+                            new Union([$key_value]),
+                            $type->fallback_params[0],
+                        );
+
+                    if ($can_match_fallback && $type->fallback_params[1]->hasMixed()) {
+                        if ($has_listed_key) {
+                            $has_unlisted_mixed_fallback = true;
+                            $fallback_item_type = Type::getNever();
+                        } else {
+                            $fallback_item_type = Type::getMixed();
+                        }
+                    } elseif ($can_match_fallback) {
+                        $fallback_item_type = self::getIndexableFallbackItemType(
+                            $codebase,
+                            $type->fallback_params[1],
+                        )?->setPossiblyUndefined(true) ?? Type::getNever();
+                    } else {
+                        $fallback_item_type = Type::getNever();
+                    }
+
+                    $array_access_type = Type::combineUnionTypes($array_access_type, $fallback_item_type);
                 } elseif ($type->fallback_params !== null && !$is_no_key_of_the_list) {
                     $key_type = new Union([$key_value]);
                     $rest_key_type = $type->fallback_params[0];
