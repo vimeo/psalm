@@ -37,6 +37,7 @@ use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
@@ -3955,6 +3956,8 @@ final class ArrayFetchAnalyzer
                 }
 
                 $held_types = $expanded_offset_type->getAtomicTypes();
+            } elseif (TemplateKeyOrValueOf::isOfPropertiesOfATemplate($offset_type)) {
+                $held_types = TemplateKeyOrValueOf::getBound($offset_type, $codebase)?->getAtomicTypes() ?? [];
             } else {
                 continue;
             }
@@ -4008,6 +4011,7 @@ final class ArrayFetchAnalyzer
                 && !$atomic_key_type instanceof TTemplateKeyOf
                 && !$atomic_key_type instanceof TTemplateValueOf
                 && !$atomic_key_type instanceof TTemplateIndexedAccess
+                && !TemplateKeyOrValueOf::isOfPropertiesOfATemplate($atomic_key_type)
                 && !(
                     $atomic_key_type instanceof TObjectWithProperties
                     && isset($atomic_key_type->methods['__tostring'])
