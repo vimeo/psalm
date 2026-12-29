@@ -52,9 +52,7 @@ final class Message implements Stringable
      */
     public function __construct(public ?MessageBody $body = null, array $headers = [])
     {
-        if (!isset($headers['Content-Type'])) {
-            $headers['Content-Type'] = 'application/vscode-jsonrpc; charset=utf8';
-        }
+        $headers['Content-Type'] ??= 'application/vscode-jsonrpc; charset=utf8';
         $this->headers = $headers;
     }
 

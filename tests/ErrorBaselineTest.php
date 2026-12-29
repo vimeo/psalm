@@ -16,7 +16,6 @@ use Psalm\Internal\BaselineMatcher;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\RuntimeCaches;
 
-use function count;
 use function libxml_get_errors;
 use function libxml_use_internal_errors;
 
@@ -275,7 +274,7 @@ bar&#13;
 
         $totalIssues = ErrorBaseline::countTotalIssues($existingIssues);
 
-        $this->assertSame($totalIssues, 5);
+        $this->assertSame(5, $totalIssues);
     }
 
     public function testCreateShouldAggregateIssuesPerFile(): void
@@ -454,28 +453,28 @@ bar&#13;
                     $file2Issues = $file2->childNodes;
 
                     $this->assertSame('MixedAssignment', $file1Issues[0]->tagName);
-                    $this->assertSame(
+                    $this->assertCount(
                         3,
-                        count($file1Issues[0]->getElementsByTagName('code')),
+                        $file1Issues[0]->getElementsByTagName('code'),
                         'MixedAssignment should have occurred 3 times',
                     );
                     $this->assertSame('MixedOperand', $file1Issues[1]->tagName);
-                    $this->assertSame(
+                    $this->assertCount(
                         1,
-                        count($file1Issues[1]->getElementsByTagName('code')),
+                        $file1Issues[1]->getElementsByTagName('code'),
                         'MixedOperand should have occurred 1 time',
                     );
 
                     $this->assertSame('MixedAssignment', $file2Issues[0]->tagName);
-                    $this->assertSame(
+                    $this->assertCount(
                         2,
-                        count($file2Issues[0]->getElementsByTagName('code')),
+                        $file2Issues[0]->getElementsByTagName('code'),
                         'MixedAssignment should have occurred 2 times',
                     );
                     $this->assertSame('TypeCoercion', $file2Issues[1]->tagName);
-                    $this->assertSame(
+                    $this->assertCount(
                         1,
-                        count($file2Issues[1]->getElementsByTagName('code')),
+                        $file2Issues[1]->getElementsByTagName('code'),
                         'TypeCoercion should have occurred 1 time',
                     );
 

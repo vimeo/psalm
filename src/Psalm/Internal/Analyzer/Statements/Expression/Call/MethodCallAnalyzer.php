@@ -181,10 +181,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $result = new AtomicMethodCallAnalysisResult();
 
-        $method_var_id = $stmt->args === []
-            && $lhs_var_id
-            && $stmt->name instanceof PhpParser\Node\Identifier
-            ? $lhs_var_id . '->' . strtolower($stmt->name->name) . '()'
+        $method_arguments_id = $lhs_var_id && $stmt->name instanceof PhpParser\Node\Identifier
+            ? ExpressionIdentifier::getRememberedMethodCallArgumentsId($stmt, $context, $codebase)
+            : null;
+        $method_var_id = $method_arguments_id !== null && $stmt->name instanceof PhpParser\Node\Identifier
+            ? $lhs_var_id . '->' . strtolower($stmt->name->name) . $method_arguments_id
             : null;
 
         // a memoized call returns what the same call returned before, even if it may change what it returns next
@@ -508,12 +509,26 @@ final class MethodCallAnalyzer extends CallAnalyzer
     ): void {
         $can_memoize = $result->can_memoize && !$result->has_unmemoizable_call;
 
-        if (!$codebase->config->memoize_method_calls && !$can_memoize) {
+        // only a call that can be memoized is remembered with its arguments
+        if (($stmt->args !== [] || !$codebase->config->memoize_method_calls) && !$can_memoize) {
             return;
         }
 
         // the call itself may have made the context forget it
         $known_type = $context->vars_in_scope[$method_var_id] ?? $memoized_type;
+
+        if ($known_type !== null && $result->return_type !== null) {
+            if ($stmt->args !== []) {
+                // the arguments may have been narrowed since: the call returns what both types allow, and its data
+                // flows from the arguments as they are now
+                $known_type = (Type::intersectUnionTypes($known_type, $result->return_type, $codebase) ?? $known_type)
+                    ->setProperties(['has_mutations' => $known_type->has_mutations])
+                    ->setParentNodes($result->return_type->parent_nodes);
+            } elseif ($known_type->parent_nodes === []) {
+                // an assertion on the call (`@psalm-assert-if-true T $this->first()`) gives its type, not its flows
+                $known_type = $known_type->setParentNodes($result->return_type->parent_nodes);
+            }
+        }
 
         if ($known_type !== null) {
             $result->return_type = $known_type;
