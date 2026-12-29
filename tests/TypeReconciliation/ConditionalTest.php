@@ -2931,6 +2931,59 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'checkOfAnItemOfATemplateTypeNarrowsItInAnArrayOrString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|string
+                     * @param list{T, string}|string $token
+                     */
+                    function f($token): void {
+                        if (is_int($token[0])) {
+                            wantsInt($token);
+                        } else {
+                            wantsString($token);
+                        }
+                    }
+
+                    /** @param list{int, string}|string $_token */
+                    function wantsInt($_token): void {}
+
+                    /** @param list{string, string}|string $_token */
+                    function wantsString($_token): void {}',
+            ],
+            'checkOfAnItemOfATemplateTypeWithNullNarrowsItInAnArrayOrString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|null
+                     * @param list{T, string}|string $token
+                     */
+                    function f($token): void {
+                        if ($token[0] !== null) {
+                            g($token);
+                        }
+                    }
+
+                    /** @param list{int, string}|string $_token */
+                    function g($_token): void {}',
+            ],
+            'checkOfAnOffsetOfAnArrayOrArrayAccessOfMixedNarrowsTheItemOfTheArray' => [
+                'code' => '<?php
+                    /** @param array{e: int|null}|ArrayObject<string, mixed> $a */
+                    function f($a): void {
+                        if ($a["e"] !== null) {
+                            /** @psalm-check-type-exact $a = array{e: int}|ArrayObject<string, mixed> */;
+                        } else {
+                            /** @psalm-check-type-exact $a = array{e: null}|ArrayObject<string, mixed> */;
+                        }
+                    }
+
+                    /** @param array{e: false}|ArrayObject<string, mixed> $a */
+                    function g($a): void {
+                        if ($a["e"]) {
+                            /** @psalm-check-type-exact $a = ArrayObject<string, mixed> */;
+                        }
+                    }',
+            ],
             'checkOfAPropertyOfAnObjectShapeOrClassKeepsThePropertyOfTheShape' => [
                 'code' => '<?php
                     final class A {
@@ -2945,6 +2998,57 @@ final class ConditionalTest extends TestCase
 
                         if (is_string($o->a)) {
                             /** @psalm-check-type-exact $o = A */;
+                        }
+                    }',
+            ],
+            'checkOfAPropertyOfATemplateTypeNarrowsItInAnObjectShapeOrClass' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                    }
+
+                    /**
+                     * @template T of int|string
+                     * @param object{a: T}|A $o
+                     */
+                    function f(object $o): void {
+                        if (is_int($o->a)) {
+                            g($o);
+                        }
+                    }
+
+                    /** @param object{a: int}|A $_o */
+                    function g(object $_o): void {}',
+            ],
+            'checkThatAMissingPropertyPassesKeepsTheObjectShapeWhereItIsOptional' => [
+                'code' => '<?php
+                    final class A {
+                        public string $a = "";
+                    }
+
+                    /** @param object{a?: int}|A $o */
+                    function f(object $o): void {
+                        if (!is_int($o->a)) {
+                            /** @psalm-check-type-exact $o = A|object{a?: int} */;
+                        }
+                    }',
+            ],
+            'checkOfAPropertyThatMayBeAStringableObjectNarrowsItInAnObjectShapeOrClass' => [
+                'code' => '<?php
+                    final class S {
+                        public function __toString(): string {
+                            return "";
+                        }
+                    }
+
+                    final class A {
+                        public string $a = "";
+                    }
+
+                    /** @param object{a: S|int}|A $o */
+                    function f(object $o): void {
+                        if (is_scalar($o->a)) {
+                            /** @psalm-check-type-exact $o = A|object{a: int} */;
                         }
                     }',
             ],
