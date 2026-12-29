@@ -259,11 +259,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                                 $item->value,
                                 $item->byRef,
                                 false,
-                                $item->getAttributes(),
+                                [ArgumentAnalyzer::GIVEN_BY_CODE_ATTRIBUTE => true] + $item->getAttributes(),
                             ),
                             $list->items,
                         )
-                        : [new VirtualArg($list, false, true)],
+                        : [new VirtualArg($list, false, true, [ArgumentAnalyzer::GIVEN_BY_CODE_ATTRIBUTE => true])],
                     $stmt->getAttributes(),
                 );
             }
@@ -1000,6 +1000,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                             $stmt->getArgs(),
                             $statements_analyzer->node_data,
                             $context->strict_types,
+                            $context,
+                            $codebase,
                         ),
                         $codebase,
                         $context,
@@ -1098,6 +1100,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt->getArgs(),
                 $statements_analyzer->node_data,
                 $context->strict_types,
+                $context,
+                $statements_analyzer->codebase,
             ),
         );
     }

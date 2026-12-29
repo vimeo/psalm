@@ -1167,6 +1167,23 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'switchOnAnOffsetOfAnArrayOrStringKeepsTheItemsOfTheArray' => [
+                'code' => '<?php
+                    /** @param list<list{int, string, int}|string> $tokens */
+                    function test(array $tokens): void {
+                        if (count($tokens) === 1) {
+                            switch ($tokens[0][0]) {
+                                case T_STRING:
+                                    break;
+                            }
+
+                            test2($tokens);
+                        }
+                    }
+
+                    /** @param list<list{int, string, int}|string> $_tokens */
+                    function test2(array $_tokens): void {}',
+            ],
             'offsetPassedByReferenceInACaseIsNotKeptAsItWasBeforeTheSwitch' => [
                 'code' => '<?php
                     /** @param array{n: float} $a */
@@ -1544,6 +1561,107 @@ final class SwitchTypeTest extends TestCase
                         }
 
                         /** @psalm-check-type-exact $x = 1|null */;
+                    }',
+            ],
+            'switchTrueLastCaseOfAGroupIsAllThatIsLeft' => [
+                'code' => '<?php
+                    /** @param "a"|"b"|"c" $x */
+                    function f(string $x): int {
+                        switch (true) {
+                            case $x === "a":
+                                return 1;
+                            case $x === "b":
+                            case $x === "c":
+                                /** @psalm-check-type-exact $x = "b"|"c" */;
+                                return 2;
+                        }
+                    }',
+            ],
+            'switchTrueGroupNarrowsTheArrayOfTheOffsetsItsCasesTest' => [
+                'code' => '<?php
+                    /** @param array{o?: array{x?: int, y?: int}} $arr */
+                    function nested(array $arr): int {
+                        switch (true) {
+                            case isset($arr["o"]["x"]):
+                            case isset($arr["o"]["y"]):
+                                return count($arr["o"]);
+                            default:
+                                return 0;
+                        }
+                    }
+
+                    /** @param array{a?: int, b?: ?string} $arr */
+                    function flat(array $arr): int {
+                        switch (true) {
+                            case isset($arr["a"]):
+                            case isset($arr["b"]):
+                                /** @psalm-check-type-exact $arr = array{a: int, b?: null|string}|array{b: string} */;
+                                return count($arr);
+                            default:
+                                return 0;
+                        }
+                    }',
+            ],
+            'switchTrueGroupWhereEachCaseTestsAnotherTypeOfTheVariable' => [
+                'code' => '<?php
+                    function f(mixed $m): int {
+                        switch (true) {
+                            case is_int($m) && $m > 3:
+                            case is_string($m) && $m !== "":
+                            case is_array($m) && $m !== []:
+                            case $m === null:
+                                return 1;
+                            default:
+                                return 2;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'switchTrueGroupFallingIntoDefaultKnowsWhatTheEarlierCasesTested' => [
+                'code' => '<?php
+                    function f(?string $s): int {
+                        switch (true) {
+                            case $s === null:
+                                return 2;
+                            case strlen($s) > 3:
+                            default:
+                                return strlen($s);
+                        }
+                    }
+
+                    function g(?DateTime $d, bool $b): int {
+                        switch (true) {
+                            case !$d:
+                                return 2;
+                            case $d->format("Y") === "2000":
+                            case $b:
+                            default:
+                                return 1;
+                        }
+                    }',
+            ],
+            'switchTrueCaseReadAgainAfterAConditionOfTheGroupChangedIt' => [
+                'code' => '<?php
+                    final class A {
+                        public bool $ready = false;
+
+                        public function load(): bool {
+                            $this->ready = (bool) rand(0, 1);
+                            return (bool) rand(0, 1);
+                        }
+
+                        public function f(): int {
+                            switch (true) {
+                                case $this->ready:
+                                case $this->load():
+                                case $this->ready:
+                                    return 1;
+                                default:
+                                    return 2;
+                            }
+                        }
                     }',
             ],
             'emptyCasesAfterACaseFallingThroughItsStatementsDoNotRunThem' => [
@@ -7036,6 +7154,67 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34 - Cannot resolve types for $a - Foo does not contain Bar',
+            ],
+            'switchTrueCaseInsideAGroupRepeatsAnother' => [
+                'code' => '<?php
+                    function f(int $a, bool $b, bool $c): int {
+                        switch (true) {
+                            case $b && $c:
+                            case $a > 5:
+                            case $b && $c:
+                            case $a === 3:
+                                return 1;
+                            default:
+                                return 2;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:40',
+            ],
+            'switchTrueCaseInsideAGroupThatAlwaysMatches' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    function f(Foo $a, bool $b, bool $c): int {
+                        switch (true) {
+                            case $b:
+                            case $a instanceof Foo:
+                            case $c:
+                                return 1;
+                            default:
+                                return 2;
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
+            ],
+            'switchTrueCaseRepeatedInAGroupFallingIntoDefault' => [
+                'code' => '<?php
+                    function f(int $a, bool $b, bool $c): int {
+                        switch (true) {
+                            case $a === 1:
+                                return 1;
+                            case $b && $c:
+                            case $a > 5:
+                            case $b && $c:
+                            default:
+                                return 2;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:40',
+            ],
+            'switchTrueBodyIsAnalysedAfterASuppressedUndefinedClassInItsGroup' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedClass */
+                    function f(bool $b, bool $c, ?string $s): int {
+                        switch (true) {
+                            case $b:
+                            case \UndefinedOne::foo():
+                            case $c:
+                                return strlen($s);
+                            default:
+                                return 0;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:47',
             ],
             'switchReturnTypeWithFallthroughAndBreak' => [
                 'code' => '<?php
