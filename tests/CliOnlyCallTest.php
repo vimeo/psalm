@@ -200,6 +200,20 @@ final class CliOnlyCallTest extends TestCase
                         $job->run();
                     }',
             ],
+            'cliOnlyAnonymousClassDeclaredInCliOnlyCodeImplementingAnInterface' => [
+                'code' => '<?php
+                    interface Job {
+                        public function run(): void;
+                    }
+
+                    /** @psalm-cli-only */
+                    function main(): void {
+                        $job = new /** @psalm-cli-only */ class implements Job {
+                            public function run(): void {}
+                        };
+                        $job->run();
+                    }',
+            ],
             'cliOnlyMethodOverridingACliOnlyMethod' => [
                 'code' => '<?php
                     interface Command {
