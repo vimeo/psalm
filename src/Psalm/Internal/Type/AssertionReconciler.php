@@ -1604,12 +1604,14 @@ final class AssertionReconciler extends Reconciler
                 $assertion instanceof IsLooselyEqual,
             );
 
-            // a key or a value of the bound of T can be one of key-of<T> or value-of<T>
+            // a key or a value of the bound of T can be one of key-of<T> or value-of<T>, and the same for
+            // key-of<properties-of<T>> and value-of<properties-of<T>>
             if (!$intersection_type
-                && ($new_type_part instanceof TTemplateKeyOf || $new_type_part instanceof TTemplateValueOf)
-                && ($bound = $new_type_part instanceof TTemplateKeyOf
-                    ? TKeyOf::getArrayKeyType($new_type_part->as)
-                    : TValueOf::getValueType($new_type_part->as, $codebase)) !== null
+                && ($new_type_part instanceof TTemplateKeyOf
+                    || $new_type_part instanceof TTemplateValueOf
+                    || $new_type_part instanceof TKeyOf
+                    || $new_type_part instanceof TValueOf)
+                && ($bound = TemplateKeyOrValueOf::getBound($new_type_part, $codebase)) !== null
                 && ($overlap = Type::intersectUnionTypes($existing_var_type, $bound, $codebase)) !== null
                 && !$overlap->isNever()
             ) {
@@ -1718,13 +1720,7 @@ final class AssertionReconciler extends Reconciler
      */
     private static function getJuggledBound(Codebase $codebase, Atomic $new_type_part, Union $existing_var_type): array
     {
-        if (!$new_type_part instanceof TTemplateKeyOf && !$new_type_part instanceof TTemplateValueOf) {
-            return [$new_type_part];
-        }
-
-        $bound = $new_type_part instanceof TTemplateKeyOf
-            ? TKeyOf::getArrayKeyType($new_type_part->as)
-            : TValueOf::getValueType($new_type_part->as, $codebase);
+        $bound = TemplateKeyOrValueOf::getBound($new_type_part, $codebase);
 
         if ($bound === null || Type::intersectUnionTypes($existing_var_type, $bound, $codebase) !== null) {
             return [$new_type_part];
