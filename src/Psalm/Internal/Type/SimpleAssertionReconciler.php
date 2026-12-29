@@ -2505,7 +2505,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $array = $type->getAtomicTypes()['array'] ?? null;
 
-        if (!$array instanceof TArray || !$array->isEmptyArray() || $type->isSingle()) {
+        if (!$array instanceof TArray || !$array->isEmptyArray() || count($type->getAtomicTypes()) === 1) {
             return $type;
         }
 
