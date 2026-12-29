@@ -23,7 +23,7 @@ final class HasMethod extends Assertion
     }
 
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): DoesNotHaveMethod
     {
         return new DoesNotHaveMethod($this->method, $this->callable);
     }

@@ -1499,7 +1499,7 @@ final class TryAnalyzer
         }
 
         foreach ($try_end_context->arrays_before_item_writes as $item_var_id => $item_write) {
-            [$array_before, $array_type_id, $array_var_id] = $item_write;
+            [$array_before, $array_type_id, $array_var_id, , $key_added] = $item_write;
 
             $array_before_try = IfElseAnalyzer::getArrayHeldAsItem(
                 $old_context->vars_in_scope,
@@ -1536,6 +1536,7 @@ final class TryAnalyzer
                 $catch_context->vars_in_scope[$array_var_id]->getId(),
                 $array_var_id,
                 $catch_context->parent_remove_vars,
+                $key_added,
             ];
         }
     }
@@ -1824,14 +1825,14 @@ final class TryAnalyzer
     }
 
     /**
-     * A function call, or a method call without arguments, whose result the analysis remembers
+     * A function or method call whose result the analysis remembers
      *
      * @psalm-pure
      */
     private static function isRememberedCallId(string $var_id): bool
     {
         return ExpressionIdentifier::isFunctionCallId($var_id)
-            || (str_contains($var_id, '->') && str_ends_with($var_id, '()'));
+            || (str_contains($var_id, '->') && str_ends_with($var_id, ')'));
     }
 
     /**
