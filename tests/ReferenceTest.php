@@ -338,6 +338,50 @@ final class ReferenceTest extends TestCase
                         return $m;
                     }',
             ],
+            'itemUnderAVariableKeyOfAPartlyDefinedVariableBoundByReferenceCreatesTheArray' => [
+                'code' => '<?php
+                    function branch(string $k, bool $c): array {
+                        if ($c) {
+                            $m = ["z" => 1];
+                        }
+                        $r = &$m[$k]["x"];
+                        /** @psalm-check-type-exact $m = array{z?: 1} */;
+                        $r = 1;
+
+                        return $m;
+                    }
+
+                    function maybeNull(string $k, bool $c, stdClass $o): void {
+                        if ($c) {
+                            $m = null;
+                        }
+                        $o->item = &$m[$k];
+                        /** @psalm-check-type-exact $m = non-empty-array<array-key, mixed> */;
+                    }
+
+                    function maybeMixed(string $k, bool $c, mixed $value): void {
+                        if ($c) {
+                            $m = $value;
+                        }
+                        $r = &$m[$k];
+                        /** @psalm-check-type-exact $m = mixed */;
+                        $r = 1;
+                    }
+
+                    function caught(int $k): array {
+                        try {
+                            $m = [random_int(0, 1)];
+                        } catch (Exception $_) {
+                        }
+                        $r = &$m[$k];
+                        $r = 1;
+
+                        return $m;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidArrayAccess', 'InvalidArrayOffset', 'MixedArrayAccess', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'arrayCreatedByAnItemPassedByReferenceInAnIfIsReadInACoalesce' => [
                 'code' => '<?php
                     function f(string $s): string {
