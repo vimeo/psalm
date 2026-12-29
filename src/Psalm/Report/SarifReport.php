@@ -8,6 +8,7 @@ use Override;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\DataFlowNodeData;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\Json\Json;
 use Psalm\Report;
 
@@ -89,6 +90,20 @@ final class SarifReport extends Report
                 ],
             ],
         ];
+
+        if (Deadline::hasStopped()) {
+            $report['runs'][0]['invocations'] = [
+                [
+                    'executionSuccessful' => false,
+                    'toolExecutionNotifications' => [
+                        [
+                            'level' => 'error',
+                            'message' => ['text' => Deadline::getSummary(Config::getInstance())],
+                        ],
+                    ],
+                ],
+            ];
+        }
 
         // the last issue of each type
         $rule_issues = [];

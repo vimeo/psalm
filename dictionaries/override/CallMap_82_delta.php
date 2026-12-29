@@ -104,11 +104,26 @@ return array (
         'skip=' => 'int',
       ),
     ),
+    'dba_fetch\'1' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|string',
+        'key' => 'array<array-key, mixed>|string',
+        'skip' => 'resource',
+      ),
+      'new' => 
+      array (
+        0 => 'false|string',
+        'key' => 'array<array-key, mixed>|string',
+        'dba' => 'resource',
+      ),
+    ),
     'dba_open' => 
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
         'handler=' => 'string',
@@ -116,7 +131,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
         'handler=' => 'null|string',
@@ -129,7 +144,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
         'handler=' => 'string',
@@ -137,7 +152,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
         'handler=' => 'null|string',

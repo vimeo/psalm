@@ -2262,6 +2262,214 @@ final class ClosureTest extends TestCase
                             || viaClosure($f) === \'' . str_repeat('a', 80) . '2\';
                     }',
             ],
+            'closureCalledOnAnObjectRunsInItsClassScope' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var int */
+                        protected $value = 1;
+                    }
+
+                    function readCaptured(Box $box): int {
+                        return (fn (): int => $box->value)->call($box);
+                    }
+
+                    function readThis(Box $box): int {
+                        return (function (): int {
+                            return $this->value;
+                        })->call($box);
+                    }
+
+                    final class Reader {
+                        public function read(Box $box): int {
+                            return (function (): int {
+                                /** @psalm-check-type-exact $this = Box */;
+                                return $this->value;
+                            })->call($box);
+                        }
+                    }',
+            ],
+            'closureBoundToAClassScopeRunsInIt' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var int */
+                        private static $count = 1;
+
+                        /** @var string */
+                        private $name = "a";
+                    }
+
+                    $byName = Closure::bind(static fn (): int => A::$count, null, "A");
+                    $byClass = Closure::bind(static fn (): int => A::$count, null, A::class);
+
+                    function renameA(A $a): void {
+                        $byObject = Closure::bind(fn () => $a->name = "b", null, $a);
+                        $byThis = (function (): string {
+                            return $this->name;
+                        })->bindTo($a, A::class);
+                    }',
+            ],
+            'closureBoundToAnObjectOfAnUnknownClassAndAClassScopeHasAThisOfTheScope' => [
+                'code' => '<?php
+                    class Target {
+                        protected int $value = 1;
+                    }
+
+                    abstract class Base {
+                        protected int $value = 2;
+                    }
+
+                    final class Holder extends Base {
+                        public function __construct(private Target $target, private ?Target $maybe) {}
+
+                        public function getTarget(): Target {
+                            return $this->target;
+                        }
+
+                        public function read(): ?Closure {
+                            return Closure::bind(function (): int {
+                                return $this->value;
+                            }, $this->target, Target::class);
+                        }
+
+                        public function readBindTo(): ?Closure {
+                            return (function (): int {
+                                return $this->value;
+                            })->bindTo($this->getTarget(), Target::class);
+                        }
+
+                        public function readNullable(): ?Closure {
+                            $t = $this->maybe;
+                            return Closure::bind(function (): int {
+                                return $this->value;
+                            }, $t, Target::class);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureReboundToItsThisKeepsWhatIsKnownOfTheReadonlyProperties' => [
+                'code' => '<?php
+                    final class Leaf {
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    abstract class Base {
+                        public function __construct(protected readonly ?Leaf $inherited) {}
+                    }
+
+                    final class Narrowed extends Base {
+                        public function __construct(private readonly ?Leaf $leaf, ?Leaf $inherited) {
+                            parent::__construct($inherited);
+                        }
+
+                        public function viaCall(): string {
+                            if ($this->leaf === null) {
+                                return "";
+                            }
+
+                            return (fn (): string => $this->leaf->name())->call($this);
+                        }
+
+                        public function viaBind(): string {
+                            if ($this->leaf === null) {
+                                return "";
+                            }
+
+                            return (string) Closure::bind(fn (): string => $this->leaf->name(), $this, Narrowed::class)?->__invoke();
+                        }
+
+                        public function viaBindTo(): string {
+                            if ($this->leaf === null) {
+                                return "";
+                            }
+
+                            return (string) (fn (): string => $this->leaf->name())->bindTo($this, $this)?->__invoke();
+                        }
+
+                        public function inTheScopeOfTheParent(): string {
+                            if ($this->inherited === null) {
+                                return "";
+                            }
+
+                            return (string) Closure::bind(fn (): string => $this->inherited->name(), $this, Base::class)?->__invoke();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureReboundWithNamedArguments' => [
+                'code' => '<?php
+                    final class Target {
+                        public function __construct(private int $value) {}
+                    }
+
+                    function bind(Target $target): ?Closure {
+                        return Closure::bind(newScope: Target::class, newThis: $target, closure: function (): int {
+                            return $this->value;
+                        });
+                    }
+
+                    function bindTo(Target $target): ?Closure {
+                        return (function (): int {
+                            return $this->value;
+                        })->bindTo(newScope: Target::class, newThis: $target);
+                    }
+
+                    function call(Target $target): int {
+                        return (function (): int {
+                            return $this->value;
+                        })->call(newThis: $target);
+                    }
+
+                    function callWithArguments(Target $target): int {
+                        return (function (int $a, int $b): int {
+                            return $this->value + $a + $b;
+                        })->call(newThis: $target, b: 1, a: 2);
+                    }
+
+                    function callWithNewThisAssignedByTheArgumentBefore(): mixed {
+                        return (fn(Target $a): bool => $a == new Target(1))->call(a: $target = new Target(1), newThis: $target);
+                    }
+
+                    $bound = Closure::bind(newThis: null, closure: static fn(): int => 1);
+                    $called = (fn(): int => 1)->call(newThis: new stdClass());',
+                'assertions' => [
+                    '$bound===' => 'Closure[pure]():1|null',
+                    '$called===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureCalledOnAnObjectHasItsTypeAsThis' => [
+                'code' => '<?php
+                    class Fluent {
+                        public function viaCall(): static {
+                            return (function (): static {
+                                return $this;
+                            })->call($this);
+                        }
+                    }
+
+                    /** @template T */
+                    final class Gen {
+                        /** @var T|null */
+                        public mixed $v = null;
+                    }
+
+                    /** @param Gen<int> $g */
+                    function gen(Gen $g): ?int {
+                        return (function (): ?int {
+                            return $this->v;
+                        })->call($g);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'closureFromCallableOfAMethodReturningStaticBindsItToThis' => [
                 'code' => '<?php
                     class Foo {
@@ -5576,6 +5784,31 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => ['MixedArgument'],
                 'php_version' => '8.1',
             ],
+            'FirstClassCallable:NamedFunction:SignatureTakingTheArgumentsOfACallback' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<string> $versions */
+                    function sortVersions(array $versions): void {
+                        usort($versions, version_compare(...));
+                        usort($versions, 'version_compare');
+                        $compare = version_compare(...);
+                        usort($versions, $compare);
+                    }
+
+                    /** @param callable(string, array<string, string>): string $replacer */
+                    function replace(callable $replacer): string {
+                        return $replacer("a", ["a" => "b"]);
+                    }
+
+                    function replaceAll(): string {
+                        $replacer = strtr(...);
+                        return replace($replacer) . replace(strtr(...)) . replace('strtr');
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'FirstClassCallable:InstanceMethod:InheritedReturnType' => [
                 'code' => '<?php
                     interface Counter {
@@ -6111,7 +6344,7 @@ final class ClosureTest extends TestCase
                     takesIntToHolder(C::create(...));',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'FirstClassCallable:WithArrayMap' => [
                 'code' => '<?php
@@ -6790,6 +7023,9 @@ final class ClosureTest extends TestCase
                 'code' => '<?php
                     /** @psalm-suppress UndefinedFunction */
                     unknown(...);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'reconcileClosure' => [
                 'code' => '<?php
@@ -10012,6 +10248,67 @@ final class ClosureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'closureCalledOnAnObjectCannotReadThePrivatePropertyOfAnotherClass' => [
+                'code' => '<?php
+                    final class Box {}
+
+                    final class Secret {
+                        /** @var int */
+                        private $value = 1;
+                    }
+
+                    function read(Box $box, Secret $secret): int {
+                        return (fn (): int => $secret->value)->call($box);
+                    }',
+                'error_message' => 'InaccessibleProperty',
+            ],
+            'closureBoundInALoopToAnObjectOfClassesNoLongerKnownIsNotRebound' => [
+                'code' => '<?php
+                    final class A {
+                        private int $a = 1;
+                    }
+
+                    final class B {
+                        private string $a = "b";
+                    }
+
+                    function f(): void {
+                        $box = new A();
+                        for ($i = 0; $i < 2; $i++) {
+                            $r = Closure::bind(function (): mixed {
+                                return $this->a;
+                            }, $box, $box);
+                            $box = $i === 0 ? new B() : $box;
+                        }
+                    }',
+                'error_message' => 'InvalidScope',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'closureBoundToAnObjectWithoutANewScopeKeepsItsScope' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var int */
+                        private $value = 1;
+                    }
+
+                    function read(Box $box): ?Closure {
+                        return Closure::bind(fn (): int => $box->value, $box);
+                    }',
+                'error_message' => 'InaccessibleProperty',
+            ],
+            'staticClosureCalledOnAnObjectKeepsItsScope' => [
+                'code' => '<?php
+                    final class Box {
+                        /** @var int */
+                        private $value = 1;
+                    }
+
+                    function read(Box $box): int {
+                        return (static fn (): int => $box->value)->call($box);
+                    }',
+                'error_message' => 'InaccessibleProperty',
+            ],
             'thisInStaticClosure' => [
                 'code' => '<?php
                     class C {
@@ -10073,6 +10370,34 @@ final class ClosureTest extends TestCase
                         function f(): void {}
                     PHP,
                 'error_message' => 'ParseError - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:7 - Cannot create Closure as attribute argument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:NamedFunction:SignatureNotTakingTheArguments' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param callable(int): int $cb */
+                    function takeInts(callable $cb): void {}
+
+                    function f(): void {
+                        takeInts(version_compare(...));
+                    }
+                    PHP,
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'FirstClassCallable:NamedFunction:SignatureNotTakingExcessArguments' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param callable(string, string, string, string): string $cb */
+                    function takes4(callable $cb): void {}
+
+                    function f(): void {
+                        takes4(strtr(...));
+                    }
+                    PHP,
+                'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

@@ -80,7 +80,7 @@ final class TemplateTypeCollector extends TypeVisitor
 
             $this->template_types[] = new TTemplateParam(
                 $type->param_name,
-                $extends ? new Union([$extends]) : Type::getMixed(),
+                $type->union_bound ?? ($extends ? new Union([$extends]) : Type::getMixed()),
                 $type->defining_class,
             );
         } elseif ($type instanceof TConditional) {

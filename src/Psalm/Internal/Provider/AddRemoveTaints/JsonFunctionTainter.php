@@ -7,7 +7,6 @@ namespace Psalm\Internal\Provider\AddRemoveTaints;
 use Override;
 use PhpParser;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\RemoveTaintsInterface;
@@ -48,7 +47,11 @@ final class JsonFunctionTainter implements RemoveTaintsInterface
             || !$item instanceof PhpParser\Node\Expr\FuncCall
             || $item->isFirstClassCallable()
             || !$item->name instanceof PhpParser\Node\Name
-            || !FunctionCallAnalyzer::callsGlobalFunction($statements_analyzer, $item->name, 'json_encode')
+            || $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                $item->name,
+                $statements_analyzer,
+                ['json_encode'],
+            ) === null
             || array_any($item->getArgs(), static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)
         ) {
             return 0;

@@ -8,6 +8,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Crash\CrashContext;
+use Psalm\Internal\Deadline;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\Fork\InitScannerTask;
 use Psalm\Internal\Fork\Pool;
@@ -22,6 +23,7 @@ use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\IssueBuffer;
+use Psalm\Progress\Phase;
 use Psalm\Progress\Progress;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
@@ -125,9 +127,18 @@ final class Scanner
     private array $deep_scanned_classlike_files = [];
 
     /**
-     * @var array<string, true>
+     * The stub files => whether the stub comes with Psalm
+     *
+     * @var array<string, bool>
      */
     private array $stub_files = [];
+
+    /**
+     * The files asked for so far => whether they are files of a library
+     *
+     * @var array<string, bool>
+     */
+    private array $library_files = [];
 
     /**
      * @var array<string, string>
@@ -298,9 +309,9 @@ final class Scanner
     /**
      * @psalm-external-mutation-free
      */
-    public function addStubFileToDeepScan(string $file_path): void
+    public function addStubFileToDeepScan(string $file_path, bool $is_bundled = false): void
     {
-        $this->stub_files[strtolower($file_path)] = true;
+        $this->stub_files[strtolower($file_path)] = $is_bundled;
         $this->addFileToDeepScan($file_path);
     }
 
@@ -310,6 +321,21 @@ final class Scanner
     public function isStubFile(string $file_path): bool
     {
         return isset($this->stub_files[strtolower($file_path)]);
+    }
+
+    public function isLibraryFile(string $file_path): bool
+    {
+        return $this->library_files[$file_path] ??= $this->config->isLibraryFile($file_path);
+    }
+
+    /**
+     * Whether the file is a stub that comes with Psalm, rather than one of the config or of a plugin
+     *
+     * @psalm-mutation-free
+     */
+    public function isBundledStubFile(string $file_path): bool
+    {
+        return $this->stub_files[strtolower($file_path)] ?? false;
     }
 
     /**
@@ -343,6 +369,14 @@ final class Scanner
     public function setClassLikeFilePath(string $fq_classlike_name_lc, string $file_path): void
     {
         $this->classlike_files[$fq_classlike_name_lc] = $file_path;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function hasClassLikeFilePath(string $fq_classlike_name_lc): bool
+    {
+        return isset($this->classlike_files[$fq_classlike_name_lc]);
     }
 
     /**
@@ -466,7 +500,7 @@ final class Scanner
     public function scanFiles(ClassLikes $classlikes, int $pool_size = 1): bool
     {
         $has_changes = false;
-        while ($this->files_to_scan || $this->classes_to_scan) {
+        while (($this->files_to_scan || $this->classes_to_scan) && !Deadline::hasStopped()) {
             if ($this->files_to_scan) {
                 if ($this->scanFilePaths($pool_size)) {
                     $has_changes = true;
@@ -622,7 +656,7 @@ final class Scanner
 
         $this->files_to_scan = [];
 
-        if (!$files_to_scan) {
+        if ($files_to_scan === []) {
             return false;
         }
 
@@ -644,6 +678,13 @@ final class Scanner
             $this->scanInPool($files_to_scan, $pool_size);
         } else {
             foreach ($files_to_scan as $file_path => $_) {
+                // a worker scans what its file needs, and stops with the parent
+                if (!$this->is_forked && Deadline::passed()) {
+                    Deadline::stop(Phase::SCAN);
+
+                    break;
+                }
+
                 $this->scanAPath($file_path);
                 $this->progress->taskDone(0);
             }
@@ -694,7 +735,7 @@ final class Scanner
         await($pool->runAll(new InitScannerTask));
         Perf\Collector::poolStep('init_us');
         $remaining = count($files_to_scan);
-        $pool->run(
+        $scanned = $pool->run(
             $files_to_scan,
             ScannerTask::class,
             function () use (&$remaining): void {
@@ -714,6 +755,10 @@ final class Scanner
                 Perf\Collector::mergeDone();
             },
         );
+
+        if ($scanned < count($files_to_scan)) {
+            Deadline::stop(Phase::SCAN);
+        }
 
         $this->file_storage_provider->orderScanned(
             $earlier_file_storages,
@@ -811,18 +856,8 @@ final class Scanner
                     $reflected_class = new ReflectionClass($fq_classlike_name);
                     $this->reflection->registerClass($reflected_class);
                     $this->reflected_classlikes_lc[$fq_classlike_name_lc] = true;
-                } elseif ($this->fileExistsForClassLike($classlikes, $fq_classlike_name)) {
-                    $requested_name_lc = $fq_classlike_name_lc;
-
-                    // a name the autoloader finds a file for is declared there, whatever a class_alias() gives it
-                    if (!isset($this->classlike_files[$fq_classlike_name_lc])) {
-                        $fq_classlike_name_lc = $classlikes->getUnAliasedNameLc($fq_classlike_name_lc);
-                    }
-
-                    // even though we've checked this above, calling the method invalidates it
-                    if (isset($this->classlike_files[$fq_classlike_name_lc])) {
-                        $this->queueFileOfClassLike($fq_classlike_name_lc, $requested_name_lc);
-                    }
+                } elseif (($found_name_lc = $this->findFileOfClassLike($classlikes, $fq_classlike_name)) !== null) {
+                    $this->queueFileOfClassLike($found_name_lc, $fq_classlike_name_lc);
                 } elseif (($file_path = $this->getUnscannedProjectFileOfPreviousRun($fq_classlike_name_lc)) !== null) {
                     // a run scanning part of the project finds a class-like no autoloader finds in the file of the
                     // previous run, and looks for it again once that file is scanned
@@ -930,6 +965,18 @@ final class Scanner
 
             foreach ($shallow_storage->classlikes_in_file as $fq_classlike_name_lc => $_) {
                 $this->codebase->classlike_storage_provider->cache?->forget($fq_classlike_name_lc, $file_path);
+            }
+
+            $file_storage = $this->file_storage_provider->create($file_path);
+        } elseif ($from_cache && !$will_analyze && $file_storage->has_function_like_constants) {
+            // the constants of the file are those of a scan that visited its functions and methods, which a shallow
+            // one doesn't: scan it shallowly, for every reader of the storage to see what a fresh scan gives, and
+            // keep the storages of the deep scan in the cache
+            $from_cache = false;
+            $this->doNotCacheCurrentFile();
+
+            if (Perf\Collector::$enabled) {
+                Perf\Collector::setScan('rescanned_shallow', strlen($file_contents));
             }
 
             $file_storage = $this->file_storage_provider->create($file_path);
@@ -1235,13 +1282,16 @@ final class Scanner
     }
 
     /**
-     * Checks whether a class exists, and if it does then records what file it's in
-     * for later checking
+     * Records the file of a class-like. The class-like exists only once the scan of the file declares it: the file
+     * may not parse in the analysed PHP version.
+     *
+     * @return lowercase-string|null the name the file is recorded under: the real one for an alias the autoloader
+     *     loaded. Null without a file.
      */
-    private function fileExistsForClassLike(ClassLikes $classlikes, string $fq_class_name): bool
+    private function findFileOfClassLike(ClassLikes $classlikes, string $fq_class_name): ?string
     {
         if ($fq_class_name === 'self') {
-            return false;
+            return null;
         }
 
         $fq_class_name_lc = strtolower($fq_class_name);
@@ -1253,7 +1303,7 @@ final class Scanner
 
             $this->setClassLikeFilePath($fq_class_name_lc, self::getRealPath($composer_file_path));
 
-            return true;
+            return $fq_class_name_lc;
         }
 
         $provided_file_path = $this->config->eventDispatcher->dispatchClassFilePath($fq_class_name);
@@ -1263,7 +1313,7 @@ final class Scanner
 
             $this->setClassLikeFilePath($fq_class_name_lc, self::getRealPath($provided_file_path));
 
-            return true;
+            return $fq_class_name_lc;
         }
 
         $reflected_class = ErrorHandler::runWithExceptionsSuppressed(
@@ -1290,33 +1340,26 @@ final class Scanner
         );
 
         if (null === $reflected_class) {
-            return false;
+            return null;
         }
 
         $file_path = (string)$reflected_class->getFileName();
 
-        // if the file was autoloaded but exists in evaled code only, return false
+        // if the file was autoloaded but exists in evaled code only, there is no file to scan
         if (!file_exists($file_path)) {
-            return false;
+            return null;
         }
 
         $new_fq_class_name = $reflected_class->getName();
+        $new_fq_class_name_lc = strtolower($new_fq_class_name);
 
-        if (strtolower($new_fq_class_name) !== $fq_class_name_lc) {
+        if ($new_fq_class_name_lc !== $fq_class_name_lc) {
             $classlikes->addClassAlias($new_fq_class_name, $fq_class_name);
         }
 
-        $fq_class_name = $new_fq_class_name;
+        $this->setClassLikeFilePath($new_fq_class_name_lc, $file_path);
 
-        if ($reflected_class->isInterface()) {
-            $classlikes->addFullyQualifiedInterfaceName($fq_class_name, $file_path);
-        } elseif ($reflected_class->isTrait()) {
-            $classlikes->addFullyQualifiedTraitName($fq_class_name, $file_path);
-        } else {
-            $classlikes->addFullyQualifiedClassName($fq_class_name, $file_path);
-        }
-
-        return true;
+        return $new_fq_class_name_lc;
     }
 
     /** realpath() gives false for a file in a phar */

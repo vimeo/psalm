@@ -12,13 +12,13 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\TimingComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -231,10 +231,7 @@ final class NamedFunctionCallHandler
         self::checkForbiddenFunction($statements_analyzer, $stmt, $function_id);
         self::checkDeprecatedArguments($statements_analyzer, $stmt, $function_id);
 
-        if ($function_id === 'get_class'
-            || $function_id === 'gettype'
-            || $function_id === 'get_debug_type'
-        ) {
+        if (in_array($function_id, ['get_class', 'gettype', 'get_debug_type'], true)) {
             self::handleDependentTypeFunction(
                 $statements_analyzer,
                 $stmt,
@@ -251,14 +248,12 @@ final class NamedFunctionCallHandler
         $args = ArgumentsAnalyzer::getCallMapArgs($function_id, $stmt->getArgs());
         $first_arg = $args[0] ?? null;
 
-        if ($function_id === 'method_exists') {
-            $second_arg = $args[1] ?? null;
-
-            if (!$first_arg?->value instanceof PhpParser\Node\Expr\Variable
-                || !$second_arg?->value instanceof PhpParser\Node\Scalar\String_
-            ) {
-                $context->check_methods = false;
-            }
+        if (in_array($function_id, ['function_exists', 'method_exists', 'is_callable'], true)) {
+            $context->phantom_functions += GuardedClasses::getCheckedFunctions(
+                $statements_analyzer,
+                $function_id,
+                $args,
+            );
 
             return;
         }
@@ -280,11 +275,7 @@ final class NamedFunctionCallHandler
             }
         }
 
-        if ($function_id === 'class_alias'
-            || $function_id === 'class_exists'
-            || $function_id === 'interface_exists'
-            || $function_id === 'enum_exists'
-        ) {
+        if (in_array($function_id, ['class_alias', 'class_exists', 'interface_exists', 'enum_exists'], true)) {
             self::handleClassLikeDeclarationCheck($codebase, $args, $function_id, $context);
 
             return;
@@ -304,22 +295,6 @@ final class NamedFunctionCallHandler
                 $context->check_classes = false;
             }
 
-            return;
-        }
-
-        if ($function_id === 'function_exists') {
-            if ($first_arg && $first_arg->value instanceof PhpParser\Node\Scalar\String_) {
-                $context->phantom_functions[strtolower(ltrim($first_arg->value->value, '\\'))] = true;
-            } else {
-                $context->check_functions = false;
-            }
-
-            return;
-        }
-
-        if ($function_id === 'is_callable') {
-            $context->check_methods = false;
-            $context->check_functions = false;
             return;
         }
 
@@ -605,12 +580,10 @@ final class NamedFunctionCallHandler
             if (!$context->inside_negation) {
                 $context->check_consts = false;
             }
-        } elseif (isset($codebase->file_storage_provider->get($statements_analyzer->getFilePath())
-                ->declared_constants[CodeUseGraph::constantMemberId($fq_const_name)])
-            && !$context->hasVariable($fq_const_name)
-        ) {
-            // a constant the file declares further down is known with its type once it is checked,
-            // in this context only: setConstType() would count it as declared for the whole file
+        } elseif (!$context->hasVariable($fq_const_name)) {
+            // a known constant has its type in this context only, so that the clause of the check narrows it and is
+            // settled as for an unknown one: setConstType() would count a constant the file declares further down as
+            // declared for the whole file
             $context->vars_in_scope[$fq_const_name] = $const_type;
             $context->constants[$fq_const_name] = $const_type;
         }
@@ -698,6 +671,13 @@ final class NamedFunctionCallHandler
                 $statements_analyzer->node_data->getType($args[1]->value) ?? Type::getMixed(),
                 $context,
             );
+
+            $codebase = $statements_analyzer->codebase;
+            if (ConstFetchAnalyzer::getIntroducingPhpVersionId($codebase, $fq_const_name) !== null) {
+                $var_id = Context::PHP_CONSTANT_VAR_ID_PREFIX . $fq_const_name;
+                $context->vars_in_scope[$var_id] = Type::getTrue();
+                $context->assigned_var_ids[$var_id] = (int) $stmt->getAttribute('startFilePos');
+            }
         }
     }
 
@@ -768,7 +748,7 @@ final class NamedFunctionCallHandler
         $location = new CodeLocation($statements_analyzer, $function_name);
 
         IssueBuffer::maybeAdd(
-            $first_arg_type->from_docblock
+            $first_arg_type->from_docblock || $first_arg_type->kind_from_docblock
                 ? new RedundantFunctionCallGivenDocblockType($docblock_message, $location)
                 : new RedundantFunctionCall($message, $location),
             $statements_analyzer->getSuppressedIssues(),
@@ -1017,6 +997,7 @@ final class NamedFunctionCallHandler
                             $atomic_type = new TDependentGetDebugType($var_id);
                         }
 
+                        Context::addVarWithTypeRead($var_id);
                         $statements_analyzer->node_data->setType($real_stmt, new Union([$atomic_type]));
 
                         return;

@@ -29,6 +29,7 @@ use function str_replace;
 use function unlink;
 
 use const DIRECTORY_SEPARATOR;
+use const PHP_BINARY;
 
 /**
  * Runs the psalm, psalter and psalm-refactor commands in a copy of the DummyProjectWithErrors fixture.
@@ -177,5 +178,21 @@ abstract class PsalmEndToEndTestCase extends TestCase
         }
         closedir($dir);
         rmdir($src);
+    }
+
+    /**
+     * @param list<string> $args
+     * @param array<string, string|false> $env
+     */
+    protected function runPsalmInTheProject(array $args, array $env = []): Process
+    {
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--no-progress', ...$args],
+            self::$tmpDir,
+            [...self::agentEnvVarsToUnset(), ...$env],
+        );
+        $process->run();
+
+        return $process;
     }
 }

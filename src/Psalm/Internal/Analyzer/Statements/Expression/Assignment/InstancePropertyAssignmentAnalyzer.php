@@ -150,6 +150,24 @@ final class InstancePropertyAssignmentAnalyzer
             $context->forgetNarrowedShapeProperty($assigned_var_id);
             $context->forgetPropertiesAliasedBy($assigned_var_id);
 
+            // an object shape of the object records the property as written
+            $lhs_var_id = ExpressionIdentifier::getExtendedVarId($stmt->var, $context->self, $statements_analyzer);
+
+            if ($lhs_var_id !== null && isset($context->vars_in_scope[$lhs_var_id])) {
+                $written_type = $context->vars_in_scope[$assigned_var_id] ?? $assignment_value_type;
+                $context->vars_in_scope[$lhs_var_id] = self::addPropertyToStdClassShape(
+                    CallAnalyzer::replacePropertyInCreationShape(
+                        $codebase,
+                        $context->vars_in_scope[$lhs_var_id],
+                        $prop_name,
+                        $written_type,
+                    ),
+                    $prop_name,
+                    $written_type,
+                );
+                CallAnalyzer::updateEnclosingCreationShapes($codebase, $context, $lhs_var_id);
+            }
+
             self::addAssignedTypeToPossibleAliases(
                 $statements_analyzer,
                 $context,
@@ -362,7 +380,7 @@ final class InstancePropertyAssignmentAnalyzer
             ];
         }
 
-        if (!$assigned_properties) {
+        if ($assigned_properties === []) {
             return;
         }
 
@@ -752,27 +770,29 @@ final class InstancePropertyAssignmentAnalyzer
                 continue;
             }
 
-            $bound = $template_class_string->as_type;
+            $bounds = $template_class_string->getBoundNamedObjects();
 
-            if ($bound === null) {
+            if ($bounds === null) {
                 return true;
             }
 
-            if (strtolower($bound->value) === strtolower($class_string->value)) {
-                // a final bound (or an enum) has no subclass: the template can only be the bound itself
-                if ($codebase->classlike_storage_provider->has($bound->value)
-                    && $codebase->classlike_storage_provider->get($bound->value)->final
-                ) {
-                    continue;
+            foreach ($bounds as $bound) {
+                if (strtolower($bound->value) === strtolower($class_string->value)) {
+                    // a final bound (or an enum) has no subclass: the template can only be the bound itself
+                    if ($codebase->classlike_storage_provider->has($bound->value)
+                        && $codebase->classlike_storage_provider->get($bound->value)->final
+                    ) {
+                        continue;
+                    }
+
+                    return true;
                 }
 
-                return true;
-            }
-
-            if ($codebase->classOrInterfaceExists($class_string->value)
-                && $codebase->classExtendsOrImplements($class_string->value, $bound->value)
-            ) {
-                return true;
+                if ($codebase->classOrInterfaceExists($class_string->value)
+                    && $codebase->classExtendsOrImplements($class_string->value, $bound->value)
+                ) {
+                    return true;
+                }
             }
         }
 
@@ -1165,8 +1185,13 @@ final class InstancePropertyAssignmentAnalyzer
         bool $modifies_value,
     ): bool {
         $codebase = $statements_analyzer->codebase;
+        [$fq_class_name, $prop_name] = Properties::splitPropertyId($property_id);
+        $class_storage = $codebase->classlikes->getStorageFor($fq_class_name) ?? $declaring_class_storage;
 
-        if (self::isReadOnlyVirtualProperty($property_storage, $declaring_class_storage)) {
+        if (self::isReadOnlyVirtualProperty($property_storage, $class_storage)
+            && PropertyAccessAnalyzer::findInterfaceWithInheritedHook($codebase, $class_storage, $prop_name, true)
+                === null
+        ) {
             IssueBuffer::maybeAdd(
                 new InaccessibleProperty(
                     'Cannot modify read-only virtual property ' . $property_id,
@@ -1267,6 +1292,8 @@ final class InstancePropertyAssignmentAnalyzer
     /**
      * Whether the constructor has already initialised the property of `$this` that it writes, on every path to the
      * write: writing a readonly one again throws
+     *
+     * @psalm-capabilities read-props
      */
     private static function isInitializedInConstructor(
         StatementsAnalyzer $statements_analyzer,
@@ -2020,6 +2047,7 @@ final class InstancePropertyAssignmentAnalyzer
             return null;
         }
 
+        $lhs_type_part = $codebase->classlikes->withRequiredParentClass($lhs_type_part);
         $intersection_types = $lhs_type_part->getIntersectionTypes() ?: [];
 
         $fq_class_name = $lhs_type_part->value;
@@ -2049,7 +2077,11 @@ final class InstancePropertyAssignmentAnalyzer
                     $statements_analyzer,
                     $context,
                 )
-                    ? PropertyAccessAnalyzer::callsMagicMethod(
+                    ? PropertyAccessAnalyzer::isInheritedFromInterface(
+                        $codebase,
+                        $lhs_type_part->value,
+                        $prop_name,
+                    ) || PropertyAccessAnalyzer::callsMagicMethod(
                         $statements_analyzer,
                         $stmt,
                         $context,
@@ -2505,8 +2537,13 @@ final class InstancePropertyAssignmentAnalyzer
             }
         }
 
+        // the set hook may be the one of another interface than the get hook
+        $set_hook_interface = $property_storage !== null && $property_storage->hook_set === null
+            ? PropertyAccessAnalyzer::findInterfaceWithInheritedHook($codebase, $class_storage, $prop_name, true)
+            : null;
+
         $class_property_type = $codebase->properties->getPropertyType(
-            $property_id,
+            $set_hook_interface !== null ? $set_hook_interface . '::$' . $prop_name : $property_id,
             true,
             $statements_analyzer,
             $context,
@@ -2593,7 +2630,9 @@ final class InstancePropertyAssignmentAnalyzer
         $uses_hooks = $property_storage !== null
             && ($property_storage->hook_set !== null || $property_storage->hook_get !== null)
             && !Properties::isInHookOf($statements_analyzer, $declaring_property_class, $prop_name);
-        $set_hook_write = $interface_setter || ($uses_hooks && $property_storage->hook_set !== null);
+        $set_hook_write = $interface_setter
+            || $set_hook_interface !== null
+            || ($uses_hooks && $property_storage->hook_set !== null);
         $get_hook_read = $uses_hooks && $property_storage->hook_get !== null;
 
         $read_type = null;
@@ -2642,13 +2681,13 @@ final class InstancePropertyAssignmentAnalyzer
      */
     private static function isReadOnlyVirtualProperty(
         PropertyStorage $property_storage,
-        ClassLikeStorage $declaring_class_storage,
+        ClassLikeStorage $class_storage,
     ): bool {
         return $property_storage->is_virtual
             && $property_storage->hook_get !== null
             && $property_storage->hook_set === null
             && !$property_storage->is_abstract
-            && !$declaring_class_storage->is_interface;
+            && !$class_storage->is_interface;
     }
 
     /**
@@ -2766,20 +2805,6 @@ final class InstancePropertyAssignmentAnalyzer
                 $context->vars_in_scope[$var_id] = $assignment_value_type;
             } else {
                 $context->vars_in_scope[$var_id] = Type::getMixed();
-            }
-
-            if ($lhs_var_id !== null && isset($context->vars_in_scope[$lhs_var_id])) {
-                $context->vars_in_scope[$lhs_var_id] = self::addPropertyToStdClassShape(
-                    CallAnalyzer::replacePropertyInCreationShape(
-                        $codebase,
-                        $context->vars_in_scope[$lhs_var_id],
-                        $prop_name,
-                        $context->vars_in_scope[$var_id],
-                    ),
-                    $prop_name,
-                    $context->vars_in_scope[$var_id],
-                );
-                CallAnalyzer::updateEnclosingCreationShapes($codebase, $context, $lhs_var_id);
             }
         }
 

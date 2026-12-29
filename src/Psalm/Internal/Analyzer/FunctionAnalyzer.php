@@ -50,6 +50,8 @@ final class FunctionAnalyzer extends FunctionLikeAnalyzer
      * Whether the storage was built from this declaration. The scanner skips a declaration under a guard it knows
      * to be false (`if (\PHP_VERSION_ID >= 80000)` at PHP 7.4) and takes the function from another one, e.g. in
      * the `else`.
+     *
+     * @psalm-capabilities read-props
      */
     public function isStorageDeclaration(): bool
     {
@@ -115,32 +117,42 @@ final class FunctionAnalyzer extends FunctionLikeAnalyzer
             $function_analyzer = $statements_analyzer->getFunctionAnalyzer($fq_function_name);
 
             if ($function_analyzer && $function_analyzer->getFunctionLikeNode() === $stmt) {
-                $function_analyzer->analyze(
+                $analyze = static function () use (
+                    $codebase,
+                    $statements_analyzer,
+                    $function_analyzer,
                     $function_context,
-                    $statements_analyzer->node_data,
+                    $stmt,
                     $context,
-                );
-
-                if ($config->reportIssueInFile('InvalidReturnType', $statements_analyzer->getFilePath())) {
-                    $method_id = $function_analyzer->getId();
+                ): void {
+                    $function_analyzer->analyze(
+                        $function_context,
+                        $statements_analyzer->node_data,
+                        $context,
+                    );
 
                     $function_storage = $codebase->functions->getStorage(
                         $statements_analyzer,
-                        strtolower($method_id),
+                        strtolower($function_analyzer->getId()),
                     );
-
-                    $return_type = $function_storage->return_type;
-                    $return_type_location = $function_storage->return_type_location;
 
                     $function_analyzer->verifyReturnType(
                         $stmt->getStmts(),
                         $statements_analyzer,
-                        $return_type,
+                        $function_storage->return_type,
                         $statements_analyzer->getFQCLN(),
-                        $return_type_location,
+                        $function_storage->return_type_location,
                         $function_context->has_returned,
                     );
-                }
+                };
+
+                IncludedBodies::analyze(
+                    $statements_analyzer->getFilePath() . "\0" . $stmt->getStartFilePos(),
+                    $function_analyzer,
+                    $function_context,
+                    $context,
+                    $analyze,
+                );
             }
         }
     }
