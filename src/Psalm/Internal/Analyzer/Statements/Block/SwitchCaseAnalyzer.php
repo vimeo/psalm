@@ -166,12 +166,16 @@ final class SwitchCaseAnalyzer
 
         $case_equality_expr = null;
         $vars_before_cond = $case_context->vars_in_scope;
-        $context_before_cond = $switch_scope->fall_through_if ? clone $case_context : null;
 
         // a call is compared through a temporary variable holding its value
         $switch_condition = $switch_var_id !== null && str_starts_with($switch_var_id, '$__tmp_switch__')
             ? new VirtualVariable(substr($switch_var_id, 1), $stmt->cond->getAttributes())
             : ExpressionIdentifier::getVariableHoldingValue($stmt->cond);
+
+        $context_before_cond = $switch_scope->fall_through_if?->stmts === []
+            && AssertionFinder::isBoolLiteral($switch_condition, true)
+                ? clone $case_context
+                : null;
 
         if ($case->cond) {
             if (!self::analyzeCaseCondition(
@@ -1563,10 +1567,7 @@ final class SwitchCaseAnalyzer
     ): array {
         if (AssertionFinder::isBoolLiteral($switch_condition, true)) {
             // `||` and `elseif` don't give the variables their conditions assign the same types
-            if ($fall_through_if->stmts !== []
-                || $switch_scope->cond_vars_in_scope !== []
-                || $context_before_cond === null
-            ) {
+            if ($context_before_cond === null || $switch_scope->cond_vars_in_scope !== []) {
                 return $case_stmts;
             }
 
