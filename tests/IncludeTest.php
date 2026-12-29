@@ -40,8 +40,10 @@ use function getcwd;
 use function implode;
 use function in_array;
 use function ksort;
+use function mkdir;
 use function preg_quote;
 use function realpath;
+use function rmdir;
 use function set_include_path;
 use function set_time_limit;
 use function sort;
@@ -3212,7 +3214,7 @@ final class IncludeTest extends TestCase
     public function testGuardedFunctionThatTheAutoloaderDefined(): void
     {
         $name = 'psalm_test_function_of_a_package';
-        self::loadCode(
+        self::loadCodeOfAPackage(
             '<?php
                 function ' . $name . '(): int { return 1; }
                 function ' . $name . '_2(): int { return 1; }
@@ -3252,7 +3254,7 @@ final class IncludeTest extends TestCase
             if (!function_exists("psalm_test_guarded_function_of_the_project")) {
                 function psalm_test_guarded_function_of_the_project(): int { return "a"; }
             }';
-        $path = self::loadCode($code);
+        $path = self::loadCodeOfAPackage($code);
         $codebase = $this->project_analyzer->getCodebase();
         $codebase->config->collectPredefinedFunctions();
 
@@ -3269,7 +3271,7 @@ final class IncludeTest extends TestCase
     public function testGuardedFunctionThatOnlyPsalmHas(): void
     {
         $name = 'psalm_test_function_that_only_psalm_has';
-        self::loadCode('<?php function ' . $name . '(): int { return 1; }');
+        self::loadCodeOfAPackage('<?php function ' . $name . '(): int { return 1; }');
 
         $this->addFile(
             (string) getcwd() . DIRECTORY_SEPARATOR . 'guarded.php',
@@ -3286,12 +3288,76 @@ final class IncludeTest extends TestCase
     }
 
     /**
+     * An edit of the file that the function was loaded from may remove it (see Config::forgetPredefinedFunctions())
+     */
+    public function testGuardedFunctionThatAnotherFileOfTheProjectDefined(): void
+    {
+        $name = 'psalm_test_function_of_another_file_of_the_project';
+        self::loadCode((string) tempnam(sys_get_temp_dir(), 'psalm'), '<?php function ' . $name . '(): void {}');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->collectPredefinedFunctions();
+
+        $path = (string) getcwd() . DIRECTORY_SEPARATOR . 'guarded.php';
+        $this->addFile(
+            $path,
+            '<?php if (!function_exists("' . $name . '")) { function ' . $name . '(): void {} }',
+        );
+        $this->analyzeFilesInOrder(['guarded.php']);
+
+        $this->assertArrayHasKey($name, $codebase->file_storage_provider->get($path)->functions);
+    }
+
+    public function testGuardedFunctionOfAStubThatTheAutoloaderDefined(): void
+    {
+        $name = 'psalm_test_function_that_a_stub_describes';
+        self::loadCodeOfAPackage('<?php function ' . $name . '(): array { return []; }');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->collectPredefinedFunctions();
+
+        $path = (string) getcwd() . DIRECTORY_SEPARATOR . 'helpers.phpstub';
+        $this->addFile(
+            $path,
+            '<?php
+                if (!function_exists("' . $name . '")) {
+                    /** @return list<int> */
+                    function ' . $name . '(): array {}
+                }',
+        );
+        $codebase->register_stub_files = true;
+        $codebase->scanner->addFilesToDeepScan([$path => $path]);
+        $codebase->scanFiles();
+        $codebase->register_stub_files = false;
+
+        $this->assertSame(
+            'list<int>',
+            $codebase->file_storage_provider->get($path)->functions[$name]->return_type?->getId(),
+        );
+    }
+
+    /**
      * @return string the path the code was loaded from
      */
-    private static function loadCode(string $code): string
+    private static function loadCodeOfAPackage(string $code): string
     {
-        $path = (string) realpath((string) tempnam(sys_get_temp_dir(), 'psalm'));
+        $directory = (string) tempnam(sys_get_temp_dir(), 'psalm');
+        unlink($directory);
+        mkdir($directory . '/vendor', 0777, true);
+
+        try {
+            return self::loadCode($directory . '/vendor/functions.php', $code);
+        } finally {
+            rmdir($directory . '/vendor');
+            rmdir($directory);
+        }
+    }
+
+    /**
+     * @return string the path the code was loaded from
+     */
+    private static function loadCode(string $path, string $code): string
+    {
         file_put_contents($path, $code);
+        $path = (string) realpath($path);
 
         try {
             /** @psalm-suppress UnresolvableInclude */
