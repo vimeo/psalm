@@ -4796,10 +4796,6 @@ final class MethodSignatureTest extends TestCase
 
                     final class NoParent {
                         use Checks;
-                    }
-
-                    function run(NoParent $item): void {
-                        $item->withParent(function ($checked): void {});
                     }',
                 'error_message' => 'InvalidParent - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36',
             ],

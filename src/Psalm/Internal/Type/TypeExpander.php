@@ -19,6 +19,7 @@ use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
 use Psalm\Internal\TypeVisitor\ContainsParentNodesVisitor;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
+use Psalm\Internal\TypeVisitor\MissingParentReplacer;
 use Psalm\Internal\TypeVisitor\StaticConstantCollector;
 use Psalm\Internal\TypeVisitor\TemplateBoundNarrower;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
@@ -186,7 +187,7 @@ final class TypeExpander
         private readonly Codebase $codebase,
         private readonly ?string $self_class,
         private readonly string|TNamedObject|TTemplateParam|null $static_class_type,
-        private readonly ?string $parent_class,
+        private readonly string|false|null $parent_class,
         private readonly bool $evaluate_class_constants = true,
         private readonly bool $evaluate_conditional_types = false,
         private readonly bool $final = false,
@@ -409,13 +410,15 @@ final class TypeExpander
     /**
      * @param bool $final whether `static` is the class of $static_class_type, not late static: the class is final, or
      *                    the object a method is called on isn't late static itself
+     * @param string|false|null $parent_class what `parent` names: false when the class has none, which makes it mixed,
+     *                                        null to keep it
      */
     public static function expandUnion(
         Codebase $codebase,
         Union $return_type,
         ?string $self_class,
         string|TNamedObject|TTemplateParam|null $static_class_type,
-        ?string $parent_class,
+        string|false|null $parent_class,
         bool $evaluate_class_constants = true,
         bool $evaluate_conditional_types = false,
         bool $final = false,
@@ -945,6 +948,16 @@ final class TypeExpander
         // its id follows bounds that keep growing, so the types holding it are rebuilt to drop their cached ids
         if ($return_type instanceof TTypeVariable) {
             return [new TTypeVariable($return_type->name, $return_type->bounds, $return_type->from_docblock)];
+        }
+
+        if ($this->parent_class === false) {
+            if (MissingParentReplacer::isParent($return_type)) {
+                return [new TMixed(false, $return_type->from_docblock)];
+            }
+
+            if ($return_type instanceof TClassString) {
+                $return_type = MissingParentReplacer::replaceInClassString($return_type);
+            }
         }
 
         if ($this->evaluate_class_constants && $return_type instanceof TNamedObject) {
@@ -1668,7 +1681,7 @@ final class TypeExpander
                 ));
         } elseif ($this->self_class !== null && $return_type_lc === 'self') {
             $return_type = $return_type->setValue($this->self_class);
-        } elseif ($this->parent_class !== null && $return_type_lc === 'parent') {
+        } elseif (is_string($this->parent_class) && $return_type_lc === 'parent') {
             $return_type = $return_type->setValue($this->parent_class);
         } else {
             $written_value = $return_type->value;
@@ -2357,7 +2370,7 @@ final class TypeExpander
             $type = $type->replaceClassLike('self', $this->self_class);
         }
 
-        return $this->parent_class === null ? $type : $type->replaceClassLike('parent', $this->parent_class);
+        return is_string($this->parent_class) ? $type->replaceClassLike('parent', $this->parent_class) : $type;
     }
 
     /**

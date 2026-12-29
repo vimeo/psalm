@@ -8186,16 +8186,35 @@ final class CallableTest extends TestCase
 
                         /** @return list<parent> */
                         public static function many();
+
+                        /** @return array{name: class-string<parent>, item: ?parent} */
+                        public function shape();
+                    }
+
+                    final class ForwardsStaticCalls {
+                        private static function hidden(): void {}
+
+                        /**
+                         * @param array<mixed> $args
+                         * @return parent
+                         */
+                        public static function __callStatic(string $name, array $args) {
+                            throw new Exception($name);
+                        }
                     }
 
                     /** @var HasNoParent $item */
                     $one = $item->get();
                     $many = $item::many();
                     $closure = $item->get(...);
-                    $static_closure = $item::many(...);',
+                    $static_closure = $item::many(...);
+                    $shape = $item->shape();
+                    $forwarded = ForwardsStaticCalls::hidden();',
                 'assertions' => [
                     '$one' => 'mixed',
                     '$many' => 'list<mixed>',
+                    '$shape' => 'array{item: mixed|null, name: class-string}',
+                    '$forwarded' => 'mixed',
                     '$closure' => 'Closure[impure]():mixed',
                     '$static_closure' => 'Closure[impure]():list<mixed>',
                 ],

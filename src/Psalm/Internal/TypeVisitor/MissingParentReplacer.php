@@ -43,8 +43,8 @@ final class MissingParentReplacer extends MutableTypeVisitor
 
                 return self::DONT_TRAVERSE_CHILDREN;
             }
-        } elseif ($type instanceof TClassString && strtolower($type->as) === 'parent') {
-            $type = $type->setAs('object', null);
+        } elseif ($type instanceof TClassString) {
+            $type = self::replaceInClassString($type);
         }
 
         return null;
@@ -53,7 +53,17 @@ final class MissingParentReplacer extends MutableTypeVisitor
     /**
      * @psalm-pure
      */
-    private static function isParent(Atomic $type): bool
+    public static function replaceInClassString(TClassString $type): TClassString
+    {
+        return strtolower($type->as) === 'parent' ? $type->setAs('object', null) : $type;
+    }
+
+    /**
+     * Whether the type is an object of `parent`, or an intersection with it
+     *
+     * @psalm-pure
+     */
+    public static function isParent(Atomic $type): bool
     {
         return $type instanceof TNamedObject
             && (strtolower($type->value) === 'parent'

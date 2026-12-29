@@ -144,7 +144,7 @@ final class MethodCallReturnTypeFetcher
         ?FunctionLikeStorage $overload,
         ?string $self_fq_class_name,
         ?Atomic $static_type,
-        ?string $parent_class,
+        string|false|null $parent_class,
         bool $final_receiver,
     ): Union {
         $codebase = $statements_analyzer->codebase;
@@ -311,7 +311,6 @@ final class MethodCallReturnTypeFetcher
                         $parent_class,
                         $final_receiver,
                     );
-                    $return_type = $codebase->methods->replaceMissingParent($return_type, $method_id);
 
                     self::checkExternallyDefinedReturnType(
                         $statements_analyzer,
@@ -378,7 +377,7 @@ final class MethodCallReturnTypeFetcher
         ?MethodStorage $method_storage,
         ?Atomic $static_type,
         TemplateResult $template_result,
-        ?string $parent_class,
+        string|false|null $parent_class,
         bool $final_receiver,
     ): Union {
         if (!$method_storage) {
@@ -406,7 +405,6 @@ final class MethodCallReturnTypeFetcher
             $final_receiver,
             true,
         );
-        $closure_type = $codebase->methods->replaceMissingParent($closure_type, $method_id);
 
         // the closure holds the object, whose `$this` its call takes
         // (see FunctionCallReturnTypeFetcher::taintCallableReceiver())
@@ -435,7 +433,7 @@ final class MethodCallReturnTypeFetcher
         ?Union $stubbed_return_type,
         ?Atomic $static_type,
         TemplateResult $template_result,
-        ?string $parent_class,
+        string|false|null $parent_class,
         bool $final_receiver,
     ): Union {
         $return_type = $stubbed_return_type
@@ -1654,7 +1652,7 @@ final class MethodCallReturnTypeFetcher
         array $method_template_types,
         ?string $self_class,
         string|TNamedObject|TTemplateParam|null $static_class_type,
-        ?string $parent_class,
+        string|false|null $parent_class,
         bool $final,
         bool $expand_generic = false,
         bool $keep_method_templates = false,

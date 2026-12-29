@@ -1091,15 +1091,12 @@ final class AtomicStaticCallAnalyzer
                         $stmt,
                         Type::combineUnionTypes(
                             $statements_analyzer->node_data->getType($stmt),
-                            $codebase->methods->replaceMissingParent(
-                                TypeExpander::expandUnion(
-                                    $codebase,
-                                    $callstatic_return_type,
-                                    $callstatic_self_class ?? $fq_class_name,
-                                    $fq_class_name,
-                                    $codebase->methods->getParentClassInSignature($callstatic_id),
-                                ),
-                                $callstatic_id,
+                            TypeExpander::expandUnion(
+                                $codebase,
+                                $callstatic_return_type,
+                                $callstatic_self_class ?? $fq_class_name,
+                                $fq_class_name,
+                                $codebase->methods->getParentClassInSignature($callstatic_id),
                             ),
                             $codebase,
                         ),
@@ -1782,7 +1779,7 @@ final class AtomicStaticCallAnalyzer
             $template_result->addMissingLowerBounds($inferred_template_result->lower_bounds);
         }
 
-        $closure_type = MethodCallReturnTypeFetcher::getFirstClassCallableType(
+        return MethodCallReturnTypeFetcher::getFirstClassCallableType(
             $codebase,
             $stmt,
             $closure,
@@ -1793,8 +1790,6 @@ final class AtomicStaticCallAnalyzer
             $codebase->methods->getParentClassInSignature($method_id),
             $final,
         );
-
-        return $codebase->methods->replaceMissingParent($closure_type, $method_id);
     }
 
     /**

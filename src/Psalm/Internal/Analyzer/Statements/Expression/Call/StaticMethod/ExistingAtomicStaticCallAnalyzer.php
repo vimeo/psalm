@@ -985,7 +985,6 @@ final class ExistingAtomicStaticCallAnalyzer
                 false,
                 $final,
             );
-            $return_type_candidate = $codebase->methods->replaceMissingParent($return_type_candidate, $method_id);
 
             MethodCallReturnTypeFetcher::checkExternallyDefinedReturnType(
                 $statements_analyzer,
