@@ -639,6 +639,22 @@ final class CommentAnalyzerTest extends BaseTestCase
                 'doc_line' => 'pure-Closure[pure] (int &$a, int=): void $cb',
                 'expected' => ['pure-Closure[pure] (int &$a, int=): void', '$cb'],
             ],
+            'nullableCallableWithSpaceBeforeParameters' => [
+                'doc_line' => '?callable (int): void $cb',
+                'expected' => ['?callable (int): void', '$cb'],
+            ],
+            'callableWithRunOfSpacesBeforeParameters' => [
+                'doc_line' => 'callable  (int): void $cb',
+                'expected' => ['callable  (int): void', '$cb'],
+            ],
+            'callableWithRunsOfSpacesAroundTheReturnColon' => [
+                'doc_line' => 'callable (int)  :  void $cb',
+                'expected' => ['callable (int)  :  void', '$cb'],
+            ],
+            'templatedClosureWithSpaceBeforeParameters' => [
+                'doc_line' => 'Closure<T> (T): T $cb',
+                'expected' => ['Closure<T> (T): T', '$cb'],
+            ],
             'nullableWithSpace' => [
                 'doc_line' => '?  int $x',
                 'expected' => ['?  int', '$x'],
