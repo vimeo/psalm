@@ -327,6 +327,7 @@ final class UnionTypeComparator
         // every input part no container part accepts is examined before the comparison fails, so that the result
         // does not depend on the order of the input parts
         $failed_parts = [];
+        $failed_parts_of_mixed = [];
 
         // an ignored null or false still flows into a type variable, and has to be recorded as its bound
         $has_type_variable_part = false;
@@ -584,6 +585,10 @@ final class UnionTypeComparator
             }
 
             $failed_parts[] = $failed_part;
+
+            if (self::isPartOfMixedWithOffset($input_type, $input_type_part)) {
+                $failed_parts_of_mixed[] = $failed_part;
+            }
         }
 
         if (!$failed_parts) {
@@ -591,6 +596,19 @@ final class UnionTypeComparator
         }
 
         if ($union_comparison_result) {
+            // the array or the object fits: the value is as little known as the mixed it was
+            if (count($failed_parts_of_mixed) === 1
+                || array_any(
+                    $failed_parts_of_mixed,
+                    static fn(TypeComparisonResult $part): bool => $part->type_coerced === true,
+                )
+            ) {
+                foreach ($failed_parts_of_mixed as $failed_part) {
+                    $failed_part->type_coerced = true;
+                    $failed_part->type_coerced_from_mixed = true;
+                }
+            }
+
             self::recordFailedParts($union_comparison_result, $failed_parts);
         }
 
@@ -744,6 +762,23 @@ final class UnionTypeComparator
         }
 
         return $merged;
+    }
+
+    /**
+     * Whether the part is the array or the object that a mixed value may be once one of its offsets is checked
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isPartOfMixedWithOffset(Union $input_type, Atomic $part): bool
+    {
+        $input_parts = $input_type->getAtomicTypes();
+        $array = $input_parts['array'] ?? null;
+        $object = $input_parts['ArrayAccess'] ?? null;
+
+        return $array !== null
+            && $object instanceof TNamedObject
+            && $object->from_checked_offset
+            && ($part === $array || $part === $object);
     }
 
     /**

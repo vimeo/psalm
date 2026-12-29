@@ -2437,7 +2437,7 @@ final class SimpleAssertionReconciler extends Reconciler
         if ($is_any_type) {
             return new Union([
                 new TNonEmptyArray([Type::getArrayKey(), Type::getMixed()]),
-                (new TNamedObject('ArrayAccess'))->setFromMixed(true),
+                TNamedObject::createFromCheckedOffset(),
             ]);
         }
 
