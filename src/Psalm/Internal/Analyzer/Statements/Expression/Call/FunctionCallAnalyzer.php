@@ -876,6 +876,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $function_call_info->kept_memoized_results ?? [],
         );
 
+        if ($function_call_info->function_storage instanceof FunctionStorage && !$stmt->isFirstClassCallable()) {
+            CallAnalyzer::forgetStaticPropertiesWrittenByFunctionLike(
+                $statements_analyzer,
+                $context,
+                $function_call_info->function_storage,
+                null,
+            );
+        }
+
         if ($function_call_info->function_storage) {
             GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $function_call_info->function_storage);
         }
