@@ -1311,8 +1311,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     }
 
     /**
-     * Records that the method being scanned writes a static property, by the way the method names it
-     * (`self`, `static`, `parent` or the lowercase class), so a call of the method forgets what is known of it
+     * Records how a function-like names a static property it writes
+     * (`self`, `static`, `parent` or the lowercase class), so a call forgets what is known of it
      */
     private static function recordStaticPropertyMutation(
         PhpParser\Node\Expr $target,
@@ -1329,7 +1329,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             ? ExpressionScanner::getWrittenStaticPropertyId($target)
             : null;
 
-        if ($static_property_id !== null && $storage instanceof MethodStorage) {
+        if ($static_property_id !== null
+            && ($storage instanceof MethodStorage || $storage instanceof FunctionStorage)
+        ) {
             $storage->static_property_mutations[$static_property_id] = $writes_property
                 || ($storage->static_property_mutations[$static_property_id] ?? false);
         }

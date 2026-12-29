@@ -74,7 +74,7 @@ function readJsonFile(string $path): array
     try {
         $data = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
     } catch (JsonException $e) {
-        throw new RuntimeException("{$path} is not valid JSON: {$e->getMessage()}");
+        throw new RuntimeException("{$path} is not valid JSON: {$e->getMessage()}", previous: $e);
     }
 
     if (!is_array($data)) {

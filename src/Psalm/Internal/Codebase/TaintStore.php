@@ -768,7 +768,7 @@ final class TaintStore
                 continue;
             }
 
-            $node_start = ($graph !== null ? $graph->getStringStart($node_id) : null)
+            $node_start = $graph?->getStringStart($node_id)
                 ?? self::getParameterStart($statements_analyzer, $node_id);
             if ($node_start === null) {
                 return null;
@@ -901,6 +901,8 @@ final class TaintStore
         $codebase = $statements_analyzer->codebase;
 
         return isset($codebase->file_storage_provider->get($statements_analyzer->getRootFilePath())
+                ->declaring_function_ids[$function_id])
+            || isset($codebase->file_storage_provider->get($statements_analyzer->getFilePath())
                 ->declaring_function_ids[$function_id])
             || $codebase->functions->hasStubbedFunction($function_id);
     }

@@ -82,6 +82,9 @@ trait PsalmRunnerTrait
         ?array $env = null,
         ?string $input = null,
     ): Process {
+        // the developer's own limit must not reach the process under test
+        $env = ($env ?? []) + ['PSALM_MEMORY_LIMIT' => false];
+
         if ($input === null || DIRECTORY_SEPARATOR !== '\\') {
             return new Process($command, $cwd, $env, $input, self::PROCESS_TIMEOUT);
         }
@@ -95,7 +98,7 @@ trait PsalmRunnerTrait
         return Process::fromShellCommandline(
             (new Process($command))->getCommandLine() . ' < "${:PSALM_TEST_STDIN}"',
             $cwd,
-            ($env ?? []) + ['PSALM_TEST_STDIN' => $file],
+            $env + ['PSALM_TEST_STDIN' => $file],
             null,
             self::PROCESS_TIMEOUT,
         );
