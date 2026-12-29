@@ -31,17 +31,21 @@ use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntMask;
+use Psalm\Type\Atomic\TIntMaskOf;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
+use Psalm\Type\Atomic\TPropertiesOf;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
@@ -446,6 +450,7 @@ final class UnionTypeComparator
                 if ($ignore_null
                     && $container_type_part instanceof TNull
                     && !$input_type_part instanceof TNull
+                    && !$input_type_part instanceof TMixed
                 ) {
                     continue;
                 }
@@ -453,7 +458,9 @@ final class UnionTypeComparator
                 if ($ignore_false
                     && $container_type_part instanceof TFalse
                     && !$input_type_part instanceof TFalse
+                    && !$input_type_part instanceof TMixed
                     && $input_type_part::class !== TBool::class
+                    && !$input_type_part instanceof TScalar
                 ) {
                     continue;
                 }
@@ -570,11 +577,7 @@ final class UnionTypeComparator
                 return false;
             }
 
-            $failed_part = self::mergeFailedResults(
-                $failed_results,
-                $input_type_part instanceof TNamedObject || $input_type_part instanceof TObjectWithProperties,
-                $input_type->from_template_default && $input_type->from_docblock,
-            );
+            $failed_part = self::mergeFailedResults($failed_results, $input_type, $input_type_part);
 
             if ($failed_part->to_string_cast) {
                 $union_comparison_result->to_string_cast = true;
@@ -696,15 +699,17 @@ final class UnionTypeComparator
      * What an input part no container part accepts is to the whole container
      *
      * @param list<TypeComparisonResult> $failed_results one per container part it was compared with
-     * @param bool $can_be_cast_to_string whether the input part is an object
-     * @param bool $is_docblock_template_default whether the input is the default of a template, from a docblock
      * @psalm-capabilities read-props
      */
     private static function mergeFailedResults(
         array $failed_results,
-        bool $can_be_cast_to_string,
-        bool $is_docblock_template_default,
+        Union $input_type,
+        Atomic $input_type_part,
     ): TypeComparisonResult {
+        $can_be_cast_to_string = $input_type_part instanceof TNamedObject
+            || $input_type_part instanceof TObjectWithProperties;
+        $is_docblock_template_default = $input_type->from_template_default && $input_type->from_docblock;
+
         $merged = new TypeComparisonResult();
         $all_coerced_from_as_mixed = true;
         $reasons = [];
@@ -728,6 +733,15 @@ final class UnionTypeComparator
         // the reasons of the one container part the input part was compared with part by part, none if there are
         // several such parts
         $merged->mismatch_reasons = count($reasons) === 1 ? $reasons[0] : null;
+
+        // a mixed already includes the null or false next to it
+        if (($input_type_part instanceof TNull || $input_type_part instanceof TFalse)
+            && isset($input_type->getAtomicTypes()['mixed'])
+            && $input_type->getAtomicTypes()['mixed']::class === TMixed::class
+        ) {
+            $merged->type_coerced = true;
+            $merged->type_coerced_from_mixed = true;
+        }
 
         return $merged;
     }
@@ -942,7 +956,7 @@ final class UnionTypeComparator
             return array_values($input_type->getAtomicTypes());
         }
 
-        $expand_template_projections = !self::hasTemplateProjection($container_type);
+        $expand_template_projections = !self::hasTemplateProjection($container_parts);
         $input_parts = self::withDependentGetClassesOfUnionsSplit(self::withConditionalsSplit(
             $codebase,
             self::getTypeParts($codebase, $input_type, $expand_template_projections),
@@ -1660,14 +1674,6 @@ final class UnionTypeComparator
         }
 
         foreach ($container_type_parts as $container_type_part) {
-            if ($container_type_part instanceof TNull && $ignore_null) {
-                continue;
-            }
-
-            if ($container_type_part instanceof TFalse && $ignore_false) {
-                continue;
-            }
-
             foreach ($input_type_parts as $i => $input_type_part) {
                 if ($input_type_part instanceof TTypeVariable) {
                     // an unresolved type variable can still become anything
@@ -1678,6 +1684,13 @@ final class UnionTypeComparator
                     // analyzed, exactly as self::isContainedBy() treats it
                     $matching_input_keys[$input_type_part->getKey()] = true;
                     unset($input_type_parts[$i]);
+                    continue;
+                }
+
+                // a truthy value, as a non-empty-mixed, is neither
+                if (($container_type_part instanceof TNull || $container_type_part instanceof TFalse)
+                    && $input_type_part->isTruthy()
+                ) {
                     continue;
                 }
 
@@ -1704,6 +1717,24 @@ final class UnionTypeComparator
                     $matching_input_keys[$input_type_part->getKey()] = true;
                     unset($input_type_parts[$i]);
                 }
+            }
+        }
+
+        // numeric and array-key stand for several kinds, and fit where one of them does; the parts of a scalar are
+        // wider than it (int for a non-empty-scalar), and a scalar is compared as a coercion anyway; a template binds
+        // the parts of its input as they are, so it is not given a type its bound refuses
+        foreach ($input_is_expanded ? [] : $input_type_parts as $input_type_part) {
+            $kind_parts = $input_type_part instanceof TScalar ? null : AtomicParts::getKindParts($input_type_part);
+
+            if ($kind_parts !== null && self::canBeContainedBy(
+                $codebase,
+                new Union($kind_parts),
+                $container_type,
+                $ignore_null,
+                $ignore_false,
+                coerced_parts_match: $coerced_parts_match,
+            )) {
+                $matching_input_keys[$input_type_part->getKey()] = true;
             }
         }
 
@@ -2001,16 +2032,16 @@ final class UnionTypeComparator
     }
 
     /**
+     * @param list<Atomic> $atomic_types
      * @psalm-pure
      */
-    private static function hasTemplateProjection(Union $type): bool
+    private static function hasTemplateProjection(array $atomic_types): bool
     {
-        if (self::hasTemplateKeyOrValueOf($type)) {
-            return true;
-        }
-
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateIndexedAccess) {
+        foreach ($atomic_types as $atomic_type) {
+            if ($atomic_type instanceof TTemplateKeyOf
+                || $atomic_type instanceof TTemplateValueOf
+                || $atomic_type instanceof TTemplateIndexedAccess
+            ) {
                 return true;
             }
         }
@@ -2204,6 +2235,11 @@ final class UnionTypeComparator
     {
         return $type instanceof TTypeAlias
             || $type instanceof TIndexedAccess
+            || $type instanceof TKeyOf
+            || $type instanceof TValueOf
+            || $type instanceof TPropertiesOf
+            || $type instanceof TIntMask
+            || $type instanceof TIntMaskOf
             || ConstFetchAnalyzer::isConstantType($codebase, $type);
     }
 

@@ -11,7 +11,6 @@ use PhpParser\Node\FunctionLike;
 use PhpParser\Node\Scalar;
 use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
-use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Codebase;
 use Psalm\Internal\Provider\FileStorageProvider;
@@ -26,6 +25,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_key_exists;
 use function array_key_first;
 use function array_pop;
@@ -482,7 +482,7 @@ final class WrittenCode
         foreach ($call->getRawArgs() as $i => $arg) {
             if ($arg instanceof Arg) {
                 $places[$file_path . ':' . $arg->value->getStartFilePos()] = true;
-                $given[$arg->name === null ? $i : $arg->name->name] = true;
+                $given[$arg->name->name ?? $i] = true;
                 $is_unpacked = $is_unpacked || $arg->unpack;
             }
         }
@@ -758,13 +758,7 @@ final class WrittenCode
         $expr = $value->expr;
 
         if ($expr instanceof Scalar\InterpolatedString || $expr instanceof Expr\BinaryOp\Concat) {
-            foreach (self::getJoinedParts($value) as $part) {
-                if (!$this->isWritten($part)) {
-                    return false;
-                }
-            }
-
-            return true;
+            return array_all(self::getJoinedParts($value), fn(WrittenExpr $part): bool => $this->isWritten($part));
         }
 
         if ($expr instanceof Scalar) {
@@ -1151,7 +1145,7 @@ final class WrittenCode
         return mb_strimwidth((string) preg_replace('/\s+/', ' ', $code), 0, 32, '...');
     }
 
-    public function getLocation(WrittenExpr $value): CodeLocation
+    public function getLocation(WrittenExpr $value): Raw
     {
         return new Raw(
             $this->codebase->getFileContents($value->file_path),
