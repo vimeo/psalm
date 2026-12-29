@@ -47,16 +47,6 @@ final class TypeTokenizer
     ];
 
     /**
-     * The scalars that `boolean`, `integer`, `double` and `real` mean, written in another case
-     */
-    private const SCALAR_NAMES_OF_CLASSES = [
-        'boolean' => 'bool',
-        'integer' => 'int',
-        'double' => 'float',
-        'real' => 'float',
-    ];
-
-    /**
      * @var array<string, bool|int>
      */
     public const PSALM_RESERVED_WORDS = [
@@ -628,9 +618,10 @@ final class TypeTokenizer
                 );
 
                 // `Boolean` is the scalar if no class has the name, known once every file is scanned
-                $scalar = self::SCALAR_NAMES_OF_CLASSES[strtolower($token)] ?? null;
+                $token_lc = strtolower($token);
+                $scalar = self::fixScalarTerms($token_lc);
 
-                if ($scalar !== null && !isset($aliases->uses[strtolower($token)])) {
+                if ($scalar !== $token_lc && !isset($aliases->uses[$token_lc])) {
                     $type_tokens[$i][4] = $scalar;
                 }
             }

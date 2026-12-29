@@ -1363,6 +1363,65 @@ final class AnnotationTest extends TestCase
 
                     f(new Boolean());',
             ],
+            'capitalizedScalarNameAsATypeArgumentOfAnImplementedInterface' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Source {
+                        /** @return T */
+                        public function get();
+                    }
+
+                    /** @implements Source<Integer> */
+                    final class IntSource implements Source {
+                        /** @return int */
+                        public function get() {
+                            return 1;
+                        }
+                    }
+
+                    /** @param Source<Integer> $s */
+                    function takesInteger(Source $s): int {
+                        return $s->get();
+                    }
+
+                    takesInteger(new IntSource());',
+            ],
+            'capitalizedScalarNameAsAParamOfAPseudoMethod' => [
+                'code' => '<?php
+                    namespace Lib {
+                        final class Thing {}
+                    }
+
+                    namespace App {
+                        use Lib\Thing;
+
+                        /** @method void put(Integer $i, Thing $t) */
+                        final class Puts {
+                            /** @param list<mixed> $a */
+                            public function __call(string $n, array $a): void {}
+                        }
+
+                        (new Puts())->put(1, new Thing());
+                    }',
+            ],
+            'capitalizedScalarNameInTheConditionOfAConditionalReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @param Integer|string $x
+                     * @return ($x is Integer ? Integer : string)
+                     */
+                    function cond($x) {
+                        return $x;
+                    }
+
+                    $i = cond(1);
+                    $s = cond("a");
+                    echo $i, $s;',
+                'assertions' => [
+                    '$i===' => 'int',
+                    '$s===' => 'string',
+                ],
+            ],
             'spacesInTypesThatAreNotNames' => [
                 'code' => '<?php
                     class Foo {}
@@ -5394,6 +5453,20 @@ final class AnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36',
+            ],
+            'capitalizedIntKeyNameOfAnImportedConstantIsTheConstant' => [
+                'code' => '<?php
+                    namespace Foo {
+                        const Integer = "x";
+                    }
+
+                    namespace App {
+                        use const Foo\Integer;
+
+                        /** @param array<Integer, bool> $a */
+                        function f(array $a): void {}
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 - Invalid array key type App\Integer',
             ],
             'globalDocblockUndefinedClass' => [
                 'code' => '<?php

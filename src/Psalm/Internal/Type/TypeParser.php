@@ -1139,8 +1139,11 @@ final class TypeParser
                 }
 
                 // PHP casts a decimal int string key to an int, and no class can be a key, so `Integer` is the int
+                // unless the file imports a constant of the name
                 if ($atomic_type instanceof TDecimalIntString
-                    || ($atomic_type instanceof TNamedObject && $atomic_type->scalar === 'int')
+                    || ($atomic_type instanceof TNamedObject
+                        && $atomic_type->scalar === 'int'
+                        && $atomic_type->imported_constant === null)
                 ) {
                     $builder = $generic_params[0]->getBuilder();
                     $builder->removeType($key);
