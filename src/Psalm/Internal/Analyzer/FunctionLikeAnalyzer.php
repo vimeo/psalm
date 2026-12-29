@@ -415,8 +415,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * The names, without their namespaces, of the constants the function-like fetches, null if the code it includes may
-     * fetch others
+     * The names, without their namespaces, of the constants the function-like fetches or may give to define() or
+     * constant(), null if the code it includes may fetch others
      *
      * @return ?array<string, true>
      */
@@ -427,6 +427,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         foreach ((new NodeFinder())->find($function, static fn(): bool => true) as $node) {
             if ($node instanceof PhpParser\Node\Expr\ConstFetch) {
                 $names[$node->name->getLast()] = true;
+            } elseif ($node instanceof PhpParser\Node\Scalar\String_) {
+                $names[substr($node->value, (int) strrpos('\\' . $node->value, '\\'))] = true;
             } elseif ($node instanceof PhpParser\Node\Expr\Include_ || $node instanceof PhpParser\Node\Expr\Eval_) {
                 return null;
             }
