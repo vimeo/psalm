@@ -2844,6 +2844,7 @@ final class TemplateStandinTypeReplacer
                 }
 
                 $generic_param->possibly_undefined = false;
+                // setFromDocblock() forgets that only a docblock says there is no value
                 $is_never_from_docblock = $generic_param->isNever() && $generic_param->kind_from_docblock;
                 $generic_param = $generic_param->setFromDocblock();
                 $generic_param->kind_from_docblock = $is_never_from_docblock;

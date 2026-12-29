@@ -574,6 +574,135 @@ final class ConditionalReturnTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType'],
             ],
+            'nestedConditionalsOnAnArgumentTheDocblockTypesLeaveNoValueForTakeEveryBranch' => [
+                'code' => '<?php
+                    /** @return ($value is string ? string : ($value is int ? int : null)) */
+                    function ofParam(mixed $value): int|string|null {
+                        return is_string($value) || is_int($value) ? $value : null;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return (T is string ? (T is numeric-string ? 1 : 2) : (T is int ? 3 : 4))
+                     */
+                    function ofTemplate(mixed $value): int {
+                        return is_string($value) ? (is_numeric($value) ? 1 : 2) : (is_int($value) ? 3 : 4);
+                    }
+
+                    /**
+                     * @template T of array
+                     * @param T $value
+                     * @return (key-of<T> is string ? 1 : (key-of<T> is 0 ? 2 : 3))
+                     */
+                    function ofKey(array $value): int {
+                        $key = array_key_first($value);
+
+                        return is_string($key) ? 1 : ($key === 0 ? 2 : 3);
+                    }
+
+                    /** @param int $width */
+                    function f($width): void {
+                        if (is_array($width)) {
+                            $of_param = ofParam($width);
+                            /** @psalm-check-type-exact $of_param = int|null|string */
+                            $of_template = ofTemplate($width);
+                            /** @psalm-check-type-exact $of_template = 1|2|3|4 */
+                            $of_key = ofKey($width);
+                            /** @psalm-check-type-exact $of_key = 1|2|3 */
+                            echo gettype([$of_param, $of_template, $of_key]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType'],
+                'php_version' => '8.0',
+            ],
+            'callReturningTheTypeOfAnArgumentTheDocblockTypesLeaveNoValueForReturns' => [
+                'code' => '<?php
+                    /**
+                     * @template T of non-empty-array
+                     * @param T $value
+                     * @return key-of<T>
+                     */
+                    function firstKey(array $value): int|string {
+                        return array_key_first($value);
+                    }
+
+                    /**
+                     * @template T of non-empty-array
+                     * @param T $value
+                     * @return value-of<T>
+                     * @psalm-suppress InvalidReturnType
+                     */
+                    function firstValue(array $value): mixed {
+                        exit;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function same(mixed $value): mixed {
+                        return $value;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return (T is string ? T : T)
+                     */
+                    function sameOfBranches(mixed $value): mixed {
+                        return $value;
+                    }
+
+                    /** @return int */
+                    function width() {
+                        return 1;
+                    }
+
+                    function fail(): never {
+                        throw new Exception();
+                    }
+
+                    $width = width();
+                    $after_key = $after_value = $after_same = $after_branches = $after_assignment = $after_never = "no";
+                    if (is_array($width)) {
+                        firstKey($width);
+                        $after_key = "yes";
+                    }
+                    if (is_array($width)) {
+                        firstValue($width);
+                        $after_value = "yes";
+                    }
+                    if (is_array($width)) {
+                        same($width);
+                        $after_same = "yes";
+                    }
+                    if (is_array($width)) {
+                        sameOfBranches($width);
+                        $after_branches = "yes";
+                    }
+                    if (is_array($width)) {
+                        $key = firstKey($width);
+                        $value = firstValue($width);
+                        $after_assignment = "yes";
+                    }
+                    if (rand(0, 1)) {
+                        same(fail());
+                        $after_never = "yes";
+                    }',
+                'assertions' => [
+                    '$after_key===' => "'no'|'yes'",
+                    '$after_value===' => "'no'|'yes'",
+                    '$after_same===' => "'no'|'yes'",
+                    '$after_branches===' => "'no'|'yes'",
+                    '$after_assignment===' => "'no'|'yes'",
+                    '$after_never===' => "'no'",
+                ],
+                'ignored_issues' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType', 'UnevaluatedCode'],
+                'php_version' => '8.1',
+            ],
             'conditionalOnTheKeysOfAnArgumentTheDocblockTypesLeaveNoValueForHasNoKey' => [
                 'code' => '<?php
                     /** @param string $value */
