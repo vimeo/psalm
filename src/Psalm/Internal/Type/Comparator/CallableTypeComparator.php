@@ -687,6 +687,9 @@ final class CallableTypeComparator
                 ? MethodComparator::getSelfStorage($codebase, $declaring_class_storage, $static_class_storage)->name
                 : ($codebase->methods->getAppearingMethodId($method_id) ?? $declaring_method_id)->fq_class_name;
             $exact_static = $exact_static || $static_class_storage->final;
+            $self_parent_class = $codebase->classlike_storage_provider->has($self_class)
+                ? $codebase->classlike_storage_provider->get($self_class)->parent_class
+                : null;
 
             $return_type = $method_storage->return_type
                 ? TypeExpander::expandUnion(
@@ -694,9 +697,7 @@ final class CallableTypeComparator
                     $method_storage->return_type,
                     $self_class,
                     $static_class,
-                    $codebase->classlike_storage_provider->has($self_class)
-                        ? $codebase->classlike_storage_provider->get($self_class)->parent_class
-                        : null,
+                    $self_parent_class,
                     true,
                     false,
                     $exact_static,
@@ -785,9 +786,7 @@ final class CallableTypeComparator
                 new Union([$callable]),
                 $self_class,
                 $static_class,
-                $codebase->classlike_storage_provider->has($self_class)
-                    ? $codebase->classlike_storage_provider->get($self_class)->parent_class
-                    : null,
+                $self_parent_class,
                 true,
                 !$keep_conditional_types,
                 $exact_static,

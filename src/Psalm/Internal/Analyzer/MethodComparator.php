@@ -2053,7 +2053,6 @@ final class MethodComparator
      */
     private static function usesTrait(Codebase $codebase, ClassLikeStorage $storage, string $trait_name): bool
     {
-        $trait_name_lc = strtolower($trait_name);
         $used_traits = $storage->used_traits;
         $seen_traits = [];
 
@@ -2061,12 +2060,14 @@ final class MethodComparator
             $seen_traits += $used_traits;
             $nested_traits = [];
 
-            foreach ($used_traits as $used_trait_lc => $used_trait) {
-                if ($codebase->classlikes->getUnAliasedNameLc($used_trait_lc) === $trait_name_lc) {
+            foreach ($used_traits as $used_trait) {
+                $used_trait_storage = $codebase->classlikes->getStorageFor($used_trait);
+
+                if ($used_trait_storage?->name === $trait_name) {
                     return true;
                 }
 
-                $nested_traits += $codebase->classlikes->getStorageFor($used_trait)->used_traits ?? [];
+                $nested_traits += $used_trait_storage->used_traits ?? [];
             }
 
             $used_traits = array_diff_key($nested_traits, $seen_traits);
