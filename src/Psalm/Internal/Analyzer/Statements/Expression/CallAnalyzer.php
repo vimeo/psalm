@@ -857,11 +857,6 @@ abstract class CallAnalyzer
     }
 
     /**
-     * Whether a property of an object shape may be unset, which a write to it changes
-     *
-     * @psalm-pure
-     */
-    /**
      * Whether a write sets the property: an unset one, or one that may be unset when the type written is known (a call
      * may not write `a?: int`)
      *
