@@ -301,7 +301,7 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'safe_types' => true,
             ],
 
-            'keepTheCallOfAUnionWhereOneTypeHasAnEffect' => [
+            'keepTheCallOfAMethodThatMayHaveAnEffect' => [
                 'input' => '<?php
                     final class Reads {
                         /** @psalm-mutation-free */
@@ -333,7 +333,12 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                         public function get(): int { return $this->i; }
                         public function increment(): void { ++$this->i; }
                     }
-                    function overridable(Overridable $o): void { $x = $o->get(); }',
+                    function overridable(Overridable $o): void { $x = $o->get(); }
+                    class Hookable {
+                        public function __construct(protected int $i) {}
+                        private function get(): int { return $this->i; }
+                        public function increment(): void { ++$this->i; $x = $this->get(); }
+                    }',
                 'output' => '<?php
                     final class Reads {
                         /** @psalm-mutation-free */
@@ -365,7 +370,12 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                         public function get(): int { return $this->i; }
                         public function increment(): void { ++$this->i; }
                     }
-                    function overridable(Overridable $o): void { $o->get(); }',
+                    function overridable(Overridable $o): void { $o->get(); }
+                    class Hookable {
+                        public function __construct(protected int $i) {}
+                        private function get(): int { return $this->i; }
+                        public function increment(): void { ++$this->i; $this->get(); }
+                    }',
                 'php_version' => '8.2',
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
@@ -581,7 +591,7 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
-            'keepTheCallThatNeverReturns' => [
+            'keepTheCallThatNeverReturnsOrAssertsSomething' => [
                 'input' => '<?php
                     final class Fails {
                         /** @psalm-mutation-free */
@@ -591,7 +601,20 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                     function fail(): never { throw new LogicException(); }
 
                     function method(Fails $o): void { $x = $o->fail(); }
-                    function named(): void { $x = fail(); }',
+                    function named(): void { $x = fail(); }
+                    interface Checks {
+                        /**
+                         * @psalm-mutation-free
+                         * @psalm-assert string $value
+                         */
+                        public function check(mixed $value): bool;
+                    }
+                    abstract class Guard implements Checks {
+                        /** @psalm-mutation-free */
+                        abstract public function check(mixed $value): bool;
+                    }
+                    function asserts(Guard $guard, mixed $value): void { $x = $guard->check($value) ? 1 : 2; echo $value; }
+                    function assertsAlone(Guard $guard, mixed $value): void { $x = $guard->check($value); echo $value; }',
                 'output' => '<?php
                     final class Fails {
                         /** @psalm-mutation-free */
@@ -601,7 +624,20 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                     function fail(): never { throw new LogicException(); }
 
                     function method(Fails $o): void { $o->fail(); }
-                    function named(): void { fail(); }',
+                    function named(): void { fail(); }
+                    interface Checks {
+                        /**
+                         * @psalm-mutation-free
+                         * @psalm-assert string $value
+                         */
+                        public function check(mixed $value): bool;
+                    }
+                    abstract class Guard implements Checks {
+                        /** @psalm-mutation-free */
+                        abstract public function check(mixed $value): bool;
+                    }
+                    function asserts(Guard $guard, mixed $value): void { $guard->check($value) ? 1 : 2; echo $value; }
+                    function assertsAlone(Guard $guard, mixed $value): void { $guard->check($value); echo $value; }',
                 'php_version' => '8.2',
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,

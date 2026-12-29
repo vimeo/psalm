@@ -969,13 +969,11 @@ final class MethodCallPurityAnalyzer
             return;
         }
 
-        $runs_known_method = !$method_storage->mutation_free_assumed
-            || $method_storage->final
-            || $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
-
-        if ($runs_known_method
-            && $codebase->alter_code
+        if ($codebase->alter_code
+            // a subclass may override the getter, or redeclare its property with a hook
+            && !$method_storage->mutation_free_assumed
             && !$method_storage->return_type?->isNever()
+            && AssertionsFromInheritanceResolver::resolve($codebase, $method_storage, $class_storage)[0] === []
             && !ArgumentsAnalyzer::passesByReference($method_storage->params, $stmt->getArgs())
         ) {
             $result->target_may_have_effect = false;
@@ -1007,7 +1005,9 @@ final class MethodCallPurityAnalyzer
             $containing_class_capabilities,
         );
 
-        if ($runs_known_method
+        if ((!$method_storage->mutation_free_assumed
+                || $method_storage->final
+                || $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE)
             && ($class_is_mutation_free || $config->remember_property_assignments_after_call)
         ) {
             if ($context->inside_conditional
