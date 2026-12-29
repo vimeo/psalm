@@ -3060,6 +3060,51 @@ final class ArrayAssignmentTest extends TestCase
                     '$honest===' => "array{a: 'z', b?: string}",
                 ],
             ],
+            'variableKeyWrittenInAnItemThatIsANullToIgnoreKeepsTheOtherKeys' => [
+                'code' => '<?php
+                    /**
+                     * @return array{x: int, y: int, ...<string, int>}|null
+                     * @psalm-ignore-nullable-return
+                     */
+                    function item(): ?array {
+                        return rand(0, 1) ? ["x" => 1, "y" => 2] : null;
+                    }
+
+                    /** @return array{x: int, y: int, ...<string, int>}|null */
+                    function honest(): ?array {
+                        return item();
+                    }
+
+                    /**
+                     * @return null
+                     * @psalm-ignore-nullable-return
+                     */
+                    function onlyNull() {
+                        return null;
+                    }
+
+                    function getKey(): string {
+                        return (string) rand();
+                    }
+
+                    $item = ["i" => item()];
+                    $item["i"][getKey()] = 5;
+
+                    $honest = ["i" => honest()];
+                    $honest["i"][getKey()] = 5;
+
+                    $only_null = ["i" => onlyNull()];
+                    $only_null["i"][getKey()] = 5;
+
+                    $missing = rand(0, 1) ? ["i" => item()] : [];
+                    $missing["i"][getKey()] = 5;',
+                'assertions' => [
+                    '$item===' => 'array{i: array{x: int, y: int, ...<string, int>}}',
+                    '$honest===' => 'array{i: array{x?: int, y?: int, ...<string, int>}}',
+                    '$only_null===' => 'array{i: non-empty-array<string, 5>}',
+                    '$missing===' => 'array{i: array{x?: int, y?: int, ...<string, int>}}',
+                ],
+            ],
             'itemOfAWeakMapIsNotNull' => [
                 'code' => '<?php
                     /** @param WeakMap<object, string> $map */
