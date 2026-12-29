@@ -89,7 +89,7 @@ final class Functions
 
     /**
      * @param non-empty-lowercase-string $function_id
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
      */
     public function getStorage(
         ?StatementsAnalyzer $statements_analyzer,
@@ -113,7 +113,7 @@ final class Functions
      * Like getStorage(), but null for a function without storage
      *
      * @param non-empty-lowercase-string $function_id
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
      */
     public function findStorage(
         ?StatementsAnalyzer $statements_analyzer,
@@ -153,7 +153,10 @@ final class Functions
             return $root_file_storage->functions[$function_id];
         }
 
-        $declaring_file_path = $root_file_storage->declaring_function_ids[$function_id] ?? null;
+        // the root file may not know what a file it includes through a path only analysis tells declares
+        $declaring_file_path = $root_file_storage->declaring_function_ids[$function_id]
+            ?? $checked_file_storage->declaring_function_ids[$function_id]
+            ?? null;
 
         // PHP skips a polyfill in an included file, but only when the analysed version has the function
         if ($this->reflection->hasFunction($function_id)
@@ -221,7 +224,7 @@ final class Functions
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public function addGlobalFunction(string $function_id, FunctionStorage $storage): void
     {
@@ -343,7 +346,7 @@ final class Functions
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function hasStubbedFunction(string $function_id): bool
     {
@@ -380,7 +383,10 @@ final class Functions
 
         $file_storage = $this->file_storage_provider->get($statements_analyzer->getRootFilePath());
 
-        if (isset($file_storage->declaring_function_ids[$function_id])) {
+        if (isset($file_storage->declaring_function_ids[$function_id])
+            || isset($this->file_storage_provider->get($statements_analyzer->getFilePath())
+                ->declaring_function_ids[$function_id])
+        ) {
             if (InternalCallMapHandler::inCallMap($function_id)) {
                 // findStorage() gives it to the files that include a polyfill
                 $this->reflection->registerFunction($function_id);
@@ -688,7 +694,7 @@ final class Functions
             return Capabilities::IO;
         }
 
-        if (($function_id === 'var_export' || $function_id === 'print_r' || $function_id === 'highlight_string')
+        if (in_array($function_id, ['var_export', 'print_r', 'highlight_string'], true)
             // they print, unless they are told to return what they print
             && !(isset($args[1])
                 && (AssertionFinder::isBoolLiteral($args[1]->value, true)
@@ -889,7 +895,7 @@ final class Functions
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {
