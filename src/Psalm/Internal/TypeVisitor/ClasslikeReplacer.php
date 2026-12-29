@@ -41,6 +41,32 @@ final class ClasslikeReplacer extends MutableTypeVisitor
     }
 
     #[Override]
+    public function traverse(TypeNode &$node): bool
+    {
+        if (!$node instanceof TKeyedArray || !$node->hasDisjointMembers()) {
+            return parent::traverse($node);
+        }
+
+        $members = $node->getDisjointMembers();
+        $shapes = $members;
+        $this->traverseArray($shapes);
+
+        if ($shapes !== $members) {
+            // keys of different shapes may now be the same one
+            $shape = TypeCombiner::combine($shapes)->getAtomicTypes()['array'] ?? $node;
+            /** @var T $node */
+            $node = $shape instanceof TKeyedArray
+                ? $shape->setRefinesNativeArray($node->refines_native_array)->setFromDocblock($node->from_docblock)
+                : $shape;
+        }
+
+        return true;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    #[Override]
     protected function enterNode(TypeNode &$type): ?int
     {
         if ($type instanceof TClassConstant) {
@@ -60,20 +86,6 @@ final class ClasslikeReplacer extends MutableTypeVisitor
             if (strtolower($type->value) === $this->old) {
                 $type = $type->setValue($this->new);
             }
-        } elseif ($type instanceof TKeyedArray && $type->hasDisjointMembers()) {
-            $members = $type->getDisjointMembers();
-            $shapes = $members;
-            $this->traverseArray($shapes);
-
-            if ($shapes !== $members) {
-                // keys of different shapes may now be the same one
-                $shape = TypeCombiner::combine($shapes)->getAtomicTypes()['array'] ?? $type;
-                $type = $shape instanceof TKeyedArray
-                    ? $shape->setRefinesNativeArray($type->refines_native_array)->setFromDocblock($type->from_docblock)
-                    : $shape;
-            }
-
-            return self::DONT_TRAVERSE_CHILDREN;
         } elseif ($type instanceof TKeyedArray || $type instanceof TShapeWithConstantKeys) {
             $type = $this->replaceClassKey($type);
         }
