@@ -972,6 +972,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 $method_id,
                 $overload,
                 $class_storage,
+                $static_type instanceof TNamedObject ? $static_type->value : null,
             );
 
             $return_type_candidate = TypeExpander::expandUnion(

@@ -768,7 +768,7 @@ final class TaintStore
                 continue;
             }
 
-            $node_start = ($graph !== null ? $graph->getStringStart($node_id) : null)
+            $node_start = $graph?->getStringStart($node_id)
                 ?? self::getParameterStart($statements_analyzer, $node_id);
             if ($node_start === null) {
                 return null;
