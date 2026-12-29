@@ -23,6 +23,7 @@ use Psalm\Internal\Codebase\ConditionalTaintSinks;
 use Psalm\Internal\Codebase\ConditionalTaintSources;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
@@ -54,6 +55,7 @@ use RuntimeException;
 use Throwable;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_values;
 use function count;
 use function in_array;
@@ -76,16 +78,12 @@ final class MethodCallReturnTypeFetcher
             return false;
         }
 
-        foreach ([$static_type, ...$static_type->extra_types] as $receiver_part) {
-            if ($receiver_part instanceof TNamedObject
+        return array_any(
+            [$static_type, ...$static_type->extra_types],
+            static fn(Atomic $receiver_part): bool => $receiver_part instanceof TNamedObject
                 && $codebase->classlike_storage_provider->has($receiver_part->value)
-                && $codebase->classlike_storage_provider->get($receiver_part->value)->final
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                && $codebase->classlike_storage_provider->get($receiver_part->value)->final,
+        );
     }
 
     /**
@@ -271,8 +269,8 @@ final class MethodCallReturnTypeFetcher
             $method_name = $method_id->method_name;
 
             // Enum factories and cases() need value-dependent resolution, not the interface's generic static type.
-            if (InternalCallMapHandler::inCallMap($call_map_id)
-                && !(($method_name === 'cases' || $method_name === 'from' || $method_name === 'tryfrom')
+            if (Methods::isInCallMap($codebase->classlike_storage_provider, $declaring_method_id ?? $method_id)
+                && !(in_array($method_name, ['cases', 'from', 'tryfrom'], true)
                     && $codebase->classlike_storage_provider->get($method_id->fq_class_name)->is_enum)
             ) {
                 $return_type = self::getReturnTypeOfBuiltin(
@@ -509,17 +507,13 @@ final class MethodCallReturnTypeFetcher
             return false;
         }
 
-        foreach ([$static_type, ...$static_type->getIntersectionTypes()] as $part) {
-            if ($part instanceof TNamedObject
+        return array_any(
+            [$static_type, ...$static_type->getIntersectionTypes()],
+            static fn(Atomic $part): bool => $part instanceof TNamedObject
                 && (strtolower($part->value) === strtolower(PDOException::class)
                     || ($codebase->classlike_storage_provider->has($part->value)
-                        && $codebase->classExtends($part->value, PDOException::class)))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                        && $codebase->classExtends($part->value, PDOException::class))),
+        );
     }
 
     /**
@@ -1798,6 +1792,9 @@ final class MethodCallReturnTypeFetcher
 
     /**
      * The return type of a called method with its templates replaced by what the call binds them to
+     *
+     * @param ?string $static_class the class `static` stands for, if not the one of $method_id: `parent::of()` is
+     *                              looked up in the parent class, for an object of the caller's
      */
     public static function getCallReturnType(
         StatementsAnalyzer $statements_analyzer,
@@ -1807,6 +1804,7 @@ final class MethodCallReturnTypeFetcher
         MethodIdentifier $method_id,
         ?FunctionLikeStorage $overload = null,
         ?ClassLikeStorage $static_call_class_storage = null,
+        ?string $static_class = null,
     ): Union {
         return self::replaceTemplateTypes(
             ReturnTypeVariables::open(
@@ -1815,6 +1813,7 @@ final class MethodCallReturnTypeFetcher
                 $overload ?? $method_id,
                 $return_type_candidate,
                 $template_result,
+                $static_class ?? $method_id->fq_class_name,
             ),
             $template_result,
             $method_id,

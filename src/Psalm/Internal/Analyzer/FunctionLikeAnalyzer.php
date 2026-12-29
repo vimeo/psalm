@@ -48,6 +48,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Scope\PendingReturn;
 use Psalm\Internal\Type\CallableTemplates;
@@ -559,6 +560,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             && $this->function instanceof ArrowFunction
             && $this->source instanceof StatementsAnalyzer
         ) {
+            $statements_analyzer->included_unanalyzed_file = $this->source->included_unanalyzed_file;
+
             $param_var_ids = [];
 
             foreach ($this->function->params as $param) {
@@ -4435,15 +4438,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                 // writing the reference writes the variable it refers into, not the keys it names
                 if ($node instanceof PhpParser\Node\Expr\AssignRef) {
-                    $referenced = $node->expr;
-
-                    while ($referenced instanceof PhpParser\Node\Expr\ArrayDimFetch
-                        || $referenced instanceof PhpParser\Node\Expr\PropertyFetch
-                    ) {
-                        $referenced = $referenced->var;
-                    }
-
-                    $targets[] = $referenced;
+                    $targets[] = $node->expr;
                 }
             }
         }
@@ -4640,7 +4635,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {
@@ -4878,6 +4873,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $storage,
                 $codeLocation,
                 $this->getSuppressedIssues(),
+                StatementsProvider::getPhpVersionIdOfFile($codebase, $this->getFilePath()),
             );
             MethodAnalyzer::checkDeprecatedMagicMethodSignature($storage, $codeLocation, $this->getSuppressedIssues());
             MethodAnalyzer::checkSoftDeprecatedMagicMethod(

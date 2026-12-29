@@ -111,14 +111,14 @@ final class ParamPropertyMutationResolver
     }
 
     /**
-     * The static properties a method writes, as MethodStorage::$static_property_mutations gives them, with those the
-     * calls it passes them to write
+     * The static properties a function-like writes, as its storage gives them, with those the calls it passes them
+     * to write
      *
      * @return array<string, bool>
      */
     public static function getStaticPropertyMutations(
         StatementsAnalyzer $statements_analyzer,
-        MethodStorage $storage,
+        MethodStorage|FunctionStorage $storage,
     ): array {
         return self::mergeWrites(
             $storage->static_property_mutations ?? [],
@@ -202,7 +202,7 @@ final class ParamPropertyMutationResolver
      * Whether the function is a builtin that changes the objects it is given, as `date_add()`. One that may do
      * anything, as `call_user_func()` through its callable, isn't known to change them.
      *
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public static function isBuiltinWritingItsArguments(string $function_id): bool
     {

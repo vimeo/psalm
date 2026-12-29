@@ -487,6 +487,36 @@ final class ArrayAssignmentTest extends TestCase
                     '$indexed===' => 'list{0: list{1|2, ...<2>}, 1?: non-empty-list<2>}',
                 ],
             ],
+            'nestedWriteUnderOneOfSeveralKeysAShapeWithAMixedFallbackDoesNotList' => [
+                'code' => '<?php
+                    /**
+                     * @param array{cases: int, ...} $open
+                     * @param array{cases: int, ...<string, float>} $floats
+                     */
+                    function f(array $open, array $floats): void {
+                        $section = rand(0, 1) ? "thead" : "tbody";
+                        $open[$section]["height"] = 0;
+                        $item = $open[$section];
+                        $open[$section]["tr"][] = 5;
+                        $floats[$section]["height"] = 0;
+                        /** @psalm-check-type-exact $item = mixed */;
+                        /** @psalm-check-type-exact $floats = array{cases: int, tbody?: array{height: 0}|float, thead?: array{height: 0}|float, ...<string, float>} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment', 'MixedAssignment'],
+            ],
+            'readUnderOneOfSeveralKeysAfterAWriteToAShapeWithAMixedFallback' => [
+                'code' => '<?php
+                    function f(array $table): int {
+                        $table["cases"] = 1;
+                        $section = rand(0, 1) ? "thead" : "tbody";
+                        $table[$section]["height"] = 0;
+
+                        return count($table[$section]["tr"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment', 'MixedArrayAccess', 'MixedArgument'],
+            ],
             'loopWritingBelowEachLiteralKeyWritesAllOfThem' => [
                 'code' => '<?php
                     /** @return array{a: array{n: int}, b: array{n: int}} */
@@ -5167,7 +5197,7 @@ final class ArrayAssignmentTest extends TestCase
                         foreach (["label", "description"] as $key) {
                             $values[$key]["n"] = 1;
                         }
-                        /** @psalm-check-type-exact $values = array{description: array{n: 1}, label: array{n: 1}, required: bool, ...<string, mixed>} */;
+                        /** @psalm-check-type-exact $values = array{description: mixed, label: mixed, required: bool, ...<string, mixed>} */;
                     }
 
                     /** @param list{int, ...<int>} $list */
@@ -5177,6 +5207,8 @@ final class ArrayAssignmentTest extends TestCase
                         }
                         /** @psalm-check-type-exact $list = array{0?: int, 1: \'x\', 2: \'x\', ...<int<0, max>, int>} */;
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment'],
             ],
             'writeUnderOneOfSeveralKeysOfAListKeepsEachKey' => [
                 'code' => '<?php
@@ -10554,6 +10586,25 @@ final class ArrayAssignmentTest extends TestCase
                     $e = ["a" => 1];
                     $e["b"] ??= 2;',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - Type null for $e["b"] is never isset',
+            ],
+            'nestedWriteUnderAKeyThatMayBeAListedOneIsChecked' => [
+                'code' => '<?php
+                    /** @param array{cases: int, ...} $table */
+                    function f(array $table): void {
+                        $section = rand(0, 1) ? "thead" : "cases";
+                        $table[$section]["height"] = 0;
+                    }',
+                'error_message' => 'InvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
+            ],
+            'nestedWriteUnderKeysTheMixedFallbackCannotHold' => [
+                'code' => '<?php
+                    /** @param array{cases: int, ...<int, mixed>} $table */
+                    function f(array $table): void {
+                        $section = rand(0, 1) ? "thead" : "tbody";
+                        $table[$section]["height"] = 0;
+                        echo $table[$section]["tr"];
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:30',
             ],
             'nestedWriteUnderAnUnlistedKeyOfAShapeWithAMixedFallback' => [
                 'code' => '<?php
