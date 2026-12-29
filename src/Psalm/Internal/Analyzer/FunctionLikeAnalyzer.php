@@ -118,7 +118,6 @@ use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_find_key;
-use function array_flip;
 use function array_keys;
 use function array_map;
 use function array_slice;
@@ -133,7 +132,6 @@ use function is_string;
 use function ltrim;
 use function max;
 use function preg_match;
-use function preg_match_all;
 use function preg_split;
 use function sort;
 use function str_contains;
@@ -331,6 +329,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      */
     private ?array $param_type_strings = null;
 
+    /** The functions that read the constants of a scope, or all it holds, without naming them */
+    private const CONSTANT_READERS = ['constant', 'defined', 'get_defined_vars', 'compact', 'extract'];
+
     /**
      * Whether the signature return type rules out the docblock one, by the class the body is analysed in, lazily
      * computed (see ReturnTypeAnalyzer::isDocblockReturnTypeRejected())
@@ -368,56 +369,54 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * The constants of the file scope that the body may read: all of them, unless it only reads those it names
+     * The constants of the file scope that the body may read: while it is recorded, only those it names
      *
      * @return array<string, Union>
      */
     private function getReadableConstants(?Context $global_context): array
     {
-        $codebase = $this->codebase;
-        $file_path = $this->getFilePath();
-        $start = $this->function->getStartFilePos();
-        $length = $this->function->getEndFilePos() - $start + 1;
-        $has_aliases = $this->getAliases()->constants !== [];
+        $names = IncludedBodies::isRecording() && $this->getAliases()->constants === []
+            ? self::getNamesOfConstants($this->function)
+            : null;
 
         return IncludedBodies::ask(
-            'constants',
+            'constants of ' . $this->getFilePath() . ':' . $this->function->getStartFilePos(),
             $global_context,
-            static function (?Context $includer) use ($codebase, $file_path, $start, $length, $has_aliases): array {
-                $constants = $includer->constants ?? [];
-
-                if ($constants === [] || $has_aliases) {
-                    return $constants;
-                }
-
-                $code = substr($codebase->getFileContents($file_path), $start, $length);
-
-                // an included file finds them in the scope of the body
-                if (preg_match(
-                    '/\b(?:constant|defined|eval|include|require|get_defined_vars|compact|extract)/i',
-                    $code,
-                ) !== 0) {
-                    return $constants;
-                }
-
-                // neither variables nor functions
-                if (preg_match_all(
-                    '/(?<![\w$])[a-z_\x80-\xff][\w\x80-\xff]*+(?!\s*\()/i',
-                    $code,
-                    $matches,
-                ) === false || !isset($matches[0])) {
-                    return $constants;
-                }
-
-                $names = array_flip($matches[0]);
-
-                return array_filter(
-                    $constants,
+            static fn(?Context $includer): array => $names === null
+                ? $includer->constants ?? []
+                : array_filter(
+                    $includer->constants ?? [],
                     static fn(string $name): bool => isset($names[substr($name, (int) strrpos('\\' . $name, '\\'))]),
                     ARRAY_FILTER_USE_KEY,
-                );
-            },
+                ),
         );
+    }
+
+    /**
+     * The names, without their namespaces, of the constants the function-like reads, null if it may read any
+     *
+     * @return ?array<string, true>
+     */
+    private static function getNamesOfConstants(PhpParser\Node\FunctionLike $function): ?array
+    {
+        $names = [];
+
+        foreach ((new NodeFinder())->find($function, static fn(): bool => true) as $node) {
+            if ($node instanceof PhpParser\Node\Expr\ConstFetch) {
+                $names[$node->name->getLast()] = true;
+            } elseif ($node instanceof PhpParser\Node\Expr\Include_
+                || $node instanceof PhpParser\Node\Expr\Eval_
+                // called by its name, or as a callback
+                || ($node instanceof PhpParser\Node\Name
+                    && in_array($node->toLowerString(), self::CONSTANT_READERS, true))
+                || ($node instanceof PhpParser\Node\Scalar\String_
+                    && in_array(strtolower(ltrim($node->value, '\\')), self::CONSTANT_READERS, true))
+            ) {
+                return null;
+            }
+        }
+
+        return $names;
     }
 
     /**

@@ -37,6 +37,7 @@ use function define;
 use function dirname;
 use function getcwd;
 use function implode;
+use function in_array;
 use function ksort;
 use function preg_quote;
 use function set_include_path;
@@ -2482,6 +2483,8 @@ final class IncludeTest extends TestCase
 
         $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
         $this->addFile($directory . 'clean.php', '<?php
+            ' . (in_array('clean.php', $file_names, true) ? $include : '') . '
+
             function clean(string $s): string {
                 return $s;
             }
@@ -2499,7 +2502,8 @@ final class IncludeTest extends TestCase
 
             final class Text {
                 public function getLength(string $s): int {
-                    return strlen(shorten(clean($s)));
+                    // the word constant, as required, in a comment or in a string reads none
+                    return strlen(shorten(clean($s))) + ($s === "required" ? 1 : 0);
                 }
             }
         ');
@@ -2507,6 +2511,7 @@ final class IncludeTest extends TestCase
         foreach (['first', 'second', 'third'] as $name) {
             $this->addFile($directory . $name . '.php', '<?php
                 const SUFFIX = "...";
+                const NAME = "' . $name . '";
                 $prefix = "' . $name . '";
                 ' . ($name === 'third' ? $last_include ?? $include : $include) . '
                 echo (new Text())->getLength($prefix);
@@ -2538,6 +2543,12 @@ final class IncludeTest extends TestCase
                 $taint,
             ];
         }
+
+        yield 'file declaring a function it calls last' => [
+            ['library.php', 'first.php', 'clean.php'],
+            ['clean' => 1, 'shorten' => 1, 'strlen' => 1, 'substr' => 2],
+            false,
+        ];
 
         // the scan doesn't know that the library is included: its own analysis is not kept
         yield 'path only the analysis knows' => [
@@ -2572,6 +2583,7 @@ final class IncludeTest extends TestCase
 
         $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
         $this->addFile($directory . 'title.php', '<?php $title = TITLE;');
+        $this->addFile($directory . 'title_value.php', '<?php return TITLE;');
         $this->addFile($directory . 'constant.php', '<?php define("TITLE", $title);');
         $this->addFile($directory . 'library.php', '<?php
             function read(): void {
@@ -2604,6 +2616,24 @@ final class IncludeTest extends TestCase
             ],
             'constant' => [
                 'echo strlen(TITLE);',
+                'const TITLE = "a"; require_once __DIR__ . "/library.php";',
+                'const TITLE = ["a"]; require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'constant read in a closure' => [
+                '(static function (): void { echo strlen(TITLE); })();',
+                'const TITLE = "a"; require_once __DIR__ . "/library.php";',
+                'const TITLE = ["a"]; require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'constant read by its name' => [
+                'echo strlen(constant("TITLE"));',
+                'const TITLE = "a"; require_once __DIR__ . "/library.php";',
+                'const TITLE = ["a"]; require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'constant read by a file the body includes' => [
+                'echo strlen(require __DIR__ . "/title_value.php");',
                 'const TITLE = "a"; require_once __DIR__ . "/library.php";',
                 'const TITLE = ["a"]; require_once __DIR__ . "/library.php";',
                 "Argument 1 of strlen expects string, but list{'a'} provided",
