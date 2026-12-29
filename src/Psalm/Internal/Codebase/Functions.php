@@ -89,7 +89,7 @@ final class Functions
 
     /**
      * @param non-empty-lowercase-string $function_id
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
      */
     public function getStorage(
         ?StatementsAnalyzer $statements_analyzer,
@@ -113,7 +113,7 @@ final class Functions
      * Like getStorage(), but null for a function without storage
      *
      * @param non-empty-lowercase-string $function_id
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
      */
     public function findStorage(
         ?StatementsAnalyzer $statements_analyzer,
@@ -224,7 +224,7 @@ final class Functions
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public function addGlobalFunction(string $function_id, FunctionStorage $storage): void
     {
@@ -346,7 +346,7 @@ final class Functions
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function hasStubbedFunction(string $function_id): bool
     {
@@ -694,7 +694,7 @@ final class Functions
             return Capabilities::IO;
         }
 
-        if (($function_id === 'var_export' || $function_id === 'print_r' || $function_id === 'highlight_string')
+        if (in_array($function_id, ['var_export', 'print_r', 'highlight_string'], true)
             // they print, unless they are told to return what they print
             && !(isset($args[1])
                 && (AssertionFinder::isBoolLiteral($args[1]->value, true)
@@ -895,7 +895,7 @@ final class Functions
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {

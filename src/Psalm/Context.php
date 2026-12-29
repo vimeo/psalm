@@ -109,6 +109,12 @@ final class Context
     public const PHP_EXTENSION_VAR_ID_PREFIX = 'PHP_EXTENSION ';
 
     /**
+     * The prefix of the pseudo-variables that are true where a native constant newer than the analysed PHP version is
+     * known to be defined: a `defined()` check or a `define()` of it
+     */
+    public const PHP_CONSTANT_VAR_ID_PREFIX = 'PHP_CONSTANT ';
+
+    /**
      * The pseudo-variable through which comparisons of the PHP_SAPI constant and of php_sapi_name() narrow them, so
      * a branch knows the SAPI it runs in (e.g. `if (PHP_SAPI === 'cli')`); it can't clash with a variable name.
      */
@@ -282,12 +288,13 @@ final class Context
     public bool $inside_isset = false;
 
     /**
-     * Whether this is the code of an anonymous class declared in code that only runs from the command line, or of a
-     * closure in it: its methods run in the process of that code (see CliOutput::isInCliOnlyCode())
+     * Whether this is the code of a class that only exists in command-line processes, or of a closure in it: an
+     * anonymous class declared in code that only runs from the command line, or a class only loaded from it (see
+     * CliOutput::isCliOnlyLoaded())
      *
      * @internal
      */
-    public bool $in_cli_only_anonymous_class = false;
+    public bool $in_cli_only_class = false;
 
     /**
      * The object id of the expression a plain `isset()` is checking (0 outside one): unlike
@@ -3387,14 +3394,15 @@ final class Context
     /**
      * The pseudo-variables of symbol and extension checks don't say which symbol was checked:
      * `extension_loaded('x')` and `function_exists('x_f')`, or checks of two functions of one extension or
-     * PHP version, assert the same thing
+     * PHP version, assert the same thing. The one of a constant does, but comes with those of the same `defined()`.
      *
      * @psalm-pure
      */
     public static function isSymbolCheckVarId(string $var_id): bool
     {
         return $var_id === self::PHP_SYMBOL_GUARD_VAR_ID
-            || str_starts_with($var_id, self::PHP_EXTENSION_VAR_ID_PREFIX);
+            || str_starts_with($var_id, self::PHP_EXTENSION_VAR_ID_PREFIX)
+            || str_starts_with($var_id, self::PHP_CONSTANT_VAR_ID_PREFIX);
     }
 
     /**

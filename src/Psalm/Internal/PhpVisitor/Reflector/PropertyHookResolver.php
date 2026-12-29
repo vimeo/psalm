@@ -9,6 +9,7 @@ use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\SyntaxVersionAnalyzer;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Issue\ParseError;
 use Psalm\Storage\ClassLikeStorage;
@@ -39,7 +40,7 @@ final class PropertyHookResolver
         CodeLocation $property_location,
         string $property_id,
     ): void {
-        $hints_php_version_id = TypeHintResolver::getPhpVersionIdOfHints($codebase, $file_storage->file_path);
+        $hints_php_version_id = StatementsProvider::getPhpVersionIdOfFile($codebase, $file_storage->file_path);
         $message = $hooks === [] ? null : SyntaxVersionAnalyzer::getMessage(
             SyntaxVersionAnalyzer::PROPERTY_HOOKS,
             $hints_php_version_id,

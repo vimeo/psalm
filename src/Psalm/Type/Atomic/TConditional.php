@@ -147,14 +147,11 @@ final class TConditional extends Atomic
         return ['subject_type', 'conditional_type', 'if_type', 'else_type'];
     }
 
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithArgTypes(
         TemplateResult $template_result,
         ?Codebase $codebase,
-    ): self {
+    ): static {
         $conditional = TemplateInferredTypeReplacer::replace(
             $this->conditional_type,
             $template_result,

@@ -40,6 +40,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_diff;
 use function array_diff_assoc;
 use function array_diff_key;
@@ -827,17 +828,13 @@ final class IfConditionalAnalyzer
      */
     public static function isChangedByAny(string $var_id, array $changed_var_ids): bool
     {
-        foreach ($changed_var_ids as $changed_var_id => $written) {
-            if ($var_id === $changed_var_id
+        return array_any(
+            $changed_var_ids,
+            static fn(int|bool $written, string $changed_var_id): bool => $var_id === $changed_var_id
                 || ($written === 0 && ExpressionIdentifier::isPlainVarId($changed_var_id)
                     ? BranchWrites::isItemOf($var_id, $changed_var_id)
-                    : ExpressionIdentifier::dependsOnVar($var_id, $changed_var_id))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                    : ExpressionIdentifier::dependsOnVar($var_id, $changed_var_id)),
+        );
     }
 
     /**
