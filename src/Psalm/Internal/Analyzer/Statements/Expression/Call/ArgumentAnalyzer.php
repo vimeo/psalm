@@ -210,9 +210,7 @@ final class ArgumentAnalyzer
             );
         }
 
-        // a required parameter can't be left out
         if ($function_param->deprecated
-            && ($function_param->is_optional || $function_param->is_variadic)
             && !$arg instanceof VirtualArg
             && self::isAlwaysPassed(
                 $codebase,

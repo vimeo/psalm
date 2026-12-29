@@ -231,18 +231,6 @@ final class DeprecatedAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'deprecatedRequiredParameter' => [
-                'code' => '<?php
-                    function foo(
-                        /** @deprecated */
-                        string $t,
-                        string $f
-                    ): string {
-                        return $f . $t;
-                    }
-
-                    foo("a", "b");',
-            ],
             'deprecatedParameterMaybePassedByAnUnpackedArray' => [
                 'code' => '<?php
                     function foo(
@@ -1395,6 +1383,19 @@ final class DeprecatedAnnotationTest extends TestCase
                 'error_message' => 'DeprecatedParameter - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:28',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'deprecatedRequiredParameter' => [
+                'code' => '<?php
+                    function foo(
+                        /** @deprecated */
+                        string $t,
+                        string $f
+                    ): string {
+                        return $f . $t;
+                    }
+
+                    foo("a", "b");',
+                'error_message' => 'DeprecatedParameter - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25',
             ],
             'deprecatedVariadicParameter' => [
                 'code' => '<?php
