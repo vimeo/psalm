@@ -591,6 +591,31 @@ final class ArrayFunctionCallTest extends TestCase
                         ];
                     }',
             ],
+            'arrayMapOfAMixedOrAnArrayGivesAnyKeys' => [
+                'code' => '<?php
+                    /** @var array<string, mixed> $config */
+                    $config = [];
+
+                    /** @psalm-suppress MixedArgument */
+                    $types = array_map(fn(mixed $item): string => gettype($item), $config["items"] ?? ["a" => 1]);
+
+                    /** @var iterable<string, int>|null $iterable */
+                    $iterable = null;
+                    /** @psalm-suppress PossiblyInvalidArgument */
+                    $ofIterable = array_map(fn(int $i): string => gettype($i), $iterable ?? ["a" => 1]);
+
+                    /** @var callable|null $callable */
+                    $callable = null;
+                    /** @psalm-suppress PossiblyInvalidArgument */
+                    $ofCallable = array_map(fn(mixed $item): string => gettype($item), $callable ?? ["a" => 1]);',
+                'assertions' => [
+                    '$types===' => 'array<array-key, string>',
+                    '$ofIterable===' => 'array<array-key, string>',
+                    '$ofCallable===' => 'array<array-key, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'namedAndUnpackedArguments' => [
                 'code' => '<?php
                     /** @param list<int> $ints */
@@ -791,6 +816,33 @@ final class ArrayFunctionCallTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyUndefinedIntArrayOffset'],
+            ],
+            'arrayMapClosureParamsAfterAnArgumentThatIsNotAnArray' => [
+                'code' => '<?php
+                    /** @var mixed $m */
+                    $first = array_map(fn($a, $b) => $a, $m, [1]);
+                    $second = array_map(fn($a, $b) => $b, $m, [1]);
+                    $middle = array_map(fn($a, $b, $c) => $b, ["s"], $m, [1.5]);
+                    $last = array_map(fn($a, $b, $c) => $c, ["s"], $m, [1.5]);
+                    $trailing = array_map(fn($a, $b) => $a, ["s"], $m);',
+                'assertions' => [
+                    '$first===' => 'non-empty-list<mixed>',
+                    '$second===' => 'non-empty-list<1>',
+                    '$middle===' => 'non-empty-list<mixed>',
+                    '$last===' => 'non-empty-list<float(1.5)>',
+                    '$trailing===' => 'non-empty-list<\'s\'>',
+                ],
+                'ignored_issues' => ['MixedArgument', 'MissingClosureReturnType', 'MissingClosureParamType'],
+            ],
+            'arrayMapClosureParamAfterAnArgumentThatIsNotAnArrayTakesTheTypeOfItsArray' => [
+                'code' => '<?php
+                    /** @var mixed $m */
+                    $ints = array_map(fn(mixed $a, $b): int => $b, $m, [1]);',
+                'assertions' => [
+                    '$ints===' => 'non-empty-list<1>',
+                ],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.0',
             ],
             'arrayMapOfSeveralArraysMayPassNullToANullableCallbackParam' => [
                 'code' => '<?php
@@ -5169,6 +5221,7 @@ final class ArrayFunctionCallTest extends TestCase
                     '$leftCount' => 'list<int>',
                     '$rightCount' => 'list<int>',
                 ],
+                'ignored_issues' => ['RedundantCondition'],
             ],
             'arrayNotNonEmptyArrayAfterCountGreaterThanMinusOne' => [
                 'code' => '<?php
@@ -5182,6 +5235,7 @@ final class ArrayFunctionCallTest extends TestCase
                     '$leftCount' => 'list<int>',
                     '$rightCount' => 'list<int>',
                 ],
+                'ignored_issues' => ['RedundantCondition'],
             ],
             'arrayNonEmptyArrayAfterCountGreaterThanEqualToOne' => [
                 'code' => '<?php
@@ -7807,6 +7861,24 @@ final class ArrayFunctionCallTest extends TestCase
                     '$i===' => 'array<\'a\'|\'b\', 1|2>',
                 ],
             ],
+            'arraySpliceReturnRenumbersIntKeysNextToStringKeys' => [
+                'code' => '<?php
+                    /** @var array{5: int, name: int} $shape */
+                    $shape = [5 => 1, "name" => 2];
+                    /** @var non-empty-array<int|string, int> $nonEmpty */
+                    $nonEmpty = [1];
+                    /** @var array{0: int, name: int} $onlyZero */
+                    $onlyZero = [1, "name" => 2];
+
+                    $a = array_splice($shape, 0, 1);
+                    $b = array_splice($nonEmpty, 5);
+                    $c = array_splice($onlyZero, 0, 1);',
+                'assertions' => [
+                    '$a===' => 'array<\'name\'|int<0, max>, int>',
+                    '$b===' => 'array<int<0, max>|string, int>',
+                    '$c===' => 'array<\'name\'|0, int>',
+                ],
+            ],
             'arraySpliceReturnKeepsTemplateKeys' => [
                 'code' => '<?php
                     /**
@@ -9388,6 +9460,53 @@ final class ArrayFunctionCallTest extends TestCase
                         array_splice($elements, $index, 0, [$element]);
                         return $elements;
                     }',
+            ],
+            'arrayChangeKeyCaseOfAUnionChangesTheKeysOfItsArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array{Load: int, Total: int}|null $a
+                     * @param array{Load: int}|false $b
+                     * @param array<"A"|"B", int>|string $c
+                     */
+                    function f($a, $b, $c): int {
+                        $a = array_change_key_case($a);
+                        $b = array_change_key_case($b, CASE_UPPER);
+                        $c = array_change_key_case($c);
+                        /** @psalm-check-type-exact $a = array{load: int, total: int} */
+                        /** @psalm-check-type-exact $b = array{LOAD: int} */
+                        /** @psalm-check-type-exact $c = array<"a"|"b", int> */
+
+                        return $a["total"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArgument', 'PossiblyFalseArgument', 'PossiblyInvalidArgument'],
+            ],
+            'arrayChangeKeyCaseOfATemplateChangesTheKeysOfItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{Load: int}
+                     * @template U of T
+                     * @template V of array{A: array{X: int}}
+                     * @param T $a
+                     * @param T|array{Total: int} $b
+                     * @param T|null $c
+                     * @param U $d
+                     * @param value-of<V>|array{load: int} $e
+                     */
+                    function f($a, $b, $c, $d, $e): void {
+                        $a = array_change_key_case($a);
+                        $b = array_change_key_case($b);
+                        $c = array_change_key_case($c);
+                        $d = array_change_key_case($d);
+                        $e = array_change_key_case($e);
+                        /** @psalm-check-type-exact $a = array{load: int} */
+                        /** @psalm-check-type-exact $b = array{load: int}|array{total: int} */
+                        /** @psalm-check-type-exact $c = array{load: int} */
+                        /** @psalm-check-type-exact $d = array{load: int} */
+                        /** @psalm-check-type-exact $e = non-empty-array<"load", int> */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArgument', 'UnusedVariable'],
             ],
             'arrayChangeKeyCaseWithNonStringKeys' => [
                 'code' => '<?php

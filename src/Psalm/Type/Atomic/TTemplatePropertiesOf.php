@@ -64,14 +64,11 @@ final class TTemplatePropertiesOf extends Atomic
         return 'array';
     }
 
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithArgTypes(
         TemplateResult $template_result,
         ?Codebase $codebase,
-    ): self {
+    ): static {
         $param = new TTemplateParam(
             $this->as->param_name,
             TemplateInferredTypeReplacer::replace(

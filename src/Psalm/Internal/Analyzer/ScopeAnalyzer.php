@@ -10,6 +10,7 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\NodeTypeProvider;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_intersect_key;
 use function array_key_last;
 use function array_keys;
@@ -436,17 +437,13 @@ final class ScopeAnalyzer
      */
     public static function onlyThrowsOrExits(NodeTypeProvider $type_provider, array $stmts): bool
     {
-        foreach ($stmts as $stmt) {
-            if ($stmt instanceof PhpParser\Node\Stmt\Expression
+        return array_any(
+            $stmts,
+            static fn(PhpParser\Node $stmt): bool => $stmt instanceof PhpParser\Node\Stmt\Expression
                 && ($stmt->expr instanceof PhpParser\Node\Expr\Exit_
                     || $stmt->expr instanceof PhpParser\Node\Expr\Throw_
-                    || self::neverReturns($type_provider->getType($stmt->expr)))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                    || self::neverReturns($type_provider->getType($stmt->expr))),
+        );
     }
 
     /**
