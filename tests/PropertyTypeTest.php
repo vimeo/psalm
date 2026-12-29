@@ -2975,10 +2975,10 @@ final class PropertyTypeTest extends TestCase
 
                     final class User extends Model {
                         /** @var string */
-                        private $role;
+                        protected $role;
 
                         /** @var string */
-                        private $copy;
+                        protected $copy;
 
                         /** @param array<string, string> $values */
                         public function __construct(array $values) {
@@ -18307,6 +18307,40 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:34',
+            ],
+            'offsetWriteToAnObjectThatAnAssignmentUnderAnUnknownNameMayHaveInitializedDoesNotSetIt' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var ArrayObject<int, int> */
+                        public ArrayObject $object;
+
+                        public function __construct(string $key) {
+                            $this->$key = new ArrayObject();
+                            $this->object[] = 1;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['DynamicPropertyAssignment'],
+            ],
+            'uninitializedPrivatePropertyReadAfterTheParentAssignedAnUnknownName' => [
+                'code' => '<?php
+                    abstract class Model {
+                        public function __construct(string $key) {
+                            $this->$key = "a";
+                        }
+                    }
+
+                    final class User extends Model {
+                        private string $role;
+
+                        public function __construct(string $key) {
+                            parent::__construct($key);
+                            echo $this->role;
+                            $this->role = "b";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:34',
+                'error_levels' => ['DynamicPropertyAssignment'],
             ],
             'propertyThatAnAssignmentUnderAnUnknownNameMayHaveInitializedIsNotSet' => [
                 'code' => '<?php

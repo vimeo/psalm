@@ -472,16 +472,20 @@ final class InstancePropertyAssignmentAnalyzer
 
         foreach ($possible_names !== [] ? $possible_names : [['']] as [$name]) {
             $context->vars_possibly_in_scope['$this->{' . $name . '}'] = true;
+            $context->vars_possibly_in_scope['$this->{' . $name . '}@' . $context->self] = true;
         }
     }
 
     /**
+     * @param bool $is_private a private property is only written by the code of its class, the one that reads it
      * @psalm-capabilities read-props
      */
-    public static function isPossiblyInitialized(Context $context, string $prop_name): bool
+    public static function isPossiblyInitialized(Context $context, string $prop_name, bool $is_private): bool
     {
-        return isset($context->vars_possibly_in_scope['$this->{}'])
-            || isset($context->vars_possibly_in_scope['$this->{' . $prop_name . '}']);
+        $writer = $is_private ? '@' . $context->self : '';
+
+        return isset($context->vars_possibly_in_scope['$this->{}' . $writer])
+            || isset($context->vars_possibly_in_scope['$this->{' . $prop_name . '}' . $writer]);
     }
 
     /**
