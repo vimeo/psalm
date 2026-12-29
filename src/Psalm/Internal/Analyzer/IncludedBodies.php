@@ -249,7 +249,7 @@ final class IncludedBodies
         $new_state = self::$new_context_state ??= (array) new Context();
         $state = array_filter(
             (array) $context,
-            static fn(mixed $value, string $name): bool => $value !== $new_state[$name],
+            static fn(mixed $value, int|string $name): bool => $value !== $new_state[$name],
             ARRAY_FILTER_USE_BOTH,
         );
         // only the analysis of a constructor for the properties it initializes reads it

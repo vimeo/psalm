@@ -2690,6 +2690,25 @@ final class IncludeTest extends TestCase
         ];
     }
 
+    public function testBodyOfAReloadedFileIsAnalysedAgain(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $library = (string) getcwd() . DIRECTORY_SEPARATOR . 'library.php';
+        $includer = (string) getcwd() . DIRECTORY_SEPARATOR . 'includer.php';
+        $this->addFile($library, '<?php function read(): void {}');
+        $this->addFile($includer, '<?php $title = new stdClass(); require_once __DIR__ . "/library.php";');
+        $this->assertSame([], $this->analyzeFilesInOrder(['library.php', 'includer.php']));
+
+        $this->addFile($library, '<?php function read(): void { global $title; echo strlen($title); }');
+        $codebase->reloadFiles($this->project_analyzer, [$library], true);
+
+        $this->analyzeFilesInOrder(['includer.php']);
+        $this->assertSame(['InvalidArgument'], array_map(
+            static fn(IssueData $issue): string => $issue->type,
+            IssueBuffer::getIssuesDataForFile($library),
+        ));
+    }
+
     /**
      * What reads the file including the code without IncludedBodies knowing it, as a plugin may, has the body analysed
      * for each file
