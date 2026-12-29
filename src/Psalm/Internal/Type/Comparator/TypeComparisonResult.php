@@ -30,6 +30,11 @@ final class TypeComparisonResult
     public ?bool $to_string_cast = null;
 
     /**
+     * Whether the input is the array or the object that a mixed value may be once one of its offsets is checked
+     */
+    public bool $is_part_of_mixed_with_offset = false;
+
+    /**
      * A callable that takes a parameter by reference was given where it is called with a value for it: it is
      * accepted, and reported where the type is checked (`CallableByReferenceMismatch`).
      */
