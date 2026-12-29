@@ -13,6 +13,7 @@ use Psalm\Context;
 use Psalm\Exception\CircularReferenceException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FileAnalyzer;
+use Psalm\Internal\Analyzer\IncludedBodies;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
@@ -33,7 +34,6 @@ use Psalm\Issue\ReservedWord;
 use Psalm\Issue\UndefinedConstant;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
-use Psalm\Storage\FileStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClassConstant;
@@ -1030,55 +1030,87 @@ final class ConstFetchAnalyzer
         }
 
         [$namespace_name, $short_const_name] = self::splitName($const_name);
-        $namespace_constants = NamespaceAnalyzer::getConstantsForNamespace($namespace_name);
+        [$analysed_type, $type_in_any_file] = IncludedBodies::ask(
+            'analysed constant ' . $const_name,
+            $statements_analyzer->getFileAnalyzer(),
+            static fn(FileAnalyzer $_): array => [
+                NamespaceAnalyzer::getConstantsForNamespace($namespace_name)[$short_const_name] ?? null,
+                NamespaceAnalyzer::getConstantOfAnyFile($namespace_name, $short_const_name),
+            ],
+        );
 
-        if (isset($namespace_constants[$short_const_name])) {
-            return $namespace_constants[$short_const_name];
+        if ($analysed_type !== null) {
+            return $analysed_type;
         }
 
         if ($context && $context->hasVariable($const_name)) {
             return $context->vars_in_scope[$const_name];
         }
 
+        if ($context?->unexpected_constants !== null) {
+            $unexpected_type = ($context->unexpected_constants)($const_name);
+
+            if ($unexpected_type !== null) {
+                return $unexpected_type;
+            }
+        }
+
         $codebase = $statements_analyzer->codebase;
-        $declaring_storage = self::getDeclaringStorage($statements_analyzer, $const_name);
-        $unresolved = $declaring_storage
-            ? $declaring_storage->unresolved_constants[$const_name] ?? null
+        $declaration = self::getDeclaration($statements_analyzer, $const_name);
+        $unresolved = $declaration
+            ? $declaration['unresolved']
             : $codebase->getUnresolvedGlobalConstant($const_name);
 
         if ($unresolved !== null) {
             return self::resolveConstType($codebase, $unresolved, $statements_analyzer);
         }
 
-        return $declaring_storage
-            ? $declaring_storage->constants[$const_name]
+        return $declaration
+            ? $declaration['type']
             // only for a constant the scan doesn't know, e.g. by a name in a variable: else the type would depend on
             // which file is analysed first
             : self::getGlobalConstType($codebase, $const_name)
-                ?? NamespaceAnalyzer::getConstantOfAnyFile($namespace_name, $short_const_name);
+                ?? $type_in_any_file;
     }
 
     /**
-     * The storage of the file declaring a constant that the analysed file or the root file includes.
+     * What declares a constant in the files that the analysed file or the root file includes.
      *
      * The constants of the file of the code are known as when the file is analysed itself, also when the root file
      * doesn't include it (a method followed into its class's file).
+     *
+     * @return ?array{type: Union, unresolved: ?UnresolvedConstantComponent, is_deprecated: bool}
      */
-    private static function getDeclaringStorage(
-        StatementsAnalyzer $statements_analyzer,
-        string $const_name,
-    ): ?FileStorage {
+    private static function getDeclaration(StatementsAnalyzer $statements_analyzer, string $const_name): ?array
+    {
         $file_storage_provider = $statements_analyzer->codebase->file_storage_provider;
+        $checked_file_path = $statements_analyzer->getFilePath();
 
-        foreach ([$statements_analyzer->getRootFilePath(), $statements_analyzer->getFilePath()] as $file_path) {
-            $declaring_file_path = $file_storage_provider->get($file_path)->declaring_constants[$const_name] ?? null;
+        return IncludedBodies::ask(
+            'constant ' . $const_name . ' of ' . $checked_file_path,
+            $statements_analyzer->getFileAnalyzer(),
+            static function (FileAnalyzer $includer) use (
+                $file_storage_provider,
+                $checked_file_path,
+                $const_name,
+            ): ?array {
+                foreach ([$includer->getRootFilePath(), $checked_file_path] as $file_path) {
+                    $file_path = $file_storage_provider->get($file_path)->declaring_constants[$const_name] ?? null;
 
-            if ($declaring_file_path !== null) {
-                return $file_storage_provider->get($declaring_file_path);
-            }
-        }
+                    if ($file_path !== null) {
+                        $file_storage = $file_storage_provider->get($file_path);
 
-        return null;
+                        return [
+                            'type' => $file_storage->constants[$const_name],
+                            'unresolved' => $file_storage->unresolved_constants[$const_name] ?? null,
+                            'is_deprecated' => isset($file_storage->deprecated_constants[$const_name]),
+                        ];
+                    }
+                }
+
+                return null;
+            },
+        );
     }
 
     /**
@@ -1107,10 +1139,8 @@ final class ConstFetchAnalyzer
         $message = PhpDeprecations::getConstantMessage($const_name);
 
         if ($message === null) {
-            $declaring_storage = self::getDeclaringStorage($statements_analyzer, $const_name);
-            $is_deprecated = $declaring_storage
-                ? isset($declaring_storage->deprecated_constants[$const_name])
-                : $statements_analyzer->codebase->isDeprecatedGlobalConstant($const_name);
+            $is_deprecated = self::getDeclaration($statements_analyzer, $const_name)['is_deprecated']
+                ?? $statements_analyzer->codebase->isDeprecatedGlobalConstant($const_name);
 
             if (!$is_deprecated) {
                 return;

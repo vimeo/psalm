@@ -9,6 +9,7 @@ use InvalidArgumentException;
 use PhpParser;
 use Psalm\Internal\Analyzer\AnalysedClosures;
 use Psalm\Internal\Analyzer\ConstructorExits;
+use Psalm\Internal\Analyzer\IncluderState;
 use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
@@ -89,6 +90,10 @@ use function substr;
  */
 final class Context
 {
+    use IncluderState;
+
+    private const OWN_STATE = ['unsealed' => true];
+
     /**
      * The pseudo-variable through which comparisons of the PHP_VERSION_ID constant narrow it, so a
      * branch knows the PHP version it runs on (e.g. `if (PHP_VERSION_ID >= 80100)`). Checks for
@@ -479,6 +484,14 @@ final class Context
      * @var array<string, Union>
      */
     public array $constants = [];
+
+    /**
+     * Gives the type of a constant of the file scope that the body being analysed was not expected to read
+     *
+     * @internal
+     * @var ?Closure(string): ?Union
+     */
+    public ?Closure $unexpected_constants = null;
 
     /**
      * Whether or not to track exceptions

@@ -971,6 +971,18 @@ final class IssueBuffer
     }
 
     /**
+     * Forgets the suppressions used since getUsedSuppressions() returned these
+     *
+     * @internal
+     * @param array<string, array<int, bool>> $used_suppressions
+     * @psalm-capabilities write-globals
+     */
+    public static function restoreUsedSuppressions(array $used_suppressions): void
+    {
+        self::$used_suppressions = $used_suppressions;
+    }
+
+    /**
      * @param array<string, array<int, bool>> $used_suppressions
      * @psalm-external-mutation-free
      */
