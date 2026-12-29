@@ -18326,6 +18326,23 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:34',
             ],
+            'uninitializedPropertyReadAfterAnAssignmentUnderOneOfManyOtherNames' => [
+                'code' => '<?php
+                    final class A {
+                        public string $name;
+
+                        public function __construct(stdClass $values) {
+                            foreach (["a", "b", "c", "d", "e", "f", "g", "h", "i"] as $key) {
+                                $this->$key = $values;
+                            }
+
+                            echo $this->name;
+                            $this->name = "b";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34',
+                'error_levels' => ['UndefinedThisPropertyAssignment', 'DynamicPropertyAssignment'],
+            ],
             'offsetWriteToAnObjectThatAnAssignmentUnderAnUnknownNameMayHaveInitializedDoesNotSetIt' => [
                 'code' => '<?php
                     final class A {

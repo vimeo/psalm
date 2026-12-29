@@ -468,9 +468,15 @@ final class InstancePropertyAssignmentAnalyzer
             return;
         }
 
-        $possible_names = self::getPossiblePropertyNames($statements_analyzer, $stmt);
+        $name_type = $statements_analyzer->node_data->getType($stmt->name) ?? Type::getMixed();
 
-        foreach ($possible_names !== [] ? $possible_names : [['']] as [$name]) {
+        foreach ($name_type->getAtomicTypes() as $atomic_type) {
+            // an int names no declared property
+            if ($atomic_type instanceof TInt) {
+                continue;
+            }
+
+            $name = $atomic_type instanceof TLiteralString ? $atomic_type->value : '';
             $context->vars_possibly_in_scope['$this->{' . $name . '}'] = true;
             $context->vars_possibly_in_scope['$this->{' . $name . '}@' . $context->self] = true;
         }
