@@ -300,6 +300,47 @@ final class ArrayAssignmentTest extends TestCase
         $this->assertSame(['DuplicateArrayKey: String keys are not supported in unpacked arrays'], $messages);
     }
 
+    public function testNestedWriteUnderListedOrUnlistedKeyReportsListedAndMixedIssues(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array{cases: int, ...} $shallow */
+                function shallow(array $shallow): void {
+                    $k = rand(0, 1) ? "thead" : "cases";
+                    $shallow[$k]["height"] = 0;
+                }
+
+                /** @param array{thead: array{a: int}, ...} $deep */
+                function deep(array $deep): void {
+                    $k = rand(0, 1) ? "thead" : "tbody";
+                    $deep[$k]["a"]["b"] = 0;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' ' . $issue->line_from . ': ' . $issue->message;
+        }
+
+        $this->assertSame(
+            [
+                'InvalidArrayAssignment 5: Cannot access array value on non-array variable $shallow[$k] of type int',
+                'MixedArrayAssignment 5: Cannot access array value on mixed variable $shallow[$k]',
+                'InvalidArrayAssignment 11: Cannot access array value on non-array variable $deep[$k][\'a\'] of type int',
+                'MixedArrayAssignment 11: Cannot access array value on mixed variable $deep[$k]',
+                'MixedArrayAssignment 11: Cannot access array value on mixed variable $deep[$k][\'a\']',
+            ],
+            $issues,
+        );
+    }
+
     /**
      * Where a possibly undefined offset is read, the narrowing also tells whether it is set. Suppressing
      * PossiblyUndefinedArrayOffset makes the read assume the offset is set, so these run with the issues reported.
@@ -528,6 +569,31 @@ final class ArrayAssignmentTest extends TestCase
                         /** @psalm-check-type-exact $item = array{height: 0, x: int}|mixed */;
 
                         return count($t[$k]["tr"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment', 'MixedAssignment', 'MixedArrayAccess', 'MixedArgument'],
+            ],
+            'readUnderListedOrUnlistedKeyKeepsUnsealedListedItemPrecise' => [
+                'code' => '<?php
+                    /**
+                     * @param array{thead: array{x: int, ...}, ...} $unsealed_item
+                     * @param array{thead: list{int}, ...} $list_item
+                     */
+                    function write(array $unsealed_item, array $list_item): int {
+                        $k = rand(0, 1) ? "thead" : "tbody";
+                        $unsealed_item[$k]["height"] = 0;
+                        $x = $unsealed_item["thead"]["x"];
+                        /** @psalm-check-type-exact $unsealed_item = array{tbody?: mixed, thead: array{x: int, ...<array-key, mixed>}, ...<array-key, mixed>} */;
+                        /** @psalm-check-type-exact $x = int */;
+
+                        $list_item[$k][1] = 2;
+                        $first = $list_item["thead"][0];
+                        $list_val = $list_item[$k];
+                        /** @psalm-check-type-exact $list_item = array{tbody?: mixed, thead: list{0: int, 1?: 2}, ...<array-key, mixed>} */;
+                        /** @psalm-check-type-exact $first = int */;
+                        /** @psalm-check-type-exact $list_val = list{int, 2}|mixed */;
+
+                        return $x + $first + count($unsealed_item[$k]["tr"]) + count($list_val);
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAssignment', 'MixedAssignment', 'MixedArrayAccess', 'MixedArgument'],

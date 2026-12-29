@@ -3820,10 +3820,7 @@ final class ArrayAssignmentAnalyzer
                 : $child_stmt_type;
             $statements_analyzer->node_data->setType($child_stmt, $stored_child_stmt_type);
 
-            $current_type = isset($child_stmts[$i + 1])
-                && isset($unlisted_mixed_fallback_stmts[spl_object_id($child_stmts[$i + 1])])
-                ? $child_stmt_type
-                : $stored_child_stmt_type;
+            $current_type = $child_stmt_type;
             $current_dim = $child_stmt->dim;
             $previous_child_stmt = $child_stmt;
             ++$level;
