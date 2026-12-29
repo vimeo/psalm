@@ -1736,6 +1736,269 @@ final class TraitTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'childClassTraitUseOverridesGenericParentTraitUse' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Free {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @template T */
+                    trait Other {
+                        /** @return T */
+                        public function other(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @template T */
+                    abstract class UsesFree {
+                        /** @use Free<T> */
+                        use Free;
+                        /** @use Other<T> */
+                        use Other;
+
+                        /** @return T */
+                        public function parentGet(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @extends UsesFree<int> */
+                    final class Reuses extends UsesFree {
+                        /** @use Free<string> */
+                        use Free;
+                    }
+
+                    /** @extends UsesFree<int> */
+                    final class InheritsOnly extends UsesFree {}
+
+                    $r = new Reuses();
+                    $reuses_get = $r->get();
+                    $reuses_parent = $r->parentGet();
+                    $reuses_other = $r->other();
+
+                    $i = new InheritsOnly();
+                    $inherits_get = $i->get();',
+                'assertions' => [
+                    '$reuses_get===' => 'string',
+                    '$reuses_parent===' => 'int',
+                    '$reuses_other===' => 'int',
+                    '$inherits_get===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'childClassTraitUseOverridesNonGenericParentTraitUse' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Free {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    abstract class UsesFree {
+                        /** @use Free<int> */
+                        use Free;
+                    }
+
+                    final class Reuses extends UsesFree {
+                        /** @use Free<string> */
+                        use Free;
+                    }
+
+                    final class InheritsOnly extends UsesFree {}
+
+                    $reuses_get = (new Reuses())->get();
+                    $inherits_get = (new InheritsOnly())->get();',
+                'assertions' => [
+                    '$reuses_get===' => 'string',
+                    '$inherits_get===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'childClassTraitUseWithTemplateDefaultsOverridesParentTraitUse' => [
+                'code' => '<?php
+                    /** @template T = string */
+                    trait FreeWithDefault {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @template T = int */
+                    abstract class UsesFree {
+                        /** @use FreeWithDefault<T> */
+                        use FreeWithDefault;
+                    }
+
+                    final class ReusesWithExplicit extends UsesFree {
+                        /** @use FreeWithDefault<float> */
+                        use FreeWithDefault;
+                    }
+
+                    /** @extends UsesFree<int> */
+                    final class ReusesWithDefault extends UsesFree {
+                        use FreeWithDefault;
+                    }
+
+                    final class ReusesWithBothDefaults extends UsesFree {
+                        use FreeWithDefault;
+                    }
+
+                    final class InheritsDefault extends UsesFree {}
+
+                    $reuses_explicit = (new ReusesWithExplicit())->get();
+                    $reuses_default = (new ReusesWithDefault())->get();
+                    $reuses_both_defaults = (new ReusesWithBothDefaults())->get();
+                    $inherits_default = (new InheritsDefault())->get();',
+                'assertions' => [
+                    '$reuses_explicit===' => 'float',
+                    '$reuses_default===' => 'string',
+                    '$reuses_both_defaults===' => 'string',
+                    '$inherits_default===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'childClassTransitiveTraitUseOverridesParentTraitUse' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Inner {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @template T */
+                    trait Outer {
+                        /** @use Inner<T> */
+                        use Inner;
+                    }
+
+                    trait FixedOuter {
+                        /** @use Inner<bool> */
+                        use Inner;
+                    }
+
+                    /** @template T */
+                    abstract class UsesOuter {
+                        /** @use Outer<T> */
+                        use Outer;
+                    }
+
+                    /** @extends UsesOuter<int> */
+                    final class ReusesOuter extends UsesOuter {
+                        /** @use Outer<string> */
+                        use Outer;
+                    }
+
+                    /** @extends UsesOuter<int> */
+                    final class UsesFixedOuter extends UsesOuter {
+                        use FixedOuter;
+                    }
+
+                    $child_get = (new ReusesOuter())->get();
+                    $fixed_get = (new UsesFixedOuter())->get();',
+                'assertions' => [
+                    '$child_get===' => 'string',
+                    '$fixed_get===' => 'bool',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'multiLevelInheritanceChildTraitUsePropagatesToGrandChild' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Free {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @template T */
+                    abstract class GrandParent {
+                        /** @use Free<T> */
+                        use Free;
+                    }
+
+                    /**
+                     * @template U
+                     * @extends GrandParent<int>
+                     */
+                    abstract class Middle extends GrandParent {
+                        /** @use Free<U> */
+                        use Free;
+                    }
+
+                    /** @extends Middle<string> */
+                    final class Leaf extends Middle {}
+
+                    /** @extends GrandParent<int> */
+                    abstract class DirectReuses extends GrandParent {
+                        /** @use Free<bool> */
+                        use Free;
+                    }
+
+                    final class GrandChild extends DirectReuses {}
+
+                    $leaf_get = (new Leaf())->get();
+                    $grandchild_get = (new GrandChild())->get();',
+                'assertions' => [
+                    '$leaf_get===' => 'string',
+                    '$grandchild_get===' => 'bool',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classDirectTraitUseWinsOverTransitiveTraitUseRegardlessOfOrder' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Inner {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @template T */
+                    trait Outer {
+                        /** @use Inner<T> */
+                        use Inner;
+                    }
+
+                    final class UsesInnerFirst {
+                        /** @use Inner<string> */
+                        use Inner;
+                        /** @use Outer<int> */
+                        use Outer;
+                    }
+
+                    final class UsesOuterFirst {
+                        /** @use Outer<int> */
+                        use Outer;
+                        /** @use Inner<string> */
+                        use Inner;
+                    }
+
+                    $first_get = (new UsesInnerFirst())->get();
+                    $second_get = (new UsesOuterFirst())->get();',
+                'assertions' => [
+                    '$first_get===' => 'string',
+                    '$second_get===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 
@@ -2640,6 +2903,53 @@ final class TraitTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'MixedMethodCall',
+            ],
+            'childClassTraitUseInvalidTemplateParamIsChecked' => [
+                'code' => '<?php
+                    /** @template T of int */
+                    trait Free {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @template T of int */
+                    abstract class UsesFree {
+                        /** @use Free<T> */
+                        use Free;
+                    }
+
+                    /** @extends UsesFree<int> */
+                    final class Reuses extends UsesFree {
+                        /** @use Free<string> */
+                        use Free;
+                    }',
+                'error_message' => 'InvalidTemplateParam',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'childClassReusesTraitWithoutUseDocblockReportsMissingTemplateParam' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Free {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    abstract class UsesFree {
+                        /** @use Free<int> */
+                        use Free;
+                    }
+
+                    final class Reuses extends UsesFree {
+                        use Free;
+                    }',
+                'error_message' => 'MissingTemplateParam',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
         ];
     }

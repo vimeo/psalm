@@ -58,7 +58,6 @@ use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_keys;
-use function array_merge;
 use function array_pop;
 use function array_replace_recursive;
 use function array_search;
@@ -2381,6 +2380,15 @@ final class Populator
 
                 if ($parent_storage->template_extended_params) {
                     foreach ($parent_storage->template_extended_params as $t_storage_class => $type_map) {
+                        if (self::preservesOwnTraitTemplateParams(
+                            $storage,
+                            $parent_storage,
+                            $t_storage_class,
+                            $from_direct_parent,
+                        )) {
+                            continue;
+                        }
+
                         foreach ($type_map as $i => $type) {
                             $storage->template_extended_params[$t_storage_class][$i] = $this->extendType(
                                 $type,
@@ -2402,6 +2410,15 @@ final class Populator
                 $parent_extended_params = $parent_storage->template_extended_params ?? [];
 
                 foreach ($parent_extended_params as $t_storage_class => $type_map) {
+                    if (self::preservesOwnTraitTemplateParams(
+                        $storage,
+                        $parent_storage,
+                        $t_storage_class,
+                        $from_direct_parent,
+                    )) {
+                        continue;
+                    }
+
                     $needs_omitted_argument = false;
                     $named_templates = [];
 
@@ -2442,14 +2459,43 @@ final class Populator
                 }
             }
         } elseif ($parent_storage->template_extended_params) {
-            $storage->template_extended_params = array_merge(
-                $storage->template_extended_params ?: [],
-                $parent_storage->template_extended_params,
-            );
+            foreach ($parent_storage->template_extended_params as $t_storage_class => $type_map) {
+                if (!self::preservesOwnTraitTemplateParams(
+                    $storage,
+                    $parent_storage,
+                    $t_storage_class,
+                    $from_direct_parent,
+                )) {
+                    $storage->template_extended_params[$t_storage_class] = $type_map;
+                }
+            }
         }
 
         // classes that extend each other would bind the templates of the class to themselves
         unset($storage->template_extended_params[$storage->name]);
+    }
+
+    /**
+     * Whether $storage already has its own trait template bindings for $t_storage_class that must not be overwritten
+     * by those inherited from $parent_storage:
+     * - used traits are populated before the parent class, so any entry already present when extending the parent
+     *   class comes from $storage's own traits (directly or transitively) and wins over the parent's;
+     * - a direct `@use` on $storage wins over one inherited transitively through another trait.
+     *
+     * @psalm-mutation-free
+     */
+    private static function preservesOwnTraitTemplateParams(
+        ClassLikeStorage $storage,
+        ClassLikeStorage $parent_storage,
+        string $t_storage_class,
+        bool $from_direct_parent,
+    ): bool {
+        if (!isset($storage->template_extended_params[$t_storage_class])) {
+            return false;
+        }
+
+        return $from_direct_parent
+            || ($parent_storage->is_trait && isset($storage->template_extended_offsets[strtolower($t_storage_class)]));
     }
 
     private function populateInterfaceDataFromParentInterface(
