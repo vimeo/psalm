@@ -1131,7 +1131,7 @@ final class TemplateStandinTypeReplacer
         ));
 
         // only what the atom takes: `Box<int>` is a candidate for the bare `T` of `Box<array<T>>|T`
-        return self::withoutAtomicTypes(
+        $input_type = self::withoutAtomicTypes(
             $input_type,
             // `[]` stays in the bare `T`, as beside `array<T>`: taking it from there would leave `T` with `never`
             static fn(Atomic $input_atomic_type): bool => !($input_atomic_type instanceof TArray
@@ -1142,22 +1142,53 @@ final class TemplateStandinTypeReplacer
                 self::hasKnownReturnType($codebase, $input_atomic_type)
                     ? $generic_atomic_types
                     : $non_callable_atomic_types,
-            ) || (self::isClosureWithoutSignature($input_atomic_type)
-                && count($non_callable_atomic_types) < count($generic_atomic_types)),
+            ),
         );
+
+        if ($input_type === null
+            || !array_any(
+                $union_atomic_types,
+                static fn(Atomic $union_atomic_type): bool => self::returnsTheTemplate($union_atomic_type, $template),
+            )
+        ) {
+            return $input_type;
+        }
+
+        // a closure is called by `callable(): T`, unlike a string or an array that may be data: given without
+        // signature, it returns what isn't known, so `T` takes any type of its bound
+        $input_without_closures = self::withoutAtomicTypes(
+            $input_type,
+            static fn(Atomic $input_atomic_type): bool => $input_atomic_type instanceof TClosure
+                && $input_atomic_type->params === null
+                && $input_atomic_type->return_type === null,
+        );
+
+        if ($input_without_closures === $input_type) {
+            return $input_type;
+        }
+
+        return $input_without_closures === null
+            ? $template->as
+            : Type::combineUnionTypes($input_without_closures, $template->as, $codebase);
     }
 
     /**
-     * A closure is called by a callable atom, unlike a string or an array that may be data, even when nothing is known
-     * of what it takes and returns
+     * Whether the atom is a callable returning the template itself, as `callable(): T`
      *
      * @psalm-pure
      */
-    private static function isClosureWithoutSignature(Atomic $atomic_type): bool
+    private static function returnsTheTemplate(Atomic $atomic_type, TTemplateParam $template): bool
     {
-        return $atomic_type instanceof TClosure
-            ? $atomic_type->params === null && $atomic_type->return_type === null
-            : $atomic_type instanceof TNamedObject && strtolower($atomic_type->value) === 'closure';
+        if (!$atomic_type instanceof TClosure && !$atomic_type instanceof TCallable) {
+            return false;
+        }
+
+        $return_type = $atomic_type->return_type;
+        $returned = $return_type !== null && $return_type->isSingleAtomic() ? $return_type->getSingleAtomic() : null;
+
+        return $returned instanceof TTemplateParam
+            && $returned->param_name === $template->param_name
+            && $returned->defining_class === $template->defining_class;
     }
 
     private static function hasKnownReturnType(Codebase $codebase, Atomic $atomic_type): bool
