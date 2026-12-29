@@ -5181,6 +5181,13 @@ final class ConstantTest extends TestCase
 
                     echo B::VALUES["there"];',
             ],
+            'selfClassInTheTypeOfAConstantIsTheNameOfTheClass' => [
+                'code' => '<?php
+                    final class Node {
+                        /** @var array<string, self::class> */
+                        public const NAMES = ["node" => Node::class];
+                    }',
+            ],
             'internalConstWildcard' => [
                 'code' => '<?php
                     /**

@@ -340,6 +340,41 @@ final class TKeyedArray extends Atomic
     }
 
     /**
+     * The same array with its key `Old::class` renamed to `New::class`
+     *
+     * @internal
+     * @param lowercase-string $old
+     */
+    public function replaceClassKey(string $old, string $new): self
+    {
+        if ($this->class_strings === null) {
+            return $this;
+        }
+
+        $properties = [];
+        $class_strings = [];
+
+        foreach ($this->properties as $key => $type) {
+            if (isset($this->class_strings[$key])) {
+                $key = strtolower((string) $key) === $old ? $new : (string) $key;
+                $class_strings[$key] = true;
+            }
+
+            $properties[$key] = $type;
+        }
+
+        if ($properties === $this->properties) {
+            return $this;
+        }
+
+        $cloned = clone $this;
+        $cloned->properties = $properties;
+        $cloned->class_strings = $class_strings;
+
+        return $cloned;
+    }
+
+    /**
      * A shape whose only key holds `never` and that has no other value is `array<never, never>`
      *
      * @psalm-pure
