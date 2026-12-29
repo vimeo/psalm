@@ -52,6 +52,30 @@ class FileAnalyzer extends SourceAnalyzer
 {
     use CanAlias;
     use HasSuppressedIssues;
+    use IncluderState;
+
+    /** What the file has whatever file includes it, see IncluderState */
+    private const OWN_STATE = [
+        'unsealed' => true,
+        'source' => true,
+        'project_analyzer' => true,
+        'codebase' => true,
+        'file_path' => true,
+        'file_name' => true,
+        'counts_mixed' => true,
+        'suppressed_issues' => true,
+        'node_data' => true,
+        'interface_analyzers_to_analyze' => true,
+        'class_analyzers_to_analyze' => true,
+        'conditional_class_analyzers' => true,
+        'aliased_classes' => true,
+        'aliased_classes_flipped' => true,
+        'aliased_classes_flipped_replaceable' => true,
+        'aliased_functions' => true,
+        'aliased_constants' => true,
+        'aliases' => true,
+        'written_names' => true,
+    ];
 
     private ?string $root_file_path = null;
 
@@ -88,6 +112,9 @@ class FileAnalyzer extends SourceAnalyzer
     public ?Context $context = null;
 
     private ?Context $global_context = null;
+
+    /** Whether the types of the expressions are counted: a file including this one leaves that to its own analysis */
+    public bool $counts_mixed = true;
 
     /**
      * The constants a `const` or define() of the file was analysed for, in any branch
@@ -688,6 +715,7 @@ class FileAnalyzer extends SourceAnalyzer
         IssueBuffer::clearCache();
         FileManipulationBuffer::clearCache();
         FunctionLikeAnalyzer::clearCache();
+        IncludedBodies::clearCache();
         ClassLikeStorageProvider::deleteAll();
         FileStorageProvider::deleteAll();
         FileReferenceProvider::clearCache();
@@ -715,6 +743,7 @@ class FileAnalyzer extends SourceAnalyzer
     {
         $this->root_file_name = $file_name;
         $this->root_file_path = $file_path;
+        $this->counts_mixed = $file_path === $this->file_path;
     }
 
     /**
