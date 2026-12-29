@@ -30,6 +30,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\MissingParentReplacer;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
@@ -1449,6 +1450,30 @@ final class Methods
         }
 
         return $class_storage->parent_class;
+    }
+
+    /**
+     * Whether the `parent` in the signature of a method names no class: its class, or the one using its trait, has no
+     * parent. That of a trait no class uses is not known.
+     *
+     * @psalm-mutation-free
+     */
+    public function isParentMissingInSignature(MethodIdentifier $method_id): bool
+    {
+        $appearing_method_id = $this->getAppearingMethodId($method_id) ?? $method_id;
+
+        return $this->getParentClassInSignature($method_id) === null
+            && !$this->classlike_storage_provider->get(
+                $this->classlikes->getUnAliasedName($appearing_method_id->fq_class_name),
+            )->is_trait;
+    }
+
+    /**
+     * The type of a call, without the `parent` of a class that has none
+     */
+    public function replaceMissingParent(Union $type, MethodIdentifier $method_id): Union
+    {
+        return $this->isParentMissingInSignature($method_id) ? MissingParentReplacer::replace($type) : $type;
     }
 
     /**

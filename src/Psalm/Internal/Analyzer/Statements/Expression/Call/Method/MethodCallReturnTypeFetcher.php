@@ -311,6 +311,7 @@ final class MethodCallReturnTypeFetcher
                         $parent_class,
                         $final_receiver,
                     );
+                    $return_type = $codebase->methods->replaceMissingParent($return_type, $method_id);
 
                     self::checkExternallyDefinedReturnType(
                         $statements_analyzer,
@@ -405,6 +406,7 @@ final class MethodCallReturnTypeFetcher
             $final_receiver,
             true,
         );
+        $closure_type = $codebase->methods->replaceMissingParent($closure_type, $method_id);
 
         // the closure holds the object, whose `$this` its call takes
         // (see FunctionCallReturnTypeFetcher::taintCallableReceiver())

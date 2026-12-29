@@ -64,6 +64,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\GeneratedParamNamer;
+use Psalm\Internal\TypeVisitor\MissingParentReplacer;
 use Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\DeprecatedSyntax;
@@ -72,6 +73,7 @@ use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\InvalidDocblockParamName;
 use Psalm\Issue\InvalidOverride;
 use Psalm\Issue\InvalidParamDefault;
+use Psalm\Issue\InvalidParent;
 use Psalm\Issue\InvalidThrow;
 use Psalm\Issue\MethodSignatureMismatch;
 use Psalm\Issue\MismatchingDocblockParamType;
@@ -3478,6 +3480,20 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $type_suppressed_issues,
                         $context,
                     );
+
+                    // a type the parameter takes from an overridden method is reported there
+                    if ($this->getParentFQCLN() === null
+                        && $param_type === ($own_params[$offset]->type ?? null)
+                        && MissingParentReplacer::replace($param_type) !== $param_type
+                    ) {
+                        IssueBuffer::maybeAdd(
+                            new InvalidParent(
+                                'Cannot use parent as a param type when class has no parent',
+                                $function_param->type_location,
+                            ),
+                            $type_suppressed_issues,
+                        );
+                    }
                 }
 
                 // `static` is what `$this` is, with the templates of the class, and the class itself in a final one

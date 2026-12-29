@@ -33,7 +33,6 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\MixedMethodCall;
-use Psalm\Issue\ParentNotFound;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
@@ -610,21 +609,6 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         $source = $statements_analyzer->getSource();
-
-        // a docblock type keeps `parent` when the class has no parent
-        if ($fq_class_name === 'parent') {
-            IssueBuffer::maybeAdd(
-                new ParentNotFound(
-                    'Cannot call method on parent as this class does not extend another',
-                    new CodeLocation($source, $stmt->var),
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-
-            $result->has_missing_class = true;
-
-            return;
-        }
 
         // a docblock can give `$this` a class that does not exist
         if ($lhs_var_id === '$this' && $codebase->classlike_storage_provider->has($fq_class_name)) {

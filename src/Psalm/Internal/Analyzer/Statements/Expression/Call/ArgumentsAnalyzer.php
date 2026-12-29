@@ -61,6 +61,7 @@ use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ClasslikeReplacer;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
+use Psalm\Internal\TypeVisitor\MissingParentReplacer;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\InvalidNamedArgument;
@@ -2490,6 +2491,9 @@ final class ArgumentsAnalyzer
         $parent_class = $declaring_class !== null && $call_method_id !== null
             ? $codebase->methods->getParentClassInSignature($call_method_id)
             : null;
+        $is_parent_missing = $declaring_class !== null
+            && $call_method_id !== null
+            && $codebase->methods->isParentMissingInSignature($call_method_id);
         $expand_static = static fn(Union $type, string|TNamedObject|null $static_type, bool $final): Union =>
             $static_type !== null
                 ? TypeExpander::expandStatic($codebase, $type, $static_type, $final, $declaring_class)
@@ -2620,6 +2624,7 @@ final class ArgumentsAnalyzer
             $codebase,
             $declaring_class,
             $parent_class,
+            $is_parent_missing,
         ): Union {
             if ($star_inputs !== null) {
                 $type = TemplateInferredTypeReplacer::replace($type, $star_inputs, $codebase);
@@ -2637,6 +2642,8 @@ final class ArgumentsAnalyzer
 
             if ($parent_class !== null) {
                 (new ClasslikeReplacer('parent', $parent_class))->traverse($type);
+            } elseif ($is_parent_missing) {
+                $type = MissingParentReplacer::replace($type);
             }
 
             return $type;

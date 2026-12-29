@@ -37,7 +37,6 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\MixedMethodCall;
-use Psalm\Issue\ParentNotFound;
 use Psalm\Issue\UndefinedClass;
 use Psalm\Issue\UndefinedMethod;
 use Psalm\IssueBuffer;
@@ -288,21 +287,6 @@ final class AtomicStaticCallAnalyzer
         }
 
         $codebase = $statements_analyzer->codebase;
-
-        // a docblock type keeps `parent` when the class has no parent
-        if ($fq_class_name === 'parent') {
-            IssueBuffer::maybeAdd(
-                new ParentNotFound(
-                    'Cannot call method on parent as this class does not extend another',
-                    new CodeLocation($statements_analyzer, $stmt->class),
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-
-            $class_is_missing = true;
-
-            return;
-        }
 
         $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
 
@@ -1107,12 +1091,15 @@ final class AtomicStaticCallAnalyzer
                         $stmt,
                         Type::combineUnionTypes(
                             $statements_analyzer->node_data->getType($stmt),
-                            TypeExpander::expandUnion(
-                                $codebase,
-                                $callstatic_return_type,
-                                $callstatic_self_class ?? $fq_class_name,
-                                $fq_class_name,
-                                $codebase->methods->getParentClassInSignature($callstatic_id),
+                            $codebase->methods->replaceMissingParent(
+                                TypeExpander::expandUnion(
+                                    $codebase,
+                                    $callstatic_return_type,
+                                    $callstatic_self_class ?? $fq_class_name,
+                                    $fq_class_name,
+                                    $codebase->methods->getParentClassInSignature($callstatic_id),
+                                ),
+                                $callstatic_id,
                             ),
                             $codebase,
                         ),
@@ -1795,7 +1782,7 @@ final class AtomicStaticCallAnalyzer
             $template_result->addMissingLowerBounds($inferred_template_result->lower_bounds);
         }
 
-        return MethodCallReturnTypeFetcher::getFirstClassCallableType(
+        $closure_type = MethodCallReturnTypeFetcher::getFirstClassCallableType(
             $codebase,
             $stmt,
             $closure,
@@ -1806,6 +1793,8 @@ final class AtomicStaticCallAnalyzer
             $codebase->methods->getParentClassInSignature($method_id),
             $final,
         );
+
+        return $codebase->methods->replaceMissingParent($closure_type, $method_id);
     }
 
     /**
