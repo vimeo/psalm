@@ -118,6 +118,7 @@ use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_find_key;
+use function array_intersect;
 use function array_keys;
 use function array_map;
 use function array_slice;
@@ -375,7 +376,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      */
     private function getReadableConstants(?Context $global_context): array
     {
-        $names = IncludedBodies::isRecording() && $this->getAliases()->constants === []
+        $aliases = $this->getAliases();
+        $names = IncludedBodies::isRecording()
+            && $aliases->constants === []
+            && array_intersect(array_map(strtolower(...), $aliases->functions), self::CONSTANT_READERS) === []
             ? self::getNamesOfConstants($this->function)
             : null;
 
