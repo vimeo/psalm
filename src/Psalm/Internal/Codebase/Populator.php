@@ -475,7 +475,7 @@ final class Populator
     /**
      * The type with its imported type aliases replaced by their types, or null when one of them can't be resolved
      *
-     * @psalm-mutation-free
+     * @psalm-external-mutation-free
      */
     private function resolveTypeAliases(Union $type, int $depth = 0): ?Union
     {
@@ -515,7 +515,8 @@ final class Populator
             }
         }
 
-        return $type->setTypes($atomic_types);
+        // the alias may be of the same kind as another type of the union, e.g. a second array
+        return $type->setTypes(TypeCombiner::combineDeclared($atomic_types)->getAtomicTypes());
     }
 
     /**
