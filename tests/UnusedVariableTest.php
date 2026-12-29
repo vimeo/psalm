@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
@@ -15,8 +16,10 @@ use function array_filter;
 use function array_map;
 use function array_values;
 use function implode;
+use function in_array;
 use function range;
 use function str_repeat;
+use function str_starts_with;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -77,6 +80,83 @@ final class UnusedVariableTest extends TestCase
 
         self::assertCount(1, $mixed_assignments);
         self::assertNull($mixed_assignments[0]->other_references);
+    }
+
+    /**
+     * Analysing taints, the key of an item bound by reference flows into the array: this must not hide the uses of the
+     * array the binding creates
+     */
+    #[DataProvider('providerArrayCreatedByAReferenceUnderAComputedKey')]
+    public function testArrayCreatedByAReferenceUnderAComputedKeyIsUsed(string $binding): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Keys {
+                    public const FIRST = "first";
+                    public string $name = "name";
+                    public function get(string $key): string { return $this->name . $key; }
+                }
+
+                /**
+                 * @param array{key: string} $row
+                 * @param list<string> $list
+                 */
+                function f(string $p, Keys $o, array $row, array $list): int {
+                    $unused = 1;
+                    ' . $binding . '
+
+                    return count($created);
+                }',
+        );
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $messages = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (!in_array($issue->type, ['UnsupportedReferenceUsage', 'UnusedParam'], true)
+                && !str_starts_with($issue->message, '$bound ')
+            ) {
+                $messages[] = $issue->type . ': ' . $issue->message;
+            }
+        }
+
+        self::assertSame(['UnusedVariable: $unused is never referenced or the value is not used'], $messages);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerArrayCreatedByAReferenceUnderAComputedKey(): array
+    {
+        return [
+            'functionCall' => ['$bound = &$created[strtolower($p)]; $bound = 1;'],
+            'concatenation' => ['$bound = &$created[$p . "x"]; $bound = 1;'],
+            'interpolation' => ['$bound = &$created["x$p"]; $bound = 1;'],
+            'methodCall' => ['$bound = &$created[$o->get($p)]; $bound = 1;'],
+            'ternary' => ['$bound = &$created[$p === "" ? "empty" : $p]; $bound = 1;'],
+            'cast' => ['$bound = &$created[(int) $p]; $bound = 1;'],
+            'property' => ['$bound = &$created[$o->name]; $bound = 1;'],
+            'constant' => ['$bound = &$created[Keys::FIRST]; $bound = 1;'],
+            'arrayItem' => ['$bound = &$created[$row["key"]]; $bound = 1;'],
+            'underALiteralKey' => ['$bound = &$created["x"][strtolower($p)]; $bound = 1;'],
+            'aboveALiteralKey' => ['$bound = &$created[strtolower($p)]["x"]; $bound = 1;'],
+            'underAnotherComputedKey' => ['$bound = &$created[$p . "x"][$p . "y"]; $bound = 1;'],
+            'underAnAppendedItem' => ['$bound = &$created[][strtolower($p)]; $bound = 1;'],
+            'definedInABranch' => [
+                'if ($p !== "") { $created = ["x" => 1]; } $bound = &$created[strtolower($p)]; $bound = 1;',
+            ],
+            'createdInALoop' => [
+                'foreach ($list as $key) { $bound = &$created[strtolower($key)]; $bound = 1; echo count($created); }
+                $created = [];',
+            ],
+        ];
     }
 
     #[Override]
@@ -2532,6 +2612,40 @@ final class UnusedVariableTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAccess', 'ReferenceReusedFromConfusingScope'],
+            ],
+            'arrayCreatedByAReferenceToAnItemUnderAVariableKeyIsUsed' => [
+                'code' => '<?php
+                    function bound(string $p): array {
+                        $n = &$created[$p];
+                        $n = 1;
+
+                        return $created;
+                    }
+
+                    function nested(string $p): array {
+                        $n = &$created["a"][$p];
+                        $n = 1;
+
+                        return $created;
+                    }
+
+                    /** @param list<string> $list */
+                    function loop(array $list): array {
+                        foreach ($list as $p) {
+                            $n = &$created[$p];
+                            $n = 1;
+                            unset($n);
+                        }
+
+                        return $created ?? [];
+                    }
+
+                    function captured(string $p): Closure {
+                        $n = &$created[$p];
+                        $n = 1;
+
+                        return fn(): array => $created;
+                    }',
             ],
             'valueOverwrittenInATryAndReadInTheCatchStaysUsed' => [
                 'code' => '<?php

@@ -10,6 +10,9 @@ use PhpParser\Node\Expr\Closure as ClosureNode;
 use PhpParser\Node\Name;
 use Psalm\Aliases;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\FileAnalyzer;
+use Psalm\Internal\Analyzer\IncludedBodies;
+use Psalm\Internal\Analyzer\SourceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
@@ -89,10 +92,10 @@ final class Functions
 
     /**
      * @param non-empty-lowercase-string $function_id
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
     public function getStorage(
-        ?StatementsAnalyzer $statements_analyzer,
+        ?SourceAnalyzer $statements_analyzer,
         string $function_id,
         ?string $root_file_path = null,
         ?string $checked_file_path = null,
@@ -113,10 +116,10 @@ final class Functions
      * Like getStorage(), but null for a function without storage
      *
      * @param non-empty-lowercase-string $function_id
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals|write-globals
      */
     public function findStorage(
-        ?StatementsAnalyzer $statements_analyzer,
+        ?SourceAnalyzer $statements_analyzer,
         string $function_id,
         ?string $root_file_path = null,
         ?string $checked_file_path = null,
@@ -129,12 +132,9 @@ final class Functions
             return self::$stubbed_functions[$function_id];
         }
 
-        if ($statements_analyzer) {
-            $root_file_path = $statements_analyzer->getRootFilePath();
-            $checked_file_path = $statements_analyzer->getFilePath();
-        }
+        $checked_file_path = $statements_analyzer?->getFilePath() ?? $checked_file_path;
 
-        if (!$root_file_path || !$checked_file_path) {
+        if (!$checked_file_path || (!$statements_analyzer && !$root_file_path)) {
             return $this->reflection->hasFunction($function_id)
                 ? $this->reflection->getFunctionStorage($function_id)
                 : null;
@@ -147,31 +147,41 @@ final class Functions
             return $checked_file_storage->functions[$function_id];
         }
 
-        $root_file_storage = $this->file_storage_provider->get($root_file_path);
+        [$declared_function, $may_be_native] = IncludedBodies::ask(
+            'function ' . $function_id . ' of ' . $checked_file_path,
+            $statements_analyzer?->getFileAnalyzer(),
+            function (?FileAnalyzer $includer) use ($function_id, $root_file_path, $checked_file_storage): array {
+                $root_file_storage = $this->file_storage_provider->get(
+                    $includer?->getRootFilePath() ?? (string) $root_file_path,
+                );
 
-        if (isset($root_file_storage->functions[$function_id])) {
-            return $root_file_storage->functions[$function_id];
-        }
+                if (isset($root_file_storage->functions[$function_id])) {
+                    return [$root_file_storage->functions[$function_id], false, false];
+                }
 
-        // the root file may not know what a file it includes through a path only analysis tells declares
-        $declaring_file_path = $root_file_storage->declaring_function_ids[$function_id]
-            ?? $checked_file_storage->declaring_function_ids[$function_id]
-            ?? null;
+                // the root file may not know what a file it includes through a path only analysis tells declares
+                $declaring_file_path = $root_file_storage->declaring_function_ids[$function_id]
+                    ?? $checked_file_storage->declaring_function_ids[$function_id]
+                    ?? null;
 
-        // PHP skips a polyfill in an included file, but only when the analysed version has the function
-        if ($this->reflection->hasFunction($function_id)
-            && ($declaring_file_path === null || InternalCallMapHandler::inCallMap($function_id))
-        ) {
-            return $this->reflection->getFunctionStorage($function_id);
-        }
+                // PHP skips a polyfill in an included file, but only when the analysed version has the function
+                $may_be_native = $declaring_file_path === null || InternalCallMapHandler::inCallMap($function_id);
+                $is_native = $may_be_native && $this->reflection->hasFunction($function_id);
 
-        if ($declaring_file_path === null) {
-            return null;
-        }
+                return [
+                    $is_native || $declaring_file_path === null
+                        ? null
+                        : $this->file_storage_provider->get($declaring_file_path)->functions[$function_id] ?? null,
+                    $may_be_native,
+                    // only to compare: the body itself may register the function
+                    $is_native,
+                ];
+            },
+        );
 
-        $declaring_file_storage = $this->file_storage_provider->get($declaring_file_path);
-
-        return $declaring_file_storage->functions[$function_id] ?? null;
+        return $may_be_native && $this->reflection->hasFunction($function_id)
+            ? $this->reflection->getFunctionStorage($function_id)
+            : $declared_function;
     }
 
     /**
@@ -381,12 +391,7 @@ final class Functions
             return true;
         }
 
-        $file_storage = $this->file_storage_provider->get($statements_analyzer->getRootFilePath());
-
-        if (isset($file_storage->declaring_function_ids[$function_id])
-            || isset($this->file_storage_provider->get($statements_analyzer->getFilePath())
-                ->declaring_function_ids[$function_id])
-        ) {
+        if ($this->isDeclaredFor($statements_analyzer, $function_id)) {
             if (InternalCallMapHandler::inCallMap($function_id)) {
                 // findStorage() gives it to the files that include a polyfill
                 $this->reflection->registerFunction($function_id);
@@ -410,6 +415,24 @@ final class Functions
         }
 
         return false;
+    }
+
+    /**
+     * Whether the file being analysed, or the one including it, declares the function or includes a file that does
+     */
+    public function isDeclaredFor(StatementsAnalyzer $statements_analyzer, string $function_id): bool
+    {
+        $file_path = $statements_analyzer->getFilePath();
+
+        return isset($this->file_storage_provider->get($file_path)->declaring_function_ids[$function_id])
+            || IncludedBodies::ask(
+                'has function ' . $function_id,
+                $statements_analyzer->getFileAnalyzer(),
+                fn(FileAnalyzer $includer): bool => isset(
+                    $this->file_storage_provider->get($includer->getRootFilePath())
+                        ->declaring_function_ids[$function_id],
+                ),
+            );
     }
 
     /**

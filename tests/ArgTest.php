@@ -1945,6 +1945,27 @@ final class ArgTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'mixedOrNullForANullTypeIsOnlyMixed' => [
+                'code' => '<?php
+                    /** @param null $unused */
+                    function takesNull($unused): void {}
+
+                    /** @param false $flag */
+                    function takesFalse($flag): void {}
+
+                    /** @param mixed $value */
+                    function f(array $data, $value, bool $b): void {
+                        takesNull($data["key"] ?? null);
+                        takesFalse($b ? false : $value);
+                    }
+
+                    /** @return null */
+                    function g(array $data) {
+                        return $data["key"] ?? null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedReturnStatement'],
+            ],
             'unpackedArrayThatMayBeEmptyIsNotTooManyArguments' => [
                 'code' => '<?php
                     /** @param array<int> $extra */
@@ -3449,6 +3470,119 @@ final class ArgTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'mixedOrIntMayBeValidForANullParameter' => [
+                'code' => '<?php
+                    /** @param null $unused */
+                    function takes($unused): void {}
+
+                    /** @param mixed $value */
+                    function f($value, bool $b): void {
+                        takes($b ? 1 : $value);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'nonEmptyMixedOrIntIsInvalidForANullParameter' => [
+                'code' => '<?php
+                    /** @param null $unused */
+                    function takes($unused): void {}
+
+                    /** @param mixed $value */
+                    function f($value, bool $b): void {
+                        if ($value) {
+                            takes($b ? 1 : $value);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'nonEmptyMixedOrIntIsInvalidForAFalseParameter' => [
+                'code' => '<?php
+                    /** @param false $flag */
+                    function takes($flag): void {}
+
+                    /** @param mixed $value */
+                    function f($value, bool $b): void {
+                        if ($value) {
+                            takes($b ? 1 : $value);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'templateOfNonEmptyMixedOrIntIsInvalidForANullParameter' => [
+                'code' => '<?php
+                    /** @param null $unused */
+                    function takes($unused): void {}
+
+                    /**
+                     * @template T of non-empty-mixed
+                     * @param T $value
+                     */
+                    function f($value, bool $b): void {
+                        takes($b ? 1 : $value);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'scalarIsCoercedToAFalseParameter' => [
+                'code' => '<?php
+                    /** @param false $flag */
+                    function takes($flag): void {}
+
+                    /** @param scalar $value */
+                    function f($value): void {
+                        takes($value);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'emptyScalarIsCoercedToAFalseParameter' => [
+                'code' => '<?php
+                    /** @param false $flag */
+                    function takes($flag): void {}
+
+                    /** @param scalar $value */
+                    function f($value): void {
+                        if (!$value) {
+                            takes($value);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'nonEmptyScalarIsInvalidForAFalseParameter' => [
+                'code' => '<?php
+                    /** @param false $flag */
+                    function takes($flag): void {}
+
+                    /** @param scalar $value */
+                    function f($value): void {
+                        if ($value) {
+                            takes($value);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'boolOrIntMayBeValidForAFalseParameter' => [
+                'code' => '<?php
+                    /** @param false $flag */
+                    function takes($flag): void {}
+
+                    /** @param bool|int $value */
+                    function f($value): void {
+                        takes($value);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'nullOfAValueDoesNotMakeItPossiblyValidForANullParameter' => [
+                'code' => '<?php
+                    /** @param null $unused */
+                    function takes($unused): void {}
+
+                    function f(?string $value): void {
+                        takes($value);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'boolOfAValueMakesItPossiblyValidForABoolParameter' => [
                 'code' => '<?php
