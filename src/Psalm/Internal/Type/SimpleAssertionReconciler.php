@@ -1586,7 +1586,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
                     $redundant = false;
                 } else {
-                    $object_types[] = $type;
+                    $object_types[] = $type instanceof TNamedObject ? $type->setFromCheckedOffset(false) : $type;
                 }
             } elseif ($type instanceof TIterable) {
                 $params = $type->type_params;
