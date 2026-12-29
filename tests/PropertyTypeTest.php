@@ -9364,6 +9364,72 @@ final class PropertyTypeTest extends TestCase
                     '$either===' => 'array{Node::class: int}|array{other: string}',
                 ],
             ],
+            'selfClassAndTheParentClassAreTheSameKeyOfAnInheritedDocblockShape' => [
+                'code' => '<?php
+                    class Node {
+                        /** @var array{self::class: int}|array{Node::class: string} */
+                        public array $either = [Node::class => 1];
+                    }
+
+                    final class ChildNode extends Node {
+                        public array $either = [Node::class => 2];
+                    }
+
+                    foreach ((new ChildNode())->either as $value) {}',
+                'assertions' => [
+                    '$value===' => 'int|string',
+                ],
+            ],
+            'selfClassAndTheParentClassAreARequiredKeyOfAnInheritedDocblockShape' => [
+                'code' => '<?php
+                    class Node {
+                        /** @var array{self::class: int}|array{Node::class: string} */
+                        public array $either = [Node::class => 1];
+                    }
+
+                    final class ChildNode extends Node {
+                        public array $either = [Node::class => 2];
+                    }
+
+                    $value = (new ChildNode())->either[Node::class];',
+                'assertions' => [
+                    '$value===' => 'int|string',
+                ],
+            ],
+            'selfClassAndTheParentClassAreTheSameKeyOfAnInheritedUnsealedDocblockShape' => [
+                'code' => '<?php
+                    class Node {
+                        /** @var array{self::class: int, ...<string, bool>}|array{Node::class: string, ...<string, bool>} */
+                        public array $either = [Node::class => "a"];
+                    }
+
+                    final class ChildNode extends Node {
+                        public array $either = [Node::class => "b"];
+                    }
+
+                    foreach ((new ChildNode())->either as $value) {}',
+                'assertions' => [
+                    '$value===' => 'bool|int|string',
+                ],
+            ],
+            'selfClassBesideAConstantKeyOfAnInheritedDocblockShapeIsTheParentClass' => [
+                'code' => '<?php
+                    class Node {
+                        public const NAME = "name";
+
+                        /** @var array{self::class: int, self::NAME: string} */
+                        public array $shape = [Node::class => 1, "name" => "a"];
+                    }
+
+                    final class ChildNode extends Node {
+                        public array $shape = [Node::class => 2, "name" => "b"];
+                    }
+
+                    $shape = (new ChildNode())->shape;',
+                'assertions' => [
+                    '$shape===' => 'array{Node::class: int, name: string}',
+                ],
+            ],
             'perPropertySuppress' => [
                 'code' => '<?php
                     class A {
@@ -17647,6 +17713,46 @@ final class PropertyTypeTest extends TestCase
                     $child->name = ChildNode::class;',
                 'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36'
                     . ' - $child->name with declared type \'Node::class\' cannot be assigned type',
+            ],
+            'inheritedDocblockShapesNamingSelfRefineTheNativeArray' => [
+                'code' => '<?php
+                    class Node {
+                        /** @var array{next: self, id: int}|array{previous: self} */
+                        public array $links;
+
+                        public function __construct() {
+                            $this->links = ["previous" => $this];
+                        }
+                    }
+
+                    final class ChildNode extends Node {
+                        public array $links;
+                    }
+
+                    if (is_array((new ChildNode())->links)) {}',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:25',
+            ],
+            'inheritedDocblockListsNamingSelfRefineTheNativeArray' => [
+                'code' => '<?php
+                    class Node {
+                        /** @var list{self}|list{int, self, string} */
+                        public array $links;
+
+                        public function __construct() {
+                            $this->links = [$this];
+                        }
+                    }
+
+                    final class ChildNode extends Node {
+                        public array $links;
+                    }
+
+                    $child = new ChildNode();
+                    if (array_is_list($child->links)) {}',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:16:25',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'propertyNotInitializedWhereAMethodTheConstructorCallsSetsItOnlyConditionally' => [
                 'code' => '<?php

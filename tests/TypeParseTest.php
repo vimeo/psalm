@@ -4431,6 +4431,7 @@ final class TypeParseTest extends TestCase
     {
         $shape = Type::parseString('array{OldName::class?: OldName, Other::class: int, ...}');
         $shapes = Type::parseString('array{OldName::class: int}|array{other: string}');
+        $never = Type::parseString('array{OldName::class?: never, NewName::class?: never}');
 
         $this->assertSame(
             'array{NewName::class?: NewName, Other::class: int, ...<array-key, mixed>}',
@@ -4445,6 +4446,68 @@ final class TypeParseTest extends TestCase
             $shapes->replaceClassLike('OldName', 'NewName')->getId(),
         );
         $this->assertSame($shapes, $shapes->replaceClassLike('Unused', 'NewName'));
+        $this->assertSame($never, $never->replaceClassLike('OldName', 'NewName'));
+    }
+
+    #[DataProvider('shapeWithTwoNamesOfOneClassProvider')]
+    public function testReplaceClassInTheKeysOfAShapeThatHasTheNewName(string $shape, string $replaced): void
+    {
+        $type = Type::parseString($shape)->replaceClassLike('OldName', 'NewName');
+
+        $this->assertSame(Type::parseString($replaced)->getId(), $type->getId());
+        $this->assertTrue($type->isSameAs(Type::parseString($replaced)));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function shapeWithTwoNamesOfOneClassProvider(): iterable
+    {
+        yield 'both required' => [
+            'array{OldName::class: int, NewName::class: string}',
+            'array{NewName::class: int|string}',
+        ];
+        yield 'one optional' => [
+            'array{OldName::class?: int, NewName::class: string}',
+            'array{NewName::class: int|string}',
+        ];
+        yield 'both optional' => [
+            'array{OldName::class?: int, NewName::class?: string}',
+            'array{NewName::class?: int|string}',
+        ];
+        yield 'both optional in a non-empty array' => [
+            'non-empty-array{OldName::class?: int, NewName::class?: string}',
+            'array{NewName::class: int|string}',
+        ];
+        yield 'a string key' => [
+            'array{OldName::class: int, NewName: string}',
+            'array{NewName::class: int|string}',
+        ];
+        yield 'unsealed' => [
+            'array{OldName::class: int, NewName::class: string, ...<string, bool>}',
+            'array{NewName::class: int|string, ...<string, bool>}',
+        ];
+        yield 'two shapes that become one' => [
+            'array{OldName::class: int}|array{NewName::class: string}',
+            'array{NewName::class: int|string}',
+        ];
+        yield 'two shapes that become one with an optional key' => [
+            'array{OldName::class?: int}|array{NewName::class: string}',
+            'array{NewName::class?: int|string}',
+        ];
+        yield 'two shapes that stay apart' => [
+            'array{OldName::class: int, a: int}|array{NewName::class: string, b: string}',
+            'array{NewName::class: int, a: int}|array{NewName::class: string, b: string}',
+        ];
+        yield 'two shapes beside the empty array' => [
+            'array{}|array{OldName::class: int, a: int}|array{NewName::class: string, b: string}',
+            'array{}|array{NewName::class: int, a: int}|array{NewName::class: string, b: string}',
+        ];
+        yield 'a string key of another shape' => [
+            'array{OldName::class: int, a: int}|array{OldName: string, b: string}',
+            'array{NewName::class: int, a: int}|array{OldName: string, b: string}',
+        ];
     }
 
     #[DataProvider('nativeTypeProvider')]
