@@ -1128,7 +1128,7 @@ final class CapabilitiesTest extends TestCase
                      * @psalm-mutation-free
                      */
                     function sumMap(WeakMap $map, stdClass $key): int {
-                        $sum = count($map) + (isset($map[$key]) ? 1 : 0) + (int) $map[$key];
+                        $sum = count($map) + (isset($map[$key]) ? 1 : 0) + $map[$key];
                         foreach ($map as $value) {
                             $sum += $value;
                         }
