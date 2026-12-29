@@ -2632,6 +2632,42 @@ final class IncludeTest extends TestCase
                 'const TITLE = ["a"]; require_once __DIR__ . "/library.php";',
                 "Argument 1 of strlen expects string, but list{'a'} provided",
             ],
+            'constant read by the value of a class constant' => [
+                'echo strlen((Names::READER)("TITLE")); } final class Names { public const READER = "constant";',
+                '$name = "TITLE"; define($name, "a"); require_once __DIR__ . "/library.php";',
+                '$name = "TITLE"; define($name, ["a"]); require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'constant read by a concatenated name' => [
+                '$read = "const" . "ant"; echo strlen($read("TITLE"));',
+                '$name = "TITLE"; define($name, "a"); require_once __DIR__ . "/library.php";',
+                '$name = "TITLE"; define($name, ["a"]); require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'constant read by call_user_func()' => [
+                'echo strlen(call_user_func("const" . "ant", "TITLE"));',
+                '$name = "TITLE"; define($name, "a"); require_once __DIR__ . "/library.php";',
+                '$name = "TITLE"; define($name, ["a"]); require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'constant read by a callback' => [
+                'echo strlen(array_map("const" . "ant", ["TITLE"])[0]);',
+                '$name = "TITLE"; define($name, "a"); require_once __DIR__ . "/library.php";',
+                '$name = "TITLE"; define($name, ["a"]); require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
+            'function called by a computed name' => [
+                '$get = "get" . "Title"; echo strlen($get());',
+                'require_once __DIR__ . "/library.php"; function getTitle(): string { return "a"; }',
+                'require_once __DIR__ . "/library.php"; /** @return list<int> */ function getTitle(): array { return []; }',
+                'Argument 1 of strlen expects string, but list<int> provided',
+            ],
+            'file included before, by a computed path' => [
+                '$file = "/ti" . "tle.php"; require_once __DIR__ . $file; echo strlen($title);',
+                'const TITLE = ["a"]; require_once __DIR__ . "/title.php"; require_once __DIR__ . "/library.php";',
+                'const TITLE = ["a"]; require_once __DIR__ . "/library.php";',
+                "Argument 1 of strlen expects string, but list{'a'} provided",
+            ],
             'constant read by a file the body includes' => [
                 'echo strlen(require __DIR__ . "/title_value.php");',
                 'const TITLE = "a"; require_once __DIR__ . "/library.php";',
@@ -2792,6 +2828,26 @@ final class IncludeTest extends TestCase
 
             function read(): void {
                 echo strlen(read_constant("TITLE"));
+            }
+        ');
+        $this->addFile($directory . 'includer.php', '<?php require_once __DIR__ . "/library.php";');
+
+        $this->assertSame([], $this->analyzeFilesInOrder(['library.php', 'includer.php']));
+    }
+
+    public function testBodyReadsAConstantWithoutNamingWhatReadsIt(): void
+    {
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile($directory . 'library.php', '<?php
+            $name = "TITLE";
+            define($name, "ok");
+
+            final class Reader {
+                private const READER = "constant";
+
+                public function read(): int {
+                    return strlen((self::READER)("TITLE"));
+                }
             }
         ');
         $this->addFile($directory . 'includer.php', '<?php require_once __DIR__ . "/library.php";');
