@@ -2957,6 +2957,109 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'propertyThatAnAssignmentUnderAnUnknownNameMayHaveInitialized' => [
+                'code' => '<?php
+                    abstract class Model {
+                        /** @var string */
+                        protected $name;
+
+                        /** @param array<string, string> $values */
+                        public function __construct(array $values) {
+                            foreach ($values as $key => $value) {
+                                $this->{$key} = $value;
+                            }
+
+                            $this->name = $this->name ?: "none";
+                        }
+                    }
+
+                    final class User extends Model {
+                        /** @var string */
+                        private $role;
+
+                        /** @var string */
+                        private $copy;
+
+                        /** @param array<string, string> $values */
+                        public function __construct(array $values) {
+                            parent::__construct($values);
+                            $this->copy = $this->role;
+                            $this->role = $this->role ?: "guest";
+                        }
+
+                        public function getRole(): string {
+                            return $this->role . $this->copy;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DynamicPropertyAssignment', 'RiskyTruthyFalsyComparison'],
+            ],
+            'propertyThatAMethodMayHaveInitializedUnderAnUnknownName' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $name;
+
+                        public function __construct(string $key) {
+                            $this->set($key);
+                            echo $this->name;
+                            $this->name = "b";
+                        }
+
+                        private function set(string $key): void {
+                            $this->$key = "a";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DynamicPropertyAssignment'],
+            ],
+            'propertyThatAnAssignmentUnderOneOfSeveralNamesMayHaveInitialized' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $a;
+
+                        /** @var string */
+                        public $b;
+
+                        public function __construct(string $value) {
+                            foreach (["a", "b"] as $key) {
+                                $this->$key = $value;
+                            }
+
+                            echo $this->a . $this->b;
+                            $this->a = $this->b = "c";
+                        }
+                    }',
+            ],
+            'propertyThatAWriteToAnOffsetUnderAnUnknownNameMayHaveInitialized' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string> */
+                        public $list;
+
+                        public function __construct(string $key) {
+                            $this->$key[] = "a";
+                            echo count($this->list);
+                            $this->list = [];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAssignment'],
+            ],
+            'propertyThatAReferenceTakenUnderAnUnknownNameMayHaveInitialized' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var array<string> */
+                        public $matches;
+
+                        public function __construct(string $key) {
+                            preg_match("/a/", "a", $this->$key);
+                            echo count($this->matches);
+                            $this->matches = [];
+                        }
+                    }',
+            ],
             'propertyNamedByOneOfSeveralLiteralsHasTheTypeOfEach' => [
                 'code' => '<?php
                     final class A {
@@ -18135,6 +18238,89 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UninitializedProperty',
                 'error_levels' => ['MixedArgument'],
+            ],
+            'uninitializedPropertyReadBeforeAnAssignmentUnderAnUnknownName' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $name;
+
+                        public function __construct(string $key) {
+                            echo $this->name;
+                            $this->$key = "a";
+                            $this->name = "b";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
+                'error_levels' => ['DynamicPropertyAssignment'],
+            ],
+            'uninitializedPropertyReadAfterAnAssignmentUnderAnUnknownNameToAnotherObject' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $name;
+
+                        public function __construct(self $other, string $key) {
+                            $other->$key = "a";
+                            echo $this->name;
+                            $this->name = "b";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:34',
+                'error_levels' => ['DynamicPropertyAssignment'],
+            ],
+            'uninitializedPropertyReadWhereNoAssignmentUnderAnUnknownNameRan' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $name;
+
+                        public function __construct(bool $set, string $key) {
+                            if ($set) {
+                                $this->$key = "a";
+                            } else {
+                                echo $this->name;
+                            }
+                            $this->name = "b";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:38',
+                'error_levels' => ['DynamicPropertyAssignment'],
+            ],
+            'uninitializedPropertyReadAfterAnAssignmentUnderOneOfTheOtherNames' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $a = "";
+
+                        /** @var string */
+                        public $b = "";
+
+                        /** @var string */
+                        public $name;
+
+                        /** @param "a"|"b" $key */
+                        public function __construct(string $key) {
+                            $this->$key = "a";
+                            echo $this->name;
+                            $this->name = "b";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:34',
+            ],
+            'propertyThatAnAssignmentUnderAnUnknownNameMayHaveInitializedIsNotSet' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        public $name;
+
+                        public function __construct(string $key) {
+                            $this->$key = "a";
+                            echo $this->name;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['DynamicPropertyAssignment'],
             ],
             'uninitializedPropertyInANamedArgumentMayBeNull' => [
                 'code' => '<?php
