@@ -43,6 +43,7 @@ use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\CallableByReferenceMismatch;
+use Psalm\Issue\DeprecatedParameter;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\InvalidLiteralArgument;
@@ -202,6 +203,30 @@ final class ArgumentAnalyzer
                 new PositionalArgumentNotAllowed(
                     'Argument for ' . ($function_param->is_optional ? 'optional ' : '') . 'parameter $'
                         . $function_param->name . ' of ' . $cased_method_id . ' must be passed by name',
+                    new CodeLocation($statements_analyzer, $arg->value),
+                    $cased_method_id,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        // a required parameter can't be left out
+        if ($function_param->deprecated
+            && ($function_param->is_optional || $function_param->is_variadic)
+            && !$arg instanceof VirtualArg
+            && self::isAlwaysPassed(
+                $codebase,
+                $function_param,
+                $arg,
+                $arg_value_type,
+                $unpacked_position_known ? $unpacked_argument_offset : null,
+            )
+        ) {
+            IssueBuffer::maybeAdd(
+                new DeprecatedParameter(
+                    'Parameter $' . $function_param->name
+                        . ((string) $cased_method_id === '' ? '' : ' of ' . (string) $cased_method_id)
+                        . ' has been marked as deprecated',
                     new CodeLocation($statements_analyzer, $arg->value),
                     $cased_method_id,
                 ),
@@ -385,6 +410,43 @@ final class ArgumentAnalyzer
         }
 
         return false;
+    }
+
+    /**
+     * Whether the argument gives the parameter a value: an unpacked array only does if its shape says so
+     *
+     * @param int|null $unpacked_argument_offset see isPassedByPosition(), null if it is not known
+     */
+    private static function isAlwaysPassed(
+        Codebase $codebase,
+        FunctionLikeParameter $function_param,
+        PhpParser\Node\Arg $arg,
+        ?Union $arg_value_type,
+        ?int $unpacked_argument_offset,
+    ): bool {
+        if (!$arg->unpack) {
+            return true;
+        }
+
+        if (!$arg_value_type) {
+            return false;
+        }
+
+        foreach (ArrayAnalyzer::getUnpackedType($codebase, $arg_value_type)->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TKeyedArray) {
+                return false;
+            }
+
+            $key = isset($atomic_type->properties[$function_param->name]) || $unpacked_argument_offset === null
+                ? $function_param->name
+                : self::getKeyAtPosition($atomic_type, $unpacked_argument_offset);
+
+            if ($key === null || ($atomic_type->properties[$key]->possibly_undefined ?? true)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
