@@ -13,7 +13,9 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function array_filter;
 use function array_map;
+use function array_values;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -4165,6 +4167,48 @@ final class FunctionCallTest extends TestCase
                     '$ns_parser===' => 'false|resource',
                 ],
                 'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'pdoPgsqlMethodsMayFailAndHaveOptionalParameters' => [
+                'code' => '<?php
+                    function f(PDO $pdo): void {
+                        $oid = $pdo->pgsqlLOBCreate();
+                        /** @psalm-check-type-exact $oid = string|false */;
+                        if ($oid === false) {
+                            echo "failed";
+                        }
+
+                        $rows = $pdo->pgsqlCopyToArray("t");
+                        /** @psalm-check-type-exact $rows = array<array-key, mixed>|false */;
+                        if ($rows === false) {
+                            echo "failed";
+                        }
+
+                        $pdo->pgsqlCopyToArray(tableName: "t", separator: ",", nullAs: "", fields: null);
+                        $pdo->pgsqlCopyFromArray("t", ["1"]);
+                        $pdo->pgsqlCopyFromArray(tableName: "t", rows: ["1"], fields: null);
+                        $pdo->pgsqlCopyFromFile("t", "file");
+                        $pdo->pgsqlCopyFromFile(tableName: "t", filename: "file", fields: null);
+                        $pdo->pgsqlCopyToFile("t", "file");
+                        $pdo->pgsqlCopyToFile(tableName: "t", filename: "file", fields: null);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedMethod'],
+                'php_version' => '8.3',
+            ],
+            'pdoPgsqlMethodsMayFailAndHaveOptionalParametersBeforePhp80' => [
+                'code' => '<?php
+                    function f(PDO $pdo): void {
+                        $oid = $pdo->pgsqlLOBCreate();
+                        /** @psalm-check-type-exact $oid = string|false */;
+                        $rows = $pdo->pgsqlCopyToArray("t");
+                        /** @psalm-check-type-exact $rows = array<array-key, mixed>|false */;
+                        $pdo->pgsqlCopyFromArray("t", ["1"]);
+                        $pdo->pgsqlCopyFromFile("t", "file");
+                        $pdo->pgsqlCopyToFile("t", "file");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedMethod'],
                 'php_version' => '7.4',
             ],
             'ociLobAndCollectionParametersBeforePhp80' => [
@@ -11976,6 +12020,16 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '7.4',
             ],
+            'pdoPgsqlCopyToArrayDoesNotTakeNullFieldsBeforePhp80' => [
+                'code' => '<?php
+                    function f(PDO $pdo): void {
+                        /** @psalm-suppress DeprecatedMethod */
+                        $pdo->pgsqlCopyToArray("t", ",", "", null);
+                    }',
+                'error_message' => 'NullArgument',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
             'fileGetContentsContextIsNotTheSecondParameterBeforePhp80' => [
                 'code' => '<?php
                     file_get_contents("foo", stream_context_create());',
@@ -12120,6 +12174,17 @@ final class FunctionCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Operand of type false is always falsy',
+            ],
+            'propertyExistsOfAnUndeclaredPropertyInsideItsNegationIsAParadox' => [
+                'code' => '<?php
+                    function check(object $o): void {
+                        if (!property_exists($o, "p")) {
+                            if (property_exists($o, "p")) {
+                                echo "p";
+                            }
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33',
             ],
             'functionExistsDoesNotGuardAnotherFunctionInsideAnotherNarrowingCondition' => [
                 'code' => '<?php
@@ -14540,6 +14605,90 @@ final class FunctionCallTest extends TestCase
         $this->analyzeFile($file_path, $context);
 
         self::assertSame('null', $context->vars_in_scope['$input']->getId());
+    }
+
+    public function testArrayArgumentWhoseAnalysisStopsIsNotCounted(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function replace(string $name): string {
+                    return str_replace(["a", "b", "c"], [$name, Missing::camel($name), "d"], $name);
+                }
+                function replaceSpread(string $name): string {
+                    return str_replace(["a", "b"], ["d", ...Missing::all()], $name);
+                }
+                function replaceKeys(string $name): string {
+                    return str_replace(["a", "b"], [Missing::key() => "c", "z" => "d"], $name);
+                }
+                function combine(): array {
+                    return array_combine(["a", "b"], [1, Missing::go()]);
+                }
+                function thrown(string $name): void {
+                    throw new Exception(str_replace(["a", "b"], ["c", Missing::camel($name)], $name));
+                }
+                function analyzed(string $name): string {
+                    echo str_replace(["a", "b"], ["c"], $name);
+                    return Missing::camel($name);
+                }
+                /** @param non-empty-list<string> $list */
+                function siblingOfAStoppedItem(string $name, array $list): array {
+                    return [
+                        Missing::camel($name),
+                        strtoupper(array_shift($list)),
+                        str_replace(["a", "b"], ["c"], $name),
+                    ];
+                }
+                function replaceAfterAStoppedItem(string $name): array {
+                    return [
+                        str_replace(["a", "b"], ["c", Missing::camel($name)], $name),
+                        str_replace(["a", "b"], ["c", Missing::camel($name)], $name),
+                    ];
+                }
+                function combineAfterAStoppedItem(): array {
+                    return [
+                        Missing::go(),
+                        array_combine(["a", "b"], [1, Missing::go()]),
+                    ];
+                }
+                function eitherFunction(string $name): void {
+                    $function = rand(0, 1) ? "str_replace" : "str_ireplace";
+                    $function(["a", "b"], ["c", Missing::camel($name)], $name);
+                }
+            ',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => "$issue->type $issue->line_from",
+            array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => $issue->type !== 'UnanalyzedCode',
+            ),
+        );
+
+        $this->assertSame(
+            [
+                'UndefinedClass 3',
+                'UndefinedClass 6',
+                'UndefinedClass 9',
+                'UndefinedClass 12',
+                'UndefinedClass 15',
+                'InvalidArgument 18',
+                'UndefinedClass 19',
+                'UndefinedClass 24',
+                'InvalidArgument 26',
+                'UndefinedClass 31',
+                'UndefinedClass 32',
+                'UndefinedClass 37',
+                'UndefinedClass 38',
+                'UndefinedClass 43',
+            ],
+            array_values($issues),
+        );
     }
 
     public function testCurlGetinfoReportsFalseExceptForTheEffectiveUrl(): void
