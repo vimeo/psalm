@@ -486,6 +486,14 @@ final class Context
     public array $constants = [];
 
     /**
+     * Gives the type of a constant of the file scope that the body being analysed was not expected to read
+     *
+     * @internal
+     * @var ?Closure(string): ?Union
+     */
+    public ?Closure $unexpected_constants = null;
+
+    /**
      * Whether or not to track exceptions
      */
     public bool $collect_exceptions = false;
