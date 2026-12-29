@@ -33,7 +33,7 @@ final class IsNotType extends Assertion
     }
 
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): IsType
     {
         return new IsType($this->type, $this->comparand);
     }

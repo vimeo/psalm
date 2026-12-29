@@ -660,6 +660,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $function_callable,
                 $template_result,
                 $context,
+                $arguments_analyzed,
             );
 
             if ($function_call_info->function_storage?->has_yield
