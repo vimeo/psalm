@@ -4626,6 +4626,38 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'mixedValueWithACheckedKeyOrAnArrayAccessIsNotTheDeclaredArray' => [
+                'code' => '<?php
+                    /** @param mixed $value */
+                    function f($value, ArrayAccess $object, bool $b): array {
+                        /** @psalm-suppress MixedArrayAccess */
+                        if (isset($value["a"]) && $value["a"] === "x") {
+                            return $b ? $value : $object;
+                        }
+
+                        return [];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MissingTypeArguments'],
+            ],
+            'mixedValueWithACheckedKeyMayBeReplacedByAnArrayAccess' => [
+                'code' => '<?php
+                    /** @param mixed $value */
+                    function f($value, ?ArrayAccess $object): array {
+                        /** @psalm-suppress MixedArrayAccess */
+                        if (isset($value["a"]) && $value["a"] === "x") {
+                            if ($object !== null) {
+                                $value = $object;
+                            }
+
+                            return $value;
+                        }
+
+                        return [];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MissingTypeArguments'],
+            ],
             'mixedValueWithACheckedKeyFitsNeitherType' => [
                 'code' => '<?php
                     /**

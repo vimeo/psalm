@@ -652,6 +652,10 @@ final class TypeCombiner
                         return null;
                     }
 
+                    if (!$type->from_checked_offset) {
+                        $named_object_types[$type->value] = $existing->setFromCheckedOffset(false);
+                    }
+
                     continue;
                 }
 
@@ -1909,6 +1913,11 @@ final class TypeCombiner
             }
 
             if (isset($combination->named_object_types[$type_key])) {
+                if (!$type->from_checked_offset) {
+                    $combination->named_object_types[$type_key]
+                        = $combination->named_object_types[$type_key]->setFromCheckedOffset(false);
+                }
+
                 return null;
             }
 

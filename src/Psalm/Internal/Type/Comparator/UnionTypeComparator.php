@@ -327,7 +327,6 @@ final class UnionTypeComparator
         // every input part no container part accepts is examined before the comparison fails, so that the result
         // does not depend on the order of the input parts
         $failed_parts = [];
-        $failed_parts_of_mixed = [];
 
         // an ignored null or false still flows into a type variable, and has to be recorded as its bound
         $has_type_variable_part = false;
@@ -585,10 +584,6 @@ final class UnionTypeComparator
             }
 
             $failed_parts[] = $failed_part;
-
-            if (self::isPartOfMixedWithOffset($input_type, $input_type_part)) {
-                $failed_parts_of_mixed[] = $failed_part;
-            }
         }
 
         if (!$failed_parts) {
@@ -596,19 +591,6 @@ final class UnionTypeComparator
         }
 
         if ($union_comparison_result) {
-            // the array or the object fits: the value is as little known as the mixed it was
-            if (count($failed_parts_of_mixed) === 1
-                || array_any(
-                    $failed_parts_of_mixed,
-                    static fn(TypeComparisonResult $part): bool => $part->type_coerced === true,
-                )
-            ) {
-                foreach ($failed_parts_of_mixed as $failed_part) {
-                    $failed_part->type_coerced = true;
-                    $failed_part->type_coerced_from_mixed = true;
-                }
-            }
-
             self::recordFailedParts($union_comparison_result, $failed_parts);
         }
 
@@ -761,13 +743,15 @@ final class UnionTypeComparator
             $merged->type_coerced_from_mixed = true;
         }
 
+        $merged->is_part_of_mixed_with_offset = self::isPartOfMixedWithOffset($input_type, $input_type_part);
+
         return $merged;
     }
 
     /**
      * Whether the part is the array or the object that a mixed value may be once one of its offsets is checked
      *
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function isPartOfMixedWithOffset(Union $input_type, Atomic $part): bool
     {
@@ -886,6 +870,24 @@ final class UnionTypeComparator
      */
     private static function recordFailedParts(TypeComparisonResult $union_comparison_result, array $failed_parts): void
     {
+        $failed_parts_of_mixed = array_filter(
+            $failed_parts,
+            static fn(TypeComparisonResult $part): bool => $part->is_part_of_mixed_with_offset,
+        );
+
+        // the array or the object fits: the value is as little known as the mixed it was
+        if (count($failed_parts_of_mixed) === 1
+            || array_any(
+                $failed_parts_of_mixed,
+                static fn(TypeComparisonResult $part): bool => $part->type_coerced === true,
+            )
+        ) {
+            foreach ($failed_parts_of_mixed as $failed_part) {
+                $failed_part->type_coerced = true;
+                $failed_part->type_coerced_from_mixed = true;
+            }
+        }
+
         $all_coerced = true;
         $any_to_string_cast = false;
         $all_coerced_from_mixed = true;

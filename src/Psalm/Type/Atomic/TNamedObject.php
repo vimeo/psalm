@@ -68,16 +68,16 @@ class TNamedObject extends Atomic
     }
 
     /**
-     * The object that a value of any type may be, next to an array, once one of its offsets is checked
-     *
-     * @psalm-pure
+     * @return static
      */
-    public static function createFromCheckedOffset(): self
+    public function setFromCheckedOffset(bool $from_checked_offset): self
     {
-        $object = new self('ArrayAccess');
-        $object->from_mixed = true;
-        $object->from_checked_offset = true;
-        return $object;
+        if ($this->from_checked_offset === $from_checked_offset) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->from_checked_offset = $from_checked_offset;
+        return $cloned;
     }
 
     /**
