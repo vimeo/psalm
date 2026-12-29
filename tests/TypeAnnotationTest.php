@@ -877,6 +877,31 @@ final class TypeAnnotationTest extends TestCase
                     '$omitted===' => 'array{id: int|string}',
                 ],
             ],
+            'classTypeAliasTemplateBoundWithABracketOrACommaInAString' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type Gt<T of \'a>b\'|\'c\'> = array{v: T}
+                     * @psalm-type Comma<T of "a,b"|"c"> = array{v: T}
+                     */
+                    final class Types {
+                        /** @return Gt<\'a>b\'> */
+                        public static function gt(): array {
+                            return ["v" => "a>b"];
+                        }
+
+                        /** @return Comma */
+                        public static function comma(): array {
+                            return ["v" => "c"];
+                        }
+                    }
+
+                    $gt = Types::gt();
+                    $comma = Types::comma();',
+                'assertions' => [
+                    '$gt===' => 'array{v: \'a>b\'}',
+                    '$comma===' => 'array{v: \'a,b\'|\'c\'}',
+                ],
+            ],
             'typeAliasWithTemplatesGivesItsArgumentsToANestedAlias' => [
                 'code' => '<?php
                     /** @psalm-type Pair<T> = array{T, T} */
@@ -3244,6 +3269,17 @@ final class TypeAnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:37 - Template param T of type alias Num expects type int, type string given',
+            ],
+            'typeAliasWithTemplatesGivenAnArgumentOutsideABoundWithABracketInAString' => [
+                'code' => '<?php
+                    /** @psalm-type Gt<T of \'a>b\'|\'c\'> = array{v: T} */
+                    final class Types {
+                        /** @return Gt<\'d\'> */
+                        public static function f(): array {
+                            return ["v" => "d"];
+                        }
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:37 - Template param T of type alias Gt expects type \'a>b\'|\'c\', type \'d\' given',
             ],
             'importedTypeAliasWithTemplatesGivenAnArgumentOutsideTheBound' => [
                 'code' => '<?php
