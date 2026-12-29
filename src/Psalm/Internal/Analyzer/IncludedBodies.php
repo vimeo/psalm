@@ -56,7 +56,7 @@ final class IncludedBodies
     /** @var ?array<string, array{Closure, bool, mixed}> null when no body is recorded */
     private static ?array $answers = null;
 
-    /** @var array<string, mixed> the last answer to each question, for the bodies getting the same to share it */
+    /** @var array<string, array{Closure, bool, mixed}> the last answer to each question, for the bodies to share it */
     private static array $last_answers = [];
 
     /** @var list<Context|FileAnalyzer> */
@@ -208,15 +208,13 @@ final class IncludedBodies
                 return $given;
             }
 
-            if (!self::isSame(self::$last_answers[$question] ?? null, $given)) {
-                self::$last_answers[$question] = $given;
+            if (!isset(self::$last_answers[$question])
+                || !self::isSame(self::$last_answers[$question][2], $given)
+            ) {
+                self::$last_answers[$question] = [$answer, $includer instanceof Context, $given];
             }
 
-            self::$answers[$question] = [
-                $answer,
-                $includer instanceof Context,
-                self::$last_answers[$question] ?? null,
-            ];
+            self::$answers[$question] = self::$last_answers[$question];
         }
 
         /** @var TAnswer */
