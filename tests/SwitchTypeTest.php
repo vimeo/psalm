@@ -7184,6 +7184,21 @@ final class SwitchTypeTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:40',
             ],
+            'switchTrueBodyIsAnalysedAfterASuppressedUndefinedClassInItsGroup' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedClass */
+                    function f(bool $b, bool $c, ?string $s): int {
+                        switch (true) {
+                            case $b:
+                            case \UndefinedOne::foo():
+                            case $c:
+                                return strlen($s);
+                            default:
+                                return 0;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:47',
+            ],
             'switchReturnTypeWithFallthroughAndBreak' => [
                 'code' => '<?php
                     class A {
