@@ -134,6 +134,46 @@ final class TypeVariableTest extends TestCase
         $this->assertSame(['19:32 ArgumentTypeCoercion'], $issues);
     }
 
+    public function testAWrongValueGivenThroughANestedVariableIsStillRefused(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template T */
+                final class Bag {
+                    /** @var list<T> */
+                    private array $items = [];
+                    /** @param T $item */
+                    public function push(mixed $item): void { $this->items[] = $item; }
+                }
+
+                /** @template U of string */
+                final class Gen {
+                    /** @var Bag<list<U>> */
+                    public Bag $lists;
+                    /** @param U $u */
+                    public function __construct(mixed $u) { $this->lists = new Bag(); }
+                }
+
+                function f(): void {
+                    $g = new Gen("a");
+                    $g->lists->push([1]);
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->line_from . ':' . $issue->column_from . ' ' . $issue->type;
+        }
+
+        $this->assertSame(['20:37 IncompatibleTypeParameters'], $issues);
+    }
+
     /**
      * @param list<string> $expected_issues
      */
