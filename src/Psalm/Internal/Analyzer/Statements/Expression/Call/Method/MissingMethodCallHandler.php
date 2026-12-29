@@ -9,6 +9,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\MethodComparator;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
@@ -53,7 +54,7 @@ final class MissingMethodCallHandler
     public static function resolveStaticInParams(
         Codebase $codebase,
         MethodStorage $pseudo_method_storage,
-        ClassLikeStorage $defining_class_storage,
+        ClassLikeStorage $self_class_storage,
         Atomic\TNamedObject $static_type,
         bool $final,
         bool $resolve_return_type = true,
@@ -61,9 +62,9 @@ final class MissingMethodCallHandler
         $expand = static fn(Union $type): Union => TypeExpander::expandUnion(
             $codebase,
             $type,
-            $defining_class_storage->name,
+            $self_class_storage->name,
             $static_type,
-            $defining_class_storage->parent_class,
+            $self_class_storage->parent_class,
             true,
             false,
             $final,
@@ -84,9 +85,9 @@ final class MissingMethodCallHandler
             } else {
                 (new ConditionExpander(
                     $codebase,
-                    $defining_class_storage->name,
+                    $self_class_storage->name,
                     $static_type,
-                    $defining_class_storage->parent_class,
+                    $self_class_storage->parent_class,
                     $final,
                 ))->traverse($resolved_storage->return_type);
             }
@@ -280,7 +281,11 @@ final class MissingMethodCallHandler
                         $method_id,
                         $pseudo_method_storage->return_type,
                         $template_result,
-                        $found_method_and_class_storage[1],
+                        MethodComparator::getSelfStorage(
+                            $codebase,
+                            $found_method_and_class_storage[1],
+                            $pseudo_method_class_storage,
+                        ),
                         $class_storage,
                         $static_type,
                     ),
@@ -459,7 +464,11 @@ final class MissingMethodCallHandler
                 $pseudo_method_storage = self::resolveStaticInParams(
                     $codebase,
                     $pseudo_method_storage,
-                    $defining_class_storage,
+                    MethodComparator::getSelfStorage(
+                        $codebase,
+                        $defining_class_storage,
+                        $pseudo_method_class_storage,
+                    ),
                     $mixin_type,
                     $pseudo_method_class_storage->final,
                     false,
@@ -653,6 +662,12 @@ final class MissingMethodCallHandler
         // for a method of a mixin
         $static_type = $mixin_type ?? $lhs_type_part;
 
+        $self_class_storage = MethodComparator::getSelfStorage(
+            $codebase,
+            $defining_class_storage,
+            $pseudo_method_class_storage,
+        );
+
         $pseudo_method_storage = self::selectOverload(
             $statements_analyzer,
             $codebase,
@@ -663,7 +678,7 @@ final class MissingMethodCallHandler
             static fn(MethodStorage $storage): MethodStorage => self::resolveStaticInParams(
                 $codebase,
                 $storage,
-                $defining_class_storage,
+                $self_class_storage,
                 $static_type,
                 $pseudo_method_class_storage->final,
                 // expanded once its templates are replaced
@@ -732,7 +747,7 @@ final class MissingMethodCallHandler
         MethodIdentifier $method_id,
         Union $return_type,
         TemplateResult $template_result,
-        ClassLikeStorage $defining_class_storage,
+        ClassLikeStorage $self_class_storage,
         ClassLikeStorage $class_storage,
         Atomic $static_type,
     ): Union {
@@ -745,9 +760,9 @@ final class MissingMethodCallHandler
                 count($stmt->getArgs()),
                 $codebase,
             ),
-            $defining_class_storage->name,
+            $self_class_storage->name,
             $static_type,
-            $defining_class_storage->parent_class,
+            $self_class_storage->parent_class,
             true,
             false,
             $class_storage->final || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
@@ -927,7 +942,7 @@ final class MissingMethodCallHandler
                         $method_id,
                         $pseudo_method_storage->return_type,
                         $template_result,
-                        $defining_class_storage,
+                        MethodComparator::getSelfStorage($codebase, $defining_class_storage, $class_storage),
                         $class_storage,
                         $static_type,
                     ),
@@ -1017,15 +1032,17 @@ final class MissingMethodCallHandler
             $found_generic_params,
         );
 
+        $self_class_storage = MethodComparator::getSelfStorage($codebase, $defining_class_storage, $class_storage);
+
         return MethodCallReturnTypeFetcher::getFirstClassCallableType(
             $codebase,
             $stmt,
             $closure,
             $template_result,
             $method_template_types,
-            $defining_class_storage->name,
+            $self_class_storage->name,
             $static_type,
-            $defining_class_storage->parent_class,
+            $self_class_storage->parent_class,
             $class_storage->final || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
         );
     }
