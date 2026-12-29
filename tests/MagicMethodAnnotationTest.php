@@ -906,6 +906,63 @@ final class MagicMethodAnnotationTest extends TestCase
                         $b->set("a");
                     }',
             ],
+            'methodTagRefiningAMethodOfAGenericParentTakesTheTemplatesOfItsClass' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    class EntityRepository {
+                        /** @return T|null */
+                        public function find(int $id): ?object {
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @method T|null find(int $id)
+                     * @template T of object
+                     * @extends EntityRepository<T>
+                     */
+                    abstract class AbstractRepository extends EntityRepository {}
+
+                    /**
+                     * @method U|null find(int $id)
+                     * @template U of object
+                     * @extends EntityRepository<U>
+                     */
+                    abstract class RenamedRepository extends EntityRepository {}
+
+                    final class Mail {}
+
+                    /** @extends AbstractRepository<Mail> */
+                    final class MailRepository extends AbstractRepository {}
+
+                    /** @extends RenamedRepository<Mail> */
+                    final class RenamedMailRepository extends RenamedRepository {}
+
+                    /** @param AbstractRepository<Mail> $generic */
+                    function f(MailRepository $mails, RenamedMailRepository $renamed, AbstractRepository $generic): void {
+                        $mail = $mails->find(1);
+                        /** @psalm-check-type-exact $mail = Mail|null */;
+                        $renamedMail = $renamed->find(1);
+                        /** @psalm-check-type-exact $renamedMail = Mail|null */;
+                        $genericMail = $generic->find(1);
+                        /** @psalm-check-type-exact $genericMail = Mail|null */;
+                    }
+
+                    /**
+                     * @method T|null find(int $id)
+                     * @template T of Mail
+                     * @extends EntityRepository<T>
+                     */
+                    abstract class MailBoundRepository extends EntityRepository {}
+
+                    function raw(MailBoundRepository $raw): void {
+                        $found = $raw->find(1);
+                        /** @psalm-check-type-exact $found = Mail|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'namedArgumentTakesTheParamTypeOfAMethodTagThatRenamesTheParam' => [
                 'code' => '<?php
                     interface ObjectManager {

@@ -28,5 +28,7 @@
         <ignored-regex>#^\[BC\] REMOVED: Property Psalm\\Storage\\FileStorage\#\$builtin_param_classlikes was removed$#</ignored-regex>
         <!-- A promoted property has no default: the constructor still requires $by_ref, which is only declared apart from it. -->
         <ignored-regex>#^\[BC\] CHANGED: Property Psalm\\Storage\\FunctionLikeParameter\#\$by_ref changed default value from NULL to false$#</ignored-regex>
+        <!-- In a final class, self and static are the same type: https://github.com/Roave/BackwardCompatibilityCheck/issues/1025 -->
+        <ignored-regex>#^\[BC\] CHANGED: The return type of Psalm\\(Storage\\Assertion\\Is(Not)?(Identical|LooselyEqual|Type)|Type\\CallableTemplateParam|Type\\Atomic\\(TCallable|TClassStringMap|TClosure|TConditional|TGenericObject|TIndexedAccess|TIntersection|TIterable|TNonEmptyArray|TObjectWithProperties|TTemplateParam|TTemplatePropertiesOf))\#\w+\(\) changed from self to the non-covariant static$#</ignored-regex>
     </baseline>
 </roave-bc-check>
