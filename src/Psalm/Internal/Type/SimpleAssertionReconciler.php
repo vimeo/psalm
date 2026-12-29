@@ -2469,7 +2469,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         if ($array_types !== []) {
-            return new Union($array_types);
+            return new Union(self::withoutEmptyArray($array_types));
         }
 
         if ($key && $code_location) {
@@ -2488,6 +2488,23 @@ final class SimpleAssertionReconciler extends Reconciler
         $failed_reconciliation = Reconciler::RECONCILIATION_EMPTY;
 
         return Type::getMixed($inside_loop);
+    }
+
+    /**
+     * The types that can have an offset: the empty array has none, but is kept if it is alone
+     *
+     * @param non-empty-list<Atomic> $types
+     * @return non-empty-list<Atomic>
+     * @psalm-pure
+     */
+    private static function withoutEmptyArray(array $types): array
+    {
+        $other_types = array_values(array_filter(
+            $types,
+            static fn(Atomic $type): bool => !$type instanceof TArray || !$type->isEmptyArray(),
+        ));
+
+        return $other_types === [] ? $types : $other_types;
     }
 
     /**
@@ -2551,7 +2568,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         if ($array_types !== []) {
-            return TypeCombiner::combine($array_types);
+            return TypeCombiner::combine(self::withoutEmptyArray($array_types));
         }
 
         if ($key && $code_location) {
