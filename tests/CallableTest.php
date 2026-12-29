@@ -14404,6 +14404,55 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'MixedArgumentTypeCoercion',
             ],
+            'objectIsCoercedToAClosure' => [
+                'code' => '<?php
+                    function takesClosure(Closure $closure): void {}
+
+                    function f(object $object): void {
+                        takesClosure($object);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'callableObjectIsCoercedToAClosure' => [
+                'code' => '<?php
+                    /** @param callable-object $object */
+                    function f($object): Closure {
+                        return $object;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'callableObjectWithTheSignatureOfAClosureIsCoercedToIt' => [
+                'code' => '<?php
+                    /** @param Closure(string): int $closure */
+                    function takesClosure(Closure $closure): void {}
+
+                    /** @param callable-object(string): int $object */
+                    function f(object $object): void {
+                        takesClosure($object);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'callableObjectWithAnotherSignatureIsNotCoercedToAClosure' => [
+                'code' => '<?php
+                    /** @param Closure(string): int $closure */
+                    function takesClosure(Closure $closure): void {}
+
+                    /** @param callable-object(int, int): string $object */
+                    function f(object $object): void {
+                        takesClosure($object);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'objectShapeIsNotAClosure' => [
+                'code' => '<?php
+                    function takesClosure(Closure $closure): void {}
+
+                    /** @param object{a: int} $object */
+                    function f(object $object): void {
+                        takesClosure($object);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
             'docblockCallableParamWithADefaultNamingAMissingFunction' => [
                 'code' => '<?php
                     /** @param callable(string): string $f */
