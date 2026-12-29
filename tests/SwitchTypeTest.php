@@ -1585,6 +1585,23 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'switchTrueGroupWhereEachCaseTestsAnotherTypeOfTheVariable' => [
+                'code' => '<?php
+                    function f(mixed $m): int {
+                        switch (true) {
+                            case is_int($m) && $m > 3:
+                            case is_string($m) && $m !== "":
+                            case is_array($m) && $m !== []:
+                            case $m === null:
+                                return 1;
+                            default:
+                                return 2;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'switchTrueCaseReadAgainAfterAConditionOfTheGroupChangedIt' => [
                 'code' => '<?php
                     final class A {
