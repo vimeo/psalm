@@ -1529,7 +1529,7 @@ final class ReportOutputTest extends TestCase
         $this->assertGreaterThan(2 * 65_536, strlen($expected));
 
         $stdout_report_options = $this->project_analyzer->stdout_report_options;
-        assert($stdout_report_options !== null);
+        $this->assertNotNull($stdout_report_options);
         $stdout_report_options->show_info = false;
         IssueBuffer::addIssues($issues_data);
 

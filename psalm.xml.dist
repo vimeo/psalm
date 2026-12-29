@@ -25,6 +25,7 @@
         <file name="stubs/phpparser.phpstub"/>
     </stubs>
     <enableExtensions>
+        <extension name="lz4"/>
         <extension name="zstd"/>
     </enableExtensions>
     <projectFiles>

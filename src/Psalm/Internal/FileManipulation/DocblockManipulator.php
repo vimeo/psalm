@@ -76,7 +76,7 @@ abstract class DocblockManipulator
     }
 
     /**
-     * @psalm-capabilities read-props|write-props
+     * @psalm-capabilities read-props|write-props|read-globals
      */
     protected function renderDocblock(ParsedDocblock $parsed_docblock): string
     {
