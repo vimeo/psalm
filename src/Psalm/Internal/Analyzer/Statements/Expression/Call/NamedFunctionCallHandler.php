@@ -583,7 +583,7 @@ final class NamedFunctionCallHandler
             }
         } elseif (isset($codebase->file_storage_provider->get($statements_analyzer->getFilePath())
                 ->declared_constants[CodeUseGraph::constantMemberId($fq_const_name)])
-            && !$context->hasVariable($fq_const_name)
+            && ConstFetchAnalyzer::getConstTypeInScope($fq_const_name, $context) === null
         ) {
             // a constant the file declares further down is known with its type once it is checked,
             // in this context only: setConstType() would count it as declared for the whole file
