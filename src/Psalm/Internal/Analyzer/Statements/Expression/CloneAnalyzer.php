@@ -491,6 +491,17 @@ final class CloneAnalyzer
             return true;
         }
 
+        if ($with_properties_type->isNever()) {
+            ExpressionAnalyzer::reportNoValue(
+                $statements_analyzer,
+                $with_properties_type,
+                $with_properties_arg->value,
+                'argument',
+            );
+
+            return false;
+        }
+
         IssueBuffer::maybeAdd(
             new InvalidArgument(
                 'Argument 2 of clone expects array<string, mixed>, but '

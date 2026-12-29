@@ -1732,10 +1732,15 @@ final class AtomicStaticCallAnalyzer
             return;
         }
 
-        if ($lhs_type_part instanceof TNever && $stmt->class instanceof PhpParser\Node\Expr) {
+        if ($lhs_type_part instanceof TNever) {
+            // `static` is the class of $this
+            $lhs_type = $stmt->class instanceof PhpParser\Node\Expr
+                ? $statements_analyzer->node_data->getType($stmt->class)
+                : $context->vars_in_scope['$this'] ?? null;
+
             ExpressionAnalyzer::reportNoValue(
                 $statements_analyzer,
-                $statements_analyzer->node_data->getType($stmt->class) ?? Type::getNever(),
+                $lhs_type ?? Type::getNever(),
                 $stmt,
                 'class name',
             );

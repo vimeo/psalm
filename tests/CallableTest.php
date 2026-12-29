@@ -11435,7 +11435,7 @@ final class CallableTest extends TestCase
                     }
 
                     final class Plain extends Command {}',
-                'error_message' => 'NoValue',
+                'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
             ],
             'callableCheckOfThisInAFinalClassWithoutInvoke' => [
                 'code' => '<?php
@@ -11446,7 +11446,20 @@ final class CallableTest extends TestCase
                             }
                         }
                     }',
-                'error_message' => 'NoValue',
+                'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
+            ],
+            'staticCallAfterACallableCheckOfThisInAFinalClassWithoutInvoke' => [
+                'code' => '<?php
+                    final class Plain {
+                        public static function create(): void {}
+
+                        public function run(): void {
+                            if (is_callable($this)) {
+                                static::create();
+                            }
+                        }
+                    }',
+                'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33',
             ],
             'callableArrayNamingAMagicMethodMismatchesATypedCallable' => [
                 'code' => '<?php
