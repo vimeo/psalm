@@ -450,6 +450,7 @@ final class UnionTypeComparator
                 if ($ignore_null
                     && $container_type_part instanceof TNull
                     && !$input_type_part instanceof TNull
+                    && !$input_type_part instanceof TMixed
                 ) {
                     continue;
                 }
@@ -457,7 +458,9 @@ final class UnionTypeComparator
                 if ($ignore_false
                     && $container_type_part instanceof TFalse
                     && !$input_type_part instanceof TFalse
+                    && !$input_type_part instanceof TMixed
                     && $input_type_part::class !== TBool::class
+                    && !$input_type_part instanceof TScalar
                 ) {
                     continue;
                 }
@@ -1671,14 +1674,6 @@ final class UnionTypeComparator
         }
 
         foreach ($container_type_parts as $container_type_part) {
-            if ($container_type_part instanceof TNull && $ignore_null) {
-                continue;
-            }
-
-            if ($container_type_part instanceof TFalse && $ignore_false) {
-                continue;
-            }
-
             foreach ($input_type_parts as $i => $input_type_part) {
                 if ($input_type_part instanceof TTypeVariable) {
                     // an unresolved type variable can still become anything
@@ -1689,6 +1684,13 @@ final class UnionTypeComparator
                     // analyzed, exactly as self::isContainedBy() treats it
                     $matching_input_keys[$input_type_part->getKey()] = true;
                     unset($input_type_parts[$i]);
+                    continue;
+                }
+
+                // a truthy value, as a non-empty-mixed, is neither
+                if (($container_type_part instanceof TNull || $container_type_part instanceof TFalse)
+                    && $input_type_part->isTruthy()
+                ) {
                     continue;
                 }
 
