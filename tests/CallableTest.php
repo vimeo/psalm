@@ -3146,6 +3146,88 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callableArrayOfATraitInstanceMethodAnnotationBindsSelfAndParent' => [
+                'code' => '<?php
+                    /** @method self me(parent $base) */
+                    trait Tags {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Base {}
+
+                    class Item extends Base {
+                        use Tags;
+                    }
+
+                    final class Child extends Item {}
+
+                    /** @param callable(Base): Item $c */
+                    function take(callable $c): void {}
+
+                    function test(Child $item): void {
+                        take([$item, "me"]);
+                        $return = Closure::fromCallable([$item, "me"])(new Base());
+                        /** @psalm-check-type-exact $return = Item */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableArrayOfATraitInstanceMethodAnnotationExpandsParentConstantInIntMask' => [
+                'code' => '<?php
+                    class Base {
+                        public const FLAG = 1;
+                    }
+
+                    /** @method int-mask<parent::FLAG> flags() */
+                    trait Tags {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return 1;
+                        }
+                    }
+
+                    class Item extends Base {
+                        use Tags;
+                    }
+
+                    final class Child extends Item {}
+
+                    $child = new Child();
+                    $direct = $child->flags();
+                    $viaArray = Closure::fromCallable([$child, "flags"])();',
+                'assertions' => ['$direct===' => '0|1', '$viaArray===' => '0|1'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableArrayOfATraitStaticMethodAnnotationBindsSelfAndParent' => [
+                'code' => '<?php
+                    /** @method static parent up(self $item) */
+                    trait Tags {
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Base {}
+
+                    class Item extends Base {
+                        use Tags;
+                    }
+
+                    final class Child extends Item {}
+
+                    /** @param callable(Item): Base $c */
+                    function take(callable $c): void {}
+
+                    take([Child::class, "up"]);
+                    $return = Closure::fromCallable([Child::class, "up"])(new Item());',
+                'assertions' => ['$return===' => 'Base'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callableOfAMagicStaticMethodOfAClassWithoutMagicCall' => [
                 'code' => '<?php
                     /** @method static int make(string $x) */
