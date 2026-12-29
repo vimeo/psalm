@@ -190,6 +190,17 @@ final class SwitchCaseAnalyzer
                 $vars_before_cond,
             );
 
+            if (AssertionFinder::isBoolLiteral($stmt->cond, true)) {
+                self::checkGroupedCaseCondition(
+                    $statements_analyzer,
+                    $switch_scope,
+                    $case->cond,
+                    $case_context,
+                    $entry_formula,
+                    !$has_leaving_statements && !$is_last,
+                );
+            }
+
             TimingComparisonAnalyzer::analyzeComparison(
                 $statements_analyzer,
                 $case->cond,
@@ -231,6 +242,16 @@ final class SwitchCaseAnalyzer
             );
 
             return null;
+        }
+
+        // checkGroupedCaseCondition() checked the conditions, and they assign nothing that the body could see
+        if ($fall_through_if
+            && !$fall_through_if->stmts
+            && !$switch_scope->cond_vars_in_scope
+            && AssertionFinder::isBoolLiteral($stmt->cond, true)
+        ) {
+            $fall_through_if = null;
+            $case_stmts = $case->stmts;
         }
 
         $last_label_expr = $case_equality_expr;
@@ -982,6 +1003,56 @@ final class SwitchCaseAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Checks a condition of a group of cases of `switch (true)` where the conditions before it in the group are false.
+     * A chain of `||` would tell the same, but the clauses of its left side multiply with each `&&` in the group.
+     *
+     * @param list<Clause> $entry_formula
+     */
+    private static function checkGroupedCaseCondition(
+        StatementsAnalyzer $statements_analyzer,
+        SwitchScope $switch_scope,
+        PhpParser\Node\Expr $cond,
+        Context $case_context,
+        array $entry_formula,
+        bool $falls_through,
+    ): void {
+        $fall_through_if = $switch_scope->fall_through_if;
+
+        // the condition of the statements the cases fall through is checked with them
+        if ($switch_scope->cond_vars_in_scope
+            || ($fall_through_if ? $fall_through_if->stmts : !$falls_through)
+        ) {
+            return;
+        }
+
+        $check_context = clone $case_context;
+        self::narrowForCaseCondition($statements_analyzer, $switch_scope, $check_context, $entry_formula);
+
+        $check_context->clauses = Algebra::simplifyCNF(array_values(array_filter(
+            [...$entry_formula, ...$switch_scope->fall_through_negated_clauses],
+            static fn(Clause $clause): bool
+                => !FormulaGenerator::mentionsAnyAssigned($clause, $switch_scope->vars_changed_by_conditions),
+        )));
+
+        // the last condition may be all that the others leave, as in reconcileCaseClauses()
+        $added_suppressions = $falls_through ? [] : array_diff_key(
+            [
+                'RedundantCondition' => 'RedundantCondition',
+                'RedundantConditionGivenDocblockType' => 'RedundantConditionGivenDocblockType',
+            ],
+            $statements_analyzer->getSuppressedIssues(),
+        );
+
+        $statements_analyzer->addSuppressedIssues($added_suppressions);
+        IfElseAnalyzer::analyze(
+            $statements_analyzer,
+            new VirtualIf($cond, [], $cond->getAttributes()),
+            $check_context,
+        );
+        $statements_analyzer->removeSuppressedIssues($added_suppressions);
     }
 
     /**
