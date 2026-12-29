@@ -118,7 +118,6 @@ use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_find_key;
-use function array_intersect;
 use function array_keys;
 use function array_map;
 use function array_slice;
@@ -330,9 +329,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      */
     private ?array $param_type_strings = null;
 
-    /** The functions that read the constants of a scope, or all it holds, without naming them */
-    private const CONSTANT_READERS = ['constant', 'defined', 'get_defined_vars', 'compact', 'extract'];
-
     /**
      * Whether the signature return type rules out the docblock one, by the class the body is analysed in, lazily
      * computed (see ReturnTypeAnalyzer::isDocblockReturnTypeRejected())
@@ -370,34 +366,56 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * The constants of the file scope that the body may read: while it is recorded, only those it names
-     *
-     * @return array<string, Union>
+     * Puts the constants of the file scope in the one of the body: while it is recorded, only those it names, and the
+     * file including it is asked for another one when the body reads it (`constant($name)`)
      */
-    private function getReadableConstants(?Context $global_context): array
+    private function addConstantsOfFile(Context $context, ?Context $global_context): void
     {
-        $aliases = $this->getAliases();
-        $names = IncludedBodies::isRecording()
-            && $aliases->constants === []
-            && array_intersect(array_map(strtolower(...), $aliases->functions), self::CONSTANT_READERS) === []
-            ? self::getNamesOfConstants($this->function)
-            : null;
+        $names = IncludedBodies::isRecording() ? self::getNamesOfConstants($this->function) : null;
+        $body_id = $this->getFilePath() . ':' . $this->function->getStartFilePos();
 
-        return IncludedBodies::ask(
-            'constants of ' . $this->getFilePath() . ':' . $this->function->getStartFilePos(),
+        $constants = IncludedBodies::ask(
+            'constants of ' . $body_id,
             $global_context,
             static fn(?Context $includer): array => $names === null
                 ? $includer->constants ?? []
                 : array_filter(
                     $includer->constants ?? [],
-                    static fn(string $name): bool => isset($names[substr($name, (int) strrpos('\\' . $name, '\\'))]),
+                    static fn(string $name): bool => self::isNamed($name, $names),
                     ARRAY_FILTER_USE_KEY,
                 ),
         );
+
+        foreach ($constants as $const_name => $type) {
+            if (!$context->hasVariable($const_name)) {
+                $context->vars_in_scope[$const_name] = $type;
+            }
+        }
+
+        if ($names !== null) {
+            $context->unexpected_constants = static fn(string $const_name): ?Union
+                => self::isNamed($const_name, $names)
+                    ? null
+                    : IncludedBodies::ask(
+                        'constant ' . $const_name . ' read by ' . $body_id,
+                        $global_context,
+                        static fn(?Context $includer): ?Union => $includer->constants[$const_name] ?? null,
+                    );
+        }
     }
 
     /**
-     * The names, without their namespaces, of the constants the function-like reads, null if it may read any
+     * @param array<string, true> $names without their namespaces
+     * @psalm-pure
+     */
+    private static function isNamed(string $const_name, array $names): bool
+    {
+        return isset($names[substr($const_name, (int) strrpos('\\' . $const_name, '\\'))]);
+    }
+
+    /**
+     * The names, without their namespaces, of the constants the function-like fetches, null if the code it includes may
+     * fetch others
      *
      * @return ?array<string, true>
      */
@@ -408,14 +426,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         foreach ((new NodeFinder())->find($function, static fn(): bool => true) as $node) {
             if ($node instanceof PhpParser\Node\Expr\ConstFetch) {
                 $names[$node->name->getLast()] = true;
-            } elseif ($node instanceof PhpParser\Node\Expr\Include_
-                || $node instanceof PhpParser\Node\Expr\Eval_
-                // called by its name, or as a callback
-                || ($node instanceof PhpParser\Node\Name
-                    && in_array($node->toLowerString(), self::CONSTANT_READERS, true))
-                || ($node instanceof PhpParser\Node\Scalar\String_
-                    && in_array(strtolower(ltrim($node->value, '\\')), self::CONSTANT_READERS, true))
-            ) {
+            } elseif ($node instanceof PhpParser\Node\Expr\Include_ || $node instanceof PhpParser\Node\Expr\Eval_) {
                 return null;
             }
         }
@@ -460,11 +471,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $function_stmts[0]->setAttributes($function_stmts[0]->expr->getAttributes());
         }
 
-        foreach ($this->getReadableConstants($global_context) as $const_name => $var_type) {
-            if (!$context->hasVariable($const_name)) {
-                $context->vars_in_scope[$const_name] = $var_type;
-            }
-        }
+        $this->addConstantsOfFile($context, $global_context);
 
         $codebase = $this->codebase;
         $project_analyzer = $this->getProjectAnalyzer();

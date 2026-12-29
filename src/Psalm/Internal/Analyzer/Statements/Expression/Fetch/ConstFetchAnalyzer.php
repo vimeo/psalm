@@ -1047,6 +1047,14 @@ final class ConstFetchAnalyzer
             return $context->vars_in_scope[$const_name];
         }
 
+        if ($context?->unexpected_constants !== null) {
+            $unexpected_type = ($context->unexpected_constants)($const_name);
+
+            if ($unexpected_type !== null) {
+                return $unexpected_type;
+            }
+        }
+
         $codebase = $statements_analyzer->codebase;
         $declaration = self::getDeclaration($statements_analyzer, $const_name);
         $unresolved = $declaration
