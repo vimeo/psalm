@@ -10460,7 +10460,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     }',
                 'error_message' => 'InvalidTemplateParam',
             ],
-            'propertyOfAParentWrittenOnAChildGivenTypeArgumentsIsStillChecked' => [
+            'propertyOfAParentWrittenOnAChildWithoutTypeArgumentsIsCheckedAgainstTheBound' => [
                 'code' => '<?php
                     /**
                      * @template TKey of array-key
@@ -10471,15 +10471,17 @@ final class ClassTemplateExtendsTest extends TestCase
                         public array $data = [];
                     }
 
-                    /** @extends Items<string, DateTime> */
-                    abstract class Dates extends Items {}
+                    /**
+                     * @template TItem of DateTimeInterface
+                     * @extends Items<string, TItem>
+                     */
+                    abstract class Collection extends Items {}
 
-                    function write(Dates $dates): void {
-                        $dates->data = ["a" => 1];
+                    function write(Collection $collection): void {
+                        $collection->data = ["a" => 1];
                     }',
-                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:40',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:45',
                 'error_levels' => [],
-                'php_version' => '8.0',
             ],
             'templateOfTheClassWrittenInsideAnArgumentOfATemplateBoundedByAnotherTemplateIsStillChecked' => [
                 'code' => '<?php

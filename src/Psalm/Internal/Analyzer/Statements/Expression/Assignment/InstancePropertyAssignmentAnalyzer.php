@@ -3001,6 +3001,7 @@ final class InstancePropertyAssignmentAnalyzer
             $lhs_var_id,
             $lhs_type_part,
             $fq_class_name,
+            $class_storage,
         );
 
         return $localizing_type_part === null
@@ -3026,6 +3027,7 @@ final class InstancePropertyAssignmentAnalyzer
         ?string $lhs_var_id,
         TNamedObject $lhs_type_part,
         string $fq_class_name,
+        ClassLikeStorage $class_storage,
     ): ?TGenericObject {
         $source = $statements_analyzer->getSource();
 
@@ -3055,9 +3057,9 @@ final class InstancePropertyAssignmentAnalyzer
             return $lhs_type_part;
         }
 
-        // an object without type arguments takes its class's templates, which the property type is given in terms of
-        $template_types = $statements_analyzer->codebase->classlike_storage_provider->get($fq_class_name)
-            ->getClassTemplateTypes();
+        // an object without type arguments has the bounds of its own class's templates, in terms of which it extends
+        // the class declaring the property
+        $template_types = $class_storage->getClassTemplateTypes();
 
         return $template_types !== [] ? new TGenericObject($lhs_type_part->value, $template_types) : null;
     }
