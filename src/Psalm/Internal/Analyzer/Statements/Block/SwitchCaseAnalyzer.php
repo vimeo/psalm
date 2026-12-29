@@ -1641,12 +1641,11 @@ final class SwitchCaseAnalyzer
         $statements_analyzer->analyze([$fall_through_if], $context_before_cond);
 
         // an issue that is dropped doesn't make a suppression used
-        $suppressed_issues = $statements_analyzer->getSuppressedIssues();
-        $statements_analyzer->removeSuppressedIssues($suppressed_issues);
+        $used_suppressions = IssueBuffer::getUsedSuppressions();
         $edits_before = IssueBuffer::startDiscardedRecording();
         $statements_analyzer->analyze([$fall_through_if], $case_context);
         IssueBuffer::stopDiscardedRecording($edits_before);
-        $statements_analyzer->addSuppressedIssues($suppressed_issues);
+        IssueBuffer::restoreUsedSuppressions($used_suppressions);
     }
 
     /**
