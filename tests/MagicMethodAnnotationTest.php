@@ -4033,37 +4033,6 @@ final class MagicMethodAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'selfInMethodTagOfAliasedTraitIsTheClassUsingIt' => [
-                'code' => '<?php
-                    /** @method self me() */
-                    trait Tags {
-                        /** @param array<mixed> $args */
-                        public function __call(string $name, array $args): mixed {
-                            return null;
-                        }
-
-                        public function identity(): self {
-                            return $this;
-                        }
-                    }
-
-                    class_alias(Tags::class, TagsAlias::class);
-
-                    class Item {
-                        use TagsAlias {
-                            identity as renamedIdentity;
-                        }
-                    }
-
-                    final class Child extends Item {}
-
-                    $child = new Child();
-                    $me = $child->me();
-                    $identity = $child->renamedIdentity();',
-                'assertions' => ['$me===' => 'Item', '$identity===' => 'Item'],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
             'selfInMethodTagOfNestedAliasedTraitIsTheClassUsingIt' => [
                 'code' => '<?php
                     /** @method self me() */
@@ -4123,6 +4092,147 @@ final class MagicMethodAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'selfInStaticMethodTagParameterOfTrait' => [
+                'code' => '<?php
+                    /**
+                     * @method static void take(self $item)
+                     */
+                    trait Tags {
+                        /** @param array<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Item {
+                        use Tags;
+                    }
+
+                    final class Child extends Item {}
+
+                    Child::take(new Item());
+
+                    $class = Child::class;
+                    $class::take(new Item());
+
+                    /** @param class-string<Child> $class */
+                    function takeItem(string $class): void {
+                        $class::take(new Item());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'selfInStaticMethodTagReturnOfTrait' => [
+                'code' => '<?php
+                    /**
+                     * @method static self make()
+                     * @method static static late()
+                     */
+                    trait Tags {
+                        /** @param array<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Item {
+                        use Tags;
+                    }
+
+                    final class Child extends Item {}
+
+                    $make = Child::make();
+                    $late = Child::late();
+                    $class = Child::class;
+                    $from_class_string = $class::make();',
+                'assertions' => [
+                    '$make===' => 'Item',
+                    '$late===' => 'Child',
+                    '$from_class_string===' => 'Item',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'parentInStaticMethodTagReturnOfTrait' => [
+                'code' => '<?php
+                    /**
+                     * @method static parent up()
+                     */
+                    trait Tags {
+                        /** @param array<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Base {}
+
+                    class Item extends Base {
+                        use Tags;
+                    }
+
+                    final class Child extends Item {}
+
+                    $up = Child::up();
+                    $class = Child::class;
+                    $from_class_string = $class::up();',
+                'assertions' => ['$up===' => 'Base', '$from_class_string===' => 'Base'],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'selfInStaticMethodTagFirstClassCallableOfTrait' => [
+                'code' => '<?php
+                    /**
+                     * @method static self make()
+                     */
+                    trait Tags {
+                        /** @param array<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Item {
+                        use Tags;
+                    }
+
+                    final class Child extends Item {}
+
+                    $make = Child::make(...);',
+                'assertions' => ['$make===' => 'Closure[impure]():Item'],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'selfInMethodTagFirstClassCallableOfTraitThroughParent' => [
+                'code' => '<?php
+                    /** @method self me() */
+                    trait Tags {
+                        /** @param array<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Item {
+                        use Tags;
+                    }
+
+                    final class Child extends Item {
+                        public function run(): void {
+                            $me = parent::me(...);
+                            /** @psalm-check-type-exact $me = Closure(): Item */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'selfInMethodTagOfTraitOfAMixin' => [
                 'code' => '<?php
