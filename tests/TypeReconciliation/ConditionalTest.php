@@ -1374,7 +1374,7 @@ final class ConditionalTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantConditionGivenDocblockType'],
                 'php_version' => '8.3',
             ],
             'strlenAsACondition' => [
@@ -6008,6 +6008,25 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'shortTernaryToAnEmptyArrayIsNotRisky' => [
+                'code' => '<?php
+                    /** @param list<int>|null $ids */
+                    function orEmpty(?array $ids): array {
+                        return $ids ?: [];
+                    }
+
+                    /** @param array{a?: int}|false $shape */
+                    function shapeOrEmpty(array|false $shape): array {
+                        return $shape ?: [];
+                    }
+
+                    foreach (glob("*.php") ?: [] as $file) {
+                        echo $file;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'nonEmptyThing' => [
                 'code' => '<?php
                     /** @param mixed $clips */
@@ -9430,6 +9449,31 @@ final class ConditionalTest extends TestCase
                     ',
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
+            ],
+            'ctypeChecksOfACharacterReadFromAStringNarrowIt' => [
+                'code' => '<?php
+                    /** @var string */
+                    $s = "a1";
+                    /** @var numeric-string */
+                    $numeric = "1";
+                    /** @var non-falsy-string */
+                    $nonFalsy = "b";
+
+                    $c = $s[1];
+                    $digit = ctype_digit($c) ? $c : null;
+                    $lower = ctype_lower($c) ? $c : null;
+                    $sameNumeric = $c === $numeric ? $c : null;
+                    $sameNonFalsy = $c === $nonFalsy ? $c : null;
+                    $literal = $c === "a" ? $c : null;',
+                'assertions' => [
+                    '$digit===' => 'null|numeric-string',
+                    '$lower===' => 'non-empty-lowercase-string|null',
+                    '$sameNumeric===' => 'null|numeric-string',
+                    '$sameNonFalsy===' => 'non-falsy-string|null',
+                    '$literal===' => "'a'|null",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'ctypeDigitNarrowsLiteralIntsToTheCharacterCodesAndTheDecimalDigits' => [
                 'code' => '<?php
@@ -13046,6 +13090,51 @@ final class ConditionalTest extends TestCase
                         return $a === $b;
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'shortTernaryOfAStringToAnEmptyArrayIsRisky' => [
+                'code' => '<?php
+                    function f(?string $s): string|array {
+                        return $s ?: [];
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'shortTernaryToAnArrayWithItemsIsRisky' => [
+                'code' => '<?php
+                    function f(?array $a): array {
+                        return $a ?: [1];
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'shortTernaryOfNegatedArrayToAnEmptyArrayIsRisky' => [
+                'code' => '<?php
+                    function f(?array $a): array|bool {
+                        return !$a ?: [];
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'shortTernaryOfEmptyArrayToAnEmptyArrayIsRisky' => [
+                'code' => '<?php
+                    function f(?array $a): array|bool {
+                        return empty($a) ?: [];
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'ternaryToAnEmptyArrayIsRisky' => [
+                'code' => '<?php
+                    function f(?array $a): array {
+                        return $a ? [1] : [];
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'possiblyEmptyLiteralStringAfterFalsyBranch' => [
                 'code' => '<?php

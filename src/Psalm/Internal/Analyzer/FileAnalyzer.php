@@ -13,6 +13,7 @@ use Psalm\Context;
 use Psalm\Exception\UnpreparedAnalysisException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\Codebase\VariableUseGraph;
@@ -109,6 +110,9 @@ class FileAnalyzer extends SourceAnalyzer
 
     public bool $analysis_stopped = false;
 
+    /** Whether the top-level code of the file included a file that is not analysed, which may have defined any variable */
+    public bool $included_unanalyzed_file = false;
+
     /**
      * The variable-use graph of the code including this file, whose variables the included code reads and writes
      */
@@ -169,6 +173,7 @@ class FileAnalyzer extends SourceAnalyzer
         // an included file runs in the scope of the code including it, a function-like or the global scope
         if (!$this->parent_file_paths) {
             NamespaceAnalyzer::startFile();
+            IncludeAnalyzer::startFile();
             $this->context->is_global = true;
             $this->context->defineGlobals();
             $this->context->collect_exceptions = $codebase->config->check_for_throws_in_global_scope;
@@ -286,6 +291,10 @@ class FileAnalyzer extends SourceAnalyzer
 
         if ($statements_analyzer->analyze($stmts, $this->context, $this->global_context) === false) {
             $this->analysis_stopped = true;
+        }
+
+        if ($statements_analyzer->included_unanalyzed_file) {
+            $this->included_unanalyzed_file = true;
         }
 
         if ($this->context->has_returned) {

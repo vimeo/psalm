@@ -1629,6 +1629,7 @@ final class Codebase
             $this->diff_methods || $this->diff_run || $this->language_server,
             $progress ?? $this->progress,
             $this->scanner->isStubFile($file_path),
+            $this->scanner->isLibraryFile($file_path),
         );
     }
 
@@ -1700,7 +1701,7 @@ final class Codebase
 
     /**
      * @return array<string, CodeLocation>
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props
      */
     public function findReferencesToSymbol(string $symbol): array
     {
@@ -1774,7 +1775,7 @@ final class Codebase
 
     /**
      * @return array<string, CodeLocation>
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props
      */
     public function findReferencesToClassConstant(string $const_id): array
     {
