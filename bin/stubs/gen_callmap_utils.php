@@ -24,6 +24,7 @@ use function array_values;
 use function count;
 use function explode;
 use function file_put_contents;
+use function in_array;
 use function is_array;
 use function is_int;
 use function json_encode;
@@ -31,6 +32,7 @@ use function ksort;
 use function preg_match;
 use function str_contains;
 use function str_ends_with;
+use function str_replace;
 use function str_starts_with;
 use function strpos;
 use function strtolower;
@@ -47,7 +49,9 @@ function normalizeCallMapEntry(array $entry): array
     foreach ($entry as $key => $type) {
         // -2 says whether the reflected return type is tentative or absent: it isn't a type
         if ($key !== -2) {
-            $entry[$key] = Type::parseString($type === '' ? 'mixed' : $type)->getId(true);
+            $id = Type::parseString($type === '' ? 'mixed' : $type)->getId(true);
+            // the id of a stringable-object isn't a type that can be parsed again
+            $entry[$key] = str_replace('object{__tostring()}', 'stringable-object', $id);
         }
     }
 
@@ -149,7 +153,7 @@ function normalizeParameters(string $func, array $parameters): array
         if ($byRef) {
             $parts = explode(' ', $normalizedKey, 2);
             if (count($parts) === 2) {
-                if (!($parts[0] === 'rw' || $parts[0] === 'w' || $parts[0] === 'r')) {
+                if (!in_array($parts[0], ['rw', 'w', 'r'], true)) {
                     $normalizedEntry['refMode'] = 'rw';
                 } else {
                     $normalizedEntry['refMode'] = $parts[0];

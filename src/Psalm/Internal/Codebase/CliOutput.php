@@ -34,6 +34,7 @@ use Psalm\Issue\CliOnlyInstancesUnguarded;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
@@ -103,11 +104,12 @@ final class CliOutput
      * Whether the code being analyzed only runs from the command line: that of a function-like with `@psalm-cli-only`
      * or requiring an instance of a class with `@psalm-cli-only-instances`, of a method of a class with the former, of
      * an instance method of a class with the latter, the top-level code of a file a plugin marked (or included from
-     * such code), the code a PHP_SAPI or php_sapi_name() check guards, or a closure or an anonymous class in them
+     * such code), the functions and classes only loaded from the command line (see isCliOnlyLoaded()), the code a
+     * PHP_SAPI or php_sapi_name() check guards, or a closure or an anonymous class in them
      */
     public static function isInCliOnlyCode(StatementsAnalyzer $statements_analyzer, Context $context): bool
     {
-        if (self::isNarrowedToCli($context) || $context->in_cli_only_anonymous_class) {
+        if (self::isNarrowedToCli($context) || $context->in_cli_only_class) {
             return true;
         }
 
@@ -141,7 +143,7 @@ final class CliOutput
         }
 
         if (!$source instanceof MethodAnalyzer) {
-            return false;
+            return $storage instanceof FunctionStorage && $storage->cli_only_loaded;
         }
 
         $class = $context->self; // For a trait method, this is the class that uses the trait.
@@ -185,6 +187,8 @@ final class CliOutput
     /**
      * Whether a method of the analyzed code is known to only run from the command line, by an annotation of its own or
      * of its class
+     *
+     * @psalm-capabilities read-props
      */
     public static function declaresCliOnlyMethods(Codebase $codebase): bool
     {
@@ -214,6 +218,7 @@ final class CliOutput
      *
      * @param array<string, true> $method_ids
      * @return array<lowercase-string, true> the method ids
+     * @psalm-capabilities read-props
      */
     public static function getCliOnlyMethods(Codebase $codebase, array $method_ids): array
     {
@@ -250,6 +255,7 @@ final class CliOutput
      * the code use graph: any other node it walks through is an entry point of its own
      *
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     public static function getPrivateMethodNodes(Codebase $codebase): array
     {
@@ -261,6 +267,7 @@ final class CliOutput
      * returns, which don't stand for a method of their own)
      *
      * @return array{array<string, true>, array<string, lowercase-string|null>}
+     * @psalm-capabilities read-props
      */
     private static function getMethodNodes(Codebase $codebase): array
     {
@@ -349,6 +356,36 @@ final class CliOutput
         foreach ($storage->parent_classes as $parent_class) {
             if ($provider->has($parent_class) && $provider->get($parent_class)->cli_only_instances) {
                 return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether only command-line processes load the class-like: a plugin says so of it, or of a class or an interface it
+     * extends or implements, without which PHP can't declare it. A trait it uses says nothing: code that may run
+     * outside of the command line using a trait of a test suite is no reason to trust that code.
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function isCliOnlyLoaded(Codebase $codebase, string $fq_class_name): bool
+    {
+        $provider = $codebase->classlike_storage_provider;
+        if (!$provider->has($fq_class_name)) {
+            return false;
+        }
+
+        $storage = $provider->get($fq_class_name);
+        if ($storage->cli_only_loaded) {
+            return true;
+        }
+
+        foreach ([$storage->parent_classes, $storage->class_implements, $storage->parent_interfaces] as $ancestors) {
+            foreach ($ancestors as $ancestor) {
+                if ($provider->has($ancestor) && $provider->get($ancestor)->cli_only_loaded) {
+                    return true;
+                }
             }
         }
 
@@ -580,15 +617,17 @@ final class CliOutput
      * it: a call of one of them can run it, and checkMethodCall() only sees the method a call names. It has to start
      * with a check that it runs from the command line then (see checkGuardedOverride()). Methods only running on an
      * instance of a class with `@psalm-cli-only-instances`, or requiring one, need none: their callers hold one.
-     * Neither do the methods of traits: a trait is no type to call them through, and its own calls are analysed in the
-     * class using it, where they reach this method.
+     * Neither do those of a class that only exists in command-line processes: no other code can run them. Neither do
+     * the methods of traits: a trait is no type to call them through, and its own calls are analysed in the class using
+     * it, where they reach this method.
      *
      * @return list<MethodIdentifier>
      * @psalm-capabilities read-props
      */
     public static function getOverridesOutsideCli(Codebase $codebase, MethodStorage $storage, Context $context): array
     {
-        if ($context->self === null
+        if ($context->in_cli_only_class
+            || $context->self === null
             || $storage->cased_name === null
             || !$codebase->classlike_storage_provider->has($context->self)
         ) {

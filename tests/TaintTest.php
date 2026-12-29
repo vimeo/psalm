@@ -17367,6 +17367,58 @@ final class TaintTest extends TestCase
                     read_value($values["read"]);
                     echo $values["other"];',
             ],
+            'noTaintOnArrayItemOverwrittenByRefInAnalyzedFunction' => [
+                'code' => '<?php // --taint-analysis
+                    function clear_value(string &$value): void {
+                        $value = "";
+                    }
+
+                    $values = ["k" => (string) $_GET["b"]];
+                    clear_value($values["k"]);
+                    echo $values["k"];',
+            ],
+            'dontTaintOtherKeyOfAnArrayItemPassedByRefToCallable' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param callable(string &):void $load
+                     * @param "dirty"|"clean" $key
+                     */
+                    function siblingKey(callable $load, string $key): void {
+                        $a = ["dirty" => (string) $_GET["a"], "clean" => "x"];
+                        $load($a[$key]);
+                        echo $a["clean"];
+                    }',
+            ],
+            'dontTaintItemOfOtherKeyOfAnArrayItemPassedByRefToCallable' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param callable(string &):void $load
+                     * @param "dirty"|"clean" $key
+                     */
+                    function siblingItem(callable $load, string $key): void {
+                        $a = ["dirty" => ["k" => (string) $_GET["a"]], "clean" => ["k" => "x"]];
+                        $load($a[$key]["k"]);
+                        echo $a["clean"]["k"];
+                    }',
+            ],
+            'dontTaintArrayItemPassedByRefToCallableThatALaterArgumentOverwrites' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param callable(string &, string):void $load */
+                    function laterArgument(callable $load): void {
+                        $a = ["k" => (string) $_GET["b"]];
+                        $load($a["k"], $a["k"] = "");
+                        echo $a["k"];
+                    }',
+            ],
+            'dontTaintNestedArrayItemPassedByRefToCallableThatALaterArgumentOverwrites' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param callable(string &, string):void $load */
+                    function laterNestedArgument(callable $load): void {
+                        $a = ["m" => ["k" => (string) $_GET["b"]]];
+                        $load($a["m"]["k"], $a["m"]["k"] = "");
+                        echo $a["m"]["k"];
+                    }',
+            ],
             'dontTaintACurlOptionArrayEntryNotChoosingTheDestinationNorWrittenIntoTheRequest' => [
                 'code' => '<?php // --taint-analysis
                     $value = (string) $_GET["value"];
@@ -25710,7 +25762,7 @@ final class TaintTest extends TestCase
             'taintTheVariableTheKeyOfAnArrayItemWritesByReference' => [
                 'code' => '<?php
                     $out = [];
-                    $out[(int) preg_match("/(a)/", (string) $_GET["s"], $m)] = $m[1] ?? "";
+                    $out[(int) preg_match("/(.+)/", (string) $_GET["s"], $m)] = $m[1] ?? "";
                     echo implode($out);',
                 'error_message' => 'TaintedHtml',
             ],
@@ -25779,6 +25831,21 @@ final class TaintTest extends TestCase
                         $r = &$a[trim((string) $_GET["k"])];
                         $r[] = 1;
                         echo implode(array_keys($a));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheKeyOfAnItemBoundByReferenceInASwitchCreatingTheArray' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                /** @psalm-suppress UnsupportedReferenceUsage */
+                                $r = &$created[trim((string) $_GET["k"])];
+                                $r = 1;
+                                break;
+                        }
+
+                        echo json_encode($created ?? []);
                     }',
                 'error_message' => 'TaintedHtml',
             ],
@@ -27491,6 +27558,61 @@ final class TaintTest extends TestCase
 
                         echo $a["k"] ?? "";
                     }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAForeachWritesToAnItemOfTheMixedValueTheConditionTests' => [
+                'code' => '<?php
+                    function f(mixed $value, int $n): void {
+                        if (is_array($value)) {
+                            foreach ($value as $k => $_) {
+                                $value[$k] = $_GET["a"];
+                            }
+                        }
+                        if (is_array($value)) {
+                            echo (string) $value["a"];
+                        }
+                    }
+
+                    f(["a" => "b"], 1);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintACaseWritesToAnItemOfTheMixedValueTheConditionTests' => [
+                'code' => '<?php
+                    function f(mixed $value, int $n): void {
+                        if (is_array($value)) {
+                            switch ($n) {
+                                case 1:
+                                    $value["a"] = $_GET["a"];
+                                    break;
+                                case 2:
+                                    echo "z";
+                            }
+                        }
+                        if (is_array($value)) {
+                            echo (string) $value["a"];
+                        }
+                    }
+
+                    f(["a" => "b"], 1);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintACaseWritesToTheVariableTheConditionTestsWithoutChangingItsType' => [
+                'code' => '<?php
+                    function f(bool $show, ?string $x, int $n): void {
+                        if ($show && $x !== null) {
+                            switch ($n) {
+                                case 1:
+                                    $x = (string) $_GET["a"];
+                                    break;
+                                case 2:
+                                    echo "z";
+                            }
+                        }
+
+                        echo $x ?? "";
+                    }
+
+                    f(true, "a", 1);',
                 'error_message' => 'TaintedHtml',
             ],
             'closureFromCallableOfABuiltinSink' => [
@@ -31984,6 +32106,30 @@ final class TaintTest extends TestCase
 
                     remember((string) $_GET["role"]);',
                 'error_message' => 'TaintedShell',
+            ],
+            'taintedSessionItemReadBackByReference' => [
+                'code' => '<?php
+                    function remember(): void {
+                        $_SESSION["user"] = (string) $_GET["user"];
+                    }
+
+                    function show(): void {
+                        $user = &$_SESSION["user"];
+                        echo (string) $user;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedItemOfAGlobalOfAnotherFileReadByReference' => [
+                'code' => '<?php
+                    function init(): void {
+                        global $config;
+                        $config["user"] = (string) $_GET["user"];
+                    }
+
+                    /** @psalm-suppress UndefinedGlobalVariable, MixedArrayAccess */
+                    $user = &$config["user"];
+                    echo (string) $user;',
+                'error_message' => 'TaintedHtml',
             ],
             'sessionItemEscapedForAnotherReader' => [
                 'code' => '<?php
@@ -36725,7 +36871,7 @@ final class TaintTest extends TestCase
                     }
 
                     function save(Row $row, string $name): void {
-                        preg_match("/a/", (string) $_GET["x"], $row->$name);
+                        preg_match("/.+/", (string) $_GET["x"], $row->$name);
                     }
 
                     function show(Row $row): void {
@@ -42012,9 +42158,9 @@ final class TaintTest extends TestCase
                     curl_init(rawurlencode((string) $_GET["host"]));',
                 'error_message' => 'TaintedSSRF',
             ],
-            'taintSsrfInHttpBuildQuery' => [
+            'taintSsrfInTheNumericPrefixOfHttpBuildQuery' => [
                 'code' => '<?php // --taint-analysis
-                    file_get_contents(http_build_query(["q" => (string) $_GET["value"]]));',
+                    file_get_contents(http_build_query(["a"], (string) $_GET["value"]));',
                 'error_message' => 'TaintedSSRF',
             ],
             'taintSsrfInFopen' => [
@@ -46169,6 +46315,36 @@ final class TaintTest extends TestCase
                     echo $values["read"];',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintKeptOnArrayItemPassedByRefToCallable' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param callable(string &):void $load */
+                    function arrayItem(callable $load): void {
+                        $a = ["k" => (string) $_GET["b"]];
+                        $load($a["k"]);
+                        echo $a["k"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintKeptOnNestedArrayItemPassedByRefToCallable' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param callable(string &):void $load */
+                    function nestedItem(callable $load): void {
+                        $a = ["m" => ["k" => (string) $_GET["b"]]];
+                        $load($a["m"]["k"]);
+                        echo $a["m"]["k"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintArrayItemALaterArgumentWritesToWhenPassedByRefToCallable' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param callable(string &, string):void $load */
+                    function laterTaint(callable $load): void {
+                        $a = ["k" => ""];
+                        $load($a["k"], $a["k"] = (string) $_GET["b"]);
+                        echo $a["k"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintStaticPropertyPassedByRef' => [
                 'code' => '<?php // --taint-analysis
                     function read_value(string &$value): void {
@@ -48390,6 +48566,13 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     function deleteUser(MongoDB\Driver\BulkWrite $bulk) : void {
                         $bulk->delete(["username" => $_GET["username"]]);
+                    }',
+                'error_message' => 'TaintedNosql',
+            ],
+            'taintedNosqlFromMongoBulkWriteCommand' => [
+                'code' => '<?php
+                    function deleteUser(MongoDB\Driver\BulkWriteCommand $bulk) : void {
+                        $bulk->deleteMany("db.users", ["username" => $_GET["username"]]);
                     }',
                 'error_message' => 'TaintedNosql',
             ],

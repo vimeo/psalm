@@ -9,6 +9,7 @@ use InvalidArgumentException;
 use PhpParser;
 use Psalm\Internal\Analyzer\AnalysedClosures;
 use Psalm\Internal\Analyzer\ConstructorExits;
+use Psalm\Internal\Analyzer\IncluderState;
 use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
@@ -89,6 +90,10 @@ use function substr;
  */
 final class Context
 {
+    use IncluderState;
+
+    private const OWN_STATE = ['unsealed' => true];
+
     /**
      * The pseudo-variable through which comparisons of the PHP_VERSION_ID constant narrow it, so a
      * branch knows the PHP version it runs on (e.g. `if (PHP_VERSION_ID >= 80100)`). Checks for
@@ -107,6 +112,12 @@ final class Context
      * `extension_loaded()` check, or a `function_exists()` or `class_exists()` check of one of its symbols
      */
     public const PHP_EXTENSION_VAR_ID_PREFIX = 'PHP_EXTENSION ';
+
+    /**
+     * The prefix of the pseudo-variables that are true where a native constant newer than the analysed PHP version is
+     * known to be defined: a `defined()` check or a `define()` of it
+     */
+    public const PHP_CONSTANT_VAR_ID_PREFIX = 'PHP_CONSTANT ';
 
     /**
      * The pseudo-variable through which comparisons of the PHP_SAPI constant and of php_sapi_name() narrow them, so
@@ -282,12 +293,13 @@ final class Context
     public bool $inside_isset = false;
 
     /**
-     * Whether this is the code of an anonymous class declared in code that only runs from the command line, or of a
-     * closure in it: its methods run in the process of that code (see CliOutput::isInCliOnlyCode())
+     * Whether this is the code of a class that only exists in command-line processes, or of a closure in it: an
+     * anonymous class declared in code that only runs from the command line, or a class only loaded from it (see
+     * CliOutput::isCliOnlyLoaded())
      *
      * @internal
      */
-    public bool $in_cli_only_anonymous_class = false;
+    public bool $in_cli_only_class = false;
 
     /**
      * The object id of the expression a plain `isset()` is checking (0 outside one): unlike
@@ -472,6 +484,14 @@ final class Context
      * @var array<string, Union>
      */
     public array $constants = [];
+
+    /**
+     * Gives the type of a constant of the file scope that the body being analysed was not expected to read
+     *
+     * @internal
+     * @var ?Closure(string): ?Union
+     */
+    public ?Closure $unexpected_constants = null;
 
     /**
      * Whether or not to track exceptions
@@ -2163,7 +2183,7 @@ final class Context
 
             if ($member !== ''
                 && $member !== $property_name
-                && !str_ends_with($member, '()')
+                && !str_ends_with($member, ')')
                 && (($is_dynamic && $named === [])
                     || (str_starts_with($member, '{')
                         && $this->dynamicPropertyMayBeOneOf($member, $is_dynamic ? $named : [$property_name])))
@@ -3064,7 +3084,7 @@ final class Context
         $vars_to_remove = [];
 
         foreach ($this->vars_in_scope as $var_id => $type) {
-            if ((!$methods_only || str_contains($var_id, '()'))
+            if ((!$methods_only || ExpressionIdentifier::hasMethodCallResult($var_id))
                 && $type->has_mutations
                 && $may_change($var_id)
             ) {
@@ -3100,7 +3120,8 @@ final class Context
         }
 
         $this->forgetClausesAbout(
-            static fn(string $id): bool => (!$methods_only || str_contains($id, '()')) && $may_change($id),
+            static fn(string $id): bool => (!$methods_only || ExpressionIdentifier::hasMethodCallResult($id))
+                && $may_change($id),
         );
     }
 
@@ -3118,9 +3139,9 @@ final class Context
         while (($arrow = strpos($var_id, '->', $offset)) !== false) {
             $prefix = substr($var_id, 0, $arrow) . '->';
             $this->forgetMemoizedResults(
-                static fn(string $id): bool => str_contains($id, '()')
+                static fn(string $id): bool => str_contains($id, '(')
                     && str_starts_with($id, $prefix)
-                    && preg_match('/^[^\[\-]*\(\)/', substr($id, strlen($prefix))) === 1,
+                    && preg_match('/^\w+\(/', substr($id, strlen($prefix))) === 1,
             );
             $offset = $arrow + 2;
         }
@@ -3146,7 +3167,7 @@ final class Context
             $root_var_id = substr($written_var_id, 0, strcspn($written_var_id, '[-'));
             $this->forgetMemoizedResults(
                 static fn(string $id): bool => str_contains($id, $root_var_id)
-                    && ExpressionIdentifier::isFunctionCallId($id)
+                    && self::isCallWithArgumentsId($id)
                     && ExpressionIdentifier::dependsOnVar($id, $root_var_id),
             );
         }
@@ -3161,20 +3182,30 @@ final class Context
     private function hasFunctionCallResults(): bool
     {
         foreach ($this->vars_in_scope as $var_id => $_) {
-            if (str_contains($var_id, '(') && ExpressionIdentifier::isFunctionCallId($var_id)) {
+            if (self::isCallWithArgumentsId($var_id)) {
                 return true;
             }
         }
 
         foreach ($this->clauses as $clause) {
             foreach ($clause->possibilities as $key => $_) {
-                if (str_contains($key, '(') && ExpressionIdentifier::isFunctionCallId($key)) {
+                if (self::isCallWithArgumentsId($key)) {
                     return true;
                 }
             }
         }
 
         return false;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isCallWithArgumentsId(string $key): bool
+    {
+        return str_contains($key, '(')
+            && (ExpressionIdentifier::isFunctionCallId($key)
+                || ExpressionIdentifier::hasMethodCallWithArgumentsResult($key));
     }
 
     /**
@@ -3387,14 +3418,15 @@ final class Context
     /**
      * The pseudo-variables of symbol and extension checks don't say which symbol was checked:
      * `extension_loaded('x')` and `function_exists('x_f')`, or checks of two functions of one extension or
-     * PHP version, assert the same thing
+     * PHP version, assert the same thing. The one of a constant does, but comes with those of the same `defined()`.
      *
      * @psalm-pure
      */
     public static function isSymbolCheckVarId(string $var_id): bool
     {
         return $var_id === self::PHP_SYMBOL_GUARD_VAR_ID
-            || str_starts_with($var_id, self::PHP_EXTENSION_VAR_ID_PREFIX);
+            || str_starts_with($var_id, self::PHP_EXTENSION_VAR_ID_PREFIX)
+            || str_starts_with($var_id, self::PHP_CONSTANT_VAR_ID_PREFIX);
     }
 
     /**

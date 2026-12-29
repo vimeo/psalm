@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
@@ -88,6 +89,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_diff_key;
 use function array_find_key;
 use function array_key_first;
 use function array_keys;
@@ -262,7 +264,7 @@ final class NewAnalyzer extends CallAnalyzer
                 $method_storage->params,
                 $argument_offset,
                 $arg_type,
-            ) as [$declared_type, $passed_type]) {
+            ) as [$declared_type, $passed_type, $by_ref]) {
                 $param_type = TemplateInferredTypeReplacer::replace($declared_type, $extended_result, $codebase);
 
                 if ($param_type->getId() === $declared_type->getId()) {
@@ -279,6 +281,7 @@ final class NewAnalyzer extends CallAnalyzer
                         $passed_type,
                         $argument_offset,
                         replace: $replace,
+                        by_ref: $by_ref,
                     );
                 }
             }
@@ -816,6 +819,8 @@ final class NewAnalyzer extends CallAnalyzer
                     $args,
                     $statements_analyzer->node_data,
                     $context->strict_types,
+                    $context,
+                    $codebase,
                 ),
                 $codebase,
                 $context,
@@ -834,6 +839,27 @@ final class NewAnalyzer extends CallAnalyzer
         );
     }
 
+    /**
+     * Marks as used the constructors that `new static()` or `new $class()` may run for the children of the class,
+     * see ClassLikes::rebuildStructuralEdges()
+     */
+    private static function addReferenceToChildConstructors(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\New_ $stmt,
+        string $fq_class_name,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+
+        $codebase->code_use_graph->addReference(
+            CodeUseGraph::childConstructorNode($codebase->classlikes->getUnAliasedNameLc($fq_class_name)),
+            $context,
+            $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null,
+            CodeUseGraph::EDGE_USE,
+            $statements_analyzer->getFilePath(),
+        );
+    }
+
     private static function analyzeNamedConstructor(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -848,6 +874,7 @@ final class NewAnalyzer extends CallAnalyzer
 
         if ($from_static) {
             self::checkNewStatic($statements_analyzer, $codebase, $stmt, $storage, $fq_class_name, false);
+            self::addReferenceToChildConstructors($statements_analyzer, $context, $stmt, $fq_class_name);
         }
 
         // if we're not calling this constructor via new static()
@@ -1907,6 +1934,7 @@ final class NewAnalyzer extends CallAnalyzer
                     );
 
                     if ($can_extend) {
+                        self::addReferenceToChildConstructors($statements_analyzer, $context, $stmt, $fq_class_name);
                         self::checkDynamicInstantiationIsSafe(
                             $statements_analyzer,
                             $context,
@@ -2181,13 +2209,10 @@ final class NewAnalyzer extends CallAnalyzer
      */
     private static function isConstructedType(Union $type): bool
     {
-        foreach (self::getConstructedAtomics($type) as $atomic) {
-            if (!$atomic instanceof TNamedObject) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all(
+            self::getConstructedAtomics($type),
+            static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject,
+        );
     }
 
     /**
@@ -2266,7 +2291,10 @@ final class NewAnalyzer extends CallAnalyzer
             foreach ($method_params as $params) {
                 foreach ($params as $param) {
                     if ($param->type) {
-                        self::removeConstrainableTemplates($unconstrainable, $param->type, $storage);
+                        $unconstrainable = array_diff_key(
+                            $unconstrainable,
+                            self::getMentionedClassTemplates($param->type, $storage),
+                        );
                     }
                 }
             }
@@ -2291,7 +2319,10 @@ final class NewAnalyzer extends CallAnalyzer
             }
 
             if ($property_storage->type) {
-                self::removeConstrainableTemplates($unconstrainable, $property_storage->type, $storage);
+                $unconstrainable = array_diff_key(
+                    $unconstrainable,
+                    self::getMentionedClassTemplates($property_storage->type, $storage),
+                );
             }
         }
 
@@ -2319,17 +2350,15 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
-     * Removes from $unconstrainable the templates of the class $type mentions, directly or through a template of a
-     * parent class, interface or trait the class passes them to (not a template of a method, whatever its name)
+     * The templates of the class $type mentions, directly or through a template of a parent class, interface or trait
+     * the class passes them to (not a template of a method, whatever its name)
      *
-     * @param array<string, true> $unconstrainable
-     * @psalm-capabilities read-props|write-refs
+     * @return array<string, true>
+     * @psalm-mutation-free
      */
-    private static function removeConstrainableTemplates(
-        array &$unconstrainable,
-        Union $type,
-        ClassLikeStorage $storage,
-    ): void {
+    public static function getMentionedClassTemplates(Union $type, ClassLikeStorage $storage): array
+    {
+        $mentioned = [];
         $class_lc = strtolower($storage->name);
         $seen = [];
         $pending = $type->getTemplateTypes();
@@ -2341,7 +2370,7 @@ final class NewAnalyzer extends CallAnalyzer
             $defining_class_lc = strtolower($template_type->defining_class);
 
             if ($defining_class_lc === $class_lc) {
-                unset($unconstrainable[$template_type->param_name]);
+                $mentioned[$template_type->param_name] = true;
 
                 continue;
             }
@@ -2361,6 +2390,8 @@ final class NewAnalyzer extends CallAnalyzer
                 array_push($pending, ...$extended_type->getTemplateTypes());
             }
         }
+
+        return $mentioned;
     }
 
     /**

@@ -25,7 +25,7 @@ use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
-use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -270,9 +270,8 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             );
         }
 
-        // a template (or intersection) receiver keeps `static` as declared, which the return type expansion resolves;
-        // so does one the method is not of (a `@mixin` user), as the arguments are checked with the method's class,
-        // and the class using a trait the call is in, whose closures every class using it shares
+        // a template (or intersection) receiver keeps `static` as declared, which the return type expansion resolves,
+        // and so does the class using a trait the call is in, whose closures every class using it shares
         if ($static_type instanceof TNamedObject
             && !$static_type->extra_types
             && (strtolower($static_type->value) === strtolower($method_id->fq_class_name)
@@ -297,6 +296,11 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             }
 
             $template_result->static_class_is_final = $static_class_is_final;
+        } elseif ($mixin_user_class !== null) {
+            // what a closure argument is given is an object of the mixin, whether __call() forwards the call to one or
+            // the object runs the method as the mixin
+            $template_result->static_class_type = $lhs_type_part;
+            $template_result->static_class_is_final = $class_storage->final;
         }
 
         // what is read from a `*` receiver is as unknown as the receiver, and what is written to it is never
@@ -407,7 +411,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $return_type_candidate = $return_type_candidate->setProperties(['reference_free' => true]);
         }
 
-        $in_call_map = InternalCallMapHandler::inCallMap((string) ($declaring_method_id ?? $method_id));
+        $in_call_map = Methods::isInCallMap($codebase->classlike_storage_provider, $declaring_method_id ?? $method_id);
 
         // a closure of the method (`$o->m(...)`) gives the same access to it as a call
         if ($in_call_map) {
@@ -417,6 +421,12 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $name_location,
                 $statements_analyzer->getSuppressedIssues(),
                 $stmt_name->name,
+            );
+            MethodCallProhibitionAnalyzer::checkDeprecated(
+                $statements_analyzer,
+                $method_id,
+                $name_location,
+                $statements_analyzer->getSuppressedIssues(),
             );
             MethodCallProhibitionAnalyzer::checkForbidden(
                 $statements_analyzer,

@@ -136,6 +136,13 @@ final class Scanner
     private array $stub_files = [];
 
     /**
+     * The files asked for so far => whether they are files of a library
+     *
+     * @var array<string, bool>
+     */
+    private array $library_files = [];
+
+    /**
      * @var array<string, string>
      */
     private array $files_to_scan = [];
@@ -316,6 +323,11 @@ final class Scanner
     public function isStubFile(string $file_path): bool
     {
         return isset($this->stub_files[strtolower($file_path)]);
+    }
+
+    public function isLibraryFile(string $file_path): bool
+    {
+        return $this->library_files[$file_path] ??= $this->config->isLibraryFile($file_path);
     }
 
     /**
@@ -955,6 +967,18 @@ final class Scanner
 
             foreach ($shallow_storage->classlikes_in_file as $fq_classlike_name_lc => $_) {
                 $this->codebase->classlike_storage_provider->cache?->forget($fq_classlike_name_lc, $file_path);
+            }
+
+            $file_storage = $this->file_storage_provider->create($file_path);
+        } elseif ($from_cache && !$will_analyze && $file_storage->has_function_like_constants) {
+            // the constants of the file are those of a scan that visited its functions and methods, which a shallow
+            // one doesn't: scan it shallowly, for every reader of the storage to see what a fresh scan gives, and
+            // keep the storages of the deep scan in the cache
+            $from_cache = false;
+            $this->doNotCacheCurrentFile();
+
+            if (Perf\Collector::$enabled) {
+                Perf\Collector::setScan('rescanned_shallow', strlen($file_contents));
             }
 
             $file_storage = $this->file_storage_provider->create($file_path);
