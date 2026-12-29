@@ -5911,7 +5911,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
         $codebase->functions->return_type_provider->registerClosure(
             'sprintf',
             static fn(): Union => Type::getLowercaseString(),
