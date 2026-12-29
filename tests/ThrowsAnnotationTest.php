@@ -70,16 +70,21 @@ final class ThrowsAnnotationTest extends TestCase
             '<?php
                 /**
                  * @template T of object
+                 * @template U of T
                  * @param class-string $class
-                 * @param class-string<T> $template_class
+                 * @param class-string<T> $parent_class
+                 * @param class-string<U> $child_class
                  * @param array<string, mixed> $config
                  */
-                function f(string $class, string $template_class, array $config): void {
+                function f(string $class, string $parent_class, string $child_class, array $config): void {
                     if (rand(0, 1)) {
                         throw new $class("message");
                     }
                     if (rand(0, 1)) {
-                        throw new $template_class("message");
+                        throw new $parent_class("message");
+                    }
+                    if (rand(0, 1)) {
+                        throw new $child_class("message");
                     }
                     throw new $config["exception"]("message");
                 }',
