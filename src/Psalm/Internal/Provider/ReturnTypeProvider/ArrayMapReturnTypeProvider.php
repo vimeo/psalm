@@ -59,7 +59,6 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
-use function array_all;
 use function array_diff;
 use function array_fill;
 use function array_filter;
@@ -378,20 +377,12 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
         if ($array_arg_union_type = $statements_analyzer->node_data->getType($array_arg->value)) {
             // a template stands for its bound, which may overlap an atomic of the union (`array<string, int>|T`)
-            $arg_types = ArrayAnalyzer::getUnpackedType($statements_analyzer->codebase, $array_arg_union_type)
-                ->getAtomicTypes();
+            $unpacked_type = ArrayAnalyzer::getUnpackedType($statements_analyzer->codebase, $array_arg_union_type);
+            $arg_types = $unpacked_type->getAtomicTypes();
 
             // a mixed, an iterable or a callable next to the array may be any array (`$mixed ?? ["a" => 1]`)
-            if (isset($arg_types['array'])
-                && array_all(
-                    $arg_types,
-                    static fn(Atomic $type, string $key): bool => $key === 'array' || AtomicKind::isNeverArray($type),
-                )
-            ) {
-                $array_arg_atomic_type = $arg_types['array'];
-
-                $array_arg_type = ArrayType::infer($array_arg_atomic_type);
-            }
+            $array_arg_atomic_type = ArrayType::getOnlyArray($unpacked_type);
+            $array_arg_type = $array_arg_atomic_type !== null ? ArrayType::infer($array_arg_atomic_type) : null;
         }
 
         $call_arg_count = count($call_args);
