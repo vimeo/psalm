@@ -35,16 +35,19 @@ use function array_map;
 use function basename;
 use function define;
 use function dirname;
+use function file_put_contents;
 use function getcwd;
 use function implode;
 use function in_array;
 use function ksort;
 use function preg_quote;
+use function realpath;
 use function set_include_path;
 use function set_time_limit;
 use function sort;
 use function str_contains;
 use function str_replace;
+use function strtoupper;
 use function sys_get_temp_dir;
 use function tempnam;
 use function unlink;
@@ -3201,6 +3204,103 @@ final class IncludeTest extends TestCase
             ['second_caller.php: UndefinedDocblockClass@3'],
             $this->analyzeFilesInOrder($file_names),
         );
+    }
+
+    /**
+     * The autoloader loads the functions of a package: the guarded ones of the project are not declared
+     */
+    public function testGuardedFunctionThatTheAutoloaderDefined(): void
+    {
+        $name = 'psalm_test_function_of_a_package';
+        self::loadCode(
+            '<?php
+                function ' . $name . '(): int { return 1; }
+                function ' . $name . '_2(): int { return 1; }
+                function ' . $name . '_3(): int { return 1; }',
+        );
+        $this->project_analyzer->getCodebase()->config->collectPredefinedFunctions();
+
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile(
+            $directory . 'guarded.php',
+            '<?php
+                if (!function_exists("' . $name . '")) {
+                    function ' . $name . '(): string { return "a"; }
+                }
+                if (function_exists("\\\\' . strtoupper($name) . '_2")) {
+                } else {
+                    function ' . $name . '_2(): string { return "a"; }
+                }
+                if (!function_exists("' . $name . '_3") && PHP_VERSION_ID >= 70000) {
+                    function ' . $name . '_3(): string { return "a"; }
+                }',
+        );
+        $this->addFile($directory . 'unguarded.php', '<?php function ' . $name . '(): int { return 2; }');
+
+        $this->assertSame(
+            ['unguarded.php: DuplicateFunction@1'],
+            $this->analyzeFilesInOrder(['guarded.php', 'unguarded.php']),
+        );
+    }
+
+    /**
+     * The guarded function is the one the autoloader loaded
+     */
+    public function testGuardedFunctionOfTheFileThatTheAutoloaderLoaded(): void
+    {
+        $code = '<?php
+            if (!function_exists("psalm_test_guarded_function_of_the_project")) {
+                function psalm_test_guarded_function_of_the_project(): int { return "a"; }
+            }';
+        $path = self::loadCode($code);
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->collectPredefinedFunctions();
+
+        $this->addFile($path, $code);
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('InvalidReturnStatement');
+        $this->analyzeFile($path, new Context());
+    }
+
+    /**
+     * Psalm runs with the function of a package that the project doesn't require (see
+     * Config::collectPredefinedFunctions()): the project declares its own
+     */
+    public function testGuardedFunctionThatOnlyPsalmHas(): void
+    {
+        $name = 'psalm_test_function_that_only_psalm_has';
+        self::loadCode('<?php function ' . $name . '(): int { return 1; }');
+
+        $this->addFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'guarded.php',
+            '<?php
+                if (!function_exists("' . $name . '")) {
+                    function ' . $name . '(): string { return 1; }
+                }',
+        );
+
+        $this->assertSame(
+            ['guarded.php: InvalidReturnStatement@3', 'guarded.php: InvalidReturnType@3'],
+            $this->analyzeFilesInOrder(['guarded.php']),
+        );
+    }
+
+    /**
+     * @return string the path the code was loaded from
+     */
+    private static function loadCode(string $code): string
+    {
+        $path = (string) realpath((string) tempnam(sys_get_temp_dir(), 'psalm'));
+        file_put_contents($path, $code);
+
+        try {
+            /** @psalm-suppress UnresolvableInclude */
+            require_once $path;
+        } finally {
+            unlink($path);
+        }
+
+        return $path;
     }
 
     /**
