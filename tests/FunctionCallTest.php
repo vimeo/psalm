@@ -12121,6 +12121,17 @@ final class FunctionCallTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Operand of type false is always falsy',
             ],
+            'propertyExistsOfAnUndeclaredPropertyInsideItsNegationIsAParadox' => [
+                'code' => '<?php
+                    function check(object $o): void {
+                        if (!property_exists($o, "p")) {
+                            if (property_exists($o, "p")) {
+                                echo "p";
+                            }
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33',
+            ],
             'functionExistsDoesNotGuardAnotherFunctionInsideAnotherNarrowingCondition' => [
                 'code' => '<?php
                     function run(int $arg): void {
