@@ -406,8 +406,7 @@ final class AttributesAnalyzer
                     if ($php_version < 8_06_00) {
                         $flags &= ~GlobalAttribute::TARGET_CLASS_CONSTANT;
                     }
-                    // Before PHP 8.3, #[\Override] isn't a built-in attribute.
-                    if ($php_version >= 8_03_00 && $php_version < 8_05_00) {
+                    if ($php_version < 8_05_00) {
                         $flags &= ~GlobalAttribute::TARGET_PROPERTY;
                     }
                 }
