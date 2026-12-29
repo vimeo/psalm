@@ -2321,7 +2321,7 @@ final class ArrayFetchAnalyzer
                     // isset() of a string that is numeric looks for the int key it reads as
                     || ($context->inside_isset
                         && self::mayReadAsAnIntKey($codebase, $offset_type, $expected_offset_type))
-                    || self::mayBeAHiddenIntKey($codebase, $context, $offset_type, $expected_offset_type);
+                    || self::mayBeAHiddenIntKey($codebase, $context, $stmt, $offset_type, $expected_offset_type);
 
                 if ($offset_type_contained_by_expected) {
                     $offset_possibly_missing = self::checkLiteralArrayOffset(
@@ -2530,10 +2530,11 @@ final class ArrayFetchAnalyzer
     private static function mayBeAHiddenIntKey(
         Codebase $codebase,
         Context $context,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
         Union $offset_type,
         Union $key_type,
     ): bool {
-        if (!$context->inside_isset && !$context->inside_unset) {
+        if (!$context->inside_isset && !UnsetAnalyzer::isOnTargetChain($context, $stmt)) {
             return false;
         }
 
@@ -3024,7 +3025,7 @@ final class ArrayFetchAnalyzer
                             $rest_key_type,
                         );
 
-                        if (self::mayBeAHiddenIntKey($codebase, $context, $key_type, $rest_key_type)) {
+                        if (self::mayBeAHiddenIntKey($codebase, $context, $stmt, $key_type, $rest_key_type)) {
                             $may_be_a_key = true;
                         } elseif ($creates_missing_offset) {
                             // PHP creates the missing offset, as null
@@ -3113,7 +3114,7 @@ final class ArrayFetchAnalyzer
             }
 
             $is_contained = $is_contained
-                || self::mayBeAHiddenIntKey($codebase, $context, $offset_type, $key_type);
+                || self::mayBeAHiddenIntKey($codebase, $context, $stmt, $offset_type, $key_type);
 
             if (($is_contained
                     || $union_comparison_results->type_coerced_from_scalar
