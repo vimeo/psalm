@@ -2931,6 +2931,39 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'checkOfAnOffsetOfDisjointShapesKeepsTheItemOfEachShape' => [
+                'code' => '<?php
+                    /** @param array{a: int, k: "x"}|array{a: string|null, k: "y"} $a */
+                    function f(array $a): void {
+                        if ($a["a"] == 5) {
+                            /** @psalm-check-type-exact $a = array{a: 5, k: "x"}|array{a: string, k: "y"} */;
+                        }
+                    }',
+            ],
+            'checkOfAnItemOfATemplateTypeOfDisjointShapesKeepsItsTypeAfterTheIf' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|string
+                     * @param array{type: "x", value: T}|array{type: "y", value: bool} $a
+                     * @return T|null
+                     */
+                    function f(array $a) {
+                        if (is_int($a["value"])) {
+                            echo "int";
+                        }
+
+                        $b = $a;
+                        if ($b["type"] === "x") {
+                            if (is_string($b["value"])) {
+                                return null;
+                            }
+
+                            return $b["value"];
+                        }
+
+                        return null;
+                    }',
+            ],
             'checkOfAnItemOfATemplateTypeNarrowsItInAnArrayOrString' => [
                 'code' => '<?php
                     /**
