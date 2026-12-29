@@ -2533,9 +2533,17 @@ final class ArrayFetchAnalyzer
         Union $offset_type,
         Union $key_type,
     ): bool {
-        return ($context->inside_isset || $context->inside_unset)
-            && $offset_type->hasInt()
-            && ArrayAnalyzer::mayHideIntKey($key_type)
+        if (!$context->inside_isset && !$context->inside_unset) {
+            return false;
+        }
+
+        $offset_type = self::replaceTemplatesWithBounds($offset_type);
+
+        return $offset_type->hasInt()
+            && array_any(
+                $key_type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => ArrayAnalyzer::mayHideIntKey(new Union([$atomic])),
+            )
             && UnionTypeComparator::isContainedBy(
                 $codebase,
                 $offset_type,
