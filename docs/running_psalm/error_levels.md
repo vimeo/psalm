@@ -164,6 +164,7 @@ These issues become info (non-blocking) at level 3 and higher.
  - [DeprecatedFunction](issues/DeprecatedFunction.md)
  - [DeprecatedInterface](issues/DeprecatedInterface.md)
  - [DeprecatedMethod](issues/DeprecatedMethod.md)
+ - [DeprecatedParameter](issues/DeprecatedParameter.md)
  - [DeprecatedProperty](issues/DeprecatedProperty.md)
  - [DeprecatedSyntax](issues/DeprecatedSyntax.md)
  - [DeprecatedTrait](issues/DeprecatedTrait.md)
@@ -287,6 +288,7 @@ These issues become info (non-blocking) at level 5 and higher.
  - [UndefinedMagicMethod](issues/UndefinedMagicMethod.md)
  - [UndefinedMagicPropertyAssignment](issues/UndefinedMagicPropertyAssignment.md)
  - [UndefinedMagicPropertyFetch](issues/UndefinedMagicPropertyFetch.md)
+ - [UnreachableCatch](issues/UnreachableCatch.md)
 
 ## Errors at level 5 and below
 
@@ -327,6 +329,7 @@ These issues become info (non-blocking) at level 7 and higher.
  - [InvalidReturnStatement](issues/InvalidReturnStatement.md)
  - [InvalidReturnType](issues/InvalidReturnType.md)
  - [InvalidTemplateParam](issues/InvalidTemplateParam.md)
+ - [MagicReturnTypeMismatch](issues/MagicReturnTypeMismatch.md)
  - [NullArgument](issues/NullArgument.md)
  - [NullArrayOffset](issues/NullArrayOffset.md)
  - [OverriddenFinalConstant](issues/OverriddenFinalConstant.md)

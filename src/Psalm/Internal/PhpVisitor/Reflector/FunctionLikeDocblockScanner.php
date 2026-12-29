@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
@@ -83,10 +84,12 @@ use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
+use function array_find;
 use function array_map;
 use function array_merge;
 use function array_values;
 use function count;
+use function explode;
 use function implode;
 use function in_array;
 use function is_string;
@@ -99,6 +102,7 @@ use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
 use function strlen;
+use function strrpos;
 use function strtolower;
 use function substr;
 use function substr_replace;
@@ -182,6 +186,21 @@ final class FunctionLikeDocblockScanner
             } catch (TypeParseTreeException $e) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     $e->getMessage() . ' in docblock for ' . $cased_function_id,
+                    $throw_location,
+                );
+
+                continue;
+            }
+
+            // as an array key, the `404` of `@throws 404 Not Found` would become an int
+            $number = array_find(
+                array_merge(...$throw_names),
+                static fn(string $name): bool => preg_match('/^-?\d/', $name) === 1,
+            );
+
+            if ($number !== null) {
+                $storage->docblock_issues[] = new InvalidDocblock(
+                    '@throws expects a class, ' . $number . ' given, in docblock for ' . $cased_function_id,
                     $throw_location,
                 );
 
@@ -2139,6 +2158,20 @@ final class FunctionLikeDocblockScanner
         $assertions = [];
 
         foreach ($docblock_assertions as $assertion) {
+            // only a call on `$this` given arguments is supported: another one is reported where it is applied
+            if (str_ends_with($assertion['param_name'], ')')
+                && !str_ends_with($assertion['param_name'], '()')
+                && preg_match('/^\$?this->/', $assertion['param_name']) === 1
+            ) {
+                $call_target = self::getCallTargetWithArgumentOffsets($storage, $location, $assertion['param_name']);
+
+                if ($call_target === null) {
+                    continue;
+                }
+
+                $assertion['param_name'] = $call_target;
+            }
+
             $assertion_type_parts = self::getAssertionParts(
                 $codebase,
                 $file_storage,
@@ -2194,6 +2227,47 @@ final class FunctionLikeDocblockScanner
         }
 
         return $assertions;
+    }
+
+    /**
+     * The target `$this->get($key, 'a')` of an assertion on what a method returns for some arguments, with `#<offset>`
+     * in place of each parameter among them, so a call can put its arguments there
+     * ({@see CallAnalyzer::getAssertionWithArguments()}), and each literal written as the id of a call writes it
+     */
+    private static function getCallTargetWithArgumentOffsets(
+        FunctionLikeStorage $storage,
+        CodeLocation $location,
+        string $target,
+    ): ?string {
+        $call_start = (int) strrpos($target, '(');
+        $arguments = [];
+
+        foreach (explode(',', substr($target, $call_start + 1, -1)) as $argument) {
+            $argument = trim($argument);
+
+            if (preg_match('/^\$(\w+)$/', $argument, $matches) === 1
+                && ($offset = $storage->getParamOffset($matches[1])) !== null
+            ) {
+                $arguments[] = '#' . $offset;
+            } elseif (preg_match('/^\d+$/', $argument) === 1) {
+                $arguments[] = (string) (int) $argument;
+            } elseif (preg_match('/^([\'"])(.*)\1$/s', $argument, $matches) === 1
+                && ($string_id = ExpressionIdentifier::getMethodCallStringArgumentId($matches[2])) !== null
+            ) {
+                $arguments[] = $string_id;
+            } elseif (in_array(strtolower($argument), ['true', 'false', 'null'], true)) {
+                $arguments[] = strtolower($argument);
+            } else {
+                $storage->docblock_issues[] = new InvalidDocblock(
+                    'Assertion on $' . $target . ' needs each argument to be a parameter or a literal',
+                    $location,
+                );
+
+                return null;
+            }
+        }
+
+        return substr($target, 0, $call_start) . '(' . implode(', ', $arguments) . ')';
     }
 
     /**

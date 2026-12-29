@@ -8,6 +8,12 @@ use Override;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_map;
+use function implode;
+use function range;
+
+use const DIRECTORY_SEPARATOR;
+
 final class ValueOfTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
@@ -243,6 +249,164 @@ final class ValueOfTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'valueOfInTheTypeArgumentAClassImplementsWith' => [
+                'code' => '<?php
+                    enum Suit: string {
+                        case Hearts = "h";
+                        case Spades = "s";
+                    }
+
+                    final class Flags {
+                        const A = 1;
+                        const B = 2;
+                    }
+
+                    /** @template-covariant V */
+                    interface Collector {}
+
+                    /** @template V */
+                    interface Box {}
+
+                    /**
+                     * @implements Collector<value-of<Suit>>
+                     * @implements Box<value-of<Suit>>
+                     */
+                    final class Suits implements Collector, Box {}
+
+                    /** @implements Collector<int-mask-of<Flags::*>> */
+                    final class Masks implements Collector {}
+
+                    final class Card {
+                        public string $name = "";
+                    }
+
+                    /** @implements Collector<int-mask<Flags::A, Flags::B>> */
+                    final class MasksOfConstants implements Collector {}
+
+                    /** @implements Collector<properties-of<Card>> */
+                    final class Cards implements Collector {}
+
+                    /** @implements Collector<array{suit: value-of<Suit>}> */
+                    final class Shapes implements Collector {}
+
+                    /**
+                     * @template V
+                     * @param class-string<Collector<V>> $class
+                     * @return V
+                     */
+                    function get(string $class): mixed {
+                        throw new Exception($class);
+                    }
+
+                    /** @param Collector<value-of<Suit>> $collector */
+                    function takesSuits(Collector $collector): void {}
+
+                    /** @param Collector<"h"|"s"> $collector */
+                    function takesLetters(Collector $collector): void {}
+
+                    /** @param Box<value-of<Suit>> $box */
+                    function takesBox(Box $box): void {}
+
+                    /** @param Collector<int-mask-of<Flags::*>> $collector */
+                    function takesMasks(Collector $collector): void {}
+
+                    /** @param Collector<properties-of<Card>> $collector */
+                    function takesCards(Collector $collector): void {}
+
+                    takesCards(new Cards());
+                    takesSuits(new Suits());
+                    takesLetters(new Suits());
+                    takesBox(new Suits());
+                    takesMasks(new Masks());
+                    takesMasks(new MasksOfConstants());
+                    $suit = get(Suits::class);
+                    $mask = get(Masks::class);
+                    $shape = get(Shapes::class);',
+                'assertions' => [
+                    '$suit===' => "'h'|'s'",
+                    '$mask===' => '0|1|2|3',
+                    '$shape===' => "array{suit: 'h'|'s'}",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfInTheTypeArgumentAClassImplementsWithStandsForTheTypeOfItsValues' => [
+                'code' => '<?php
+                    final class Sizes {
+                        const ALL = ["s" => 1, "m" => 2];
+                        const SMALL = 1;
+                        const MEDIUM = 2;
+                    }
+
+                    /** @template V */
+                    interface Box {}
+
+                    /** @implements Box<key-of<Sizes::ALL>> */
+                    final class Names implements Box {}
+
+                    /** @implements Box<list<key-of<Sizes::ALL>>> */
+                    final class Lists implements Box {}
+
+                    /** @implements Box<value-of<Sizes::ALL>> */
+                    final class Values implements Box {}
+
+                    /** @implements Box<int-mask<Sizes::SMALL, Sizes::MEDIUM>> */
+                    final class Masks implements Box {}
+
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    /** @implements Box<Sizes::SMALL> */
+                    final class Constant implements Box {}
+
+                    /** @implements Box<Suit::Hearts> */
+                    final class EnumCase implements Box {}
+
+                    /** @param Box<Suit> $box */
+                    function takesSuit(Box $box): void {}
+
+                    /** @param Box<string> $box */
+                    function takesString(Box $box): void {}
+
+                    /** @param Box<list<string>> $box */
+                    function takesStrings(Box $box): void {}
+
+                    /** @param Box<int> $box */
+                    function takesInt(Box $box): void {}
+
+                    takesString(new Names());
+                    takesStrings(new Lists());
+                    takesInt(new Values());
+                    takesInt(new Masks());
+                    takesInt(new Constant());
+                    takesSuit(new EnumCase());',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnEnumOfManyCasesInTheTypeArgumentAClassImplementsWith' => [
+                'code' => '<?php
+                    enum Many: string {' . implode('', array_map(
+                    static fn(int $i): string => " case C$i = 'c$i';",
+                    range(1, 600),
+                )) . '}
+
+                    /** @template V */
+                    interface Box {}
+
+                    /** @implements Box<value-of<Many>> */
+                    final class Values implements Box {}
+
+                    /** @param Box<value-of<Many>> $box */
+                    function takesValues(Box $box): void {}
+
+                    takesValues(new Values());',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'valueOfTemplatedEnum' => [
                 'code' => '<?php
                     /**
@@ -372,6 +536,49 @@ final class ValueOfTest extends TestCase
                 'error_message' => 'MismatchingDocblockParamType',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'valueOfInTheTypeArgumentAClassImplementsWithIsMoreThanTheExpectedOne' => [
+                'code' => '<?php
+                    enum Suit: string {
+                        case Hearts = "h";
+                        case Spades = "s";
+                    }
+
+                    /** @template-covariant V */
+                    interface Collector {}
+
+                    /** @implements Collector<value-of<Suit>> */
+                    final class Suits implements Collector {}
+
+                    /** @param Collector<"h"> $collector */
+                    function takesHearts(Collector $collector): void {}
+
+                    takesHearts(new Suits());',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'keyOfInTheTypeArgumentAClassImplementsWithIsNotTheExpectedType' => [
+                'code' => '<?php
+                    final class Sizes {
+                        const ALL = ["s" => 1, "m" => 2];
+                    }
+
+                    /** @template-covariant V */
+                    interface Collector {}
+
+                    /** @implements Collector<key-of<Sizes::ALL>> */
+                    final class Names implements Collector {}
+
+                    /** @param Collector<"s"|"m"> $collector */
+                    function takesNames(Collector $collector): void {}
+
+                    /** @param Collector<int> $collector */
+                    function takesInts(Collector $collector): void {}
+
+                    takesNames(new Names());
+                    takesInts(new Names());',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:31',
             ],
             'valueOfWithTwoArguments' => [
                 'code' => '<?php
