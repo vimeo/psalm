@@ -169,20 +169,26 @@ final class IssueHandler
                 static fn(string $file_name): string => substr($file_name, 0, -4),
                 $scan,
             ),
-            static fn(string $issue_name): bool => $issue_name !== ''
-                && $issue_name !== 'MethodIssue'
-                && $issue_name !== 'PropertyIssue'
-                && $issue_name !== 'ClassConstantIssue'
-                && $issue_name !== 'FunctionIssue'
-                && $issue_name !== 'ArgumentIssue'
-                && $issue_name !== 'VariableIssue'
-                && $issue_name !== 'ClassIssue'
-                && $issue_name !== 'CodeIssue'
-                && $issue_name !== 'PsalmInternalError'
-                && $issue_name !== 'PluginIssue'
-                && $issue_name !== 'MixedIssue'
-                && $issue_name !== 'MixedIssueTrait'
-                && $issue_name !== 'SecurityIssue',
+            static fn(string $issue_name): bool => !in_array(
+                $issue_name,
+                [
+                    '',
+                    'MethodIssue',
+                    'PropertyIssue',
+                    'ClassConstantIssue',
+                    'FunctionIssue',
+                    'ArgumentIssue',
+                    'VariableIssue',
+                    'ClassIssue',
+                    'CodeIssue',
+                    'PsalmInternalError',
+                    'PluginIssue',
+                    'MixedIssue',
+                    'MixedIssueTrait',
+                    'SecurityIssue',
+                ],
+                true,
+            ),
         );
     }
 }

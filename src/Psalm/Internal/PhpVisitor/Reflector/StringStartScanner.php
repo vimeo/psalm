@@ -46,6 +46,7 @@ use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionStorage;
 use ReflectionProperty;
 
+use function array_any;
 use function count;
 use function explode;
 use function implode;
@@ -196,7 +197,7 @@ final class StringStartScanner
 
         // a start of nothing known is the same as none recorded: the storages of every class keep these
         foreach ($encoded as $key => $value) {
-            if (strpos($key, 'new:') !== 0 && in_array(self::MORE, explode(self::START_SEPARATOR, $value), true)) {
+            if (!str_starts_with($key, 'new:') && in_array(self::MORE, explode(self::START_SEPARATOR, $value), true)) {
                 unset($encoded[$key]);
             }
         }
@@ -414,7 +415,7 @@ final class StringStartScanner
             foreach ($classes as $storage) {
                 foreach (ClassAnalyzer::getWithUsedTraits($codebase, $storage) as $source) {
                     foreach ($source->string_starts as $key => $calls) {
-                        if (strpos($key, 'new:') !== 0) {
+                        if (!str_starts_with($key, 'new:')) {
                             continue;
                         }
 
@@ -569,17 +570,13 @@ final class StringStartScanner
                 continue;
             }
 
-            foreach ($stmts as $stmt) {
-                if ($stmt instanceof Expression
+            return array_any(
+                $stmts,
+                static fn(Stmt $stmt): bool => $stmt instanceof Expression
                     && $stmt->expr instanceof Assign
                     && $stmt->expr->var === $variable
-                    && $stmt->expr->expr instanceof Array_
-                ) {
-                    return true;
-                }
-            }
-
-            return false;
+                    && $stmt->expr->expr instanceof Array_,
+            );
         }
 
         return false;

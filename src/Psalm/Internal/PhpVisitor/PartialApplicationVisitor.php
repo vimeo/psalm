@@ -30,6 +30,7 @@ use function count;
  */
 final class PartialApplicationVisitor extends NodeVisitorAbstract
 {
+    public const CALLEE = 'psalmPartialApplicationCallee';
     public const PLACEHOLDER_IN_ATTRIBUTE = 'psalmPlaceholderInAttribute';
 
     #[Override]
@@ -59,6 +60,7 @@ final class PartialApplicationVisitor extends NodeVisitorAbstract
 
         $call = clone $node;
         $call->args = [new VariadicPlaceholder($node->getAttributes())];
+        $call->setAttribute(self::CALLEE, true);
 
         return new PartialApplication($call, $node->getRawArgs(), $node->getAttributes());
     }
