@@ -203,12 +203,14 @@ final class CoalesceAnalyzer
                 $statements_analyzer,
             );
 
-            if ($item_id !== null
+            $is_of_asserted_item = $item_id !== null
                 && !isset($context->assigned_var_ids[$item_id])
                 && ($context->vars_in_scope[$item_id] ?? null)?->isMixed()
-                && !self::isKeyOfItsArray($operand->var, $statements_analyzer, $context)
-            ) {
-                $operand->setAttribute(self::COALESCED_OFFSET_ATTRIBUTE, true);
+                && !self::isKeyOfItsArray($operand->var, $statements_analyzer, $context);
+
+            // an earlier analysis of the node, as for another class using the trait, may have found otherwise
+            if ($operand->getAttribute(self::COALESCED_OFFSET_ATTRIBUTE, false) !== $is_of_asserted_item) {
+                $operand->setAttribute(self::COALESCED_OFFSET_ATTRIBUTE, $is_of_asserted_item);
             }
 
             $operand = $operand->var;

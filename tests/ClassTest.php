@@ -5947,6 +5947,47 @@ final class ClassTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'directConstructorCallInATraitWhereOneClassCreatesALazyGhost' => [
+                'code' => '<?php
+                    final class Example {
+                        public function __construct(public int $prop) {}
+                    }
+
+                    final class Runner {
+                        /** @param Closure(Example): void $initializer */
+                        public function newLazyGhost(Closure $initializer): void {
+                            $initializer(new Example(1));
+                        }
+                    }
+
+                    trait T {
+                        public function run(): void {
+                            $this->maker()->newLazyGhost(function (Example $object): void {
+                                $object->__construct(2);
+                            });
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        /** @return ReflectionClass<Example> */
+                        private function maker(): ReflectionClass {
+                            return new ReflectionClass(Example::class);
+                        }
+                    }
+
+                    final class B {
+                        use T;
+
+                        private function maker(): Runner {
+                            return new Runner();
+                        }
+                    }',
+                'error_message' => 'DirectConstructorCall',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'directConstructorCallOnAProperty' => [
                 'code' => '<?php
                     class A {

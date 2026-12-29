@@ -703,6 +703,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
                 // on the call as written, which conditions read: its arguments may be named
                 $real_stmt->setAttribute('function_call_id', $call_var_id);
+            } elseif ($real_stmt->getAttribute('function_call_id') !== null) {
+                // an earlier analysis of the call, as for another class using the trait, had arguments of other types
+                $real_stmt->setAttribute('function_call_id', null);
             }
 
             // not remembered: the next call may be where the check doesn't hold
