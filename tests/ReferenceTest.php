@@ -1528,6 +1528,17 @@ final class ReferenceTest extends TestCase
                         }
 
                         return $result["errors"] > 0 ? "error" : (string) $result["value"];
+                    }
+
+                    function parseChunks(XMLParser $parser): void {
+                        global $errors;
+                        $errors = 0;
+                        foreach (["<a>", "</a>"] as $chunk) {
+                            if ($errors > 0) {
+                                echo "error";
+                            }
+                            xml_parse($parser, $chunk);
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAccess', 'MixedOperand'],
