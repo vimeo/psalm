@@ -15,11 +15,14 @@ use Psalm\Type\Union;
 use function array_all;
 use function array_any;
 use function array_diff_key;
+use function array_filter;
 use function array_keys;
 use function array_shift;
 use function count;
 use function is_array;
 use function strtolower;
+
+use const ARRAY_FILTER_USE_BOTH;
 
 /**
  * The body of a function or method of a file that others include is analysed for each of them, as what it reads may
@@ -59,6 +62,8 @@ final class IncludedBodies
     private static bool $is_answering = false;
 
     private static int $recording_count = 0;
+
+    private static ?array $new_context_state = null;
 
     /** @var array<string, bool> whether the scan knows a file including each file */
     private static array $included_files = [];
@@ -103,8 +108,7 @@ final class IncludedBodies
             DataFlowNode::$body_suffix,
             DataFlowNode::$location_suffix,
             DataFlowNode::$method_suffixes,
-            // only the analysis of a constructor for the properties it initializes reads `analysed_closures`
-            array_diff_key((array) $context, ['analysed_closures' => true]),
+            self::getState($context),
         ];
 
         // the analysis of the file itself counts the types it knows
@@ -235,6 +239,23 @@ final class IncludedBodies
     {
         return (self::$answers !== null ? self::$recording_count : $source->getRootFilePath())
             . "\0" . $source->getFilePath();
+    }
+
+    /**
+     * The properties of the context that a new one doesn't have the same
+     */
+    private static function getState(Context $context): array
+    {
+        $new_state = self::$new_context_state ??= (array) new Context();
+        $state = array_filter(
+            (array) $context,
+            static fn(mixed $value, string $name): bool => $value !== $new_state[$name],
+            ARRAY_FILTER_USE_BOTH,
+        );
+        // only the analysis of a constructor for the properties it initializes reads it
+        unset($state['analysed_closures']);
+
+        return $state;
     }
 
     /**

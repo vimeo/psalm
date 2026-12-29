@@ -47,6 +47,16 @@ final class IncludedBodiesCheck
     public static function install(Codebase $codebase, Closure $report): void
     {
         IncludedBodies::$check = static function (string $body_id, Closure $analyze) use ($codebase, $report): void {
+            static $is_checking = false;
+
+            // a function declared in the body being checked: its flows go in the graph of that body
+            if ($is_checking) {
+                $analyze();
+
+                return;
+            }
+
+            $is_checking = true;
             $issues_before = IssueBuffer::getAllIssuesData();
             $graph = $codebase->taint_flow_graph;
 
@@ -59,6 +69,7 @@ final class IncludedBodiesCheck
                 $body_graph = $codebase->taint_flow_graph;
             } finally {
                 $codebase->taint_flow_graph = $graph;
+                $is_checking = false;
             }
 
             foreach (IssueBuffer::getAllIssuesData() as $file_path => $issues) {
