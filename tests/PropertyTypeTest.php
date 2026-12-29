@@ -14519,6 +14519,23 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'UninitializedProperty',
                 'error_levels' => ['MissingPropertyType', 'MixedOperand'],
             ],
+            'readOfAnUninitializedPropertyWithoutTypeInTheKeyOfAnOffsetWriteToIt' => [
+                'code' => '<?php
+                    final class A {
+                        public $list;
+
+                        public function __construct() {
+                            $this->list[count($this->list)] = 1;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:47',
+                'error_levels' => [
+                    'MissingPropertyType',
+                    'MixedArgument',
+                    'MixedArrayAssignment',
+                    'PossiblyNullArgument',
+                ],
+            ],
             'readOfAnUninitializedPropertyWithoutTypeInTheValueOfAnOffsetWrite' => [
                 'code' => '<?php
                     final class A {
