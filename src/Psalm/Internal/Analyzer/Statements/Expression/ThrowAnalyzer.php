@@ -80,7 +80,7 @@ final class ThrowAnalyzer
 
                 $bound_type = $throw_type_part;
 
-                while ($bound_type instanceof TTemplateParam) {
+                while ($bound_type instanceof TTemplateParam && !$bound_type->extra_types) {
                     $bound_type = $bound_type->as->getSingleAtomic();
                 }
 

@@ -95,6 +95,27 @@ final class ThrowsAnnotationTest extends TestCase
         $this->assertSame(0, IssueBuffer::getErrorCount());
     }
 
+    public function testThrowNewIntersectionWithAClassThatIsNotThrowable(): void
+    {
+        $this->expectExceptionMessage('InvalidThrow');
+        $this->expectException(CodeException::class);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @template T of object
+                 * @param T&stdClass $object
+                 * @psalm-suppress MixedMethodCall
+                 */
+                function f(object $object): void {
+                    throw new $object();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testThrowAnObject(): void
     {
         $this->expectExceptionMessage('InvalidThrow');
