@@ -405,7 +405,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     '/(?<![\w$])[a-z_\x80-\xff][\w\x80-\xff]*+(?!\s*\()/i',
                     $code,
                     $matches,
-                ) === false) {
+                ) === false || !isset($matches[0])) {
                     return $constants;
                 }
 
