@@ -33,6 +33,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
+use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\Functions;
@@ -163,10 +164,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         ?TemplateResult $template_result = null,
     ): bool {
         $union_receiver_assertions = $context->union_receiver_assertions;
+        $may_have_effect = true;
 
         try {
-            return self::analyzeCall($statements_analyzer, $stmt, $context, $template_result);
+            return self::analyzeCall($statements_analyzer, $stmt, $context, $template_result, $may_have_effect);
         } finally {
+            UnusedAssignmentRemover::markCall($statements_analyzer, $context, $stmt, $may_have_effect);
+
             // of the call of one of several callables
             if ($context->union_receiver_assertions !== $union_receiver_assertions) {
                 $context->union_receiver_assertions?->endCall($context, $statements_analyzer->codebase);
@@ -175,6 +179,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     }
 
     /**
+     * @param bool $may_have_effect set to false once the call is known to do nothing but return a value
      * @psalm-suppress ComplexMethod
      */
     private static function analyzeCall(
@@ -182,6 +187,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         PhpParser\Node\Expr\FuncCall $stmt,
         Context $context,
         ?TemplateResult $template_result,
+        bool &$may_have_effect,
     ): bool {
         $function_name = $stmt->name;
 
@@ -925,6 +931,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context,
                 $template_result,
                 $other_callees_type !== null,
+                $may_have_effect,
             );
         }
 
@@ -3552,6 +3559,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         Context $context,
         TemplateResult $template_result,
         bool $has_other_callees,
+        bool &$may_have_effect,
     ): void {
         $config = $codebase->config;
 
@@ -3645,29 +3653,29 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $context->removeMutableObjectVars(false, $mutations);
                 }
             }
-            if ($function_call_info->function_id
+            $is_unused = $codebase->reportsUselessCode()
+                && !$context->inside_conditional
+                && !$context->inside_unset
+                && !$context->insideUse();
+
+            if (($is_unused || $codebase->alter_code)
+                && $function_call_info->function_id
                 && $must_use
                 // another callee of the union may have an effect
                 && !$has_other_callees
                 && $mutations === Capabilities::NONE
                 && !$function_call_info->function_storage?->assertions
-                && $codebase->reportsUselessCode()
-                && !$context->inside_conditional
-                && !$context->inside_unset
                 && !self::isGivenAClosureWritingByReference($stmt->getArgs())
+                && !ArgumentsAnalyzer::passesByReference(
+                    $function_call_info->function_params ?? [],
+                    $stmt->getArgs(),
+                )
+                // a pure function that never returns is called to stop there
+                && !$function_call_info->function_storage?->return_type?->isNever()
             ) {
-                /**
-                 * If a function is pure, and has the return type of 'no-return',
-                 * it's okay to dismiss it's return value.
-                 */
-                if (!$context->insideUse()
-                    && !self::callUsesByReferenceArguments($function_call_info, $stmt)
-                    && !(
-                        $function_call_info->function_storage &&
-                        $function_call_info->function_storage->return_type &&
-                        $function_call_info->function_storage->return_type->isNever()
-                    )
-                ) {
+                $may_have_effect = false;
+
+                if ($is_unused) {
                     IssueBuffer::maybeAdd(
                         new UnusedFunctionCall(
                             'The call to ' . $function_call_info->function_id . (
@@ -3681,8 +3689,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
-                } else {
-                    $stmt->setAttribute('pure', true);
                 }
             }
         }
@@ -3800,24 +3806,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 false,
             );
         }
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    private static function callUsesByReferenceArguments(
-        FunctionCallInfo $function_call_info,
-        PhpParser\Node\Expr\FuncCall $stmt,
-    ): bool {
-        $params = $function_call_info->function_params ?? [];
-
-        foreach ($stmt->getArgs() as $offset => $arg) {
-            if (ArgumentsAnalyzer::getParamOfArg($params, $arg, $offset)?->by_ref) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

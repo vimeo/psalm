@@ -11,6 +11,7 @@ use PhpParser\Node\Expr\AssignOp;
 use PhpParser\Node\Expr\AssignRef;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
+use Psalm\Context;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -27,6 +28,42 @@ use function substr;
  */
 final class UnusedAssignmentRemover
 {
+    /**
+     * Whether a call can be removed with the assignment of its result, see markCall()
+     */
+    public const REMOVABLE_CALL_ATTRIBUTE = 'removable_call';
+
+    /**
+     * Records whether an analysis of the call found that it does nothing but return a value. The same call is analysed
+     * for each pass of a loop and each class using a trait: one analysis where it may have an effect is enough to keep
+     * it.
+     */
+    public static function markCall(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\FuncCall|PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\New_ $call,
+        bool $may_have_effect,
+    ): void {
+        // collecting initializations doesn't look at the purity of the calls
+        if (!$statements_analyzer->codebase->alter_code || $context->collect_initializations) {
+            return;
+        }
+
+        $callee = $call instanceof PhpParser\Node\Expr\New_ ? $call->class : $call->name;
+
+        // `if ($f !== null) { $f(); }` in the first pass of a loop that sets `$f` later: the call doesn't run
+        if ($callee instanceof PhpParser\Node\Expr
+            && $statements_analyzer->node_data->getType($callee)?->isNever()
+        ) {
+            return;
+        }
+
+        $call->setAttribute(
+            self::REMOVABLE_CALL_ATTRIBUTE,
+            !$may_have_effect && $call->getAttribute(self::REMOVABLE_CALL_ATTRIBUTE, true),
+        );
+    }
+
     /**
      * Removes the assignment to the unused variable at $var_location: the whole statement if its value has no side
      * effect, otherwise only the `$var = ` before the value. An assignment that is neither a statement nor the value
