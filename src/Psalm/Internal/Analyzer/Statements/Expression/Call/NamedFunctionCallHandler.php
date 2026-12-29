@@ -19,7 +19,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\TimingComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -232,10 +231,7 @@ final class NamedFunctionCallHandler
         self::checkForbiddenFunction($statements_analyzer, $stmt, $function_id);
         self::checkDeprecatedArguments($statements_analyzer, $stmt, $function_id);
 
-        if ($function_id === 'get_class'
-            || $function_id === 'gettype'
-            || $function_id === 'get_debug_type'
-        ) {
+        if (in_array($function_id, ['get_class', 'gettype', 'get_debug_type'], true)) {
             self::handleDependentTypeFunction(
                 $statements_analyzer,
                 $stmt,
@@ -252,7 +248,7 @@ final class NamedFunctionCallHandler
         $args = ArgumentsAnalyzer::getCallMapArgs($function_id, $stmt->getArgs());
         $first_arg = $args[0] ?? null;
 
-        if ($function_id === 'function_exists' || $function_id === 'method_exists' || $function_id === 'is_callable') {
+        if (in_array($function_id, ['function_exists', 'method_exists', 'is_callable'], true)) {
             $context->phantom_functions += GuardedClasses::getCheckedFunctions(
                 $statements_analyzer,
                 $function_id,
@@ -279,11 +275,7 @@ final class NamedFunctionCallHandler
             }
         }
 
-        if ($function_id === 'class_alias'
-            || $function_id === 'class_exists'
-            || $function_id === 'interface_exists'
-            || $function_id === 'enum_exists'
-        ) {
+        if (in_array($function_id, ['class_alias', 'class_exists', 'interface_exists', 'enum_exists'], true)) {
             self::handleClassLikeDeclarationCheck($codebase, $args, $function_id, $context);
 
             return;
@@ -588,12 +580,10 @@ final class NamedFunctionCallHandler
             if (!$context->inside_negation) {
                 $context->check_consts = false;
             }
-        } elseif (isset($codebase->file_storage_provider->get($statements_analyzer->getFilePath())
-                ->declared_constants[CodeUseGraph::constantMemberId($fq_const_name)])
-            && !$context->hasVariable($fq_const_name)
-        ) {
-            // a constant the file declares further down is known with its type once it is checked,
-            // in this context only: setConstType() would count it as declared for the whole file
+        } elseif (!$context->hasVariable($fq_const_name)) {
+            // a known constant has its type in this context only, so that the clause of the check narrows it and is
+            // settled as for an unknown one: setConstType() would count a constant the file declares further down as
+            // declared for the whole file
             $context->vars_in_scope[$fq_const_name] = $const_type;
             $context->constants[$fq_const_name] = $const_type;
         }
@@ -681,6 +671,13 @@ final class NamedFunctionCallHandler
                 $statements_analyzer->node_data->getType($args[1]->value) ?? Type::getMixed(),
                 $context,
             );
+
+            $codebase = $statements_analyzer->codebase;
+            if (ConstFetchAnalyzer::getIntroducingPhpVersionId($codebase, $fq_const_name) !== null) {
+                $var_id = Context::PHP_CONSTANT_VAR_ID_PREFIX . $fq_const_name;
+                $context->vars_in_scope[$var_id] = Type::getTrue();
+                $context->assigned_var_ids[$var_id] = (int) $stmt->getAttribute('startFilePos');
+            }
         }
     }
 

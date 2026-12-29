@@ -33,7 +33,6 @@ final class AnalyzerTask implements Task
     private static array $sent_issue_counts = [];
 
     /**
-     * @psalm-suppress PossiblyUnusedMethod
      * @psalm-mutation-free
      */
     public function __construct(private readonly string $file)

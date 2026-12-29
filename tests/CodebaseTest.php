@@ -467,6 +467,9 @@ final class CodebaseTest extends TestCase
                 class D extends P implements I {
                     public function m(): void {}
                 }
+                class E extends D {
+                    public function m(): void {}
+                }
                 class Q {
                     public int $x = 0;
                 }
@@ -483,6 +486,13 @@ final class CodebaseTest extends TestCase
         $a = $provider->get('Psalm\CurrentTest\A');
         $c = $provider->get('Psalm\CurrentTest\C');
 
+        // A and D override the same methods, E overrides another one of the same name
+        self::assertGreaterThan(self::refcount($c->overridden_method_ids), self::refcount($a->overridden_method_ids));
+        self::assertSame(['Psalm\CurrentTest\I'], array_keys($a->overridden_method_ids['m']));
+        self::assertSame(
+            ['Psalm\CurrentTest\D', 'Psalm\CurrentTest\I'],
+            array_keys($provider->get('Psalm\CurrentTest\E')->overridden_method_ids['m']),
+        );
         // A shares its tables of overridden members with B, its other tables with D; C's are its own
         self::assertGreaterThan(
             self::refcount($c->overridden_method_ids['count']),

@@ -144,7 +144,10 @@ final class IfAnalyzer
 
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_if_types,
-                AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
+                AndAnalyzer::removeIssetOfAssignedItems(
+                    AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
+                    $if_conditional_scope->assigned_in_conditional_var_ids,
+                ),
                 $if_context->vars_in_scope,
                 $if_context->references_in_scope,
                 $changed_var_ids,
@@ -166,7 +169,7 @@ final class IfAnalyzer
                 $if_context->vars_possibly_in_scope[$var_id] = true;
             }
 
-            if ($changed_var_ids) {
+            if ($changed_var_ids !== []) {
                 self::forgetWhatDependsOnReconciledVars(
                     $statements_analyzer,
                     $if_context,
@@ -418,7 +421,7 @@ final class IfAnalyzer
         $var_ids = array_diff_key($restored_var_ids, $reconciled_types);
         $var_ids = array_intersect_key($var_ids, $if_context->vars_in_scope);
 
-        if (!$var_ids) {
+        if ($var_ids === []) {
             return;
         }
 
@@ -435,7 +438,7 @@ final class IfAnalyzer
             $var_ids,
         );
 
-        if (!$truths) {
+        if ($truths === []) {
             return;
         }
 
