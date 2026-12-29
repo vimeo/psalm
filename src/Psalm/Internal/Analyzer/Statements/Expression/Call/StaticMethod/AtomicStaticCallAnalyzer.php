@@ -1719,6 +1719,8 @@ final class AtomicStaticCallAnalyzer
             return;
         }
 
+        $lhs_type_part = NewAnalyzer::getStringPart($lhs_type_part);
+
         if ($lhs_type_part instanceof TString) {
             NewAnalyzer::checkStringNamesClass($statements_analyzer, $stmt, $lhs_type_part);
 
