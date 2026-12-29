@@ -119,6 +119,8 @@ class SomePlugin implements \Psalm\Plugin\EventHandler\AfterStatementAnalysisInt
 
 The answers of plugins come before Psalm's own (`sprintf`, `DateTime::format()`, …), in the order the plugins register their providers; a provider that returns `null` leaves the answer to the next one. A return type or parameter provider for a builtin only replaces its types: Psalm still reports the issues of the call and follows its taints.
 
+If several files include a file, Psalm may analyse a function or method of that file fewer times than there are files including it. The hooks for statements, expressions, calls and function-likes then also run fewer times for its body. If a plugin implements `BeforeFileAnalysisInterface` or `AfterFileAnalysisInterface`, Psalm analyses the body again for each file.
+
 Here are a couple of example plugins:
  - [StringChecker](https://github.com/vimeo/psalm/blob/master/examples/plugins/StringChecker.php) - checks class references in strings
  - [PreventFloatAssignmentChecker](https://github.com/vimeo/psalm/blob/master/examples/plugins/PreventFloatAssignmentChecker.php) - prevents assignment to floats
