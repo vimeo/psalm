@@ -2788,7 +2788,7 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Something this graph has that addGraph() would add to $other, null if nothing
+     * Something this graph has that lets $other report more once added to it (see addGraph()), null if nothing
      *
      * @psalm-mutation-free
      */
@@ -2813,10 +2813,19 @@ final class TaintFlowGraph extends DataFlowGraph
             foreach ($paths as $to_id => $path) {
                 $known = $other->forward_edges[$from_id][$to_id] ?? null;
 
+                if ($known !== null && $known->type !== $path->type) {
+                    // see mergePath()
+                    $variant_id = $from_id . ' via ' . $path->type;
+                    $known = isset($other->forward_edges[$variant_id][$to_id])
+                        ? $other->forward_edges[$from_id][$variant_id] ?? null
+                        : null;
+                }
+
                 // a flow takes what any of the paths between two nodes lets through
                 if ($known === null
                     || ($path->added_taints & ~$known->added_taints) !== 0
                     || ($known->removed_taints & ~$path->removed_taints) !== 0
+                    || ($path->restored_taints & ~$known->restored_taints) !== 0
                 ) {
                     return $from_id . ' -> ' . $to_id;
                 }
@@ -2849,8 +2858,18 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         foreach ($this->sink_messages as $id => $messages) {
-            if (array_diff($messages, $other->sink_messages[$id] ?? []) !== []) {
-                return $id;
+            foreach ($messages as $message) {
+                if (!in_array($message, $other->sink_messages[$id] ?? [], true)) {
+                    return $id;
+                }
+            }
+        }
+
+        foreach ($this->cli_output_paths as $from_id => $paths) {
+            foreach ($paths as $to_id => $method_ids) {
+                if (array_diff_key($method_ids, $other->cli_output_paths[$from_id][$to_id] ?? []) !== []) {
+                    return $from_id . ' -> ' . $to_id;
+                }
             }
         }
 
@@ -2879,7 +2898,6 @@ final class TaintFlowGraph extends DataFlowGraph
             [$this->comparison_paths, $other->comparison_paths],
             [$this->closure_calls, $other->closure_calls],
             [$this->cli_output_sinks, $other->cli_output_sinks],
-            [$this->cli_output_paths, $other->cli_output_paths],
             [$this->generator_sends, $other->generator_sends],
             [$this->literal_generator_sends, $other->literal_generator_sends],
             [$this->speculative_calls, $other->speculative_calls],
