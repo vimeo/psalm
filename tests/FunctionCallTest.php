@@ -9791,6 +9791,60 @@ final class FunctionCallTest extends TestCase
                         return lookup($name);
                     }',
             ],
+            'pureFunctionCalledInATraitWithAnObjectOfOneClassIsNotRemembered' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?int $n = null;
+                    }
+
+                    /** @psalm-pure */
+                    function lookup(Box|string $v): ?int {
+                        return $v instanceof Box ? null : 1;
+                    }
+
+                    trait T {
+                        public function run(): void {
+                            $v = $this->data();
+
+                            if (lookup($v) === null) {
+                                return;
+                            }
+
+                            $this->change($v);
+
+                            if (lookup($v) === null) {
+                                echo "changed";
+                            }
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        private function data(): string {
+                            return "a";
+                        }
+
+                        private function change(string &$v): void {
+                            $v .= "b";
+                        }
+                    }
+
+                    final class B {
+                        use T;
+
+                        private function data(): Box {
+                            return new Box();
+                        }
+
+                        private function change(Box $box): void {
+                            $box->n = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'builtinCalledWithVariablesRemembersWhatTheConditionTold' => [
                 'code' => '<?php
                     function before(string $haystack, string $needle): int {

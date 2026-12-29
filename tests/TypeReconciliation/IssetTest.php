@@ -2501,6 +2501,47 @@ final class IssetTest extends TestCase
                 'ignored_issues' => ['MixedReturnStatement'],
                 'php_version' => '8.1',
             ],
+            'coalescedOffsetsOfAnAssertedItemAreNoMixedAccessInATraitAndInALoop' => [
+                'code' => '<?php
+                    trait T {
+                        /** @param list<int> $xs */
+                        public function run(array $xs): mixed {
+                            $v = $this->data();
+
+                            if (isset($v["ca"]["tls"])) {
+                                return 1;
+                            }
+
+                            foreach ($xs as $x) {
+                                if ($x > 1) {
+                                    return $v["ca"]["self"] ?? null;
+                                }
+                            }
+
+                            return $v["ca"]["other"] ?? null;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        private function data(): array {
+                            return [];
+                        }
+                    }
+
+                    final class B {
+                        use T;
+
+                        /** @return array<string, mixed> */
+                        private function data(): array {
+                            return [];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+                'php_version' => '8.1',
+            ],
             'isTypeCheckOfACoalesceToADefaultThatPassesItWhereNoSetValueCanPassIsNotSet' => [
                 'code' => '<?php
                     function negated(?int $x): string {
@@ -8273,6 +8314,40 @@ final class IssetTest extends TestCase
                     }',
                 'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
                 'error_levels' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'coalescedOffsetInATraitIsAMixedAccessInTheClassWhoseItemIsMixed' => [
+                'code' => '<?php
+                    trait T {
+                        public function run(): mixed {
+                            $v = $this->data();
+
+                            if (isset($v["ca"]["tls"])) {
+                                return 1;
+                            }
+
+                            return $v["ca"]["self"] ?? null;
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        private function data(): array {
+                            return [];
+                        }
+                    }
+
+                    final class B {
+                        use T;
+
+                        /** @return array{ca: mixed} */
+                        private function data(): array {
+                            return ["ca" => 1];
+                        }
+                    }',
+                'error_message' => 'MixedArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
+                'error_levels' => ['MixedReturnStatement'],
                 'php_version' => '8.1',
             ],
             'coalescedOffsetOfAnItemAssignedAMixedValueInAnOuterBlockIsAMixedAccess' => [
