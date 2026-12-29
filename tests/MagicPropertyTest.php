@@ -995,6 +995,60 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'magicSetterNarrowsAnAssignedArrayItemWithAVariableKey' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class T {
+                        /** @psalm-assert int $v */
+                        public function __set(string $n, mixed $v): void {}
+                    }
+
+                    /** @param array<string, mixed> $arr */
+                    function a(T $t, array $arr, string $key): void {
+                        $t->a = $arr[$key];
+                        $x = $arr[$key];
+                        /** @psalm-check-type-exact $x = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicSetterNarrowsAnAssignedStaticProperty' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class T {
+                        /** @psalm-assert int $v */
+                        public function __set(string $n, mixed $v): void {}
+                    }
+
+                    final class Stat {
+                        public static mixed $p = null;
+                    }
+
+                    function a(T $t): void {
+                        $t->b = Stat::$p;
+                        $y = Stat::$p;
+                        /** @psalm-check-type-exact $y = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicSetterKeepsAClosureInAnArrayAssignedToIt' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class L {
+                        /** @param array{cb: Closure(int): int} $v */
+                        public function __set(string $n, array $v): void {}
+                    }
+
+                    function b(L $l): void {
+                        $l->h = ["cb" => function ($x) { return $x + 1; }];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType', 'MissingClosureReturnType', 'MixedOperand', 'MixedAssignment', 'MixedReturnStatement'],
+                'php_version' => '8.0',
+            ],
             'magicSetterInfersAClosureAssignedToANestedReceiver' => [
                 'code' => '<?php
                     /** @psalm-no-seal-properties */
