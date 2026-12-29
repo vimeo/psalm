@@ -1811,8 +1811,10 @@ final class ArrayAssignmentAnalyzer
         foreach ($child_stmt_type->getAtomicTypes() as $type) {
             $old_type = $type;
             if ($type instanceof TNull) {
-                // null becomes an array holding only the assigned offset
-                $had_null = true;
+                // null becomes an array holding only the assigned offset, unless it is one to ignore
+                $had_null = $had_null
+                    || !$child_stmt_type->ignore_nullable_issues
+                    || $child_stmt_type->isSingleAtomic();
                 $changed = true;
                 continue;
             }
@@ -2669,8 +2671,16 @@ final class ArrayAssignmentAnalyzer
                 $statements_analyzer,
             );
             $location = new CodeLocation($statements_analyzer, $fetch->var);
-            $array_node = DataFlowNode::getForAssignment($var_id ?? 'assignment', $location);
+            $assignment_node = DataFlowNode::getForAssignment($var_id ?? 'assignment', $location);
+            // a node of its own: the fetch may have created the variable, whose uses are those of the assignment node
+            $array_node = DataFlowNode::getForAssignment(
+                ($var_id ?? 'assignment') . ' bound by reference',
+                $location,
+                label: $assignment_node->label,
+            );
             $graph->addNode($array_node);
+            $graph->addNode($assignment_node);
+            $graph->addPath($array_node, $assignment_node, '=');
             $statements_analyzer->variable_use_graph?->addTaintOnlySource($array_node);
 
             if ($has_key_taint && $fetch->dim) {
@@ -3906,7 +3916,7 @@ final class ArrayAssignmentAnalyzer
             );
         }
 
-        if ($item_may_be_missing || $array_type->isNullable()) {
+        if ($item_may_be_missing || ($array_type->isNullable() && !$array_type->ignore_nullable_issues)) {
             $new_child_type = self::withAnArrayOfTheWrittenOffsetOnly($new_child_type, $array_assignment_type);
         }
 

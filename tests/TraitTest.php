@@ -911,6 +911,42 @@ final class TraitTest extends TestCase
                 ],
                 'ignored_issues' => ['InvalidPropertyAssignmentValue'],
             ],
+            'selfClassAndParentClassInTheTypesOfATraitAreThoseOfTheUsingClass' => [
+                'code' => '<?php
+                    trait HasName {
+                        /** @var self::class */
+                        public string $name = self::class;
+
+                        /** @var array{self::class: parent::class} */
+                        public array $parents = [self::class => parent::class];
+
+                        /**
+                         * @param self::class $name
+                         * @return array{self::class: self::class}
+                         */
+                        public function rename(string $name): array {
+                            $this->name = $name;
+                            return [self::class => $name];
+                        }
+                    }
+
+                    class Base {}
+                    class Node extends Base { use HasName; }
+                    final class ChildNode extends Node {}
+                    final class Leaf extends Base { use HasName; }
+
+                    $child = new ChildNode();
+                    $name = $child->name;
+                    $parents = $child->parents;
+                    $renamed = $child->rename(Node::class);
+                    $leaf = (new Leaf())->name;',
+                'assertions' => [
+                    '$name===' => 'Node::class',
+                    '$parents===' => 'array{Node::class: Base::class}',
+                    '$renamed===' => 'array{Node::class: Node::class}',
+                    '$leaf===' => 'Leaf::class',
+                ],
+            ],
             'selfOfATraitPropertyIsTheUsingClassInAWriteOnAChild' => [
                 'code' => '<?php
                     trait Linked {
@@ -4313,6 +4349,19 @@ final class TraitTest extends TestCase
                     }',
                 'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:40'
                     . ' - $child->next expects \'Node|null\',  parent type \'Origin\' provided',
+            ],
+            'selfClassInTheTypeOfATraitPropertyIsNotAnotherUsingClass' => [
+                'code' => '<?php
+                    trait HasName {
+                        /** @var self::class */
+                        public string $name = self::class;
+                    }
+                    final class Node { use HasName; }
+                    final class Leaf { use HasName; }
+                    $node = new Node();
+                    $node->name = Leaf::class;',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:35'
+                    . ' - $node->name with declared type \'Node::class\' cannot be assigned type',
             ],
             'selfOfATraitPropertyIsNotTheChildInAReadInTheChild' => [
                 'code' => '<?php

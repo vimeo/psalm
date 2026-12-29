@@ -59,6 +59,7 @@ use Psalm\Type\Union;
 
 use function abs;
 use function array_column;
+use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
@@ -1725,9 +1726,33 @@ final class TaintFlowGraph extends DataFlowGraph
 
         foreach ([$first, $second] as [$operand, $paths]) {
             $this->comparison_operands[$operand->id] = $this->table->encode($operand);
+            $known_paths = $this->comparison_paths[$operand->id] ?? [];
+
+            // those of an earlier analysis of the file, for another file including it (see startFile())
+            if ($this->earlier_paths !== null) {
+                $paths = self::mergePathTypes($known_paths, $paths);
+            }
+
             // the other ones of a comparison analyzed again, as in a loop
-            $this->comparison_paths[$operand->id] = $paths + ($this->comparison_paths[$operand->id] ?? []);
+            $this->comparison_paths[$operand->id] = $paths + $known_paths;
         }
+    }
+
+    /**
+     * The types of $paths, with those $known_paths has from the same nodes
+     *
+     * @param array<string, non-empty-list<string>> $known_paths
+     * @param array<string, non-empty-list<string>> $paths
+     * @return array<string, non-empty-list<string>>
+     * @psalm-pure
+     */
+    private static function mergePathTypes(array $known_paths, array $paths): array
+    {
+        foreach (array_intersect_key($known_paths, $paths) as $from_id => $types) {
+            $paths[$from_id] = array_values(array_unique([...$types, ...$paths[$from_id]]));
+        }
+
+        return $paths;
     }
 
     /**
@@ -2658,7 +2683,10 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->constant_time_operands += $other->constant_time_operands;
         $this->equality_operands += $other->equality_operands;
 
-        self::mergeMaps($this->comparison_paths, $other->comparison_paths);
+        foreach ($other->comparison_paths as $operand => $paths) {
+            $known_paths = $this->comparison_paths[$operand] ?? [];
+            $this->comparison_paths[$operand] = self::mergePathTypes($known_paths, $paths) + $known_paths;
+        }
 
         foreach ($other->hashes as $id => $hash) {
             if ($hash['data'] !== null) {
@@ -2784,6 +2812,143 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         self::mergeMaps($this->specializations, $other->specializations);
+    }
+
+    /**
+     * Something this graph has that lets $other report more once added to it (see addGraph()), null if nothing
+     *
+     * @psalm-mutation-free
+     */
+    public function findUnknownIn(self $other): ?string
+    {
+        foreach ([
+            [$this->sources, $other->sources],
+            [$this->sinks, $other->sinks],
+            [$this->stack_trace_sinks, $other->stack_trace_sinks],
+            [$this->comparison_operands, $other->comparison_operands],
+        ] as [$rows, $known_rows]) {
+            foreach ($rows as $id => $row) {
+                if (!isset($known_rows[$id])
+                    || ($this->table->getTaints($row) & ~$other->table->getTaints($known_rows[$id])) !== 0
+                ) {
+                    return $id;
+                }
+            }
+        }
+
+        foreach ($this->forward_edges as $from_id => $paths) {
+            foreach ($paths as $to_id => $path) {
+                $known = $other->forward_edges[$from_id][$to_id] ?? null;
+
+                if ($known !== null
+                    && $known->type !== $path->type
+                    // both give all of the value
+                    && array_diff([$known->type, $path->type], ['=', 'param-out']) !== []
+                ) {
+                    // see mergePath()
+                    $variant_id = $from_id . ' via ' . $path->type;
+                    $known = isset($other->forward_edges[$variant_id][$to_id])
+                        ? $other->forward_edges[$from_id][$variant_id] ?? null
+                        : null;
+                }
+
+                // a flow takes what any of the paths between two nodes lets through
+                if ($known === null
+                    || ($path->added_taints & ~$known->added_taints) !== 0
+                    || ($known->removed_taints & ~$path->removed_taints) !== 0
+                    || ($path->restored_taints & ~$known->restored_taints) !== 0
+                ) {
+                    return $from_id . ' -> ' . $to_id;
+                }
+            }
+        }
+
+        foreach ($this->hashes as $id => $hash) {
+            $known = $other->hashes[$id] ?? null;
+
+            if ($known === null
+                || ($hash['is_secret'] && !$known['is_secret'])
+                || ($hash['data'] !== null && array_diff($hash['data'][2], $known['data'][2] ?? []) !== [])
+            ) {
+                return $id;
+            }
+        }
+
+        // a value that may be no object is the one kept
+        foreach ([
+            [$this->non_object_arguments, $other->non_object_arguments],
+            [$this->non_object_returns, $other->non_object_returns],
+        ] as [$values, $known_values]) {
+            foreach ($values as $id => $ids) {
+                foreach ($ids as $value_id => $is_no_object) {
+                    if (($known_values[$id][$value_id] ?? true) && !$is_no_object) {
+                        return $id . ' <- ' . $value_id;
+                    }
+                }
+            }
+        }
+
+        foreach ($this->sink_messages as $id => $messages) {
+            foreach ($messages as $message) {
+                if (!in_array($message, $other->sink_messages[$id] ?? [], true)) {
+                    return $id;
+                }
+            }
+        }
+
+        foreach ($this->comparison_paths as $operand => $paths) {
+            foreach ($paths as $from_id => $types) {
+                if (array_diff($types, $other->comparison_paths[$operand][$from_id] ?? []) !== []) {
+                    return $from_id . ' -> ' . $operand;
+                }
+            }
+        }
+
+        foreach ($this->cli_output_paths as $from_id => $paths) {
+            foreach ($paths as $to_id => $method_ids) {
+                if (array_diff_key($method_ids, $other->cli_output_paths[$from_id][$to_id] ?? []) !== []) {
+                    return $from_id . ' -> ' . $to_id;
+                }
+            }
+        }
+
+        foreach ([
+            [$this->nodes, $other->nodes],
+            [$this->object_narrowings, $other->object_narrowings],
+            [$this->compared_operands, $other->compared_operands],
+            [$this->constant_time_operands, $other->constant_time_operands],
+            [$this->equality_operands, $other->equality_operands],
+            [$this->specialized_calls, $other->specialized_calls],
+            [$this->generator_sent_nodes, $other->generator_sent_nodes],
+            [$this->shared_state, $other->shared_state],
+            [$this->closures, $other->closures],
+            [$this->closure_params, $other->closure_params],
+        ] as [$map, $known_map]) {
+            foreach ($map as $id => $_) {
+                if (!isset($known_map[$id])) {
+                    return $id;
+                }
+            }
+        }
+
+        foreach ([
+            [$this->stack_trace_arguments, $other->stack_trace_arguments],
+            [$this->suppressions, $other->suppressions],
+            [$this->closure_calls, $other->closure_calls],
+            [$this->cli_output_sinks, $other->cli_output_sinks],
+            [$this->generator_sends, $other->generator_sends],
+            [$this->literal_generator_sends, $other->literal_generator_sends],
+            [$this->speculative_calls, $other->speculative_calls],
+            [$this->specializations, $other->specializations],
+        ] as [$maps, $known_maps]) {
+            foreach ($maps as $id => $map) {
+                if (array_diff_key($map, $known_maps[$id] ?? []) !== []) {
+                    return $id;
+                }
+            }
+        }
+
+        return null;
     }
 
     /**
