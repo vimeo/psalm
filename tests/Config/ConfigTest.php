@@ -2569,6 +2569,66 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 echo LZ4_CLEVEL_MIN === 3 ? "3" : "other";',
         ];
 
+        yield 'ibm_db2' => [
+            'ibm_db2',
+            '<?php
+                echo DB2_AUTOCOMMIT_ON, DB2_PARAM_IN, DB2_CHAR;',
+        ];
+
+        yield 'inotify' => [
+            'inotify',
+            '<?php
+                echo IN_MODIFY, IN_CLOSE_WRITE, IN_ALL_EVENTS;',
+        ];
+
+        yield 'interbase' => [
+            'interbase',
+            '<?php
+                echo IBASE_DEFAULT, IBASE_COMMITTED, IBASE_NOWAIT;',
+        ];
+
+        yield 'mcrypt' => [
+            'mcrypt',
+            '<?php
+                echo MCRYPT_RIJNDAEL_128, MCRYPT_MODE_CBC, MCRYPT_DEV_URANDOM;',
+        ];
+
+        yield 'memcache' => [
+            'memcache',
+            '<?php
+                echo MEMCACHE_COMPRESSED, MEMCACHE_USER1, MEMCACHE_HAVE_SESSION;',
+        ];
+
+        yield 'oci8' => [
+            'oci8',
+            '<?php
+                echo OCI_DEFAULT, OCI_COMMIT_ON_SUCCESS, OCI_B_CURSOR, SQLT_CHR;',
+        ];
+
+        yield 'snmp' => [
+            'snmp',
+            '<?php
+                echo SNMP_VALUE_PLAIN, SNMP_OID_OUTPUT_NUMERIC, SNMP_OCTET_STR;',
+        ];
+
+        yield 'sqlite' => [
+            'sqlite',
+            '<?php
+                echo SQLITE_ASSOC, SQLITE_NUM, SQLITE_BUSY;',
+        ];
+
+        yield 'sqlsrv' => [
+            'sqlsrv',
+            '<?php
+                echo SQLSRV_FETCH_ASSOC, SQLSRV_PARAM_OUT, SQLSRV_CURSOR_KEYSET;',
+        ];
+
+        yield 'xhprof' => [
+            'xhprof',
+            '<?php
+                echo XHPROF_FLAGS_NO_BUILTINS, XHPROF_FLAGS_CPU, XHPROF_FLAGS_MEMORY;',
+        ];
+
         yield 'openssl' => [
             'openssl',
             '<?php
