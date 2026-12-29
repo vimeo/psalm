@@ -5913,6 +5913,151 @@ final class ForeachTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyNullIterator'],
             ],
+            'foreachOverAVariableTheConditionTestsKeepsWhatItWrites' => [
+                'code' => '<?php
+                    function replace(bool $show): bool {
+                        $rows = [];
+                        if (rand(0, 1)) {
+                            $rows["a"] = 1;
+                        }
+                        if (rand(0, 1)) {
+                            $rows["b"] = 2;
+                        }
+
+                        if ($show && $rows) {
+                            foreach ($rows as $_) {
+                                $rows = ["c" => 3];
+                            }
+                        }
+
+                        /** @psalm-check-type-exact $rows = array{a?: 1, b?: 2}|array{c: 3} */
+                        return isset($rows["c"]);
+                    }
+
+                    function onlyRead(bool $show): void {
+                        $rows = [];
+                        if (rand(0, 1)) {
+                            $rows["a"] = 1;
+                        }
+                        if (rand(0, 1)) {
+                            $rows["b"] = 2;
+                        }
+
+                        if ($show && $rows) {
+                            foreach ($rows as $row) {
+                                echo $row;
+                            }
+                        }
+
+                        /** @psalm-check-type-exact $rows = array{a?: 1, b?: 2} */
+                    }',
+            ],
+            'foreachOverAVariableTheConditionTestsKeepsWhatItWritesBeforeAContinue' => [
+                'code' => '<?php
+                    function replace(bool $show): bool {
+                        $rows = [];
+                        if (rand(0, 1)) {
+                            $rows["a"] = 1;
+                        }
+                        if (rand(0, 1)) {
+                            $rows["b"] = 2;
+                        }
+
+                        if ($show && $rows) {
+                            foreach ($rows as $row) {
+                                if (rand(0, 1)) {
+                                    $rows = ["c" => 3];
+                                    continue;
+                                }
+                                echo $row;
+                            }
+                        }
+
+                        return isset($rows["c"]);
+                    }',
+            ],
+            'foreachThatLeavesAVariableTheConditionTestsAsItIs' => [
+                'code' => '<?php
+                    /** @param array{a?: int, b?: string}|list<int> $x */
+                    function f(array $x): int {
+                        if (array_is_list($x)) {
+                            foreach ([1, 2] as $i) {
+                                if ($i === 1) {
+                                    continue;
+                                }
+                                echo json_encode($x);
+                            }
+                        }
+
+                        return $x[0] ?? 0;
+                    }
+
+                    /** @param array{a?: int, b?: string}|list<int> $x */
+                    function leaving(array $x): int {
+                        if (array_is_list($x)) {
+                            foreach ([1, 2] as $_) {
+                                if (rand(0, 1)) {
+                                    continue;
+                                }
+                                if (rand(0, 1)) {
+                                    $x = [];
+                                    return 1;
+                                }
+                            }
+                        }
+
+                        return $x[0] ?? 0;
+                    }
+
+                    /** @param array{a?: int, b?: string}|list<int> $x */
+                    function narrowing(array $x): int {
+                        if (array_is_list($x)) {
+                            foreach ([1, 2] as $_) {
+                                if ($x === []) {
+                                    continue;
+                                }
+                                if (rand(0, 1)) {
+                                    $x = [];
+                                    return 1;
+                                }
+                            }
+                        }
+
+                        return $x[0] ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'foreachPassingAVariableTheConditionTestsToACallDoesNotWriteIt' => [
+                'code' => '<?php
+                    /** @return ($x is null ? null : string) */
+                    function f(?string $x): ?string {
+                        if ($x !== null) {
+                            foreach ([1, 2] as $i) {
+                                if (strlen($x) === $i) {
+                                    continue;
+                                }
+                                echo strlen($x);
+                            }
+                            return $x;
+                        }
+
+                        return $x;
+                    }',
+            ],
+            'foreachKeepsItsValueInAVariableTheConditionTests' => [
+                'code' => '<?php
+                    function f(bool $show, ?int $x): void {
+                        if ($show && $x !== null) {
+                            foreach (["a"] as $x) {
+                                echo $x;
+                            }
+                        }
+
+                        /** @psalm-check-type-exact $x = int|null|\'a\' */
+                    }',
+            ],
             'foreachOverANonEmptyArrayWithAContinueRunsAtLeastOnce' => [
                 'code' => '<?php
                     final class Flag {

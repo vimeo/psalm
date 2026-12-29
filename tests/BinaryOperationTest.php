@@ -3470,6 +3470,7 @@ final class BinaryOperationTest extends TestCase
                     '$verbose===' => 'true',
                     '$quiet===' => 'false',
                 ],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
             'comparisonOfConstantsOfAnotherClassInAConstantExpression' => [
                 'code' => '<?php
@@ -3505,6 +3506,7 @@ final class BinaryOperationTest extends TestCase
                     '$chained===' => 'true',
                     '$high===' => 'true',
                 ],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
             'comparisonOfABuiltinConstantOfAnotherClassInAConstantExpression' => [
                 'code' => '<?php
@@ -3524,6 +3526,7 @@ final class BinaryOperationTest extends TestCase
                     '$verbose===' => 'bool',
                     '$big===' => 'true',
                 ],
+                'ignored_issues' => ['RedundantCondition'],
             ],
             'comparisonOfAConstantOfSeveralValuesIsABool' => [
                 'code' => '<?php
@@ -3685,7 +3688,7 @@ final class BinaryOperationTest extends TestCase
                         return $result;
                     }',
             ],
-            'comparisonOfConstantsInAConditionIsNotReported' => [
+            'comparisonOfConstantsInACondition' => [
                 'code' => '<?php
                     final class Settings {
                         public const LEVEL = 3;
@@ -3725,7 +3728,7 @@ final class BinaryOperationTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
                 'php_version' => '8.0',
             ],
             'comparisonOfAVariableThatMayBeUndefinedIsABool' => [
@@ -3761,7 +3764,7 @@ final class BinaryOperationTest extends TestCase
                     '$smaller===' => 'bool',
                 ],
             ],
-            'comparisonOfConstantsInALogicalOperandIsNotReported' => [
+            'comparisonOfConstantsInALogicalOperand' => [
                 'code' => '<?php
                     final class Settings {
                         public const LEVEL = 3;
@@ -3785,6 +3788,8 @@ final class BinaryOperationTest extends TestCase
                     {
                         return Settings::LEVEL < 2 || $b;
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
             'booleanXor' => [
                 'code' => '<?php

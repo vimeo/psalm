@@ -9,6 +9,7 @@ use InvalidArgumentException;
 use PhpParser;
 use Psalm\Internal\Analyzer\AnalysedClosures;
 use Psalm\Internal\Analyzer\ConstructorExits;
+use Psalm\Internal\Analyzer\IncluderState;
 use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
@@ -89,6 +90,10 @@ use function substr;
  */
 final class Context
 {
+    use IncluderState;
+
+    private const OWN_STATE = ['unsealed' => true];
+
     /**
      * The pseudo-variable through which comparisons of the PHP_VERSION_ID constant narrow it, so a
      * branch knows the PHP version it runs on (e.g. `if (PHP_VERSION_ID >= 80100)`). Checks for
@@ -481,6 +486,14 @@ final class Context
     public array $constants = [];
 
     /**
+     * Gives the type of a constant of the file scope that the body being analysed was not expected to read
+     *
+     * @internal
+     * @var ?Closure(string): ?Union
+     */
+    public ?Closure $unexpected_constants = null;
+
+    /**
      * Whether or not to track exceptions
      */
     public bool $collect_exceptions = false;
@@ -653,11 +666,12 @@ final class Context
 
     /**
      * The type an array had before the first write under a computed key, by the written item (`$a[$k]`), with the id
-     * of the type the last such write gave the array, the variable id of the array and $parent_remove_vars then. A
-     * later write under the key combines with it while isItemOfItsLastWrite() and the array keeps that type.
+     * of the type the last such write gave the array, the variable id of the array, $parent_remove_vars then and
+     * whether one of the writes added the key. A later write under the key combines with it while
+     * isItemOfItsLastWrite() and the array keeps that type.
      *
      * @internal
-     * @var array<string, array{Union, string, string, array<string, int>}>
+     * @var array<string, array{Union, string, string, array<string, int>, bool}>
      */
     public array $arrays_before_item_writes = [];
 
@@ -2170,7 +2184,7 @@ final class Context
 
             if ($member !== ''
                 && $member !== $property_name
-                && !str_ends_with($member, '()')
+                && !str_ends_with($member, ')')
                 && (($is_dynamic && $named === [])
                     || (str_starts_with($member, '{')
                         && $this->dynamicPropertyMayBeOneOf($member, $is_dynamic ? $named : [$property_name])))
@@ -3071,7 +3085,7 @@ final class Context
         $vars_to_remove = [];
 
         foreach ($this->vars_in_scope as $var_id => $type) {
-            if ((!$methods_only || str_contains($var_id, '()'))
+            if ((!$methods_only || ExpressionIdentifier::hasMethodCallResult($var_id))
                 && $type->has_mutations
                 && $may_change($var_id)
             ) {
@@ -3107,7 +3121,8 @@ final class Context
         }
 
         $this->forgetClausesAbout(
-            static fn(string $id): bool => (!$methods_only || str_contains($id, '()')) && $may_change($id),
+            static fn(string $id): bool => (!$methods_only || ExpressionIdentifier::hasMethodCallResult($id))
+                && $may_change($id),
         );
     }
 
@@ -3125,9 +3140,9 @@ final class Context
         while (($arrow = strpos($var_id, '->', $offset)) !== false) {
             $prefix = substr($var_id, 0, $arrow) . '->';
             $this->forgetMemoizedResults(
-                static fn(string $id): bool => str_contains($id, '()')
+                static fn(string $id): bool => str_contains($id, '(')
                     && str_starts_with($id, $prefix)
-                    && preg_match('/^[^\[\-]*\(\)/', substr($id, strlen($prefix))) === 1,
+                    && preg_match('/^\w+\(/', substr($id, strlen($prefix))) === 1,
             );
             $offset = $arrow + 2;
         }
@@ -3153,7 +3168,7 @@ final class Context
             $root_var_id = substr($written_var_id, 0, strcspn($written_var_id, '[-'));
             $this->forgetMemoizedResults(
                 static fn(string $id): bool => str_contains($id, $root_var_id)
-                    && ExpressionIdentifier::isFunctionCallId($id)
+                    && self::isCallWithArgumentsId($id)
                     && ExpressionIdentifier::dependsOnVar($id, $root_var_id),
             );
         }
@@ -3168,20 +3183,30 @@ final class Context
     private function hasFunctionCallResults(): bool
     {
         foreach ($this->vars_in_scope as $var_id => $_) {
-            if (str_contains($var_id, '(') && ExpressionIdentifier::isFunctionCallId($var_id)) {
+            if (self::isCallWithArgumentsId($var_id)) {
                 return true;
             }
         }
 
         foreach ($this->clauses as $clause) {
             foreach ($clause->possibilities as $key => $_) {
-                if (str_contains($key, '(') && ExpressionIdentifier::isFunctionCallId($key)) {
+                if (self::isCallWithArgumentsId($key)) {
                     return true;
                 }
             }
         }
 
         return false;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isCallWithArgumentsId(string $key): bool
+    {
+        return str_contains($key, '(')
+            && (ExpressionIdentifier::isFunctionCallId($key)
+                || ExpressionIdentifier::hasMethodCallWithArgumentsResult($key));
     }
 
     /**
