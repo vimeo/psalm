@@ -87,6 +87,37 @@ final class PropertyTypeTest extends TestCase
         );
     }
 
+    public function testDisjointDocblockListsWithSelfClassRefineTheNativeArray(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Node {
+                    /** @var list{self::class}|list{int, self::class, string} */
+                    public array $names = [self::class];
+                }
+
+                $node = new Node();
+                if (is_array($node->names)) {}
+                if (array_is_list($node->names)) {}',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['RedundantCondition:8', 'RedundantConditionGivenDocblockType:9'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testUndefinedStaticPropertyIsReportedOncePerWrite(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -9364,22 +9395,6 @@ final class PropertyTypeTest extends TestCase
                     '$either===' => 'array{Node::class: int}|array{other: string}',
                 ],
             ],
-            'selfClassAndTheParentClassAreTheSameKeyOfAnInheritedDocblockShape' => [
-                'code' => '<?php
-                    class Node {
-                        /** @var array{self::class: int}|array{Node::class: string} */
-                        public array $either = [Node::class => 1];
-                    }
-
-                    final class ChildNode extends Node {
-                        public array $either = [Node::class => 2];
-                    }
-
-                    foreach ((new ChildNode())->either as $value) {}',
-                'assertions' => [
-                    '$value===' => 'int|string',
-                ],
-            ],
             'selfClassAndTheParentClassAreARequiredKeyOfAnInheritedDocblockShape' => [
                 'code' => '<?php
                     class Node {
@@ -9391,9 +9406,12 @@ final class PropertyTypeTest extends TestCase
                         public array $either = [Node::class => 2];
                     }
 
-                    $value = (new ChildNode())->either[Node::class];',
+                    $child = new ChildNode();
+                    foreach ($child->either as $value) {}
+                    $value_by_key = $child->either[Node::class];',
                 'assertions' => [
                     '$value===' => 'int|string',
+                    '$value_by_key===' => 'int|string',
                 ],
             ],
             'selfClassAndTheParentClassAreTheSameKeyOfAnInheritedUnsealedDocblockShape' => [
