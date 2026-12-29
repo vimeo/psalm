@@ -205,7 +205,7 @@ final class Populator
         Perf\Collector::step('populate.dependents');
 
         // only the taint analysis reads the descendants of a class from dependent_classlikes, which otherwise
-        // lists the classes extending or implementing it directly
+        // lists the class-likes extending, implementing or using it directly
         if ($codebase->mayRunTaintAnalysis()) {
             foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
                 $dependents = $class_storage->dependent_classlikes;
