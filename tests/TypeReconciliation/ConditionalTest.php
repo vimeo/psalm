@@ -2863,7 +2863,7 @@ final class ConditionalTest extends TestCase
                      */
                     function f($a): void {
                         if (is_int($a[0])) {
-                            /** @psalm-check-type-exact $a = array{0: int, ...<int, int>}|string */;
+                            /** @psalm-check-type-exact $a = array{0: int, ...<int, int>} */;
                         } else {
                             /** @psalm-check-type-exact $a = array<int, int>|string */;
                         }
