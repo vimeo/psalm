@@ -393,11 +393,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         if ($names !== null) {
-            $context->unexpected_constants = static fn(string $const_name): ?Union
+            // a method followed with the scope of its caller finds what its caller does
+            $context->unexpected_constants ??= static fn(string $const_name): ?Union
                 => self::isNamed($const_name, $names)
                     ? null
                     : IncludedBodies::ask(
-                        'constant ' . $const_name . ' read by ' . $body_id,
+                        'constant ' . $const_name . ' of the file scope',
                         $global_context,
                         static fn(?Context $includer): ?Union => $includer->constants[$const_name] ?? null,
                     );
