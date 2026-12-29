@@ -2362,6 +2362,12 @@ final class ConstantTest extends TestCase
                     '$verbose===' => 'bool',
                 ],
             ],
+            'repeatedDefinedGuardOfAKnownConstantIsNoParadox' => [
+                'code' => '<?php
+                    defined("PHP_OS") || exit;
+                    defined("PHP_OS") || exit;
+                    echo "page";',
+            ],
             'defineIfUndefinedOfAStringKeepsWhetherItMayBeEmpty' => [
                 'code' => '<?php
                     if (!defined("SEPARATOR")) {
