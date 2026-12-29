@@ -167,7 +167,7 @@ final class TemplateInferredTypeReplacer
             }
         }
 
-        return self::combineReplacedTypes($union, $atomic_types, false, $codebase);
+        return self::combineReplacedTypes($union, $atomic_types, [], $codebase);
     }
 
     /**
@@ -562,8 +562,7 @@ final class TemplateInferredTypeReplacer
         $new_types = [];
 
         $is_mixed = false;
-        $from_array_key = false;
-        $has_never_from_docblock = false;
+        $replacements = [];
         $recursive_bounds = [];
 
         $inferred_lower_bounds = $template_result->getLowerBounds();
@@ -594,16 +593,9 @@ final class TemplateInferredTypeReplacer
                     $recursive_bounds[] = $template_type;
                 } elseif ($template_type) {
                     $should_set = false;
-                    $from_array_key = $from_array_key || $template_type->from_array_key;
-                    $has_never_from_docblock = $has_never_from_docblock || self::isNeverFromDocblock($template_type);
-
-                    foreach ($template_type->getAtomicTypes() as $template_type_part) {
-                        if ($template_type_part::class === TMixed::class) {
-                            $is_mixed = true;
-                        }
-
-                        $new_types[] = $template_type_part;
-                    }
+                    $is_mixed = $is_mixed || self::holdsPlainMixed($template_type);
+                    $replacements[] = $template_type;
+                    $new_types = [...$new_types, ...array_values($template_type->getAtomicTypes())];
                 } else {
                     $atomic_type = self::readBoundInPosition($atomic_type, $template_result, $codebase);
                 }
@@ -626,13 +618,8 @@ final class TemplateInferredTypeReplacer
                 $should_set = $template_type === null && $template_result->star_marks_only;
 
                 if ($template_type) {
-                    foreach ($template_type->getAtomicTypes() as $template_type_part) {
-                        if ($template_type_part::class === TMixed::class) {
-                            $is_mixed = true;
-                        }
-
-                        $new_types[] = $template_type_part;
-                    }
+                    $is_mixed = $is_mixed || self::holdsPlainMixed($template_type);
+                    $new_types = [...$new_types, ...array_values($template_type->getAtomicTypes())];
                 } elseif (!$should_set) {
                     $new_types[] = new TMixed();
                 }
@@ -644,9 +631,12 @@ final class TemplateInferredTypeReplacer
 
                 if ($operator_types !== []) {
                     $should_set = false;
-                    // these are only never for such a template
-                    $has_never_from_docblock = $has_never_from_docblock || $operator_types[0] instanceof TNever;
                     $new_types = [...$new_types, ...$operator_types];
+
+                    // these are only never for a value only a docblock excludes
+                    if ($operator_types[0] instanceof TNever) {
+                        $replacements[] = new Union($operator_types, ['kind_from_docblock' => true]);
+                    }
                 }
             } elseif ($atomic_type instanceof TIntersection) {
                 $atomic_type = $atomic_type->setTypes(array_map(
@@ -665,8 +655,7 @@ final class TemplateInferredTypeReplacer
                 );
 
                 $should_set = false;
-                $from_array_key = $from_array_key || $conditional_type->from_array_key;
-                $has_never_from_docblock = $has_never_from_docblock || self::isNeverFromDocblock($conditional_type);
+                $replacements[] = $conditional_type;
                 $new_types = [...$new_types, ...array_values($conditional_type->getAtomicTypes())];
             }
 
@@ -680,10 +669,19 @@ final class TemplateInferredTypeReplacer
         return $recursive_bounds !== []
             ? self::combineWithRecursiveBounds($recursive_bounds, $replaced_types, $codebase)
                 ->setPossiblyUndefined($union->possibly_undefined)
-            : self::markNever(
-                self::combineReplacedTypes($union, $replaced_types, $from_array_key, $codebase),
-                $has_never_from_docblock,
-            );
+            : self::combineReplacedTypes($union, $replaced_types, $replacements, $codebase);
+    }
+
+    /**
+     * Whether a type of the union is `mixed`, known no better than that
+     *
+     * @psalm-pure
+     */
+    private static function holdsPlainMixed(Union $type): bool
+    {
+        $mixed = $type->getAtomicTypes()['mixed'] ?? null;
+
+        return $mixed !== null && $mixed::class === TMixed::class;
     }
 
     /**
@@ -731,12 +729,13 @@ final class TemplateInferredTypeReplacer
 
     /**
      * @param list<Atomic> $atomic_types
+     * @param list<Union> $replacements the types that templates of the union were replaced with
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function combineReplacedTypes(
         Union $union,
         array $atomic_types,
-        bool $from_array_key,
+        array $replacements,
         ?Codebase $codebase,
     ): Union {
         // a union with no template is kept, so that the types it shares with others are not rebuilt for each of them
@@ -748,13 +747,22 @@ final class TemplateInferredTypeReplacer
             throw new UnexpectedValueException('This array should be full');
         }
 
-        return IntMask::forgetUnfitBits($union->setTypes(
-            count($atomic_types) === 1
-                ? $atomic_types
-                : TypeCombiner::combine($atomic_types, $codebase)->getAtomicTypes(),
-        ))->setProperties([
-            'from_array_key' => $from_array_key || $union->from_array_key,
-        ]);
+        $from_array_key = $union->from_array_key;
+        $has_never_from_docblock = false;
+
+        foreach ($replacements as $replacement) {
+            $from_array_key = $from_array_key || $replacement->from_array_key;
+            $has_never_from_docblock = $has_never_from_docblock || self::isNeverFromDocblock($replacement);
+        }
+
+        return self::markNever(
+            IntMask::forgetUnfitBits($union->setTypes(
+                count($atomic_types) === 1
+                    ? $atomic_types
+                    : TypeCombiner::combine($atomic_types, $codebase)->getAtomicTypes(),
+            ))->setProperties(['from_array_key' => $from_array_key]),
+            $has_never_from_docblock,
+        );
     }
 
     /**
