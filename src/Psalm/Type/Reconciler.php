@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Type;
 
+use Closure;
 use InvalidArgumentException;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
@@ -1046,6 +1047,19 @@ class Reconciler
             if ($type_changed || $failed_reconciliation) {
                 $changed_var_ids[$key] = true;
 
+                // what the assertions leave of the item or the property that one type of a union gives
+                $narrow_item = $has_inverted_isset || $has_inverted_key_exists
+                    ? null
+                    : static fn(Union $item_type): ?Union => self::narrowItem(
+                        $item_type,
+                        $new_type_parts,
+                        $key,
+                        $statements_analyzer,
+                        $inside_loop,
+                        $template_type_map,
+                        $negated,
+                    );
+
                 if (!$has_inverted_isset
                     && !$has_inverted_key_exists
                     && !$has_empty
@@ -1056,6 +1070,7 @@ class Reconciler
                         $changed_var_ids,
                         $result_type,
                         $codebase,
+                        $narrow_item,
                     );
                 }
 
@@ -1081,6 +1096,7 @@ class Reconciler
                         $is_surely_absent,
                         $has_inverted_isset || $has_inverted_key_exists,
                         $codebase,
+                        $narrow_item,
                     )
                 ) {
                     // each shape took what the offset says of it
@@ -1097,6 +1113,7 @@ class Reconciler
                         // nothing says the offset exists, and reading one the array doesn't have gives null too
                         !$has_isset && !$has_inverted_isset && self::mayHoldNull($array_value_type),
                         $codebase,
+                        $narrow_item,
                     );
                 } elseif ($key !== '$this'
                     && $is_real
@@ -4043,6 +4060,65 @@ class Reconciler
     }
 
     /**
+     * What the assertions leave of the type, null if it can't pass them
+     *
+     * @param array<array<int, Assertion>> $new_type_parts
+     * @param array<string, array<string, Union>> $template_type_map
+     */
+    private static function narrowItem(
+        Union $item_type,
+        array $new_type_parts,
+        string $key,
+        StatementsAnalyzer $statements_analyzer,
+        bool $inside_loop,
+        array $template_type_map,
+        bool $negated,
+    ): ?Union {
+        foreach ($new_type_parts as $new_type_part_parts) {
+            $orred_type = null;
+
+            foreach ($new_type_part_parts as $new_type_part_part) {
+                if ($new_type_part_part instanceof NestedAssertions) {
+                    $new_type_part_part = new Truthy();
+                } elseif ($new_type_part_part instanceof NotNestedAssertions) {
+                    $new_type_part_part = new Falsy();
+                }
+
+                $failed_reconciliation = self::RECONCILIATION_OK;
+
+                $candidate = AssertionReconciler::reconcile(
+                    $new_type_part_part,
+                    $item_type,
+                    $key,
+                    $statements_analyzer,
+                    $inside_loop,
+                    $template_type_map,
+                    null,
+                    [],
+                    $failed_reconciliation,
+                    $negated,
+                );
+
+                // an assertion that the type fails may still give the asserted type
+                if ($failed_reconciliation !== self::RECONCILIATION_EMPTY
+                    && !$candidate->isUnionEmpty()
+                    && !$candidate->isNever()
+                ) {
+                    $orred_type = Type::combineUnionTypes($candidate, $orred_type, $statements_analyzer->getCodebase());
+                }
+            }
+
+            if ($orred_type === null) {
+                return null;
+            }
+
+            $item_type = $orred_type;
+        }
+
+        return $item_type;
+    }
+
+    /**
      * @param array<array<int, Assertion>> $new_type_parts
      * @param array<string, array<string, Union>> $template_type_map
      */
@@ -4215,6 +4291,7 @@ class Reconciler
      * @param  list<string>          $key_parts
      * @param  array<string, Union>  $existing_types
      * @param  array<string, bool>   $changed_var_ids
+     * @param (Closure(Union): ?Union)|null $narrow_item
      */
     private static function adjustDisjointShapes(
         array $key_parts,
@@ -4225,6 +4302,7 @@ class Reconciler
         bool $key_does_not_exist,
         bool $may_be_unset,
         Codebase $codebase,
+        ?Closure $narrow_item = null,
     ): bool {
         if (count($key_parts) < 4) {
             return false;
@@ -4290,7 +4368,12 @@ class Reconciler
             }
 
             $properties = $shape->properties;
-            $common_type = self::getItemTypeAmong($codebase, $property, $result_type) ?? $result_type;
+            $common_type = self::getItemTypeAmong($codebase, $property, $result_type, $narrow_item);
+
+            if ($common_type === null) {
+                continue;
+            }
+
             $properties[$offset] = $common_type->setPossiblyUndefined(
                 $property->possibly_undefined && $result_type->possibly_undefined,
             );
@@ -4406,6 +4489,7 @@ class Reconciler
      * @param  string[]                  $key_parts
      * @param  array<string, Union>  $existing_types
      * @param  array<string, bool>       $changed_var_ids
+     * @param (Closure(Union): ?Union)|null $narrow_item
      */
     private static function adjustTKeyedArrayType(
         array $key_parts,
@@ -4414,6 +4498,7 @@ class Reconciler
         Union $result_type,
         bool $value_may_stand_for_a_missing_offset,
         Codebase $codebase,
+        ?Closure $narrow_item = null,
     ): void {
         $original_key_parts = $key_parts;
         array_pop($key_parts);
@@ -4473,6 +4558,7 @@ class Reconciler
                             $result_type,
                             $value_may_stand_for_a_missing_offset,
                             $codebase,
+                            $narrow_item,
                         );
 
                         if ($new_base_type === null) {
@@ -4533,12 +4619,12 @@ class Reconciler
                             : null;
 
                         if ($item_type !== null && !$offset_type->isNever()) {
-                            $common_type = self::getItemTypeAmong($codebase, $item_type, $offset_type);
+                            // which of several keys the offset is isn't known: the item keeps its type
+                            $common_type = count($array_key_offsets) > 1
+                                ? $item_type
+                                : self::getItemTypeAmong($codebase, $item_type, $offset_type, $narrow_item);
 
-                            if ($common_type === null && count($array_key_offsets) > 1) {
-                                // which of the keys the offset is isn't known: the item keeps its type
-                                $common_type = $item_type;
-                            } elseif ($common_type === null) {
+                            if ($common_type === null) {
                                 $may_be_missing = $offset_type->possibly_missing_offset
                                     || !self::isSetAndNotNull($offset_type);
 
@@ -4700,6 +4786,7 @@ class Reconciler
      * The type of the array with the bound of its template adjusted for the offset, or null where that changes nothing
      *
      * @param string[] $key_parts
+     * @param (Closure(Union): ?Union)|null $narrow_item
      */
     private static function getTypeWithAdjustedTemplateBound(
         array $key_parts,
@@ -4709,6 +4796,7 @@ class Reconciler
         Union $result_type,
         bool $value_may_stand_for_a_missing_offset,
         Codebase $codebase,
+        ?Closure $narrow_item,
     ): ?Union {
         $bound_types = [$base_key => $template_type->as];
         $bound_changed_var_ids = [];
@@ -4720,6 +4808,7 @@ class Reconciler
             $result_type,
             $value_may_stand_for_a_missing_offset,
             $codebase,
+            $narrow_item,
         );
 
         if ($bound_changed_var_ids === []) {
@@ -4781,16 +4870,30 @@ class Reconciler
 
     /**
      * What an item or a property can be when its value is one of $type, null if it can be none of it
+     *
+     * @param (Closure(Union): ?Union)|null $narrow_item
      */
-    private static function getItemTypeAmong(Codebase $codebase, Union $item_type, Union $type): ?Union
-    {
-        // an int isn't a float here, or `float|int` narrowed to `0|float` would keep the ints that aren't 0
-        if (UnionTypeComparator::isContainedBy($codebase, $item_type, $type, allow_float_int_equality: false)) {
-            return $item_type;
+    private static function getItemTypeAmong(
+        Codebase $codebase,
+        Union $item_type,
+        Union $type,
+        ?Closure $narrow_item,
+    ): ?Union {
+        if ($narrow_item !== null) {
+            $item_type = $narrow_item($item_type);
+
+            if ($item_type === null) {
+                return null;
+            }
         }
 
+        // an int isn't a float here, or `float|int` narrowed to `0|float` would keep the ints that aren't 0
         if (UnionTypeComparator::isContainedBy($codebase, $type, $item_type, allow_float_int_equality: false)) {
             return $type;
+        }
+
+        if (UnionTypeComparator::isContainedBy($codebase, $item_type, $type, allow_float_int_equality: false)) {
+            return $item_type;
         }
 
         $common_type = Type::intersectUnionTypes($item_type, $type, $codebase, allow_float_int_equality: false);
@@ -4799,7 +4902,7 @@ class Reconciler
             return $common_type;
         }
 
-        return UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $item_type, $type) ? $type : null;
+        return UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $item_type, $type) ? $item_type : null;
     }
 
     /**
@@ -4870,6 +4973,7 @@ class Reconciler
      * @param list<string> $key_parts
      * @param array<string, Union> $existing_types
      * @param array<string, bool> $changed_var_ids
+     * @param (Closure(Union): ?Union)|null $narrow_item
      */
     private static function adjustTObjectWithPropertiesType(
         array $key_parts,
@@ -4877,6 +4981,7 @@ class Reconciler
         array &$changed_var_ids,
         Union $result_type,
         Codebase $codebase,
+        ?Closure $narrow_item = null,
     ): void {
         $property_name = array_pop($key_parts);
         $divider = array_pop($key_parts);
@@ -4970,10 +5075,16 @@ class Reconciler
                     $codebase,
                     $base_atomic_type->properties[$property_name],
                     $narrowed_type,
+                    $narrow_item,
                 );
 
                 if ($common_type === null) {
-                    $changed = true;
+                    // an object without the property may pass the assertions
+                    if ($base_may_be_null && $base_atomic_type->properties[$property_name]->possibly_undefined) {
+                        $new_atomic_types[] = $base_atomic_type;
+                    } else {
+                        $changed = true;
+                    }
 
                     continue;
                 }
