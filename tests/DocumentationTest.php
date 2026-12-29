@@ -46,6 +46,7 @@ use function sort;
 use function str_contains;
 use function str_replace;
 use function str_starts_with;
+use function strcasecmp;
 use function strlen;
 use function strpos;
 use function substr;
@@ -127,14 +128,14 @@ final class DocumentationTest extends TestCase
             for ($i = 0, $j = count($file_lines); $i < $j; ++$i) {
                 $current_line = $file_lines[$i];
 
-                if (substr($current_line, 0, 6) === '```php' && $current_issue) {
+                if (str_starts_with($current_line, '```php') && $current_issue) {
                     $current_block = '';
                     ++$i;
 
                     do {
                         $current_block .= $file_lines[$i] . "\n";
                         ++$i;
-                    } while (substr($file_lines[$i], 0, 3) !== '```' && $i < $j);
+                    } while (!str_starts_with($file_lines[$i], '```') && $i < $j);
 
                     $issue_code[$current_issue][] = trim($current_block);
 
@@ -610,13 +611,13 @@ final class DocumentationTest extends TestCase
         }, $dir_contents));
 
         $unlisted_issues = array_diff($issue_files, $issues_index_list);
-        $this->assertEmpty($unlisted_issues, "Issue documentation missing from issues.md: " . implode(", ", $unlisted_issues));
+        $this->assertCount(0, $unlisted_issues, "Issue documentation missing from issues.md: " . implode(", ", $unlisted_issues));
 
         $missing_documentation = array_diff($issues_index_list, $issue_files);
-        $this->assertEmpty($missing_documentation, "issues.md has link to non-existent documentation for: " . implode(", ", $missing_documentation));
+        $this->assertCount(0, $missing_documentation, "issues.md has link to non-existent documentation for: " . implode(", ", $missing_documentation));
 
         $sorted = $issues_index_list;
-        usort($sorted, "strcasecmp");
+        usort($sorted, strcasecmp(...));
         for ($i = 0; $i < count($sorted); ++$i) {
             $this->assertSame($sorted[$i], $issues_index_list[$i], "issues.md out of order, expected {$sorted[$i]} before {$issues_index_list[$i]}");
         }

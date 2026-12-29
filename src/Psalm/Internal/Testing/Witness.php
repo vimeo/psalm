@@ -116,11 +116,14 @@ final class Witness extends CodeIssue implements AfterFileAnalysisInterface
 
         $type = TypeExpander::expandUnion($codebase, $type, $self, $self, $parent);
 
+        $expected_id = $type->getId();
+        $actual_id = $actual->getId();
+
         // the ids too: a template and mixed contain each other
-        return $type->getId() === $actual->getId()
+        return $expected_id === $actual_id
             && UnionTypeComparator::isContainedBy($codebase, $actual, $type, false, false, null, false, false)
             && UnionTypeComparator::isContainedBy($codebase, $type, $actual, false, false, null, false, false)
                 ? null
-                : 'Expected ' . $expected . ', actual ' . $actual->getId();
+                : 'Expected ' . ($expected_id === $actual_id ? $expected : $expected_id) . ', actual ' . $actual_id;
     }
 }

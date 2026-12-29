@@ -3371,6 +3371,56 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'memoizedResultOfACallGivenArgumentsIsNarrowed' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+                    }
+
+                    function getLocale(): string {
+                        return "en";
+                    }
+
+                    $t = new Translations(["en" => "Hello"]);
+                    $locale = getLocale();
+                    $en = $t->get("en") !== null ? $t->get("en") : "none";
+                    $de = $t->get("en") !== null ? $t->get("de") : "none";
+                    $any = $t->get($locale) !== null ? $t->get($locale) : "none";
+                    $get = $t->get(...);',
+                'assertions' => [
+                    '$en===' => 'string',
+                    '$de===' => 'null|string',
+                    '$any===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'memoizedResultOfACallGivenANarrowedArgumentIsNarrowedToo' => [
+                'code' => '<?php
+                    final class Lookup {
+                        /**
+                         * @psalm-mutation-free
+                         * @return ($key is int ? int : string)
+                         */
+                        public function get(int|string $key): int|string {
+                            return $key;
+                        }
+                    }
+
+                    function f(Lookup $lookup, int|string $key): int {
+                        $lookup->get($key);
+                        return is_int($key) ? $lookup->get($key) : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'offsetsAndNamesANullsafeOperatorShortCircuits' => [
                 'code' => '<?php
                     final class Row {
@@ -6198,7 +6248,7 @@ final class MethodCallTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'staticWithTypeArgumentsOfAParentIsKeptOnASubclassWithABoundedTemplate' => [
                 'code' => '<?php
@@ -6582,14 +6632,160 @@ final class MethodCallTest extends TestCase
                 'code' => '<?php
                     new DOMImplementation();',
             ],
+            'classOfTheProjectNamedLikeABuiltinOneTakesItsOwnParams' => [
+                'code' => '<?php
+                    final class Normalizer {
+                        public function normalize(array $arr): void {}
+                    }
+
+                    /** @param callable(array): void $f */
+                    function takesCallable(callable $f): void {
+                        $f([]);
+                    }
+
+                    $n = new Normalizer();
+                    $n->normalize([]);
+                    takesCallable([$n, "normalize"]);',
+            ],
+            'instanceCallOfClassNamedLikeABuiltinOneTakesItsOwnReturnType' => [
+                'code' => '<?php
+                    final class Normalizer {
+                        public function normalize(array $arr): int { return count($arr); }
+                    }
+
+                    $r = (new Normalizer())->normalize([]);',
+                'assertions' => [
+                    '$r===' => 'int',
+                ],
+            ],
+            'methodOfClassNamedLikeABuiltinOneInheritsTheDocblockOfItsInterface' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function takesList(array $l): int {
+                        return count($l);
+                    }
+
+                    interface Comparing {
+                        /** @param list<int> $a */
+                        public function compare(array $a, string $b): int;
+                    }
+
+                    final class Collator implements Comparing {
+                        #[Override]
+                        public function compare(array $a, string $b): int {
+                            return takesList($a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'variadicMethodOfClassNamedLikeABuiltinOneCollectsNamedArguments' => [
+                'code' => '<?php
+                    final class SplFixedArray {
+                        public function setSize(int ...$sizes): bool {
+                            return $sizes !== [];
+                        }
+                    }
+
+                    (new SplFixedArray())->setSize(a: 1, b: 2);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assertionOfMethodOfClassNamedLikeABuiltinOneNarrowsAMixedArgument' => [
+                'code' => '<?php
+                    final class Collator {
+                        /** @psalm-assert non-empty-string $s */
+                        public function getSortKey(string $s): string {
+                            if ($s === "") {
+                                throw new Exception();
+                            }
+
+                            return $s;
+                        }
+                    }
+
+                    $m = json_decode("\"a\"");
+                    (new Collator())->getSortKey($m);',
+                'assertions' => [
+                    '$m===' => 'non-empty-string',
+                ],
+                'ignored_issues' => ['MixedArgument', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'mongoManagerCursorYieldsDocuments' => [
                 'code' => '<?php
                     $manager = new MongoDB\Driver\Manager("mongodb://localhost");
-                    $items = $manager->executeQuery("db.coll", new MongoDB\Driver\Query([]))->toArray();
+                    $cursor = $manager->executeQuery("db.coll", new MongoDB\Driver\Query([]));
+                    $items = $cursor->toArray();
+                    if ($cursor instanceof MongoDB\Driver\Cursor) {
+                        $key = $cursor->key();
+                    }
                     $docs = $manager->executeCommand("admin", new MongoDB\Driver\Command(["ping" => 1]))->toArray();',
                 'assertions' => [
+                    '$cursor' => 'MongoDB\Driver\Cursor<array<array-key, mixed>|object>|MongoDB\Driver\CursorInterface<int, array<array-key, mixed>|object>',
                     '$items' => 'array<array-key, array<array-key, mixed>|object>',
+                    '$key' => 'int|null',
                     '$docs' => 'array<array-key, array<array-key, mixed>|object>',
+                ],
+            ],
+            'mongoBulkWriteInsertReturnsMixed' => [
+                'code' => '<?php
+                    $bulk = new MongoDB\Driver\BulkWrite();
+                    $id = $bulk->insert(["username" => "bob"]);',
+                'assertions' => [
+                    '$id' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'mongoClientEncryptionStringAlgorithm' => [
+                'code' => '<?php
+                    $algorithm = MongoDB\Driver\ClientEncryption::ALGORITHM_STRING;
+                    $queryType = MongoDB\Driver\ClientEncryption::QUERY_TYPE_PREFIX;',
+                'assertions' => [
+                    '$algorithm===' => "'String'",
+                    '$queryType===' => "'prefix'",
+                ],
+            ],
+            'mongoBinaryGetters' => [
+                'code' => '<?php
+                    $binary = new MongoDB\BSON\Binary("data", MongoDB\BSON\Binary::TYPE_GENERIC);
+                    $data = $binary->getData();
+                    $type = $binary->getType();
+                    $vectorType = $binary->getVectorType();',
+                'assertions' => [
+                    '$binary' => 'MongoDB\BSON\Binary',
+                    '$data' => 'string',
+                    '$type' => 'int',
+                    '$vectorType' => 'MongoDB\BSON\VectorType',
+                ],
+                'php_version' => '8.1',
+            ],
+            'mongoServerTypeConstants' => [
+                'code' => '<?php
+                    $type = MongoDB\Driver\Server::TYPE_RS_PRIMARY;
+                    $standalone = MongoDB\Driver\Server::TYPE_STANDALONE;',
+                'assertions' => [
+                    '$type===' => '4',
+                    '$standalone===' => '1',
+                ],
+            ],
+            'mongoBulkWriteTakesNullableOptions' => [
+                'code' => '<?php
+                    $bulk = new MongoDB\Driver\BulkWrite();
+                    $bulk->update(["age" => 10], ["age" => 11], null);
+                    $bulk->delete(["age" => 10], null);',
+                'assertions' => [],
+            ],
+            'mongoManagerReturnsAReadPreference' => [
+                'code' => '<?php
+                    $manager = new MongoDB\Driver\Manager("mongodb://localhost:27017");
+                    $readPreference = $manager->getReadPreference();
+                    $mode = $readPreference->getModeString();',
+                'assertions' => [
+                    '$readPreference' => 'MongoDB\Driver\ReadPreference',
+                    '$mode' => 'string',
                 ],
             ],
             'parentStaticCall' => [
@@ -7833,6 +8029,7 @@ final class MethodCallTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedClass'],
+                'php_version' => '8.1',
             ],
             'staticCallOnGetClassOfAMissingClassOrAKnownClassString' => [
                 'code' => '<?php
@@ -8508,6 +8705,16 @@ final class MethodCallTest extends TestCase
                 'code' => '<?php
                     $pdo = new PDO("test");
                     $pdo->query("SELECT * FROM projects", PDO::FETCH_NAMED);',
+            ],
+            'pdoQueryFetchModeArgs' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    function f(PDO $pdo): void {
+                        $pdo->query("a", PDO::FETCH_CLASS, Foo::class);
+                        $pdo->query("a", PDO::FETCH_CLASS | PDO::FETCH_PROPS_LATE, Foo::class, [1]);
+                        $pdo->query("a", PDO::FETCH_COLUMN, 1);
+                    }',
             ],
             'unchainedInferredMutationFreeMethodCallMemoize' => [
                 'code' => '<?php
@@ -13297,6 +13504,37 @@ final class MethodCallTest extends TestCase
                     }',
                 'error_message' => 'InaccessibleMethod',
             ],
+            'deprecatedMethodOfClassNamedLikeABuiltinOneIsReported' => [
+                'code' => '<?php
+                    final class Normalizer {
+                        /** @deprecated */
+                        public function getRawDecomposition(string $s): string {
+                            return $s;
+                        }
+                    }
+
+                    (new Normalizer())->getRawDecomposition("a");',
+                'error_message' => 'DeprecatedMethod',
+            ],
+            'privateCallablePassedToMethodOfClassNamedLikeABuiltinOneIsNotAccessible' => [
+                'code' => '<?php
+                    final class Collator {
+                        public function sort(callable $c): bool {
+                            return (bool) $c();
+                        }
+                    }
+
+                    final class A {
+                        private function m(): bool {
+                            return true;
+                        }
+
+                        public function run(): bool {
+                            return (new Collator())->sort([$this, "m"]);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
             'tooFewArgumentsToInstance' => [
                 'code' => '<?php
                     class A {
@@ -13370,6 +13608,33 @@ final class MethodCallTest extends TestCase
                     /** @psalm-suppress UndefinedClass */
                     new Missing($class_arg);',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'resultOfACallGivenAnObjectIsNotMemoized' => [
+                'code' => '<?php
+                    final class Key {
+                        public string $name = "";
+                    }
+
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(Key $key): ?string {
+                            return $this->translations[$key->name] ?? null;
+                        }
+                    }
+
+                    function f(Translations $t, Key $key): string {
+                        if ($t->get($key) !== null) {
+                            $key->name = "de";
+                            return $t->get($key);
+                        }
+                        return "none";
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'getterThatChangesOnTheSecondReceiverIsNotMemoized' => [
                 'code' => <<<'PHP'
@@ -13937,6 +14202,8 @@ final class MethodCallTest extends TestCase
                     $_a = A::foo(...);
                 PHP,
                 'error_message' => 'UndefinedMethod',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'firstClassCallableWithUnknownInstanceMethod' => [
                 'code' => <<<'PHP'
@@ -13945,6 +14212,8 @@ final class MethodCallTest extends TestCase
                     $_a = (new A)->foo(...);
                 PHP,
                 'error_message' => 'UndefinedMethod',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'firstClassCallableOfAPrivateStaticMethodOutsideTheClass' => [
                 'code' => <<<'PHP'
@@ -14116,6 +14385,12 @@ final class MethodCallTest extends TestCase
                     $m = 'a';
                     (new Foo())->$m();
                 PHP,
+                'error_message' => 'InaccessibleMethod',
+            ],
+            'newOfAMongoServerOrCursorWithAPrivateConstructor' => [
+                'code' => '<?php
+                    $server = new MongoDB\Driver\Server();
+                    $cursor = new MongoDB\Driver\Cursor();',
                 'error_message' => 'InaccessibleMethod',
             ],
             'privateMethodOfAParentOnAnObjectOfASubclassOutsideTheParent' => [

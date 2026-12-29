@@ -25,6 +25,7 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_all;
 use function count;
 use function in_array;
 use function is_numeric;
@@ -171,13 +172,10 @@ final class LooseEqualityAnalyzer
             return false;
         }
 
-        foreach (self::STRICT_WITH as $kind => $strict_with) {
-            if (($left_kinds & $kind) && ($right_kinds & ~$strict_with)) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all(
+            self::STRICT_WITH,
+            static fn(int $strict_with, int $kind): bool => !(($left_kinds & $kind) && ($right_kinds & ~$strict_with)),
+        );
     }
 
     /**
