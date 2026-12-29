@@ -166,7 +166,7 @@ final class SwitchCaseAnalyzer
 
         $case_equality_expr = null;
         $vars_before_cond = $case_context->vars_in_scope;
-        $context_before_cond = clone $case_context;
+        $context_before_cond = $switch_scope->fall_through_if ? clone $case_context : null;
 
         // a call is compared through a temporary variable holding its value
         $switch_condition = $switch_var_id !== null && str_starts_with($switch_var_id, '$__tmp_switch__')
@@ -1558,12 +1558,15 @@ final class SwitchCaseAnalyzer
         ?string $switch_var_id,
         Context $case_context,
         SwitchScope $switch_scope,
-        Context $context_before_cond,
+        ?Context $context_before_cond,
         array $entry_formula,
     ): array {
         if (AssertionFinder::isBoolLiteral($switch_condition, true)) {
             // `||` and `elseif` don't give the variables their conditions assign the same types
-            if ($fall_through_if->stmts !== [] || $switch_scope->cond_vars_in_scope !== []) {
+            if ($fall_through_if->stmts !== []
+                || $switch_scope->cond_vars_in_scope !== []
+                || $context_before_cond === null
+            ) {
                 return $case_stmts;
             }
 
@@ -1632,12 +1635,18 @@ final class SwitchCaseAnalyzer
         Context $context_before_cond,
         array $entry_formula,
     ): void {
+        // the context of a `default` isn't narrowed by the earlier cases yet
+        self::narrowByClauses($statements_analyzer, $context_before_cond, $entry_formula);
         $context_before_cond->clauses = $entry_formula;
         $statements_analyzer->analyze([$fall_through_if], $context_before_cond);
 
+        // an issue that is dropped doesn't make a suppression used
+        $suppressed_issues = $statements_analyzer->getSuppressedIssues();
+        $statements_analyzer->removeSuppressedIssues($suppressed_issues);
         $edits_before = IssueBuffer::startDiscardedRecording();
         $statements_analyzer->analyze([$fall_through_if], $case_context);
         IssueBuffer::stopDiscardedRecording($edits_before);
+        $statements_analyzer->addSuppressedIssues($suppressed_issues);
     }
 
     /**
@@ -2188,23 +2197,38 @@ final class SwitchCaseAnalyzer
             ];
         }
 
-        $negated_truths = $has_condition ? Algebra::getTruthsFromFormula($entry_formula) : [];
-
-        if ($negated_truths) {
-            $changed_var_ids = [];
-
-            [$case_context->vars_in_scope, $case_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
-                $negated_truths,
-                [],
-                $case_context->vars_in_scope,
-                $case_context->references_in_scope,
-                $changed_var_ids,
-                [],
-                $statements_analyzer,
-                [],
-                $case_context->inside_loop,
-            );
+        if ($has_condition) {
+            self::narrowByClauses($statements_analyzer, $case_context, $entry_formula);
         }
+    }
+
+    /**
+     * @param list<Clause> $clauses
+     */
+    private static function narrowByClauses(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        array $clauses,
+    ): void {
+        $truths = Algebra::getTruthsFromFormula($clauses);
+
+        if (!$truths) {
+            return;
+        }
+
+        $changed_var_ids = [];
+
+        [$context->vars_in_scope, $context->references_in_scope] = Reconciler::reconcileKeyedTypes(
+            $truths,
+            [],
+            $context->vars_in_scope,
+            $context->references_in_scope,
+            $changed_var_ids,
+            [],
+            $statements_analyzer,
+            [],
+            $context->inside_loop,
+        );
     }
 
     /**
