@@ -116,6 +116,7 @@ use Psalm\Type\Atomic\TTrue;
 use ReflectionProperty;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
@@ -1252,6 +1253,13 @@ class Reconciler
                 }
             }
 
+            if (str_ends_with($key, ']')
+                && $statements_analyzer->taint_flow_graph
+                && self::isAssertedNotNull($old_new_types[$key] ?? [])
+            ) {
+                $existing_types = self::narrowKeysOfConstants($statements_analyzer, $key_parts, $existing_types);
+            }
+
             if (!$did_type_exist && isset($existing_types[$key]) && isset($reference_graph[$key_parts[0]])) {
                 // If key is new, create references for other variables that reference the root variable.
                 $reference_key_parts = $key_parts;
@@ -1432,6 +1440,86 @@ class Reconciler
         }
 
         return false;
+    }
+
+    /**
+     * @param array<array<int, Assertion>> $assertions
+     * @psalm-pure
+     */
+    private static function isAssertedNotNull(array $assertions): bool
+    {
+        return array_any(
+            $assertions,
+            static fn(array $alternatives): bool => array_all(
+                $alternatives,
+                static fn(Assertion $assertion): bool => $assertion instanceof IsIsset
+                    || $assertion instanceof ArrayKeyExists
+                    || $assertion instanceof Truthy
+                    || $assertion instanceof NonEmpty,
+            ),
+        );
+    }
+
+    /**
+     * Where `isset(A::MAP[$k])` holds, `$k` is one of the keys of the constant: the code wrote them, no taint is
+     * left in it
+     *
+     * @param non-empty-list<string> $key_parts
+     * @param array<string, Union> $existing_types
+     * @return array<string, Union>
+     */
+    private static function narrowKeysOfConstants(
+        StatementsAnalyzer $statements_analyzer,
+        array $key_parts,
+        array $existing_types,
+    ): array {
+        $graph = $statements_analyzer->data_flow_graph;
+
+        foreach ($key_parts as $i => $key_part) {
+            $index = $key_parts[$i + 1] ?? '';
+            $array_key = implode('', array_slice($key_parts, 0, $i));
+
+            if ($graph === null
+                || $key_part !== '['
+                || preg_match('/^\$\w+$/D', $index) !== 1
+                || !isset($existing_types[$index])
+                || !str_contains($array_key, '::')
+                || str_contains($array_key, '$')
+            ) {
+                continue;
+            }
+
+            $array_type = $existing_types[$array_key]
+                ?? self::getClassConstantTypeOfKey($statements_analyzer->codebase, $array_key, $statements_analyzer);
+
+            if ($array_type === null
+                || $array_type->isFromTypeVariable()
+                || !array_all(
+                    $array_type->getAtomicTypes(),
+                    static fn(Atomic $atomic): bool => $atomic instanceof TNull
+                        || ($atomic instanceof TKeyedArray && $atomic->fallback_params === null),
+                )
+            ) {
+                continue;
+            }
+
+            $narrowed_nodes = [];
+
+            foreach ($existing_types[$index]->parent_nodes as $node) {
+                $narrowed_node = DataFlowNode::getForNarrowingToScalar($node);
+
+                if ($narrowed_node->id !== $node->id) {
+                    $graph->addNode($narrowed_node);
+                    $graph->addPath($node, $narrowed_node, '=', 0, TaintKind::ALL);
+                }
+
+                $narrowed_nodes[$narrowed_node->id] = $narrowed_node;
+            }
+
+            $existing_types[$index] = $existing_types[$index]->setParentNodes($narrowed_nodes);
+        }
+
+        return $existing_types;
     }
 
     /**
@@ -2508,7 +2596,7 @@ class Reconciler
                 return $existing_keys[$key] ?? Type::getString();
             }
 
-            if (str_starts_with($key, Context::PHP_EXTENSION_VAR_ID_PREFIX)) {
+            if (Context::isSymbolCheckVarId($key)) {
                 return $existing_keys[$key] ?? Type::getBool();
             }
 
