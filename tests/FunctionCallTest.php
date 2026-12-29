@@ -13,7 +13,9 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function array_filter;
 use function array_map;
+use function array_values;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -14592,6 +14594,90 @@ final class FunctionCallTest extends TestCase
         $this->analyzeFile($file_path, $context);
 
         self::assertSame('null', $context->vars_in_scope['$input']->getId());
+    }
+
+    public function testArrayArgumentWhoseAnalysisStopsIsNotCounted(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function replace(string $name): string {
+                    return str_replace(["a", "b", "c"], [$name, Missing::camel($name), "d"], $name);
+                }
+                function replaceSpread(string $name): string {
+                    return str_replace(["a", "b"], ["d", ...Missing::all()], $name);
+                }
+                function replaceKeys(string $name): string {
+                    return str_replace(["a", "b"], [Missing::key() => "c", "z" => "d"], $name);
+                }
+                function combine(): array {
+                    return array_combine(["a", "b"], [1, Missing::go()]);
+                }
+                function thrown(string $name): void {
+                    throw new Exception(str_replace(["a", "b"], ["c", Missing::camel($name)], $name));
+                }
+                function analyzed(string $name): string {
+                    echo str_replace(["a", "b"], ["c"], $name);
+                    return Missing::camel($name);
+                }
+                /** @param non-empty-list<string> $list */
+                function siblingOfAStoppedItem(string $name, array $list): array {
+                    return [
+                        Missing::camel($name),
+                        strtoupper(array_shift($list)),
+                        str_replace(["a", "b"], ["c"], $name),
+                    ];
+                }
+                function replaceAfterAStoppedItem(string $name): array {
+                    return [
+                        str_replace(["a", "b"], ["c", Missing::camel($name)], $name),
+                        str_replace(["a", "b"], ["c", Missing::camel($name)], $name),
+                    ];
+                }
+                function combineAfterAStoppedItem(): array {
+                    return [
+                        Missing::go(),
+                        array_combine(["a", "b"], [1, Missing::go()]),
+                    ];
+                }
+                function eitherFunction(string $name): void {
+                    $function = rand(0, 1) ? "str_replace" : "str_ireplace";
+                    $function(["a", "b"], ["c", Missing::camel($name)], $name);
+                }
+            ',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => "$issue->type $issue->line_from",
+            array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => $issue->type !== 'UnanalyzedCode',
+            ),
+        );
+
+        $this->assertSame(
+            [
+                'UndefinedClass 3',
+                'UndefinedClass 6',
+                'UndefinedClass 9',
+                'UndefinedClass 12',
+                'UndefinedClass 15',
+                'InvalidArgument 18',
+                'UndefinedClass 19',
+                'UndefinedClass 24',
+                'InvalidArgument 26',
+                'UndefinedClass 31',
+                'UndefinedClass 32',
+                'UndefinedClass 37',
+                'UndefinedClass 38',
+                'UndefinedClass 43',
+            ],
+            array_values($issues),
+        );
     }
 
     public function testCurlGetinfoReportsFalseExceptForTheEffectiveUrl(): void

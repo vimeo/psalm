@@ -173,7 +173,9 @@ final class ExpressionAnalyzer
             $context->inside_isset = false;
         }
 
+        // whether this expression stops the analysis, even if another part of the statement did before
         $analysis_was_stopped = $statements_analyzer->analysis_stopped;
+        $statements_analyzer->analysis_stopped = false;
 
         $handled = self::handleExpression(
             $statements_analyzer,
@@ -200,12 +202,14 @@ final class ExpressionAnalyzer
         }
 
         // a part of the expression may have stopped it, whether or not what analyses the expression looks at that
-        if ($handled === false || ($statements_analyzer->analysis_stopped && !$analysis_was_stopped)) {
+        if ($handled === false || $statements_analyzer->analysis_stopped) {
             $statements_analyzer->analysis_stopped = true;
             $statements_analyzer->addStoppingExpr($stmt);
 
             return false;
         }
+
+        $statements_analyzer->analysis_stopped = $analysis_was_stopped;
 
         GlobalStateAnalyzer::propagate($statements_analyzer, $stmt, $context);
 
