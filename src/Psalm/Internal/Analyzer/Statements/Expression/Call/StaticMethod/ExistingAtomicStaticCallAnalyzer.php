@@ -111,13 +111,15 @@ final class ExistingAtomicStaticCallAnalyzer
             $code_location,
         );
 
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+
         $found_generic_params = self::collectClassTemplateParams(
             $codebase,
             $stmt,
             $context,
             $lhs_type_part,
             $method_id,
-            $codebase->classlike_storage_provider->get($method_id->fq_class_name),
+            $codebase->classlike_storage_provider->get(($declaring_method_id ?? $method_id)->fq_class_name),
             $class_storage,
         );
 
@@ -157,7 +159,6 @@ final class ExistingAtomicStaticCallAnalyzer
             ));
         }
 
-        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
         $declaring_method_storage = self::getMethodStorage($codebase, $declaring_method_id ?? $method_id);
 
         // the closures among the arguments take the templates of the method the earlier arguments bind, as for an
@@ -1269,15 +1270,43 @@ final class ExistingAtomicStaticCallAnalyzer
             && ($self_class_storage = $codebase->classlike_storage_provider->get($context->self))
             && $self_class_storage->template_extended_params
         ) {
+            $self_extended_params = [];
+
             foreach ($self_class_storage->template_extended_params as $template_fq_class_name => $extended_types) {
+                $is_trait = $codebase->classlike_storage_provider->has($template_fq_class_name)
+                    && $codebase->classlike_storage_provider->get($template_fq_class_name)->is_trait;
+
                 foreach ($extended_types as $type_key => $extended_type) {
                     // through the classes and traits in between, whose templates are not those of the calling class
-                    $found_generic_params[$type_key][$template_fq_class_name]
-                        = ClassTemplateParamCollector::getExtendedType(
-                            $self_class_storage,
-                            $template_fq_class_name,
-                            $type_key,
-                        ) ?? $extended_type;
+                    $resolved = ClassTemplateParamCollector::getExtendedType(
+                        $self_class_storage,
+                        $template_fq_class_name,
+                        $type_key,
+                    ) ?? $extended_type;
+
+                    if (!$is_trait) {
+                        $self_extended_params[$template_fq_class_name][$type_key] = $resolved;
+                    }
+
+                    // a parent call on a trait method keeps the parent's `@use` binding rather than the child's
+                    if ($is_trait && isset($found_generic_params[$type_key][$template_fq_class_name])) {
+                        continue;
+                    }
+
+                    $found_generic_params[$type_key][$template_fq_class_name] = $resolved;
+                }
+            }
+
+            if ($self_extended_params !== []) {
+                $self_template_result = TemplateResult::fromExtendedParams($self_extended_params);
+
+                foreach ($found_generic_params as $template_name => $types_by_class) {
+                    foreach ($types_by_class as $defining_class => $type) {
+                        if ($type->hasTemplate()) {
+                            $found_generic_params[$template_name][$defining_class]
+                                = TemplateInferredTypeReplacer::replace($type, $self_template_result, $codebase);
+                        }
+                    }
                 }
             }
 

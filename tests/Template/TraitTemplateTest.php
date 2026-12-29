@@ -1557,185 +1557,6 @@ final class TraitTemplateTest extends TestCase
                         }
                     }',
             ],
-            'inheritTraitPropertyTKeyedArray' => [
-                'code' => '<?php
-                    /** @template TValue */
-                    trait A {
-                        /** @psalm-var array{TValue} */
-                        private $foo;
-
-                        /** @psalm-param array{TValue} $foo */
-                        public function __construct(array $foo)
-                        {
-                            $this->foo = $foo;
-                        }
-                    }
-
-                    /** @template TValue */
-                    class B {
-                        /** @use A<TValue> */
-                        use A;
-                    }',
-            ],
-            'inheritTraitPropertyArray' => [
-                'code' => '<?php
-                    /** @template TValue */
-                    trait A {
-                        /** @psalm-var array<TValue> */
-                        private $foo;
-
-                        /** @psalm-param array<TValue> $foo */
-                        public function __construct(array $foo)
-                        {
-                            $this->foo = $foo;
-                        }
-                    }
-
-                    /** @template TValue */
-                    class B {
-                        /** @use A<TValue> */
-                        use A;
-                    }',
-            ],
-            'applyTemplatedValueInTraitProperty' => [
-                'code' => '<?php
-                    /** @template T */
-                    trait ValueTrait {
-                        /** @psalm-param T $value */
-                        public function setValue($value): void {
-                            $this->value = $value;
-                        }
-                    }
-
-                    class C {
-                        /** @use ValueTrait<string> */
-                        use ValueTrait;
-
-                        /** @var string */
-                        private $value;
-
-                        public function __construct(string $value) {
-                            $this->value = $value;
-                        }
-                    }',
-            ],
-            'traitSelfAsParam' => [
-                'code' => '<?php
-                    trait InstancePool {
-                        /**
-                         * @template T as self
-                         * @param callable():?T $callback
-                         * @return ?T
-                         */
-                        public static function getInstance(callable $callback)
-                        {
-                            return $callback();
-                        }
-                    }
-
-                    class Foo
-                    {
-                        use InstancePool;
-                    }
-
-                    class Bar
-                    {
-                        public function a(): void
-                        {
-                            Foo::getInstance(function () {
-                                return new Foo();
-                            });
-                        }
-                    }',
-            ],
-            'templateExtendedGenericTrait' => [
-                'code' => '<?php
-                    /**
-                     * @template F
-                     */
-                    trait Foo {
-                        /**
-                         * @param callable(F): int $callback
-                         */
-                        public function bar(callable $callback): int {
-                            return $callback($this->get());
-                        }
-                    }
-
-                    /**
-                     * @template B
-                     */
-                    class Bar {
-
-                        /**
-                         * @use Foo<B>
-                         */
-                        use Foo;
-
-                        /**
-                         * @param B $value
-                         */
-                        public function __construct(public mixed $value) { }
-
-                        /**
-                         * @return B
-                         */
-                        public function get() {
-                            return $this->value;
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
-            'insteadofTraitMethodWithoutDocblockBindsTheMethodTemplateOfTheParent' => [
-                'code' => '<?php
-                    /** @template T of object */
-                    final class Query {}
-
-                    trait Original
-                    {
-                        /**
-                         * @template T of object
-                         * @param class-string<T> $class
-                         * @param Closure(T, Query<T>): void $callback
-                         */
-                        public function each(string $class, Closure $callback): void {}
-                    }
-
-                    trait Replacement
-                    {
-                        public function each($class, $callback): void {}
-                    }
-
-                    class Base
-                    {
-                        use Original;
-                    }
-
-                    final class Box extends Base
-                    {
-                        use Original, Replacement {
-                            Replacement::each insteadof Original;
-                        }
-                    }
-
-                    function takesStdClass(stdClass $_s): void {}
-
-                    /** @param Query<stdClass> $_q */
-                    function takesQuery(Query $_q): void {}
-
-                    function f(Box $box): void
-                    {
-                        $box->each(stdClass::class, function ($item, $query): void {
-                            takesStdClass($item);
-                            takesQuery($query);
-                        });
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
             'childClassTraitUseOverridesGenericParentTraitUse' => [
                 'code' => '<?php
                     /** @template T */
@@ -1996,6 +1817,308 @@ final class TraitTemplateTest extends TestCase
                     '$first_get===' => 'string',
                     '$second_get===' => 'string',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'childClassTraitUsePreservesParentTraitAliasBinding' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Free {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new RuntimeException();
+                        }
+
+                        /** @return T */
+                        public static function make(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @template T */
+                    abstract class UsesFree {
+                        /** @use Free<T> */
+                        use Free {
+                            get as parentGet;
+                            make as parentMake;
+                        }
+                    }
+
+                    /** @extends UsesFree<int> */
+                    final class Reuses extends UsesFree {
+                        /** @use Free<string> */
+                        use Free;
+
+                        public function callParentGet(): int {
+                            return parent::get();
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @extends UsesFree<U>
+                     */
+                    final class GenericReuses extends UsesFree {
+                        /** @use Free<string> */
+                        use Free;
+                    }
+
+                    abstract class NonGenericUsesFree {
+                        /** @use Free<int> */
+                        use Free {
+                            get as parentGet;
+                        }
+                    }
+
+                    final class NonGenericReuses extends NonGenericUsesFree {
+                        /** @use Free<string> */
+                        use Free;
+
+                        public function callParentGet(): int {
+                            return parent::get();
+                        }
+                    }
+
+                    /** @template T */
+                    abstract class GrandParent {
+                        /** @use Free<T> */
+                        use Free {
+                            get as gpGet;
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @extends GrandParent<U>
+                     */
+                    abstract class Middle extends GrandParent {
+                        /** @use Free<float> */
+                        use Free {
+                            get as midGet;
+                        }
+                    }
+
+                    /** @extends Middle<int> */
+                    final class Leaf extends Middle {
+                        /** @use Free<string> */
+                        use Free;
+                    }
+
+                    $r = new Reuses();
+                    $r_get = $r->get();
+                    $r_parent_get = $r->parentGet();
+                    $r_call_parent = $r->callParentGet();
+                    $r_make = Reuses::make();
+                    $r_parent_make = Reuses::parentMake();
+
+                    /** @var GenericReuses<bool> $gr */
+                    $gr = new GenericReuses();
+                    $gr_get = $gr->get();
+                    $gr_parent_get = $gr->parentGet();
+
+                    $ng = new NonGenericReuses();
+                    $ng_get = $ng->get();
+                    $ng_parent_get = $ng->parentGet();
+                    $ng_call_parent = $ng->callParentGet();
+
+                    $leaf = new Leaf();
+                    $leaf_get = $leaf->get();
+                    $leaf_mid_get = $leaf->midGet();
+                    $leaf_gp_get = $leaf->gpGet();',
+                'assertions' => [
+                    '$r_get===' => 'string',
+                    '$r_parent_get===' => 'int',
+                    '$r_call_parent===' => 'int',
+                    '$r_make===' => 'string',
+                    '$r_parent_make===' => 'int',
+                    '$gr_get===' => 'string',
+                    '$gr_parent_get===' => 'bool',
+                    '$ng_get===' => 'string',
+                    '$ng_parent_get===' => 'int',
+                    '$ng_call_parent===' => 'int',
+                    '$leaf_get===' => 'string',
+                    '$leaf_mid_get===' => 'float',
+                    '$leaf_gp_get===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritTraitPropertyTKeyedArray' => [
+                'code' => '<?php
+                    /** @template TValue */
+                    trait A {
+                        /** @psalm-var array{TValue} */
+                        private $foo;
+
+                        /** @psalm-param array{TValue} $foo */
+                        public function __construct(array $foo)
+                        {
+                            $this->foo = $foo;
+                        }
+                    }
+
+                    /** @template TValue */
+                    class B {
+                        /** @use A<TValue> */
+                        use A;
+                    }',
+            ],
+            'inheritTraitPropertyArray' => [
+                'code' => '<?php
+                    /** @template TValue */
+                    trait A {
+                        /** @psalm-var array<TValue> */
+                        private $foo;
+
+                        /** @psalm-param array<TValue> $foo */
+                        public function __construct(array $foo)
+                        {
+                            $this->foo = $foo;
+                        }
+                    }
+
+                    /** @template TValue */
+                    class B {
+                        /** @use A<TValue> */
+                        use A;
+                    }',
+            ],
+            'applyTemplatedValueInTraitProperty' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait ValueTrait {
+                        /** @psalm-param T $value */
+                        public function setValue($value): void {
+                            $this->value = $value;
+                        }
+                    }
+
+                    class C {
+                        /** @use ValueTrait<string> */
+                        use ValueTrait;
+
+                        /** @var string */
+                        private $value;
+
+                        public function __construct(string $value) {
+                            $this->value = $value;
+                        }
+                    }',
+            ],
+            'traitSelfAsParam' => [
+                'code' => '<?php
+                    trait InstancePool {
+                        /**
+                         * @template T as self
+                         * @param callable():?T $callback
+                         * @return ?T
+                         */
+                        public static function getInstance(callable $callback)
+                        {
+                            return $callback();
+                        }
+                    }
+
+                    class Foo
+                    {
+                        use InstancePool;
+                    }
+
+                    class Bar
+                    {
+                        public function a(): void
+                        {
+                            Foo::getInstance(function () {
+                                return new Foo();
+                            });
+                        }
+                    }',
+            ],
+            'templateExtendedGenericTrait' => [
+                'code' => '<?php
+                    /**
+                     * @template F
+                     */
+                    trait Foo {
+                        /**
+                         * @param callable(F): int $callback
+                         */
+                        public function bar(callable $callback): int {
+                            return $callback($this->get());
+                        }
+                    }
+
+                    /**
+                     * @template B
+                     */
+                    class Bar {
+
+                        /**
+                         * @use Foo<B>
+                         */
+                        use Foo;
+
+                        /**
+                         * @param B $value
+                         */
+                        public function __construct(public mixed $value) { }
+
+                        /**
+                         * @return B
+                         */
+                        public function get() {
+                            return $this->value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'insteadofTraitMethodWithoutDocblockBindsTheMethodTemplateOfTheParent' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Query {}
+
+                    trait Original
+                    {
+                        /**
+                         * @template T of object
+                         * @param class-string<T> $class
+                         * @param Closure(T, Query<T>): void $callback
+                         */
+                        public function each(string $class, Closure $callback): void {}
+                    }
+
+                    trait Replacement
+                    {
+                        public function each($class, $callback): void {}
+                    }
+
+                    class Base
+                    {
+                        use Original;
+                    }
+
+                    final class Box extends Base
+                    {
+                        use Original, Replacement {
+                            Replacement::each insteadof Original;
+                        }
+                    }
+
+                    function takesStdClass(stdClass $_s): void {}
+
+                    /** @param Query<stdClass> $_q */
+                    function takesQuery(Query $_q): void {}
+
+                    function f(Box $box): void
+                    {
+                        $box->each(stdClass::class, function ($item, $query): void {
+                            takesStdClass($item);
+                            takesQuery($query);
+                        });
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -2484,6 +2607,86 @@ final class TraitTemplateTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'childClassTraitUseInvalidTemplateParamIsChecked' => [
+                'code' => '<?php
+                    /** @template T of int */
+                    trait Free {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @template T of int */
+                    abstract class UsesFree {
+                        /** @use Free<T> */
+                        use Free;
+                    }
+
+                    /** @extends UsesFree<int> */
+                    final class Reuses extends UsesFree {
+                        /** @use Free<string> */
+                        use Free;
+                    }',
+                'error_message' => 'InvalidTemplateParam',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'childClassReusesTraitWithoutUseDocblockReportsMissingTemplateParam' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Free {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    abstract class UsesFree {
+                        /** @use Free<int> */
+                        use Free;
+                    }
+
+                    final class Reuses extends UsesFree {
+                        use Free;
+                    }',
+                'error_message' => 'MissingTemplateParam',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'childClassTraitUseInheritedAliasRetainsParentType' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Free {
+                        /** @return T */
+                        public function get(): mixed {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @template T */
+                    abstract class UsesFree {
+                        /** @use Free<T> */
+                        use Free {
+                            get as parentGet;
+                        }
+                    }
+
+                    /** @extends UsesFree<int> */
+                    final class Reuses extends UsesFree {
+                        /** @use Free<string> */
+                        use Free;
+                    }
+
+                    function takesString(string $_s): void {}
+
+                    function f(Reuses $r): void {
+                        takesString($r->parentGet());
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:27:37 - Argument 1 of takesString expects string, but int provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'genericClassImplementingAnInterfaceThroughATraitChecksTheKeyType' => [
                 'code' => '<?php
                     trait IsArrayAccess {
@@ -2903,53 +3106,6 @@ final class TraitTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'MixedMethodCall',
-            ],
-            'childClassTraitUseInvalidTemplateParamIsChecked' => [
-                'code' => '<?php
-                    /** @template T of int */
-                    trait Free {
-                        /** @return T */
-                        public function get(): mixed {
-                            throw new RuntimeException();
-                        }
-                    }
-
-                    /** @template T of int */
-                    abstract class UsesFree {
-                        /** @use Free<T> */
-                        use Free;
-                    }
-
-                    /** @extends UsesFree<int> */
-                    final class Reuses extends UsesFree {
-                        /** @use Free<string> */
-                        use Free;
-                    }',
-                'error_message' => 'InvalidTemplateParam',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
-            'childClassReusesTraitWithoutUseDocblockReportsMissingTemplateParam' => [
-                'code' => '<?php
-                    /** @template T */
-                    trait Free {
-                        /** @return T */
-                        public function get(): mixed {
-                            throw new RuntimeException();
-                        }
-                    }
-
-                    abstract class UsesFree {
-                        /** @use Free<int> */
-                        use Free;
-                    }
-
-                    final class Reuses extends UsesFree {
-                        use Free;
-                    }',
-                'error_message' => 'MissingTemplateParam',
-                'error_levels' => [],
-                'php_version' => '8.0',
             ],
         ];
     }

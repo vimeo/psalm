@@ -130,10 +130,12 @@ final class ClassTemplateParamCollector
                     continue;
                 }
 
-                $extended_type = self::getExtendedType(
+                $extended_type = self::getExtendedTypeForMethod(
+                    $codebase,
                     $static_class_storage,
-                    $candidate_class_storage->name,
+                    $candidate_class_storage,
                     $template_name,
+                    $method_name,
                 );
 
                 if ($extended_type !== null) {
@@ -422,6 +424,82 @@ final class ClassTemplateParamCollector
         return $bound !== null && $bound->getId() === $lhs_type_part->type_params[$offset]->getId()
             ? null
             : $projection;
+    }
+
+    /**
+     * When a trait method appears on an ancestor class (e.g. an inherited trait alias) rather than on
+     * $static_class_storage itself, resolves its trait template from the appearing class's `@use` mapped through
+     * $static_class_storage's inheritance of that appearing class instead of $static_class_storage's own re-import
+     * of the same trait.
+     *
+     * @param lowercase-string|null $method_name
+     */
+    private static function getExtendedTypeForMethod(
+        Codebase $codebase,
+        ClassLikeStorage $static_class_storage,
+        ClassLikeStorage $candidate_class_storage,
+        string $template_name,
+        ?string $method_name,
+    ): ?Union {
+        if ($candidate_class_storage->is_trait && $method_name !== null && !$static_class_storage->is_trait) {
+            $appearing_method_id = $codebase->methods->getAppearingMethodId(
+                new MethodIdentifier($static_class_storage->name, $method_name),
+            );
+
+            if ($appearing_method_id !== null
+                && strtolower($appearing_method_id->fq_class_name) !== strtolower($static_class_storage->name)
+                && $codebase->classlike_storage_provider->has($appearing_method_id->fq_class_name)
+            ) {
+                $appearing_class_storage = $codebase->classlike_storage_provider->get(
+                    $appearing_method_id->fq_class_name,
+                );
+                $appearing_extended_type = self::getExtendedType(
+                    $appearing_class_storage,
+                    $candidate_class_storage->name,
+                    $template_name,
+                );
+
+                if ($appearing_extended_type !== null) {
+                    if ($appearing_extended_type->hasTemplate()
+                        && isset($static_class_storage->template_extended_params[$appearing_class_storage->name])
+                    ) {
+                        $resolved_appearing_params = [];
+
+                        foreach (array_keys(
+                            $static_class_storage->template_extended_params[$appearing_class_storage->name],
+                        ) as $param_name) {
+                            $resolved_param = self::getExtendedType(
+                                $static_class_storage,
+                                $appearing_class_storage->name,
+                                $param_name,
+                            );
+
+                            if ($resolved_param !== null) {
+                                $resolved_appearing_params[$param_name] = $resolved_param;
+                            }
+                        }
+
+                        if ($resolved_appearing_params !== []) {
+                            return TemplateInferredTypeReplacer::replace(
+                                $appearing_extended_type,
+                                TemplateResult::fromExtendedParams([
+                                    $appearing_class_storage->name => $resolved_appearing_params,
+                                ]),
+                                $codebase,
+                            );
+                        }
+                    }
+
+                    return $appearing_extended_type;
+                }
+            }
+        }
+
+        return self::getExtendedType(
+            $static_class_storage,
+            $candidate_class_storage->name,
+            $template_name,
+        );
     }
 
     /**
