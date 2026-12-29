@@ -3636,26 +3636,46 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $type_provider = new NodeDataProvider();
 
-        $method_analyzer->analyze(
-            $method_context,
-            $type_provider,
-            $global_context ? clone $global_context : null,
-        );
+        $global_context = $global_context ? clone $global_context : null;
 
-        if ($stmt->name->name !== '__construct' && $class_context->self) {
-            self::analyzeClassMethodReturnType(
-                $stmt,
-                $method_analyzer,
-                $source,
-                $type_provider,
-                $codebase,
-                $class_storage,
-                $class_context->self,
-                $analyzed_method_id,
-                $actual_method_id,
-                $method_context,
-            );
-        }
+        $analyze = static function () use (
+            $stmt,
+            $method_analyzer,
+            $source,
+            $type_provider,
+            $codebase,
+            $class_storage,
+            $class_context,
+            $global_context,
+            $analyzed_method_id,
+            $actual_method_id,
+            $method_context,
+        ): void {
+            $method_analyzer->analyze($method_context, $type_provider, $global_context);
+
+            if ($stmt->name->name !== '__construct' && $class_context->self) {
+                self::analyzeClassMethodReturnType(
+                    $stmt,
+                    $method_analyzer,
+                    $source,
+                    $type_provider,
+                    $codebase,
+                    $class_storage,
+                    $class_context->self,
+                    $analyzed_method_id,
+                    $actual_method_id,
+                    $method_context,
+                );
+            }
+        };
+
+        IncludedBodies::analyze(
+            $included_file_path . "\0" . $trait_safe_method_id . "\0" . $start,
+            $source,
+            $method_context,
+            $global_context,
+            $analyze,
+        );
 
         // a diff run never skips the own methods of an anonymous class: it is only reached when the code around it is
         // analysed again, which deletes its issues
