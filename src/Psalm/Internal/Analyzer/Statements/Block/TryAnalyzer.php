@@ -1802,14 +1802,14 @@ final class TryAnalyzer
     }
 
     /**
-     * A function call, or a method call without arguments, whose result the analysis remembers
+     * A function or method call whose result the analysis remembers
      *
      * @psalm-pure
      */
     private static function isRememberedCallId(string $var_id): bool
     {
         return ExpressionIdentifier::isFunctionCallId($var_id)
-            || (str_contains($var_id, '->') && str_ends_with($var_id, '()'));
+            || (str_contains($var_id, '->') && str_ends_with($var_id, ')'));
     }
 
     /**
