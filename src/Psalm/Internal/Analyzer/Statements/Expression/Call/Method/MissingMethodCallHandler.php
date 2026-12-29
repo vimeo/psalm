@@ -263,6 +263,12 @@ final class MissingMethodCallHandler
 
             [$pseudo_method_storage, $template_result, $found_generic_params] = $analyze_pseudo_method_args();
 
+            // whatever `__call()` is said to return; the `$this` of the `@method` of a mixin is the mixin
+            $returns_this = $mixin === null
+                && !$runs_on_mixin
+                && $pseudo_method_storage->returns_this
+                && ReturnsThisAnalyzer::mayReturnThis($stmt);
+
             self::analyzePseudoMethodPurity(
                 $statements_analyzer,
                 $codebase,
@@ -280,9 +286,8 @@ final class MissingMethodCallHandler
                 $runs_on_mixin,
             );
 
-            // the `$this` of the `@method` of a mixin is the mixin
-            if ($mixin === null && $pseudo_method_storage->returns_this) {
-                ReturnsThisAnalyzer::markPseudoMethodCallReturningThis($stmt);
+            if ($returns_this) {
+                ReturnsThisAnalyzer::markReturningThis($stmt);
             }
 
             if ($pseudo_method_storage->return_type) {

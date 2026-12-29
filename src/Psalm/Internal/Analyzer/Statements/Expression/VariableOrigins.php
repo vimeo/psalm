@@ -15,6 +15,7 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use function array_all;
 use function array_any;
 use function array_fill_keys;
+use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
@@ -40,20 +41,17 @@ final class VariableOrigins
      */
     public static function isCreated(FunctionLike $function, string $var_id, NodeDataProvider $node_data): ?bool
     {
-        ['given' => $given, 'values' => $values, 'passed' => $passed] = self::find($function);
+        $given = self::find($function)['given'][$var_id] ?? null;
 
-        if (isset($given[$var_id])) {
-            return !array_key_exists($var_id, $values)
-                && !array_any($passed[$var_id] ?? [], $node_data->isWrittenByReference(...))
-                    ? $given[$var_id]
-                    : null;
+        if ($given !== null) {
+            return self::isPassedByReference($function, $var_id, $node_data) ? null : $given;
         }
 
-        $assigned = self::getAssignedValues($function, $var_id, $node_data);
+        $values = self::getAssignedValues($function, $var_id, $node_data);
 
-        return $assigned !== null
+        return $values !== null
             && array_all(
-                $assigned,
+                $values,
                 static fn(Expr $value): bool => $value instanceof Expr\New_ || $value instanceof Expr\Clone_,
             )
                 ? true
@@ -72,18 +70,28 @@ final class VariableOrigins
         string $var_id,
         NodeDataProvider $node_data,
     ): ?array {
-        ['given' => $given, 'values' => $values, 'passed' => $passed] = self::find($function);
+        return self::isPassedByReference($function, $var_id, $node_data)
+            ? null
+            : self::find($function)['values'][$var_id] ?? null;
+    }
 
-        return !isset($given[$var_id])
-            && !array_any($passed[$var_id] ?? [], $node_data->isWrittenByReference(...))
-                ? $values[$var_id] ?? null
-                : null;
+    private static function isPassedByReference(
+        FunctionLike $function,
+        string $var_id,
+        NodeDataProvider $node_data,
+    ): bool {
+        $passed = self::find($function)['passed'];
+
+        return array_any(
+            [...$passed[$var_id] ?? [], ...$passed[self::ANY_VARIABLE] ?? []],
+            $node_data->isWrittenByReference(...),
+        );
     }
 
     /**
      * What the assignments of the function-like tell: the values it assigns to each variable, null when it may get
-     * others. The variables it is given, and those it passes to calls, are kept apart: only the analysis of a call
-     * tells whether it takes them by reference.
+     * others. The variables it is given and never assigns, and those it passes to calls, are kept apart: only the
+     * analysis of a call tells whether it takes them by reference.
      *
      * @return array{
      *     given: array<string, bool>,
@@ -142,8 +150,8 @@ final class VariableOrigins
             }
 
             if ($node instanceof Node\Arg) {
-                if ($node->value instanceof Variable && is_string($node->value->name)) {
-                    $passed['$' . $node->value->name][] = $node->value;
+                if ($node->value instanceof Variable) {
+                    $passed[self::getId($node->value)][] = $node->value;
                 }
 
                 continue;
@@ -162,6 +170,11 @@ final class VariableOrigins
 
         if (array_key_exists(self::ANY_VARIABLE, $values)) {
             $values = array_fill_keys(array_keys($values), null);
+        }
+
+        foreach (array_intersect_key($given, $values) as $id => $_) {
+            $values[$id] = null;
+            unset($given[$id]);
         }
 
         $origins = ['given' => $given, 'values' => $values, 'passed' => $passed];
@@ -212,6 +225,12 @@ final class VariableOrigins
         };
     }
 
+    /** @psalm-capabilities read-props */
+    private static function getId(Variable $variable): string
+    {
+        return is_string($variable->name) ? '$' . $variable->name : self::ANY_VARIABLE;
+    }
+
     /**
      * The variables an assignment to the target assigns: none for `$a->p` or `$a['k']`, which leave `$a` as it is
      *
@@ -221,7 +240,7 @@ final class VariableOrigins
     private static function getAssignedVariables(Node $target): array
     {
         if ($target instanceof Variable) {
-            return [is_string($target->name) ? '$' . $target->name : self::ANY_VARIABLE];
+            return [self::getId($target)];
         }
 
         $ids = [];
