@@ -10,5 +10,5 @@ namespace Psalm\Issue;
 final class UnsafeStaticAccess extends ClassIssue
 {
     public const ERROR_LEVEL = 2;
-    public const SHORTCODE = 413;
+    public const SHORTCODE = 426;
 }

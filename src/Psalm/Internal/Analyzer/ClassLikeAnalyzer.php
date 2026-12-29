@@ -1117,11 +1117,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
         $class_storage = $statements_analyzer->codebase->classlike_storage_provider->get($context->self);
 
-        if ($class_storage->final
-            || $class_storage->final_from_docblock
-            || $class_storage->anonymous
-            || $class_storage->is_enum
-        ) {
+        // `@final` classes and enums are final too
+        if ($class_storage->final || $class_storage->anonymous) {
             return;
         }
 
