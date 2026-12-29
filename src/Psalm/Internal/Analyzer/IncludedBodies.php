@@ -163,6 +163,12 @@ final class IncludedBodies
         }
     }
 
+    /** @psalm-capabilities read-globals */
+    public static function isRecording(): bool
+    {
+        return self::$answers !== null;
+    }
+
     /**
      * Asks the file including the code being analysed. $question names all that the answer depends on beside $includer.
      *
