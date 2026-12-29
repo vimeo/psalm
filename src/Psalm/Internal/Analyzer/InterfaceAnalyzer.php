@@ -184,6 +184,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
         );
 
         $interface_context = new Context($this->getFQCLN());
+        $interface_context->in_cli_only_class = $class_context->in_cli_only_class;
 
         AttributesAnalyzer::analyze(
             $this,
@@ -275,7 +276,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 }
 
                 $member_stmts[] = $stmt;
-                AttributesAnalyzer::reportPlaceholders($this, $stmt->attrGroups, $suppressed_issues);
+                AttributesAnalyzer::reportArgumentErrors($this, $stmt->attrGroups, $suppressed_issues);
                 self::checkDeprecatedConstantNames(
                     $this,
                     $stmt,

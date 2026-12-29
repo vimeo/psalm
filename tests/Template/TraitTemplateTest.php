@@ -187,6 +187,95 @@ final class TraitTemplateTest extends TestCase
                         public function accept(BarInterface $bar): void {}
                     }',
             ],
+            'closureInAClosureOfATraitMethodTakesTheTemplateOfTheUsingClass' => [
+                'code' => '<?php
+                    /** @template V */
+                    class Coll {
+                        /** @param callable(V): mixed $_f */
+                        public function each(callable $_f): void {}
+                    }
+
+                    /** @template TValue */
+                    trait Builds {
+                        /**
+                         * @param Coll<TValue> $items
+                         * @param callable(TValue): mixed $callback
+                         */
+                        public function build(Coll $items, callable $callback): void {
+                            $run = function () use ($items, $callback): void {
+                                $items->each(function ($item) use ($callback): void {
+                                    $callback($item);
+                                });
+                            };
+                            $run();
+                        }
+                    }
+
+                    /** @template TModel of stdClass */
+                    class Builder {
+                        /** @use Builds<TModel> */
+                        use Builds;
+                    }',
+            ],
+            'templatedFunctionCalledInAClosureOfATraitMethodTakesTheTemplateOfTheUsingClass' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @param A $value
+                     * @param callable(A): mixed $callback
+                     */
+                    function apply($value, callable $callback): void {
+                        $callback($value);
+                    }
+
+                    /** @template TValue */
+                    trait Builds {
+                        /**
+                         * @param TValue $value
+                         * @param callable(TValue): mixed $callback
+                         */
+                        public function build($value, callable $callback): void {
+                            $run = function () use ($value, $callback): void {
+                                apply($value, function ($item) use ($callback): void {
+                                    $callback($item);
+                                });
+                            };
+                            $run();
+                        }
+                    }
+
+                    /** @template TModel of stdClass */
+                    class Builder {
+                        /** @use Builds<TModel> */
+                        use Builds;
+                    }',
+            ],
+            'arrowFunctionsNestedInATraitMethodTakeTheTemplateOfTheUsingClass' => [
+                'code' => '<?php
+                    /** @template V */
+                    class Coll {
+                        /** @param callable(V): mixed $_f */
+                        public function each(callable $_f): int { return 1; }
+                    }
+
+                    /** @template TValue */
+                    trait Builds {
+                        /**
+                         * @param Coll<TValue> $items
+                         * @param callable(TValue): int $callback
+                         */
+                        public function build(Coll $items, callable $callback): void {
+                            $run = fn(): int => $items->each(fn($item): int => $callback($item));
+                            $run();
+                        }
+                    }
+
+                    /** @template TModel of stdClass */
+                    class Builder {
+                        /** @use Builds<TModel> */
+                        use Builds;
+                    }',
+            ],
             'traitMethodPassesItsCallableOfTheTraitTemplateToATemplatedFunction' => [
                 'code' => '<?php
                     /**
@@ -568,6 +657,37 @@ final class TraitTemplateTest extends TestCase
                         public function take(DateTime $d): void {}
                     }',
             ],
+            'usingATraitWithoutArgumentsKeepsWhatItBindsForItsOwnTraits' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @template T */
+                    trait Holder {
+                        /** @var list<T> */
+                        public array $items = [];
+
+                        /** @return T|null */
+                        public function first(): mixed {
+                            return $this->items[0] ?? null;
+                        }
+                    }
+
+                    /** @template O = string */
+                    trait FooHolder {
+                        /** @use Holder<Foo> */
+                        use Holder;
+                    }
+
+                    final class C {
+                        use FooHolder;
+                    }
+
+                    $a = (new C())->first();
+                    /** @psalm-check-type-exact $a = Foo|null */',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'traitUsedWithDifferentTypesBindsEachOfThem' => [
                 'code' => '<?php
                     /** @template T of object */
@@ -662,6 +782,74 @@ final class TraitTemplateTest extends TestCase
 
                         public function make(): b {
                             return new b;
+                        }
+                    }',
+            ],
+            'staticInTheTypeArgumentsOfAUsedTrait' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /** @template T of Model */
+                    class Factory {}
+
+                    /** @template T of Factory */
+                    trait HasFactory {
+                        /** @return T|null */
+                        public static function factory(): ?Factory {
+                            return null;
+                        }
+                    }
+
+                    class Post extends Model {
+                        /** @use HasFactory<Factory<static>> */
+                        use HasFactory;
+                    }
+
+                    $factory = Post::factory();',
+                'assertions' => ['$factory===' => 'Factory<Post>|null'],
+            ],
+            'staticInTheTypeArgumentsOfAnExtendedClassAnInterfaceAndATraitOfATrait' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /** @template T of Model */
+                    class Factory {}
+
+                    /** @template T of Factory */
+                    interface MakesFactory {}
+
+                    /** @template T of Factory */
+                    class Base extends Model {}
+
+                    /** @template T of Factory */
+                    trait HasFactory {}
+
+                    trait UsesFactory {
+                        /** @use HasFactory<Factory<static>> */
+                        use HasFactory;
+                    }
+
+                    /**
+                     * @extends Base<Factory<static>>
+                     * @implements MakesFactory<Factory<static>>
+                     */
+                    class Post extends Base implements MakesFactory {
+                        use UsesFactory;
+                    }',
+            ],
+            'staticInTheTypeArgumentOfATemplateBoundByStatic' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait HasModel {}
+
+                    /** @template T of static */
+                    class Model {
+                        /** @use HasModel<Model<static>> */
+                        use HasModel;
+
+                        /** @return Model<static> */
+                        public function get(): Model {
+                            throw new Exception();
                         }
                     }',
             ],
@@ -1660,6 +1848,22 @@ final class TraitTemplateTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:35 - Method FooInterface::reset does not exist',
             ],
+            'staticOfAnotherClassInTheTypeArgumentsOfAUsedTrait' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /** @template T of Model */
+                    class Factory {}
+
+                    /** @template T of Factory */
+                    trait HasFactory {}
+
+                    class Post {
+                        /** @use HasFactory<Factory<static>> */
+                        use HasFactory;
+                    }',
+                'error_message' => 'Extended template param T of Factory<static> expects type Model, type Post&static given',
+            ],
             'traitMethodPassesItsCallableOfAnotherUseTypeToATemplatedFunction' => [
                 'code' => '<?php
                     /**
@@ -1741,6 +1945,37 @@ final class TraitTemplateTest extends TestCase
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:47 - Argument 1 expects TValue:Coll as mixed, but TKey:Coll as array-key provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'closureInAClosureOfATraitMethodDoesNotTakeTheBoundForTheTemplate' => [
+                'code' => '<?php
+                    /** @template V */
+                    class Coll {
+                        /** @param callable(V): mixed $_f */
+                        public function each(callable $_f): void {}
+                    }
+
+                    /** @template TValue of object */
+                    trait Builds {
+                        /**
+                         * @param Coll<TValue> $items
+                         * @param callable(TValue): mixed $callback
+                         */
+                        public function build(Coll $items, callable $callback): void {
+                            $run = function () use ($items, $callback): void {
+                                $items->each(function ($_item) use ($callback): void {
+                                    $callback(new stdClass());
+                                });
+                            };
+                            $run();
+                        }
+                    }
+
+                    /** @template TModel of stdClass */
+                    class Builder {
+                        /** @use Builds<TModel> */
+                        use Builds;
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:47',
             ],
             'traitMethodReturningNeitherItsTemplateNorTheUseTypeIsStillReported' => [
                 'code' => '<?php

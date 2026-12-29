@@ -326,6 +326,8 @@ final class CallableTemplateTest extends TestCase
                 'assertions' => [
                     '$items===' => 'list<2>',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'templateOfACallableNamedLikeAClassIsTheTemplate' => [
                 'code' => '<?php
@@ -455,7 +457,7 @@ final class CallableTemplateTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
-                'php_version' => '8.0',
+                'php_version' => '8.1',
             ],
             'untypedClosureLiteralForAGenericCallableIsGeneric' => [
                 'code' => '<?php
@@ -1533,6 +1535,8 @@ final class CallableTemplateTest extends TestCase
                     function plain(Closure $f): int { return $f(0, "wrong"); }
                     function demo(): int { $cb = firstInt(...); return plain($cb); }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:78 - Argument 1 of plain expects',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'callableTemplateNamedLikeAnAlias' => [
                 'code' => '<?php
