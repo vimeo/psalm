@@ -2404,6 +2404,11 @@ final class AssertionFinder
                 $names_one_class = $stmt_class_type->isSingleAtomic();
 
                 foreach ($stmt_class_type->getAtomicTypes() as $atomic_type) {
+                    // instanceof throws for these
+                    if ($atomic_type instanceof TNull || $atomic_type instanceof TFalse) {
+                        continue;
+                    }
+
                     // a class-string only bounds the class: the object may be of any subclass of it, so the
                     // check isn't redundant, and its negation tells nothing; the same for one class of several
                     if ($atomic_type instanceof TLiteralClassString) {
