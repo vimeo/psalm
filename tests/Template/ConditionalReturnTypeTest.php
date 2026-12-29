@@ -1664,6 +1664,49 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'conditionNamingATemplateAParamNamesBindsItFromAClassStringOfATemplateOfTheCaller' => [
+                'code' => '<?php
+                    interface Manager {
+                        /**
+                         * @template T of object
+                         * @param string|class-string<T> $className
+                         * @return ($className is class-string<T> ? T : object)
+                         */
+                        public function get(string $className): object;
+
+                        /**
+                         * @template T of object
+                         * @param class-string<T>|null $className
+                         * @return ($className is class-string<T> ? T : object)
+                         */
+                        public function getOrNull(?string $className): object;
+                    }
+
+                    final class Locator {
+                        public function __construct(private Manager $m) {}
+
+                        /**
+                         * @template U of object
+                         * @param class-string<U> $id
+                         * @return U
+                         */
+                        public function get(string $id): object {
+                            return $this->m->get($id);
+                        }
+
+                        /**
+                         * @template U of object
+                         * @param class-string<U> $id
+                         * @return U
+                         */
+                        public function getOrNull(string $id): object {
+                            return $this->m->getOrNull($id);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'conditionNamingABoundedTemplateNoParamNamesGivesItsBoundForAnyClassName' => [
                 'code' => '<?php
                     class Foo {}

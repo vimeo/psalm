@@ -1771,9 +1771,12 @@ final class TemplateInferredTypeReplacer
         $unbound_template_types = [];
 
         foreach ($template_collector->getTemplateTypes() as $template) {
-            // a template no argument binds has the bound never
-            if (array_all(
-                $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? [],
+            $bounds = $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? [];
+
+            // a template of the callee that no argument binds has the bound never; one without bounds isn't the
+            // callee's, e.g. the template of the caller in a class-string<U> argument
+            if ($bounds !== [] && array_all(
+                $bounds,
                 static fn(TemplateBound $bound): bool => $bound->type->isNever(),
             )) {
                 $unbound_template_types[$template->param_name][$template->defining_class] = $template->as;
