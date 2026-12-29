@@ -119,7 +119,11 @@ final class VariableFetchAnalyzer
             }
         } elseif ($array_assignment || $assigned_to_reference) {
             self::createVariable($statements_analyzer, $stmt, $var_name, $context, $assigned_to_reference);
-        } elseif (!$context->inside_isset || $statements_analyzer->getSource() instanceof FunctionLikeAnalyzer) {
+        } elseif (!$context->inside_isset
+            || ($statements_analyzer->getSource() instanceof FunctionLikeAnalyzer
+                // what `isset()` checks may be a variable the included file defined
+                && !$statements_analyzer->included_unanalyzed_file)
+        ) {
             self::analyzeUndefinedVariable($statements_analyzer, $stmt, $var_name, $context);
         }
 
@@ -461,19 +465,22 @@ final class VariableFetchAnalyzer
         Context $context,
         bool $assigned_to_reference,
     ): void {
+        $location = new CodeLocation($statements_analyzer, $stmt);
         $type = $assigned_to_reference ? Type::getNull() : Type::getEmptyArray();
-
-        $context->vars_in_scope[$var_name] = $type;
-        $context->vars_possibly_in_scope[$var_name] = true;
 
         // it might have been defined first in another if/else branch
         if (!$statements_analyzer->hasVariable($var_name)) {
-            $statements_analyzer->registerVariable(
-                $var_name,
-                new CodeLocation($statements_analyzer, $stmt),
-                $context->branch_point,
-            );
+            $statements_analyzer->registerVariable($var_name, $location, $context->branch_point);
         }
+
+        if ($statements_analyzer->variable_use_graph && !$assigned_to_reference) {
+            // binding an item under an unknown key doesn't assign the array again: its reads are linked to its creation
+            $assignment_node = DataFlowNode::getForAssignment($var_name, $location);
+            $type = $type->setParentNodes([$assignment_node->id => $assignment_node]);
+        }
+
+        $context->vars_in_scope[$var_name] = $type;
+        $context->vars_possibly_in_scope[$var_name] = true;
 
         $type = self::taintVariable($statements_analyzer, $context, $var_name, $type, $stmt);
         $statements_analyzer->node_data->setType($stmt, $type);
@@ -703,12 +710,7 @@ final class VariableFetchAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         // Add superglobal server taint sources
-        if ($var_name === '$_GET'
-            || $var_name === '$_POST'
-            || $var_name === '$_COOKIE'
-            || $var_name === '$_REQUEST'
-            || $var_name === '$_ENV'
-        ) {
+        if (in_array($var_name, ['$_GET', '$_POST', '$_COOKIE', '$_REQUEST', '$_ENV'], true)) {
             $taints = $codebase->getInputTaints();
         } else {
             $taints = 0;

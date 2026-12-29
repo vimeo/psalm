@@ -18,6 +18,7 @@ use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
@@ -29,6 +30,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_key_last;
 use function in_array;
 
@@ -239,9 +241,38 @@ final class CallPurityResolver
      * getCallCapabilities()): its capabilities, with those that depend on its arguments
      * ({@see FunctionLikeStorage::$conditional_capabilities}) resolved for the arguments of the call
      *
+     * @param FunctionLikeStorage $storage of a method or a named function: a closure may have a `$this`
      * @return CapabilitySet
      */
     public static function getOwnCapabilities(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        ?TemplateResult $template_result,
+    ): int {
+        $capabilities = self::getDeclaredCapabilities($codebase, $storage, $template_result);
+
+        // without a `$this`, it may only write that of a closure, which an object it is given or a global may hold;
+        // no parameter declares what func_get_args() gives
+        if (($capabilities & Capabilities::WRITE_THIS_PROPS) !== 0
+            && $capabilities !== Capabilities::ALL
+            && (!$storage instanceof MethodStorage || $storage->is_static)
+            && ($capabilities & Capabilities::READ_GLOBALS) === 0
+            && !$storage->variadic
+            && !array_any(
+                $storage->params,
+                static fn(FunctionLikeParameter $param): bool => $param->type?->holdsNoObject() !== true,
+            )
+        ) {
+            return $capabilities & ~Capabilities::WRITE_THIS_PROPS;
+        }
+
+        return $capabilities;
+    }
+
+    /**
+     * @return CapabilitySet
+     */
+    private static function getDeclaredCapabilities(
         Codebase $codebase,
         FunctionLikeStorage $storage,
         ?TemplateResult $template_result,
