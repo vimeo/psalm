@@ -1651,6 +1651,59 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'arraysGivenToAnIterableWidenItsTypeVariables' => [
+                'code' => '<?php
+                    /**
+                     * @template K
+                     * @template V
+                     */
+                    final class Pairs {
+                        /** @var list<K> */
+                        public array $keys;
+                        /** @var list<V> */
+                        public array $values;
+
+                        /**
+                         * @param K $key
+                         * @param V $value
+                         */
+                        public function __construct(mixed $key, mixed $value) {
+                            $this->keys = [$key];
+                            $this->values = [$value];
+                        }
+
+                        /** @param iterable<K, V> $pairs */
+                        public function add(iterable $pairs): void {
+                            foreach ($pairs as $key => $value) {
+                                $this->keys[] = $key;
+                                $this->values[] = $value;
+                            }
+                        }
+                    }
+
+                    $list = new Pairs(0, "a");
+                    $list->add([1.5, true]);
+                    $list_key = $list->keys[0];
+                    $list_value = $list->values[0];
+
+                    $shape = new Pairs("a", 1);
+                    $shape->add(["b" => null]);
+                    $shape_key = $shape->keys[0];
+                    $shape_value = $shape->values[0];
+
+                    $empty = new Pairs("a", 1);
+                    $empty->add([]);
+                    $empty_value = $empty->values[0];',
+                'assertions' => [
+                    '$list_key===' => 'int<0, 1>',
+                    '$list_value===' => '\'a\'|float(1.5)|true',
+                    '$shape_key===' => '\'a\'|\'b\'',
+                    '$shape_value===' => '1|null',
+                    '$empty_value===' => '1',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'objectsBuiltEmptyFilledOnOneBranch' => [
                 'code' => '<?php
                     /** @template T */
@@ -7788,6 +7841,56 @@ final class TypeVariableTest extends TestCase
                     $bag->each(static function (int $item): void { echo $item; });',
                 'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:16:32 - Type \'hello\' should be a subtype of int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayGivenToAnIterableOfATypeVariableBoundedByObject' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Bag {
+                        /** @param T $first */
+                        public function __construct(public object $first) {}
+
+                        /** @param iterable<T> $more */
+                        public function add(iterable $more): void {
+                            foreach ($more as $item) {
+                                $this->first = $item;
+                            }
+                        }
+                    }
+
+                    /** @param array<int> $ints */
+                    function f(array $ints): void {
+                        $bag = new Bag(new stdClass());
+                        $bag->add($ints);
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:18:35 - Type int should be a subtype of object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'mixedArrayGivenToAnIterableOfATypeVariable' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Bag {
+                        /** @param T $first */
+                        public function __construct(public object $first) {}
+
+                        /** @param iterable<T> $more */
+                        public function add(iterable $more): void {
+                            foreach ($more as $item) {
+                                $this->first = $item;
+                            }
+                        }
+                    }
+
+                    /** @return Bag<stdClass> */
+                    function f(array $more): Bag {
+                        $bag = new Bag(new stdClass());
+                        $bag->add($more);
+                        return $bag;
+                    }',
+                'error_message' => 'MixedReturnTypeCoercion',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
