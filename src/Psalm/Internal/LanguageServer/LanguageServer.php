@@ -1370,10 +1370,9 @@ final class LanguageServer extends Dispatcher
     }
 
     /**
-     * @return static
      * @psalm-mutation-free
      */
-    public function __get(string $_prop_name): self
+    public function __get(string $_prop_name): static
     {
         return $this;
     }

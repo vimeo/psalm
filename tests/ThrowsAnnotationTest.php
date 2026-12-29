@@ -797,6 +797,35 @@ final class ThrowsAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testThrowOfAConditionInAGroupOfSwitchTrueCases(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('MissingThrowsDocblock');
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @throws RuntimeException */
+                function a(int $i): bool {
+                    return $i > 1 ? true : throw new RuntimeException();
+                }
+
+                function f(int $i): int {
+                    switch (true) {
+                        case $i === 3:
+                        case a($i):
+                        case $i === 4:
+                            return 1;
+                        default:
+                            return 2;
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testThrowOfAnImpossibleDefaultIsNotReported(): void
     {
         Config::getInstance()->check_for_throws_docblock = true;
@@ -2851,6 +2880,8 @@ final class ThrowsAnnotationTest extends TestCase
      */
     public function testPseudoMethodThrowsNotPropagatedForFirstClassCallable(): void
     {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
         Config::getInstance()->check_for_throws_docblock = true;
 
         $this->addFile(
@@ -2881,6 +2912,8 @@ final class ThrowsAnnotationTest extends TestCase
      */
     public function testPseudoMethodThrowsNotPropagatedForFirstClassCallableWithoutMagicCall(): void
     {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
         Config::getInstance()->check_for_throws_docblock = true;
         Config::getInstance()->use_phpdoc_method_without_magic_or_parent = true;
 
@@ -3004,6 +3037,8 @@ final class ThrowsAnnotationTest extends TestCase
      */
     public function testPseudoStaticMethodThrowsNotPropagatedForFirstClassCallable(): void
     {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
         Config::getInstance()->check_for_throws_docblock = true;
 
         $this->addFile(

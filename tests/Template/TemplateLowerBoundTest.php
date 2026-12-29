@@ -874,6 +874,108 @@ final class TemplateLowerBoundTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'classStringOfTemplateSatisfiesClassStringLowerBound' => [
+                'code' => self::ANIMALS . '
+                    /** @template T super class-string<Cat> */
+                    interface Base {}
+
+                    /** @template T super class-string<Kitten> */
+                    interface SubBase {}
+
+                    /**
+                     * @template T of object super Cat
+                     * @extends Base<class-string<T>>
+                     * @extends SubBase<class-string<T>>
+                     */
+                    interface Child extends Base, SubBase {}
+
+                    /** @extends Base<class-string<Animal>> */
+                    interface Concrete extends Base {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classStringOfTemplateSatisfiesLiteralClassStringLowerBound' => [
+                'code' => self::ANIMALS . '
+                    /** @template T super Cat::class */
+                    interface Base {}
+
+                    /**
+                     * @template T of object super Cat
+                     * @extends Base<class-string<T>>
+                     */
+                    interface Child extends Base {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classStringOfTemplateBoundedByTemplateSatisfiesLowerBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    /** @template A of object */
+                    interface Base {
+                        /**
+                         * @template B super class-string<A>
+                         * @param Box<B> $v
+                         */
+                        public function put(Box $v): void;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @template U of T
+                     * @param Base<U> $base
+                     * @param Box<class-string<T>> $box
+                     */
+                    function pass(Base $base, Box $box): void {
+                        $base->put($box);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classStringOfTemplateWithUnknownObjectLowerBound' => [
+                'code' => '<?php
+                    /** @template T super class-string<callable-object> */
+                    interface Base {}
+
+                    /**
+                     * @template T of object super callable-object
+                     * @extends Base<class-string<T>>
+                     */
+                    interface Child extends Base {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classStringOfTemplateInterfaceAndEnumLowerBound' => [
+                'code' => '<?php
+                    interface Marker {}
+                    enum Suit { case Hearts; }
+
+                    /** @template T super interface-string<Marker> */
+                    interface IfaceBase {}
+
+                    /**
+                     * @template T of object super Marker
+                     * @extends IfaceBase<interface-string<T>>
+                     */
+                    interface IfaceChild extends IfaceBase {}
+
+                    /** @template T super enum-string<Suit> */
+                    interface EnumBase {}
+
+                    /**
+                     * @template T of object super Suit
+                     * @extends EnumBase<enum-string<T>>
+                     */
+                    interface EnumChild extends EnumBase {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
 
             // bodies
             'starOfChildTakesItsLowerBoundThroughInheritedMethod' => [
@@ -1104,6 +1206,28 @@ final class TemplateLowerBoundTest extends TestCase
                     }
                     final class Child extends Base {}
                     (new Child())->run(function (Child $c): void {});',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'classStringOfTemplateBodyAcceptsGetClassAndClassString' => [
+                'code' => self::ANIMALS . '
+                    /**
+                     * @template T of object super Cat
+                     * @return class-string<T>
+                     */
+                    function fromGetClass(Cat $cat): string {
+                        return get_class($cat);
+                    }
+
+                    /**
+                     * @template T of object super Cat
+                     * @param class-string<Cat> $c
+                     * @return class-string<T>
+                     */
+                    function fromClassString(string $c): string {
+                        return $c;
+                    }',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -2377,6 +2501,107 @@ final class TemplateLowerBoundTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'classStringOfTemplateWithoutLowerBoundRejectedForClassStringLowerBound' => [
+                'code' => self::ANIMALS . '
+                    /** @template T super class-string<Cat> */
+                    interface Base {}
+
+                    /**
+                     * @template T of Animal
+                     * @extends Base<class-string<T>>
+                     */
+                    interface Child extends Base {}',
+                'error_message' => 'InvalidTemplateParam',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'classStringOfTemplateWithNarrowerLowerBoundRejectedForClassStringLowerBound' => [
+                'code' => self::ANIMALS . '
+                    /** @template T super class-string<Animal> */
+                    interface Base {}
+
+                    /**
+                     * @template T of object super Cat
+                     * @extends Base<class-string<T>>
+                     */
+                    interface Child extends Base {}',
+                'error_message' => 'InvalidTemplateParam',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'classStringOfTemplateWithNarrowerLowerBoundRejectedForLiteralClassStringLowerBound' => [
+                'code' => self::ANIMALS . '
+                    /** @template T super Cat::class */
+                    interface Base {}
+
+                    /**
+                     * @template T of object super Kitten
+                     * @extends Base<class-string<T>>
+                     */
+                    interface Child extends Base {}',
+                'error_message' => 'InvalidTemplateParam',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'classStringOfTemplateUnrelatedTemplateRejectedForClassStringLowerBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    /** @template A of object */
+                    interface Base {
+                        /**
+                         * @template B super class-string<A>
+                         * @param Box<B> $v
+                         */
+                        public function put(Box $v): void;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @template U of object
+                     * @param Base<U> $base
+                     * @param Box<class-string<T>> $box
+                     */
+                    function pass(Base $base, Box $box): void {
+                        $base->put($box);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'classStringOfTemplateInterfaceStringRejectedForClassStringLowerBound' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    /** @template T super class-string<Marker> */
+                    interface Base {}
+
+                    /**
+                     * @template T of object super Marker
+                     * @extends Base<interface-string<T>>
+                     */
+                    interface Child extends Base {}',
+                'error_message' => 'InvalidTemplateParam',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'classStringOfTemplateEnumStringRejectedForClassStringLowerBound' => [
+                'code' => '<?php
+                    enum Suit { case Hearts; }
+
+                    /** @template T super class-string<Suit> */
+                    interface Base {}
+
+                    /**
+                     * @template T of object super Suit
+                     * @extends Base<enum-string<T>>
+                     */
+                    interface Child extends Base {}',
+                'error_message' => 'InvalidTemplateParam',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
 
             // bodies
             'valueLacksMethodsOfLowerBound' => [
@@ -2424,6 +2649,45 @@ final class TemplateLowerBoundTest extends TestCase
                         public function x(): void { $this->putAll(null); }
                     }',
                 'error_message' => 'NullArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'classStringOfTemplateBodyRejectsUnrelatedClassLiteral' => [
+                'code' => self::ANIMALS . '
+                    /**
+                     * @template T of Animal super Cat
+                     * @return class-string<T>
+                     */
+                    function fromLiteral(): string {
+                        return stdClass::class;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'classStringOfTemplateBodyRejectsSuperClassGetClass' => [
+                'code' => self::ANIMALS . '
+                    /**
+                     * @template T of object super Cat
+                     * @return class-string<T>
+                     */
+                    function fromGetClass(Animal $animal): string {
+                        return get_class($animal);
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'classStringOfTemplateBodyRejectsClassLiteralForInterfaceString' => [
+                'code' => self::ANIMALS . '
+                    /**
+                     * @template T of object super Cat
+                     * @return interface-string<T>
+                     */
+                    function fromLiteral(): string {
+                        return Cat::class;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -2666,7 +2930,7 @@ final class TemplateLowerBoundTest extends TestCase
                      */
                     function each(callable $cb, mixed ...$rest): void { foreach ($rest as $r) { $cb($r); } }
                     each(function (int $x): void {}, 1, ...["s"]);',
-                'error_message' => 'Type \'s\'|1 should be a subtype of 1',
+                'error_message' => 'Type \'s\'|1 should be a subtype of int',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

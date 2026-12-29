@@ -1170,13 +1170,14 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         MethodIdentifier $method_id,
         array $intersection_siblings,
     ): bool {
-        foreach (self::getIntersectionMethodIds($codebase, $method_id, $intersection_siblings) as $sibling_method_id) {
-            if (MethodAnalyzer::isMethodVisible($sibling_method_id, $context, $statements_analyzer)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            self::getIntersectionMethodIds($codebase, $method_id, $intersection_siblings),
+            static fn(MethodIdentifier $sibling_method_id): bool => MethodAnalyzer::isMethodVisible(
+                $sibling_method_id,
+                $context,
+                $statements_analyzer,
+            ),
+        );
     }
 
     /**

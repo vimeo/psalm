@@ -187,6 +187,25 @@ final class ArrayAccessTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testEnsureArrayOffsetsExistAfterIssetOfANestedOffsetOfAMixedItem(): void
+    {
+        Config::getInstance()->ensure_array_string_offsets_exist = true;
+        Config::getInstance()->setCustomErrorLevel('MixedArrayAccess', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array<array-key, mixed> $composer */
+                function f(array $composer): void {
+                    if (isset($composer["config"]["platform"]["php"])) {
+                        echo gettype($composer["config"]["platform"]["php"]);
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testEnsureArrayOffsetsExistAfterAssigningTheIssetKey(): void
     {
         $this->expectException(CodeException::class);

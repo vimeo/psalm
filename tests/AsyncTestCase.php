@@ -162,7 +162,7 @@ abstract class AsyncTestCase extends BaseTestCase
     public static function assertArrayKeysAreStrings(array $array, string $message = ''): void
     {
         $validKeys = array_filter($array, is_string(...), ARRAY_FILTER_USE_KEY);
-        self::assertTrue(count($array) === count($validKeys), $message);
+        self::assertCount(count($validKeys), $array, $message);
     }
 
     /**
@@ -172,7 +172,7 @@ abstract class AsyncTestCase extends BaseTestCase
     {
         $isZeroOrString = /** @param mixed $key */ static fn($key): bool => $key === 0 || is_string($key);
         $validKeys = array_filter($array, $isZeroOrString, ARRAY_FILTER_USE_KEY);
-        self::assertTrue(count($array) === count($validKeys), $message);
+        self::assertCount(count($validKeys), $array, $message);
     }
 
     /**
@@ -181,7 +181,7 @@ abstract class AsyncTestCase extends BaseTestCase
     public static function assertArrayValuesAreArrays(array $array, string $message = ''): void
     {
         $validValues = array_filter($array, is_array(...));
-        self::assertTrue(count($array) === count($validValues), $message);
+        self::assertCount(count($validValues), $array, $message);
     }
 
     /**
@@ -190,7 +190,7 @@ abstract class AsyncTestCase extends BaseTestCase
     public static function assertArrayValuesAreStrings(array $array, string $message = ''): void
     {
         $validValues = array_filter($array, is_string(...));
-        self::assertTrue(count($array) === count($validValues), $message);
+        self::assertCount(count($validValues), $array, $message);
     }
 
     /**
@@ -206,7 +206,7 @@ abstract class AsyncTestCase extends BaseTestCase
             try {
                 $tokens = TypeTokenizer::tokenize($type);
                 $union = TypeParser::parseTokens($tokens);
-            } catch (Throwable $_e) {
+            } catch (Throwable) {
             }
             self::assertInstanceOf(Union::class, $union, $message);
         }

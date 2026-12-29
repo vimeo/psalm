@@ -611,10 +611,10 @@ final class DocumentationTest extends TestCase
         }, $dir_contents));
 
         $unlisted_issues = array_diff($issue_files, $issues_index_list);
-        $this->assertEmpty($unlisted_issues, "Issue documentation missing from issues.md: " . implode(", ", $unlisted_issues));
+        $this->assertCount(0, $unlisted_issues, "Issue documentation missing from issues.md: " . implode(", ", $unlisted_issues));
 
         $missing_documentation = array_diff($issues_index_list, $issue_files);
-        $this->assertEmpty($missing_documentation, "issues.md has link to non-existent documentation for: " . implode(", ", $missing_documentation));
+        $this->assertCount(0, $missing_documentation, "issues.md has link to non-existent documentation for: " . implode(", ", $missing_documentation));
 
         $sorted = $issues_index_list;
         usort($sorted, strcasecmp(...));

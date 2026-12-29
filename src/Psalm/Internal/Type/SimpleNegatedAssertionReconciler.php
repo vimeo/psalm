@@ -412,6 +412,10 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 continue;
             }
 
+            if ($type instanceof TNamedObject && CallableTypeComparator::isCallableForSomeValues($type)) {
+                continue;
+            }
+
             $candidate_callable = CallableTypeComparator::getCallableFromAtomic(
                 $codebase,
                 $type,
