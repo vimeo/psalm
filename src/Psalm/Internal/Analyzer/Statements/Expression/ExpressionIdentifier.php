@@ -291,7 +291,8 @@ final class ExpressionIdentifier
     }
 
     /**
-     * The id, or a text made of ids, with the methods named as the calls on the same receiver write them
+     * The id, or a text made of ids, with the methods named as the calls on the same receiver write them, or else as
+     * another call does
      */
     public static function nameMethodsAsWritten(string $text, string $file_path): string
     {
@@ -302,19 +303,26 @@ final class ExpressionIdentifier
         }
 
         return (string) preg_replace_callback(
-            // skips the literal keys
-            '/\'(?:[^\'\\\\]|\\\\.)*\'(*SKIP)(*FAIL)|(?<=->)[\w\x80-\xff]++(?=\()/s',
+            // skips the literal keys and arguments, not the apostrophe of `string(it's)`
+            '/(?<=[\[(]|, )\'(?:[^\'\\\\]|\\\\.)*\'(*SKIP)(*FAIL)|(?<=->)[\w\x80-\xff]++(?=\()/s',
             static function (array $match) use ($method_names, $text): string {
                 [$method_name, $offset] = $match[0] ?? ['', 0];
                 $receiver = substr($text, 0, max(0, $offset - strlen('->')));
 
-                foreach ($method_names[$method_name] ?? [] as $receiver_id => $written_name) {
-                    if (str_ends_with($receiver, $receiver_id)) {
-                        return $written_name;
+                $written_name = null;
+                $matched_length = 0;
+
+                foreach ($method_names[$method_name] ?? [] as $receiver_id => $name) {
+                    $written_name ??= $name;
+
+                    // `$b` also ends `A::$b`
+                    if (strlen($receiver_id) > $matched_length && str_ends_with($receiver, $receiver_id)) {
+                        $written_name = $name;
+                        $matched_length = strlen($receiver_id);
                     }
                 }
 
-                return $method_name;
+                return $written_name ?? $method_name;
             },
             $text,
             flags: PREG_OFFSET_CAPTURE,
