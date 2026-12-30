@@ -498,7 +498,11 @@ final class NewAnalyzer extends CallAnalyzer
             } else {
                 //if the class is a Name, it can't represent a child
                 $definite_class = $stmt->class instanceof PhpParser\Node\Name;
-                $result_atomic_type = new TNamedObject($fq_class_name, $from_static, $definite_class);
+                $class_type = $definite_class ? null : $statements_analyzer->node_data->getType($stmt->class);
+                $class_string = $class_type?->isSingleAtomic() ? $class_type->getSingleAtomic() : null;
+                $result_atomic_type = $class_string instanceof TTemplateParamClass
+                    ? $class_string->getTemplateParam()
+                    : new TNamedObject($fq_class_name, $from_static, $definite_class);
             }
 
             $statements_analyzer->node_data->setType(
@@ -1696,41 +1700,19 @@ final class NewAnalyzer extends CallAnalyzer
             ? self::getClassOfClassString($statements_analyzer->codebase, $context, $stmt_class_type)
             : null;
 
-        if ($class_string_class !== null
-            && !$stmt_class_type?->getSingleAtomic() instanceof TTemplateParamClass
-        ) {
+        if ($class_string_class !== null) {
             $can_extend = !$statements_analyzer->codebase->classlike_storage_provider->get($class_string_class)->final;
 
             return $class_string_class;
         }
 
-        $constructor_id = $class_string_class !== null
-            ? new MethodIdentifier($class_string_class, '__construct')
-            : null;
-
-        if ($constructor_id !== null && $statements_analyzer->codebase->methodExists($constructor_id)) {
-            // the new object is a T, so only the arguments are checked with the class T extends
-            self::checkMethodArgs(
-                $constructor_id,
-                $stmt->getArgs(),
-                new TemplateResult([], []),
-                $context,
-                new CodeLocation($statements_analyzer, $stmt),
-                $statements_analyzer,
-                false,
-                self::getConstructorOverload($statements_analyzer, $constructor_id, $stmt, $context),
-            );
-        } elseif (ArgumentsAnalyzer::analyze(
+        if (ArgumentsAnalyzer::analyze(
             $statements_analyzer,
             $stmt->getArgs(),
             null,
             null,
             $context,
-        ) === false) {
-            return null;
-        }
-
-        if (!$stmt_class_type) {
+        ) === false || !$stmt_class_type) {
             return null;
         }
 
@@ -1745,7 +1727,7 @@ final class NewAnalyzer extends CallAnalyzer
 
     /**
      * The class of a class-string<A>, or of a class-string<T> with T of A, whose constructor is the one of A, because
-     * child classes can't change it.
+     * child classes can't change it. A T of several classes has several constructors.
      */
     private static function getClassOfClassString(
         Codebase $codebase,
@@ -1759,6 +1741,7 @@ final class NewAnalyzer extends CallAnalyzer
         $class_string = $stmt_class_type->getSingleAtomic();
 
         if (!$class_string instanceof TClassString
+            || ($class_string instanceof TTemplateParamClass && $class_string->getEffectiveUnionBound() !== null)
             || !$class_string->as_type
             || $class_string->as_type->is_static
             || $class_string->as_type->extra_types
