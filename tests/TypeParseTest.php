@@ -53,10 +53,8 @@ use function gc_collect_cycles;
 use function implode;
 use function is_int;
 use function mb_substr;
-use function print_r;
 use function serialize;
 use function str_repeat;
-use function stripos;
 use function strpos;
 use function unserialize;
 
@@ -3733,63 +3731,31 @@ final class TypeParseTest extends TestCase
 
     public function testValidCallMapType(): void
     {
-        $callmap_types = InternalCallMapHandler::getCallMap();
+        $invalid_types = [];
+        $checked_types = [];
 
-        foreach ($callmap_types as $signature) {
-            $return_type = $signature[0] ?? $signature[-1] ?? null;
-            $param_type_1 = $signature[1] ?? null;
-            $param_type_2 = $signature[2] ?? null;
-            $param_type_3 = $signature[3] ?? null;
-            $param_type_4 = $signature[4] ?? null;
+        foreach (['7.0', '7.1', '7.2', '7.3', '7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6'] as $php_version) {
+            $this->project_analyzer->setPhpVersion($php_version, 'tests');
 
-            if ($return_type && $return_type !== 'void') {
-                if (stripos($return_type, 'oci-') !== false) {
-                    continue;
-                }
+            foreach (InternalCallMapHandler::getCallMap() as $function_id => $signature) {
+                foreach ($signature as $param_name => $type) {
+                    // a function without a return type has an empty one
+                    if ($type === '' || isset($checked_types[$type])) {
+                        continue;
+                    }
 
-                try {
-                    Type::parseString($return_type);
-                } catch (TypeParseTreeException $e) {
-                    self::assertTrue(false, $e . ' | ' . print_r($signature, true));
-                }
-            }
+                    $checked_types[$type] = true;
 
-            if ($param_type_1 && $param_type_1 !== 'mixed') {
-                if (stripos($param_type_1, 'oci-') !== false) {
-                    continue;
-                }
-
-                try {
-                    Type::parseString($param_type_1);
-                } catch (TypeParseTreeException $e) {
-                    self::assertTrue(false, $e . ' | ' . print_r($signature, true));
-                }
-            }
-
-            if ($param_type_2 && $param_type_2 !== 'mixed') {
-                try {
-                    Type::parseString($param_type_2);
-                } catch (TypeParseTreeException $e) {
-                    self::assertTrue(false, $e . ' | ' . print_r($signature, true));
-                }
-            }
-
-            if ($param_type_3 && $param_type_3 !== 'mixed') {
-                try {
-                    Type::parseString($param_type_3);
-                } catch (TypeParseTreeException $e) {
-                    self::assertTrue(false, $e . ' | ' . print_r($signature, true));
-                }
-            }
-
-            if ($param_type_4 && $param_type_4 !== 'mixed') {
-                try {
-                    Type::parseString($param_type_4);
-                } catch (TypeParseTreeException $e) {
-                    self::assertTrue(false, $e . ' | ' . print_r($signature, true));
+                    try {
+                        Type::parseString($type);
+                    } catch (TypeParseTreeException $e) {
+                        $invalid_types["PHP $php_version, $function_id, $param_name"] = "$type: " . $e->getMessage();
+                    }
                 }
             }
         }
+
+        $this->assertSame([], $invalid_types);
     }
 
     public function testClassStringOfAGenericKeepsItsArgumentsInNamespacedString(): void
