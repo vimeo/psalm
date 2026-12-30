@@ -11669,6 +11669,8 @@ final class PropertyTypeTest extends TestCase
                     }
 
                     class B extends A {}',
+                'assertions' => [],
+                'ignored_issues' => ['UnsafeStaticAccess'],
             ],
             'staticPropertyAssignedAsSelfInALoopIsReadAsStatic' => [
                 'code' => '<?php
@@ -11703,6 +11705,8 @@ final class PropertyTypeTest extends TestCase
 
                         public function h(): void {}
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsafeStaticAccess'],
             ],
             'staticPropertyWrittenByAPartialApplicationMayKeepItsValue' => [
                 'code' => '<?php
