@@ -1500,6 +1500,16 @@ final class ArrayFetchAnalyzer
                 }
 
                 $has_array_access = true;
+
+                // the object checks the offset itself, and may have the item that the arrays before it lack
+                if (!$in_assignment) {
+                    if ($expected_offset_types !== [] && $array_access_type?->isMixed()) {
+                        $array_access_type = null;
+                    }
+
+                    $has_valid_expected_offset = true;
+                }
+
                 $array_access_type = self::handleArrayAccessOnNamedObject(
                     $statements_analyzer,
                     $stmt,
