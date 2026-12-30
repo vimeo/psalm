@@ -3624,6 +3624,42 @@ final class CapabilitiesTest extends TestCase
                         return 1;
                     }',
             ],
+            'unsettingAnElementOfAStaticPropertyWithWriteGlobals' => [
+                'code' => '<?php
+                    final class Cache {
+                        /** @var array<string, int> */
+                        private static array $items = [];
+
+                        /** @psalm-capabilities read-globals|write-globals */
+                        public static function forget(string $key): int {
+                            unset(self::$items[$key]);
+                            return 1;
+                        }
+                    }',
+            ],
+            'unsettingAnOffsetOfAnObjectDoesNotWriteTheStaticPropertyHoldingIt' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, int> */
+                    final class Items implements ArrayAccess {
+                        /** @psalm-pure */
+                        public function offsetExists($offset): bool { return true; }
+                        /** @psalm-pure */
+                        public function offsetGet($offset): int { return 1; }
+                        /** @psalm-capabilities write-this-props */
+                        public function offsetSet($offset, $value): void {}
+                        /** @psalm-capabilities io */
+                        public function offsetUnset($offset): void {}
+                    }
+                    final class Cache {
+                        public static ?Items $items = null;
+
+                        /** @psalm-capabilities read-globals|io */
+                        public static function forget(string $key): int {
+                            unset(self::$items[$key]);
+                            return 1;
+                        }
+                    }',
+            ],
             'unsettingAnOffsetOfAnObjectDoesNotWriteTheVariableHoldingIt' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<int, int> */
@@ -12320,6 +12356,34 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:31',
                 'error_levels' => ['MixedArrayAccess'],
+            ],
+            'unsettingAnElementOfAStaticPropertyWritesIt' => [
+                'code' => '<?php
+                    final class Cache {
+                        /** @var array<string, int> */
+                        private static array $items = [];
+
+                        /** @psalm-capabilities read-globals */
+                        public static function forget(string $key): int {
+                            unset(self::$items[$key]);
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'ImpureStaticProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:35',
+            ],
+            'unsettingANestedElementOfAStaticPropertyWritesIt' => [
+                'code' => '<?php
+                    final class Cache {
+                        /** @var array<string, array<string, int>> */
+                        private static array $items = [];
+
+                        /** @psalm-capabilities read-globals */
+                        public static function forget(string $group, string $key): int {
+                            unset(self::$items[$group][$key]);
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'ImpureStaticProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:35',
             ],
             'unsettingANestedElementOfAByRefParameterWritesIt' => [
                 'code' => '<?php
