@@ -267,6 +267,17 @@ final class NamespaceTest extends TestCase
                         }
                     }',
             ],
+            'phpStormMetadataIsNotAnalysedAsCode' => [
+                'code' => '<?php
+                    namespace PHPSTORM_META {
+                        override(\App\make(0), map(["" => "@"]));
+                        exitPoint(\App\Response::send());
+                    }
+
+                    namespace App {
+                        function make(string $class): string { return $class; }
+                    }',
+            ],
             'argvReference' => [
                 'code' => '<?php
                     namespace Foo;
@@ -466,6 +477,17 @@ final class NamespaceTest extends TestCase
                         \A\foo();
                     }',
                 'error_message' => 'UndefinedFunction',
+            ],
+            'namespaceAfterPhpStormMetadataIsAnalysed' => [
+                'code' => '<?php
+                    namespace PHPSTORM_META {
+                        override(\App\make(0), map(["" => "@"]));
+                    }
+
+                    namespace App {
+                        missing();
+                    }',
+                'error_message' => 'UndefinedFunction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
             ],
             'callMissingImportedFunctionNamedLikeABuiltin' => [
                 'code' => '<?php
