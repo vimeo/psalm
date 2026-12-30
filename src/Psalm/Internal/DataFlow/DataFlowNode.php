@@ -1179,11 +1179,9 @@ final class DataFlowNode implements Stringable
      */
     private static function getReturnLocation(FunctionLikeStorage $storage): ?CodeLocation
     {
-        $loc = $storage->return_type_location
+        return $storage->return_type_location
             ?: $storage->signature_return_type_location
             ?: $storage->location;
-
-        return $loc;
     }
 
     /**

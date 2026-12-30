@@ -1676,13 +1676,15 @@ final class LoopAnalyzer
 
         $codebase = $statements_analyzer->codebase;
 
-        if ($codebase->alter_code && $for_context->branch_point === null) {
+        /** @var array<string, true>|null $closure_by_ref_var_ids */
+        $closure_by_ref_var_ids = $stmt->getAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE);
+
+        // the loop standing for the calls of a closure is not in the file
+        if ($codebase->alter_code && $for_context->branch_point === null && $closure_by_ref_var_ids === null) {
             $for_context->branch_point = (int) $stmt->getAttribute('startFilePos');
         }
 
         $loop_scope = new LoopScope($for_context, $context);
-        /** @var array<string, true>|null $closure_by_ref_var_ids */
-        $closure_by_ref_var_ids = $stmt->getAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE);
 
         if ($closure_by_ref_var_ids !== null) {
             $loop_scope->iterations_are_closure_calls = true;

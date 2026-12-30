@@ -10,6 +10,7 @@ use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\StringRefinement;
+use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
@@ -177,6 +178,33 @@ final class AtomicTypeComparator
             }
         }
 
+        // like key-of<T> (see below): what the properties of a template are is known once the template is
+        if (($container_type_part instanceof TKeyOf || $container_type_part instanceof TValueOf)
+            && TemplateKeyOrValueOf::holdsPropertiesOfATemplate($container_type_part->type)
+        ) {
+            return ($container_type_part instanceof TKeyOf
+                    ? $input_type_part instanceof TKeyOf
+                    : $input_type_part instanceof TValueOf)
+                && UnionTypeComparator::isContainedBy($codebase, $input_type_part->type, $container_type_part->type)
+                && ($container_type_part->bound === null
+                    || (($input_bound = TemplateKeyOrValueOf::getBound($input_type_part, $codebase))
+                            !== null
+                        && UnionTypeComparator::isContainedBy($codebase, $input_bound, $container_type_part->bound)));
+        }
+
+        if (($input_type_part instanceof TKeyOf || $input_type_part instanceof TValueOf)
+            && ($bound = TemplateKeyOrValueOf::getBound($input_type_part, $codebase)) !== null
+        ) {
+            return self::isEveryContainedBy(
+                $codebase,
+                $bound->getAtomicTypes(),
+                $container_type_part,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+                $atomic_comparison_result?->stopRecordingReasons(),
+            );
+        }
+
         if ($input_type_part instanceof Scalar && $container_type_part instanceof Scalar) {
             return ScalarTypeComparator::isContainedBy(
                 $codebase,
@@ -288,7 +316,9 @@ final class AtomicTypeComparator
                     false,
                     false,
                 );
-            } elseif ($container_type_part instanceof Scalar) {
+            }
+
+            if ($container_type_part instanceof Scalar) {
                 return UnionTypeComparator::isContainedBy(
                     $codebase,
                     TValueOf::getValueType($input_type_part->type, $codebase) ?? $input_type_part->type,
@@ -1171,6 +1201,7 @@ final class AtomicTypeComparator
     {
         if (!$object instanceof TNamedObject
             && !$object instanceof TObjectWithProperties
+            && !$object instanceof TCallableObject
             && !$object instanceof TTemplateParam
         ) {
             return [];

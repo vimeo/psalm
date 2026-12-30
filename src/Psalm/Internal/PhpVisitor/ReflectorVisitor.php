@@ -219,7 +219,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     ) {
         $this->file_path = $file_scanner->file_path;
         $this->scan_deep = $file_scanner->will_analyze;
-        $this->aliases = $this->file_storage->aliases = new Aliases();
+        $this->aliases = new Aliases();
+        $this->file_storage->aliases = $this->aliases;
         $this->eventDispatcher = $this->codebase->config->eventDispatcher;
         $this->scan_string_starts = $this->codebase->mayRunTaintAnalysis();
         $this->closure_doc_comments = new SplObjectStorage();
@@ -1604,10 +1605,15 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     {
         foreach ($stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\ClassLike && $stmt->name !== null) {
-                $fq_classlike_name_lc = strtolower(Type::getFQCLNFromString($stmt->name->name, $this->aliases));
+                $fq_classlike_name = Type::getFQCLNFromString($stmt->name->name, $this->aliases);
+                $fq_classlike_name_lc = strtolower($fq_classlike_name);
 
                 $this->codebase->classlikes->addNeverDeclaredClassLike($fq_classlike_name_lc);
                 $this->file_storage->never_declared_classlikes[$fq_classlike_name_lc] = true;
+                $this->codebase->scanner->addRuntimeAliasOfNeverDeclaredClassLike(
+                    $this->file_storage->file_path,
+                    $fq_classlike_name,
+                );
             }
         }
     }

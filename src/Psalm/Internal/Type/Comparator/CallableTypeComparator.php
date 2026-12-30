@@ -450,7 +450,9 @@ final class CallableTypeComparator
             }
 
             return false;
-        } elseif ($input_type_part instanceof TKeyedArray) {
+        }
+
+        if ($input_type_part instanceof TKeyedArray) {
             if (($expanded_pairs = self::expandUnionBoundClassStringPair($input_type_part)) !== null) {
                 foreach ($expanded_pairs as $pair) {
                     if (!self::isNotExplicitlyCallableTypeCallable(
@@ -1320,6 +1322,7 @@ final class CallableTypeComparator
     }
 
     /**
+     * @param lowercase-string&non-falsy-string|null $calling_method_id
      * @return null|'not-callable'|MethodIdentifier
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
