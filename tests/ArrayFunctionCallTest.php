@@ -2614,8 +2614,9 @@ final class ArrayFunctionCallTest extends TestCase
                             echo "mapped";
                         }
 
-                        if (isset(array_filter($rows, "is_string")[0])) {
-                            echo "filtered";
+                        $filtered = array_filter($rows, "is_string");
+                        if (isset($filtered[0])) {
+                            echo $filtered[0];
                         }
                     }',
                 'assertions' => [],
