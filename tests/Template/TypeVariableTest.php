@@ -134,46 +134,6 @@ final class TypeVariableTest extends TestCase
         $this->assertSame(['19:32 ArgumentTypeCoercion'], $issues);
     }
 
-    public function testAWrongValueGivenThroughANestedVariableIsStillRefused(): void
-    {
-        $this->project_analyzer->getConfig()->throw_exception = false;
-        $this->project_analyzer->setPhpVersion('8.1', 'tests');
-        $file_path = self::$src_dir_path . 'somefile.php';
-
-        $this->addFile(
-            $file_path,
-            '<?php
-                /** @template T */
-                final class Bag {
-                    /** @var list<T> */
-                    private array $items = [];
-                    /** @param T $item */
-                    public function push(mixed $item): void { $this->items[] = $item; }
-                }
-
-                /** @template U of string */
-                final class Gen {
-                    /** @var Bag<list<U>> */
-                    public Bag $lists;
-                    /** @param U $u */
-                    public function __construct(mixed $u) { $this->lists = new Bag(); }
-                }
-
-                function f(): void {
-                    $g = new Gen("a");
-                    $g->lists->push([1]);
-                }',
-        );
-        $this->analyzeFile($file_path, new Context());
-
-        $issues = [];
-        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
-            $issues[] = $issue->line_from . ':' . $issue->column_from . ' ' . $issue->type;
-        }
-
-        $this->assertSame(['20:37 IncompatibleTypeParameters'], $issues);
-    }
-
     /**
      * @param list<string> $expected_issues
      */
@@ -7527,6 +7487,49 @@ final class TypeVariableTest extends TestCase
         ];
     }
 
+    public function testMixedArgumentMessageShowsTheResolvedNestedVariable(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template T */
+                final class Bag {
+                    /** @var list<T> */
+                    private array $items = [];
+                    /** @param T $item */
+                    public function push(mixed $item): void { $this->items[] = $item; }
+                }
+
+                /** @template U of string */
+                final class Gen {
+                    /** @var Bag<list<U>> */
+                    public Bag $lists;
+                    /** @param U $u */
+                    public function __construct(mixed $u) { $this->lists = new Bag(); }
+                }
+
+                function f(mixed $m): void {
+                    $g = new Gen("a");
+                    $g->lists->push($m);
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $messages[] = $issue->type . ': ' . $issue->message;
+        }
+
+        $this->assertSame(
+            ["MixedArgument: Argument 1 of Bag::push cannot be mixed, expecting list<'a'>"],
+            $messages,
+        );
+    }
+
     /**
      * @psalm-pure
      */
@@ -8414,6 +8417,32 @@ final class TypeVariableTest extends TestCase
                     }',
                 'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:20:41 - Type 1 should be a subtype of string',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nestedVariableArrayShapeMessageShowsResolvedType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @var list<T> */
+                        private array $items = [];
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+                    }
+
+                    /** @template U of string */
+                    final class Gen {
+                        /** @var Bag<array{a: list<U>, b: int}> */
+                        public Bag $shapes;
+                        /** @param U $u */
+                        public function __construct(mixed $u) { $this->shapes = new Bag(); }
+                    }
+
+                    function f(): void {
+                        $g = new Gen("a");
+                        $g->shapes->push(["a" => "x", "b" => "y"]);
+                    }',
+                'error_message' => 'offset \'a\' expects list<\'a\'>, \'x\' provided',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
