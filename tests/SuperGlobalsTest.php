@@ -147,6 +147,16 @@ final class SuperGlobalsTest extends TestCase
                     return isset($http_response_header[0]) ? $http_response_header[0] : "";
                 }
 
+                function statusAfterALocalFile(string $url): string {
+                    file_get_contents($url);
+                    if (isset($http_response_header[1])) {
+                        file_get_contents(__FILE__);
+                        hash_file("sha256", __FILE__);
+                        return $http_response_header[1];
+                    }
+                    return "";
+                }
+
                 function local(string $url): void {
                     $http_response_header = [];
                     file_put_contents($url, "");
@@ -597,6 +607,21 @@ final class SuperGlobalsTest extends TestCase
     #[Override]
     public static function providerInvalidCodeParse(): iterable
     {
+        yield 'reference to http_response_header kept by a request' => [
+            'code' => '<?php
+                function status(string $url): string {
+                    $http_response_header = "";
+                    $status = &$http_response_header;
+                    file_get_contents($url);
+                    $http_response_header = "ok";
+                    $status = 42;
+                    return $http_response_header;
+                }
+            ',
+            'error_message' => 'InvalidReturnStatement',
+            'error_levels' => ['DeprecatedSyntax'],
+        ];
+
         yield 'undefined http_response_header' => [
             'code' => '<?php
                 /** @return non-empty-list<non-falsy-string> */

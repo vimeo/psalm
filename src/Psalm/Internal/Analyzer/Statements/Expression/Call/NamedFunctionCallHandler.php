@@ -64,6 +64,7 @@ use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_all;
+use function array_any;
 use function array_map;
 use function array_pop;
 use function array_values;
@@ -94,20 +95,23 @@ final class NamedFunctionCallHandler
     /** the stream filters whose parameters can't be an object */
     private const ARRAY_PARAMETER_FILTERS = ['zlib.deflate', 'zlib.inflate', 'bzip2.compress', 'bzip2.decompress'];
 
-    /** the functions that write $http_response_header in the calling scope when they open an http URL */
-    private const FUNCTIONS_OPENING_A_URL = [
-        'copy' => true,
-        'file' => true,
-        'file_get_contents' => true,
-        'fopen' => true,
-        'get_headers' => true,
-        'get_meta_tags' => true,
-        'getimagesize' => true,
-        'hash_file' => true,
-        'md5_file' => true,
-        'readfile' => true,
-        'sha1_file' => true,
-        'simplexml_load_file' => true,
+    /**
+     * the functions that write $http_response_header in the calling scope when they open an http URL, by the position
+     * of their parameter naming it
+     */
+    private const URL_POSITIONS = [
+        'copy' => 0,
+        'file' => 0,
+        'file_get_contents' => 0,
+        'fopen' => 0,
+        'get_headers' => 0,
+        'get_meta_tags' => 0,
+        'getimagesize' => 0,
+        'hash_file' => 1,
+        'md5_file' => 0,
+        'readfile' => 0,
+        'sha1_file' => 0,
+        'simplexml_load_file' => 0,
     ];
 
     /** the number of filters a php://filter URL can chain without the filter.max_filter_count context option */
@@ -331,14 +335,17 @@ final class NamedFunctionCallHandler
         }
 
         $response_header_type = $context->vars_in_scope['$http_response_header'] ?? null;
-        if ($response_header_type !== null && isset(self::FUNCTIONS_OPENING_A_URL[$function_id])) {
-            $context->remove('$http_response_header');
-            $context->vars_in_scope['$http_response_header'] = Type::combineUnionTypes(
+        if ($response_header_type !== null
+            && isset(self::URL_POSITIONS[$function_id])
+            && self::mayNameAnHttpUrl($statements_analyzer, $args[self::URL_POSITIONS[$function_id]] ?? null)
+        ) {
+            $new_type = Type::combineUnionTypes(
                 $response_header_type,
                 new Union([Type::getNonEmptyListAtomic(Type::getNonFalsyString())]),
                 $codebase,
             );
-            $context->vars_possibly_in_scope['$http_response_header'] = true;
+            $context->removeDescendents('$http_response_header', $response_header_type, $new_type);
+            $context->vars_in_scope['$http_response_header'] = $new_type;
             $context->assigned_var_ids['$http_response_header'] = (int) $stmt->getAttribute('startFilePos');
             $context->possibly_assigned_var_ids['$http_response_header'] = true;
         }
@@ -548,6 +555,18 @@ final class NamedFunctionCallHandler
                 }
             }
         }
+    }
+
+    private static function mayNameAnHttpUrl(StatementsAnalyzer $statements_analyzer, ?PhpParser\Node\Arg $arg): bool
+    {
+        $type = $arg ? $statements_analyzer->node_data->getType($arg->value) : null;
+
+        return $type === null
+            || !$type->allStringLiterals()
+            || array_any(
+                $type->getLiteralStrings(),
+                static fn(TLiteralString $literal): bool => preg_match('#https?://#i', $literal->value) === 1,
+            );
     }
 
     /**
