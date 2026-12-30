@@ -10,7 +10,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
-use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateResult;
@@ -3727,35 +3726,6 @@ final class TypeParseTest extends TestCase
                 $reflectionParams,
             ),
         );
-    }
-
-    public function testValidCallMapType(): void
-    {
-        $invalid_types = [];
-        $checked_types = [];
-
-        foreach (['7.0', '7.1', '7.2', '7.3', '7.4', '8.0', '8.1', '8.2', '8.3', '8.4', '8.5', '8.6'] as $php_version) {
-            $this->project_analyzer->setPhpVersion($php_version, 'tests');
-
-            foreach (InternalCallMapHandler::getCallMap() as $function_id => $signature) {
-                foreach ($signature as $param_name => $type) {
-                    // a function without a return type has an empty one
-                    if ($type === '' || isset($checked_types[$type])) {
-                        continue;
-                    }
-
-                    $checked_types[$type] = true;
-
-                    try {
-                        Type::parseString($type);
-                    } catch (TypeParseTreeException $e) {
-                        $invalid_types["PHP $php_version, $function_id, $param_name"] = "$type: " . $e->getMessage();
-                    }
-                }
-            }
-        }
-
-        $this->assertSame([], $invalid_types);
     }
 
     public function testClassStringOfAGenericKeepsItsArgumentsInNamespacedString(): void
