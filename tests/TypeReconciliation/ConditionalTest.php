@@ -2833,15 +2833,12 @@ final class ConditionalTest extends TestCase
                         return 1;
                     }
 
-                    /** @param array{n: float|int, k: 1}|array{n: string, k: 2} $r */
-                    function number(array $r): void {
-                        if ($r["n"] === 0) {
-                            /** @psalm-check-type-exact $r = array{k: 1, n: 0} */;
+                    /** @param array{k: 1, n: int<0, 5>|string}|array{k: 2, n: int<3, 10>|bool} $r */
+                    function overlappingRanges(array $r): void {
+                        if (is_int($r["n"])) {
+                            /** @psalm-check-type-exact $r = array{k: 1, n: int<0, 5>}|array{k: 2, n: int<3, 10>} */;
                         }
                     }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
             ],
             'falsyOffsetOfShapesKeepsTheShapeWithoutTheOffset' => [
                 'code' => '<?php
@@ -2852,10 +2849,41 @@ final class ConditionalTest extends TestCase
                         } else {
                             /** @psalm-check-type-exact $row = array{a: ""|"0", x: 1}|array{b: string, x: 2} */;
                         }
+                    }
+
+                    /** @param array{a?: string, x: 1}|array{b: string, x: 2} $row */
+                    function falsyOptional(array $row): void {
+                        if ($row["a"]) {
+                        } else {
+                            /** @psalm-check-type-exact $row = array{a?: ""|"0", x: 1}|array{b: string, x: 2} */;
+                        }
+                    }
+
+                    /** @param array{a?: non-falsy-string, x: 1}|array{a: string, x: 2} $row */
+                    function neverFalsyOptional(array $row): void {
+                        if ($row["a"]) {
+                        } else {
+                            /** @psalm-check-type-exact $row = array{a: ""|"0", x: 2}|array{x: 1} */;
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyUndefinedArrayOffset', 'RiskyTruthyFalsyComparison'],
-                'php_version' => '8.0',
+            ],
+            'issetOrKeyExistsOfAnOffsetKeepsOnlyTheArraysThatHaveIt' => [
+                'code' => '<?php
+                    /** @param array{a: int|null, x: 1}|array{b: string, x: 2} $r */
+                    function shapes(array $r): void {
+                        if (isset($r["a"]) || array_key_exists("a", $r)) {
+                            /** @psalm-check-type-exact $r = array{a: int|null, x: 1} */;
+                        }
+                    }
+
+                    /** @param array<string, int|null> $r */
+                    function generic(array $r): void {
+                        if (isset($r["a"]) || array_key_exists("a", $r)) {
+                            /** @psalm-check-type-exact $r = array{a: int|null, ...<string, int|null>} */;
+                        }
+                    }',
             ],
             'checkOfAnOffsetOfAnArrayOrStringKeepsTheItemsOfTheArray' => [
                 'code' => '<?php
