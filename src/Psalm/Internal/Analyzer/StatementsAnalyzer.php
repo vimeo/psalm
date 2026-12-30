@@ -112,6 +112,7 @@ use function spl_object_id;
 use function str_starts_with;
 use function strlen;
 use function strrpos;
+use function strspn;
 use function strtolower;
 use function substr;
 use function trim;
@@ -2346,7 +2347,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
     {
         $file_contents = $this->codebase->getFileContents($this->getFilePath());
         $newline_pos = (int)strrpos($file_contents, "\n", $branch_point - strlen($file_contents)) + 1;
-        $indentation = substr($file_contents, $newline_pos, $branch_point - $newline_pos);
+        // the statement may follow other code on its line
+        $indentation_length = strspn($file_contents, " \t", $newline_pos, $branch_point - $newline_pos);
+        $indentation = substr($file_contents, $newline_pos, $indentation_length);
 
         FileManipulationBuffer::add($this->getFilePath(), [
             new FileManipulation($branch_point, $branch_point, $var_id . ' = null;' . "\n" . $indentation),

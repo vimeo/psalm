@@ -107,6 +107,24 @@ final class UndefinedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['PossiblyUndefinedVariable'],
                 'safe_types' => true,
             ],
+            'possiblyUndefinedVariableInLoopAfterOtherCodeOnItsLine' => [
+                'input' => '<?php
+                    function f(array $a): void {
+                        $n = 0;
+                        $c = function () use (&$n, $a): void { foreach ($a as $v) { $x = 1; } echo $x; ++$n; };
+                        $c();
+                    }',
+                'output' => '<?php
+                    function f(array $a): void {
+                        $n = 0;
+                        $c = function () use (&$n, $a): void { $x = null;
+                        foreach ($a as $v) { $x = 1; } echo $x; ++$n; };
+                        $c();
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['PossiblyUndefinedVariable'],
+                'safe_types' => true,
+            ],
             'possiblyUndefinedVariable' => [
                 'input' => '<?php
                     $flag = rand(0, 1);
