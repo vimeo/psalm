@@ -1605,10 +1605,15 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     {
         foreach ($stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\ClassLike && $stmt->name !== null) {
-                $fq_classlike_name_lc = strtolower(Type::getFQCLNFromString($stmt->name->name, $this->aliases));
+                $fq_classlike_name = Type::getFQCLNFromString($stmt->name->name, $this->aliases);
+                $fq_classlike_name_lc = strtolower($fq_classlike_name);
 
                 $this->codebase->classlikes->addNeverDeclaredClassLike($fq_classlike_name_lc);
                 $this->file_storage->never_declared_classlikes[$fq_classlike_name_lc] = true;
+                $this->codebase->scanner->addRuntimeAliasOfNeverDeclaredClassLike(
+                    $this->file_storage->file_path,
+                    $fq_classlike_name,
+                );
             }
         }
     }
