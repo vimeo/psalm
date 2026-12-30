@@ -1756,7 +1756,8 @@ final class FilterUtils
                 $can_be_true = $bool === true;
                 $can_be_false = $bool === false;
             } else {
-                $can_be_true = $can_be_false = $atomic_type instanceof Scalar || $atomic_type instanceof TMixed;
+                $can_be_true = $atomic_type instanceof Scalar || $atomic_type instanceof TMixed;
+                $can_be_false = $can_be_true;
             }
 
             // whatever the value is, the filter gives a boolean

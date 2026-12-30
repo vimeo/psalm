@@ -2782,6 +2782,227 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
             ],
+            'methodOfATraitMayWriteAFreshObjectWhateverAnotherClassReturns' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                        public static ?Box $shared = null;
+                    }
+
+                    trait Bumps {
+                        /** @psalm-capabilities read-props|write-props|read-globals */
+                        public function bump(): void {
+                            $box = $this->box();
+                            $box->n = 1;
+                        }
+                    }
+
+                    /** @psalm-suppress ImpurePropertyAssignment */
+                    final class FromGlobal {
+                        use Bumps;
+
+                        /** @psalm-capabilities read-globals */
+                        private function box(): Box { return Box::$shared ?? new Box(); }
+                    }
+
+                    final class Fresh {
+                        use Bumps;
+
+                        /** @psalm-pure */
+                        private function box(): Box { return new Box(); }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureCallInATraitMayReturnAFreshObjectWhateverAnotherClassCalls' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                        public static ?Box $shared = null;
+                    }
+
+                    trait Bumps {
+                        /** @psalm-capabilities read-props|write-props|read-globals */
+                        public function bump(): void {
+                            $make = $this->maker();
+                            $box = $make();
+                            $box->n = 1;
+                        }
+                    }
+
+                    /** @psalm-suppress ImpurePropertyAssignment */
+                    final class FromGlobal {
+                        use Bumps;
+
+                        /**
+                         * @return Closure[read-globals](): Box
+                         * @psalm-pure
+                         */
+                        private function maker(): Closure { return static fn(): Box => Box::$shared ?? new Box(); }
+                    }
+
+                    final class Fresh {
+                        use Bumps;
+
+                        /**
+                         * @return pure-Closure(): Box
+                         * @psalm-pure
+                         */
+                        private function maker(): Closure { return static fn(): Box => new Box(); }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'invokedObjectInATraitMayReturnAFreshObjectWhateverAnotherClassInvokes' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                        public static ?Box $shared = null;
+                    }
+
+                    final class GlobalMaker {
+                        /** @psalm-capabilities read-globals */
+                        public function __invoke(): Box { return Box::$shared ?? new Box(); }
+                    }
+
+                    final class FreshMaker {
+                        /** @psalm-pure */
+                        public function __invoke(): Box { return new Box(); }
+                    }
+
+                    trait Bumps {
+                        /** @psalm-capabilities read-props|write-props|read-globals */
+                        public function bump(): void {
+                            $make = $this->maker();
+                            $box = $make();
+                            $box->n = 1;
+                        }
+                    }
+
+                    /** @psalm-suppress ImpurePropertyAssignment */
+                    final class FromGlobal {
+                        use Bumps;
+
+                        /** @psalm-pure */
+                        private function maker(): GlobalMaker { return new GlobalMaker(); }
+                    }
+
+                    final class Fresh {
+                        use Bumps;
+
+                        /** @psalm-pure */
+                        private function maker(): FreshMaker { return new FreshMaker(); }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'staticCallInATraitMayReturnAFreshObjectWhateverAnotherClassCalls' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                        public static ?Box $shared = null;
+                    }
+
+                    final class GlobalMaker {
+                        /** @psalm-capabilities read-globals */
+                        public static function make(): Box { return Box::$shared ?? new Box(); }
+                    }
+
+                    final class FreshMaker {
+                        /** @psalm-pure */
+                        public static function make(): Box { return new Box(); }
+                    }
+
+                    trait Bumps {
+                        /** @psalm-capabilities read-props|write-props|read-globals */
+                        public function bump(): void {
+                            $maker = $this->maker();
+                            $box = $maker::make();
+                            $box->n = 1;
+                        }
+                    }
+
+                    /** @psalm-suppress ImpurePropertyAssignment */
+                    final class FromGlobal {
+                        use Bumps;
+
+                        /**
+                         * @return class-string<GlobalMaker>
+                         * @psalm-pure
+                         */
+                        private function maker(): string { return GlobalMaker::class; }
+                    }
+
+                    final class Fresh {
+                        use Bumps;
+
+                        /**
+                         * @return class-string<FreshMaker>
+                         * @psalm-pure
+                         */
+                        private function maker(): string { return FreshMaker::class; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newInATraitMayCreateAFreshObjectWhateverAnotherClassCreates' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 0;
+                        public static ?Box $shared = null;
+                    }
+
+                    final class GlobalHolder {
+                        public Box $box;
+
+                        /** @psalm-capabilities read-globals|write-this-props */
+                        public function __construct() { $this->box = Box::$shared ?? new Box(); }
+                    }
+
+                    final class FreshHolder {
+                        public Box $box;
+
+                        /** @psalm-pure */
+                        public function __construct() { $this->box = new Box(); }
+                    }
+
+                    trait Bumps {
+                        /** @psalm-capabilities read-props|write-props|read-globals */
+                        public function bump(): void {
+                            $holder = $this->maker();
+                            $box = (new $holder())->box;
+                            $box->n = 1;
+                        }
+                    }
+
+                    /** @psalm-suppress ImpurePropertyAssignment */
+                    final class FromGlobal {
+                        use Bumps;
+
+                        /**
+                         * @return class-string<GlobalHolder>
+                         * @psalm-pure
+                         */
+                        private function maker(): string { return GlobalHolder::class; }
+                    }
+
+                    final class Fresh {
+                        use Bumps;
+
+                        /**
+                         * @return class-string<FreshHolder>
+                         * @psalm-pure
+                         */
+                        private function maker(): string { return FreshHolder::class; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'aFreshStdClassMayBeWritten' => [
                 'code' => '<?php
                     /** @psalm-pure */
@@ -15533,6 +15754,129 @@ final class CapabilitiesTest extends TestCase
             ],
             $issues,
         );
+    }
+
+    public function testWritesOfWhatAnyCalleeReadsFromGlobalStateAreReported(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Box {
+                public int $n = 0;
+                public static ?Box $shared = null;
+            }
+            /** @psalm-capabilities read-globals */
+            function shared(): Box { return Box::$shared ?? new Box(); }
+            final class A {
+                public ?Box $box = null;
+                /** @psalm-capabilities read-globals|write-this-props */
+                public function __construct() { $this->box = shared(); }
+                /** @psalm-capabilities read-globals */
+                public function __invoke(): Box { return shared(); }
+                /** @psalm-capabilities read-globals */
+                public function get(): Box { return shared(); }
+                /** @psalm-capabilities read-globals */
+                public static function make(): Box { return shared(); }
+            }
+            final class B {
+                public ?Box $box = null;
+                /** @psalm-pure */
+                public function __construct() { $this->box = new Box(); }
+                /** @psalm-pure */
+                public function __invoke(): Box { return new Box(); }
+                /** @psalm-pure */
+                public function get(): Box { return new Box(); }
+                /** @psalm-pure */
+                public static function make(): Box { return new Box(); }
+            }
+
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function functionCall(): void { $box = shared(); $box->n = 1; }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function methodAB(A|B $o): void { $box = $o->get(); $box->n = 1; }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function methodBA(B|A $o): void { $box = $o->get(); $box->n = 1; }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function nullsafeAB(A|B|null $o): void { $box = $o?->get(); if ($box) { $box->n = 1; } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function nullsafeBA(B|A|null $o): void { $box = $o?->get(); if ($box) { $box->n = 1; } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function invokeAB(A|B $o): void { $box = $o(); $box->n = 1; }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function invokeBA(B|A $o): void { $box = $o(); $box->n = 1; }
+            /**
+             * @param (Closure[read-globals](): Box)|(pure-Closure(): Box) $f
+             * @psalm-capabilities read-props|write-props|read-globals
+             */
+            function closureAB(Closure $f): void { $box = $f(); $box->n = 1; }
+            /**
+             * @param (pure-Closure(): Box)|(Closure[read-globals](): Box) $f
+             * @psalm-capabilities read-props|write-props|read-globals
+             */
+            function closureBA(Closure $f): void { $box = $f(); $box->n = 1; }
+            /**
+             * @param class-string<A>|class-string<B> $c
+             * @psalm-capabilities read-props|write-props|read-globals
+             */
+            function staticAB(string $c): void { $box = $c::make(); $box->n = 1; }
+            /**
+             * @param class-string<B>|class-string<A> $c
+             * @psalm-capabilities read-props|write-props|read-globals
+             */
+            function staticBA(string $c): void { $box = $c::make(); $box->n = 1; }
+            /**
+             * @param class-string<A>|class-string<B> $c
+             * @psalm-capabilities read-props|write-props|read-globals
+             */
+            function newAB(string $c): void { $o = new $c(); if ($o->box) { $o->box->n = 1; } }
+            /**
+             * @param class-string<B>|class-string<A> $c
+             * @psalm-capabilities read-props|write-props|read-globals
+             */
+            function newBA(string $c): void { $o = new $c(); if ($o->box) { $o->box->n = 1; } }
+            /**
+             * @param list<int> $list
+             * @psalm-capabilities read-props|write-props|read-globals
+             */
+            function loop(array $list, B $b, A $a): void {
+                $o = $b;
+                foreach ($list as $_) {
+                    $box = $o->get();
+                    $box->n = 1;
+                    $o = $a;
+                }
+            }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function noGlobalState(B $o): void { $box = $o->get(); $box->n = 1; }
+
+            trait Bumps {
+                /** @psalm-capabilities read-props|write-props|read-globals */
+                public function bump(): void { $box = $this->box(); $box->n = 1; }
+            }
+            final class PureFirst {
+                use Bumps;
+                /** @psalm-pure */
+                private function box(): Box { return new Box(); }
+            }
+            final class GlobalSecond {
+                use Bumps;
+                /** @psalm-capabilities read-globals */
+                private function box(): Box { return shared(); }
+            }
+        ');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            self::assertStringContainsString('on an object reached from global state', $issue->message);
+            $lines[] = $issue->line_from;
+        }
+        sort($lines);
+
+        // every function that writes but noGlobalState(), and the trait for the class whose box() reads globals
+        self::assertSame([32, 34, 36, 38, 40, 42, 44, 49, 54, 59, 64, 69, 74, 83, 92], $lines);
     }
 
     public function testComparisonWithAValueThatMayBeAStringCallsToString(): void

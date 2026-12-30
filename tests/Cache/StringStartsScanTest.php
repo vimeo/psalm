@@ -127,7 +127,8 @@ final class StringStartsScanTest extends TestCase
         $with_taint->cache_directory = $cache_directory;
         $path = $this->getFilePath($without_taint);
 
-        $classes = $files = null;
+        $classes = null;
+        $files = null;
         try {
             $classes = new ClassLikeStorageCacheProvider($without_taint, '');
             $files = new FileStorageCacheProvider($without_taint, '');

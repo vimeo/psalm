@@ -381,8 +381,13 @@ final class HardcodedSecretSearch
      */
     private function reset(): void
     {
-        $this->states = $this->known_states = $this->known_contexts = $this->found = $this->outer_keys = [];
-        $this->defaults = $this->dispatched_defaults = [];
+        $this->states = [];
+        $this->known_states = [];
+        $this->known_contexts = [];
+        $this->found = [];
+        $this->outer_keys = [];
+        $this->defaults = [];
+        $this->dispatched_defaults = [];
         $this->contexts = [[[], [], []]];
     }
 

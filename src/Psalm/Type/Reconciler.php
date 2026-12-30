@@ -806,6 +806,8 @@ class Reconciler
                 throw new UnexpectedValueException('$result_type should not be null');
             }
 
+            $result_type = self::withCertainObjects($result_type);
+
             // narrowing a value does not make its false or null (that the config ignores) matter again
             if ($before_adjustment
                 && (($before_adjustment->ignore_falsable_issues && !$result_type->ignore_falsable_issues)
@@ -1345,6 +1347,28 @@ class Reconciler
     }
 
     /**
+     * Where the checks leave no array, the value whose offset is checked is an object for certain
+     *
+     * @psalm-pure
+     */
+    private static function withCertainObjects(Union $type): Union
+    {
+        $atomic_types = $type->getAtomicTypes();
+
+        if (isset($atomic_types['array'])) {
+            return $type;
+        }
+
+        foreach ($atomic_types as $type_key => $atomic_type) {
+            if ($atomic_type instanceof TNamedObject) {
+                $atomic_types[$type_key] = $atomic_type->setFromCheckedOffset(false);
+            }
+        }
+
+        return $type->setTypes($atomic_types);
+    }
+
+    /**
      * `'0' !== $s` leaves `string` as it is, so it is only worth something after `'' !== $s` has made the string
      * non-empty: the assertions of a variable that exclude `''` are applied before the one that excludes `'0'`,
      * whatever order they were written in. The other assertions (`is_string()`) keep their place.
@@ -1674,7 +1698,7 @@ class Reconciler
                     ? [new IsType(new TArray([Type::getArrayKey(), Type::getMixed()]))]
                     : [
                         new IsType(new TArray([Type::getArrayKey(), Type::getMixed()])),
-                        new IsType(new TNamedObject('ArrayAccess')),
+                        new IsType((new TNamedObject('ArrayAccess'))->setFromCheckedOffset(true)),
                     ];
             } else {
                 foreach ($array_type->getAtomicTypes() as $atomic_type) {
@@ -2845,7 +2869,8 @@ class Reconciler
 
                             // the object's offset is unknown, only its array alternatives are narrowed; for the
                             // offset of a path that goes on, what the object gives has to be indexable as well
-                            $has_object_array_access = $has_object_part = true;
+                            $has_object_array_access = true;
+                            $has_object_part = true;
 
                             if ($key_parts === []) {
                                 $declared_offset_type = ArrayFetchAnalyzer::getDeclaredOffsetGetType(

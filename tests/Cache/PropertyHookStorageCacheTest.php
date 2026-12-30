@@ -46,7 +46,10 @@ final class PropertyHookStorageCacheTest extends TestCase
             $dependencies[] = filemtime($storage_dir . $class . '.php');
         }
 
-        $classes = $files = $old_classes = $old_files = null;
+        $classes = null;
+        $files = null;
+        $old_classes = null;
+        $old_files = null;
         try {
             $path = $config->base_dir . '/src/contract.php';
             $code = '<?php interface Contract { public string $value { set(string|array $value); } }';
@@ -62,7 +65,8 @@ final class PropertyHookStorageCacheTest extends TestCase
             $dependencies[] = filemtime($storage_dir . 'FunctionLikeParameter.php');
             $old_files = new Cache($config, 'file_cache', $dependencies);
             $old_files->saveItem($path, $file_storage, hash('xxh128', $code));
-            $old_classes = $old_files = null;
+            $old_classes = null;
+            $old_files = null;
 
             $classes = new ClassLikeStorageCacheProvider($config, '');
             $files = new FileStorageCacheProvider($config, '');
