@@ -8448,6 +8448,87 @@ final class AssertAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'negatedInstanceofClosedInheritanceKeepsAnInferredTypeArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-inheritors Leaf|Tree
+                     */
+                    interface Node {}
+                    /**
+                     * @template T
+                     * @implements Node<T>
+                     */
+                    final class Leaf implements Node {}
+                    /**
+                     * @template T
+                     * @implements Node<T>
+                     */
+                    final class Tree implements Node {}
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Node<T>
+                     */
+                    function make($value): Node {
+                        throw new Exception((string) json_encode($value));
+                    }
+
+                    /** @param Node<int|string> $_node */
+                    function takesWider(Node $_node): void {}
+
+                    function notNull(int $i): void {
+                        $node = $i ? make($i) : null;
+                        if ($node !== null) {
+                            takesWider($node);
+                        }
+                    }
+
+                    function notTree(int $i): void {
+                        $node = make($i);
+                        if (!$node instanceof Tree) {
+                            takesWider($node);
+                        }
+                    }',
+            ],
+            'instanceofAnInheritorKeepsAnInferredTypeArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-inheritors Leaf|Tree
+                     */
+                    interface Node {}
+                    /**
+                     * @template T
+                     * @implements Node<T>
+                     */
+                    final class Leaf implements Node {}
+                    /**
+                     * @template T
+                     * @implements Node<T>
+                     */
+                    final class Tree implements Node {}
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Node<T>
+                     */
+                    function make($value): Node {
+                        throw new Exception((string) json_encode($value));
+                    }
+
+                    /** @param Node<int|string> $_node */
+                    function takesWider(Node $_node): void {}
+
+                    function isLeaf(int $i): void {
+                        $node = make($i);
+                        if ($node instanceof Leaf) {
+                            takesWider($node);
+                        }
+                    }',
+            ],
             'assertArrayListIfTrueFalseCompareTrue' => [
                 'code' => '<?php
                     /**
