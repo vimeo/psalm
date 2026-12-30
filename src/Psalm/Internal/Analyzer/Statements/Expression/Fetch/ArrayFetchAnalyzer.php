@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollect
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
@@ -158,14 +159,14 @@ final class ArrayFetchAnalyzer
         PhpParser\Node\Expr\ArrayDimFetch $stmt,
     ): string {
         if ($extended_var_id !== null) {
-            return $extended_var_id;
+            return NullsafeAnalyzer::getDisplayName($extended_var_id, $statements_analyzer->getFilePath());
         }
 
         // an item under a computed offset, named as a write names it (`$a[int]`)
         if ($stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch
             && ($array_var_id = self::getItemVarId($statements_analyzer, $stmt->var)) !== null
         ) {
-            return $array_var_id;
+            return NullsafeAnalyzer::getDisplayName($array_var_id, $statements_analyzer->getFilePath());
         }
 
         if ($stmt->var instanceof PhpParser\Node\Expr\ConstFetch) {
@@ -227,6 +228,7 @@ final class ArrayFetchAnalyzer
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
         );
+        $offset_id = NullsafeAnalyzer::getDisplayName($offset_id, $statements_analyzer->getFilePath());
 
         if ($offset_id === null) {
             return $type === null ? '' : ' ' . $type;
@@ -563,7 +565,13 @@ final class ArrayFetchAnalyzer
                     || IssueBuffer::acceptsOrRecords(
                         new PossiblyUndefinedArrayOffset(
                             'Possibly undefined array key '
-                                . ExpressionIdentifier::getNameForMessage($keyed_array_var_id, $stmt)
+                                . ExpressionIdentifier::getNameForMessage(
+                                    NullsafeAnalyzer::getDisplayName(
+                                        $keyed_array_var_id,
+                                        $statements_analyzer->getFilePath(),
+                                    ),
+                                    $stmt,
+                                )
                                 . ' on ' . $stmt_var_type->getId(),
                             new CodeLocation($statements_analyzer, $stmt),
                         ),
