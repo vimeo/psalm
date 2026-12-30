@@ -104,6 +104,11 @@ final class MutableUnion implements TypeNode
     public bool $possibly_missing_offset = false;
 
     /**
+     * Whether this item of an array was asserted to be in the array
+     */
+    public bool $offset_asserted_set = false;
+
+    /**
      * Whether the property that this type has been derived from has been initialized in a constructor
      */
     public bool $initialized = true;

@@ -67,17 +67,21 @@ use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TAnonymousClassInstance;
+use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TDependentGetClass;
+use Psalm\Type\Atomic\TEmptyScalar;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -1754,6 +1758,19 @@ final class NewAnalyzer extends CallAnalyzer
             : null;
     }
 
+    /**
+     * The string that an `array-key` or a `scalar` used as a class can be, any other type as it is
+     *
+     * @psalm-pure
+     */
+    public static function getStringPart(Atomic $class_type): Atomic
+    {
+        return $class_type instanceof TArrayKey
+            || ($class_type instanceof TScalar && !$class_type instanceof TEmptyScalar)
+            ? new TString()
+            : $class_type;
+    }
+
     public static function checkStringNamesClass(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\New_|PhpParser\Node\Expr\StaticCall $stmt,
@@ -1869,6 +1886,8 @@ final class NewAnalyzer extends CallAnalyzer
         $stmt_class_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $stmt_class_type);
 
         foreach ($stmt_class_type->getAtomicTypes() as $class_type) {
+            $class_type = self::getStringPart($class_type);
+
             if ($class_type instanceof TTemplateParam) {
                 $as = self::getNewType(
                     $statements_analyzer,
@@ -1886,7 +1905,9 @@ final class NewAnalyzer extends CallAnalyzer
             $constructed_type = self::getConstructedAtomic($class_type);
 
             if ($constructed_type === null) {
-                if (!($class_type instanceof TFalse && $stmt_class_type->ignore_falsable_issues)
+                if ($class_type instanceof TNever) {
+                    ExpressionAnalyzer::reportNoValue($statements_analyzer, $stmt_class_type, $stmt, 'class name');
+                } elseif (!($class_type instanceof TFalse && $stmt_class_type->ignore_falsable_issues)
                     && !($class_type instanceof TNull && $stmt_class_type->ignore_nullable_issues)
                 ) {
                     IssueBuffer::maybeAdd(
