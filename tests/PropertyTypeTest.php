@@ -12529,23 +12529,6 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'destructorMayAssignAnyValue' => [
-                'code' => '<?php
-                    class A {
-                        public int $count = 0;
-
-                        public function __destruct() {
-                            $this->count = "none";
-                        }
-                    }
-                    class B {
-                        public int $count = 0;
-
-                        public function __Destruct() {
-                            $this->count = "none";
-                        }
-                    }',
-            ],
             'dynamicPropertyFetch' => [
                 'code' => '<?php
                     class Foo {

@@ -1035,7 +1035,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 'UndefinedMethod',
                 'PossiblyUndefinedMethod',
             ]);
-        } elseif ($cased_method_id !== null && str_ends_with(strtolower($cased_method_id), '::__destruct')) {
+        } elseif ($cased_method_id !== null && str_ends_with($cased_method_id, '::__destruct')) {
             $statements_analyzer->addSuppressedIssues([
                 'InvalidPropertyAssignmentValue',
                 'PossiblyNullPropertyAssignmentValue',
