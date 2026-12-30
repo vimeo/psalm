@@ -14,6 +14,7 @@ use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\Perf;
 use Psalm\IssueBuffer;
 
@@ -67,6 +68,7 @@ final class ShutdownAnalyzerTask implements Task
             'used_suppressions'                          => $codebase->track_unused_suppressions ? IssueBuffer::getUsedSuppressions() : [],
             'function_docblock_manipulators'             => FunctionDocblockManipulator::getManipulators(),
             'property_docblock_manipulators'             => PropertyDocblockManipulator::getManipulators(),
+            'property_writes'                            => PropertyWrites::getAll(),
             'mutable_classes'                            => $codebase->analyzer->mutable_classes,
             'used_traits'                                => $analyzer->used_traits,
             'issue_handlers'                             => $codebase->config->getIssueHandlerSuppressions()

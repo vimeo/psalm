@@ -921,6 +921,7 @@ final class PreloaderList {
         \Psalm\Internal\FileManipulation\FileManipulationBuffer::class,
         \Psalm\Internal\FileManipulation\FunctionDocblockManipulator::class,
         \Psalm\Internal\FileManipulation\PropertyDocblockManipulator::class,
+        \Psalm\Internal\FileManipulation\PropertyWrites::class,
         \Psalm\Internal\FileManipulation\UnifiedDiffRenderer::class,
         \Psalm\Internal\FileManipulation\UnusedSuppressionRemover::class,
         \Psalm\Internal\Fork\AnalyzerTask::class,
