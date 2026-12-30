@@ -1244,8 +1244,12 @@ final class ArrayFunctionArgumentsAnalyzer
                 );
             }
         }
-        // several atomics may be arrays, which a Union would index by the same key
-        return TypeCombiner::combine($array_atomic_types, $codebase);
+        // several atomics may be arrays, which a Union would index by the same key. The null or false of a function
+        // whose null or false return is ignored are still ignored
+        return TypeCombiner::combine($array_atomic_types, $codebase)->setProperties([
+            'ignore_nullable_issues' => $array_type->ignore_nullable_issues,
+            'ignore_falsable_issues' => $array_type->ignore_falsable_issues,
+        ]);
     }
 
     /**
