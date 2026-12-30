@@ -1889,6 +1889,9 @@ final class MethodCallTest extends TestCase
                     public function getNextOf(int $i): ?A { return null; }
                     public function getSelf(): A { return $this; }
                     public function getString(): string { return ""; }
+                    public function getText(int $i): string { return ""; }
+                    /** @psalm-assert !null $this->getNext() */
+                    public function assertNext(): void {}
                     public function getInt(int $i): int { return $i; }
                     /** @return mixed */
                     public function getMixed() { return null; }
@@ -1942,6 +1945,26 @@ final class MethodCallTest extends TestCase
                     $other->GETNEXT();
                     $a->GetSelf()->getSelf()->getNext()->count;
                     $array["->getnext()"]["a"];
+                }
+
+                function m(A $a): void {
+                    if ($a->getText(1) === "it\'s" || $a->getSelf()->count) {
+                        if ($a->getText(1) !== "it\'s" && !$a->getSelf()->count) {}
+                    }
+                }
+
+                function n(A $asserted): void {
+                    $asserted->assertNext();
+                    $asserted->assertNext();
+                }
+
+                final class S { public static ?A $b = null; }
+
+                function o(A $b): void {
+                    $b->GETNEXT();
+                    if (S::$b) {
+                        S::$b->getNext()->count;
+                    }
                 }',
         );
 
@@ -1949,43 +1972,50 @@ final class MethodCallTest extends TestCase
 
         self::assertSame(
             [
-                '19: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
-                    . ' $a->getNext() of type A|null',
-                '20: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
-                    . ' $a->getNextOf(1) of type A|null',
-                '21: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
-                    . ' $a->getSelf()->getNext() of type A|null',
-                '22: TypeDoesNotContainNull: A does not contain null',
-                '22: RedundantCondition: Type A for $a->getSelf() is never null',
                 '22: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                    . ' $a->getNext() of type A|null',
+                '23: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                    . ' $a->getNextOf(1) of type A|null',
+                '24: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                    . ' $a->getSelf()->getNext() of type A|null',
+                '25: TypeDoesNotContainNull: A does not contain null',
+                '25: RedundantCondition: Type A for $a->getSelf() is never null',
+                '25: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
                     . ' $a->getSelf()?->getNext() of type A|null',
-                '23: MixedMethodCall: Cannot determine the type of $a->getMixed() when calling method do',
-                '24: InvalidMethodCall: Cannot call method on string variable $a->getString()',
-                '25: MixedArrayAccess: Cannot access array value on mixed variable $a->getArray()[\'a\']',
-                '26: MixedArrayOffset: Cannot access value on variable $array using mixed offset'
+                '26: MixedMethodCall: Cannot determine the type of $a->getMixed() when calling method do',
+                '27: InvalidMethodCall: Cannot call method on string variable $a->getString()',
+                '28: MixedArrayAccess: Cannot access array value on mixed variable $a->getArray()[\'a\']',
+                '29: MixedArrayOffset: Cannot access value on variable $array using mixed offset'
                     . ' $a->getMixed()',
-                '27: MixedAssignment: Unable to determine the type of this assignment',
-                '27: MixedArrayAccess: Cannot access array value on mixed variable $a->getMixed()',
-                '28: InvalidArrayOffset: Cannot destructure non-array of type string',
-                '28: InvalidArrayAccess: Cannot access array value on non-array variable $a->getString()'
+                '30: MixedAssignment: Unable to determine the type of this assignment',
+                '30: MixedArrayAccess: Cannot access array value on mixed variable $a->getMixed()',
+                '31: InvalidArrayOffset: Cannot destructure non-array of type string',
+                '31: InvalidArrayAccess: Cannot access array value on non-array variable $a->getString()'
                     . ' of type string',
-                '29: InvalidArrayOffset: Cannot destructure non-array of type A|null',
-                '29: InvalidArrayAccess: Cannot access array value on non-array variable $a->getNext()'
+                '32: InvalidArrayOffset: Cannot destructure non-array of type A|null',
+                '32: InvalidArrayAccess: Cannot access array value on non-array variable $a->getNext()'
                     . ' of type A',
-                '29: PossiblyNullArrayAccess: Cannot access array value on null variable $a->getNext()',
-                '30: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                '32: PossiblyNullArrayAccess: Cannot access array value on null variable $a->getNext()',
+                '33: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
                     . ' $a->getNext() of type A|null',
-                '34: TypeDoesNotContainType: \'a\' cannot be identical to int',
-                '34: TypeDoesNotContainType: Type int for $a->getInt(1) is never \'a\'',
-                '39: ParadoxicalCondition: Condition (!$a->getSelf()->count) contradicts a'
+                '37: TypeDoesNotContainType: \'a\' cannot be identical to int',
+                '37: TypeDoesNotContainType: Type int for $a->getInt(1) is never \'a\'',
+                '42: ParadoxicalCondition: Condition (!$a->getSelf()->count) contradicts a'
                     . ' previously-established condition ($a->getSelf()->count)',
-                '45: RedundantCondition: $a->getSelf()->count has already been asserted',
-                '51: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                '48: RedundantCondition: $a->getSelf()->count has already been asserted',
+                '54: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
                     . ' $a->getNext() of type A|null',
-                '57: TypeDoesNotContainType: Type A for $a->getNext() is never falsy',
-                '63: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                '60: TypeDoesNotContainType: Type A for $a->getNext() is never falsy',
+                '66: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
                     . ' $a->GetSelf()->getSelf()->getNext() of type A|null',
-                '64: MixedArrayAccess: Cannot access array value on mixed variable $array[\'->getnext()\']',
+                '67: MixedArrayAccess: Cannot access array value on mixed variable $array[\'->getnext()\']',
+                '72: ParadoxicalCondition: Condition ((!$a->getSelf()->count) && ($a->getText(1) is not'
+                    . ' string(it\'s))) contradicts a previously-established condition'
+                    . ' (($a->getSelf()->count) || ($a->getText(1) is string(it\'s)))',
+                '78: RedundantConditionGivenDocblockType: Docblock-defined type A for'
+                    . ' $asserted->getNext() is never null',
+                '86: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                    . ' S::$b->getNext() of type A|null',
             ],
             array_map(
                 static fn(IssueData $issue): string =>
