@@ -2505,7 +2505,7 @@ final class ArgumentAnalyzer
                                     $arg_location,
                                     $context,
                                     $statements_analyzer->getSuppressedIssues(),
-                                    new ClassLikeNameOptions(true),
+                                    new ClassLikeNameOptions(true, of_a_value: $is_instance),
                                 ) === false
                                 ) {
                                     return;

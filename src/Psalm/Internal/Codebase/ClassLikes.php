@@ -1928,8 +1928,8 @@ final class ClassLikes
      * The class and the method whose code $source is: the code of an anonymous class, or of a closure bound to an
      * object of one, moves with the code it is written in
      *
-     * @param lowercase-string|null $calling_method_id
-     * @return array{?string, ?lowercase-string}
+     * @param lowercase-string&non-falsy-string|null $calling_method_id
+     * @return array{?string, lowercase-string&non-falsy-string|null}
      */
     public function getCodeAroundAnonymousClasses(StatementsSource $source, ?string $calling_method_id): array
     {
@@ -2183,7 +2183,7 @@ final class ClassLikes
     }
 
     /**
-     * @param lowercase-string|null $calling_method_id
+     * @param lowercase-string&non-falsy-string|null $calling_method_id
      */
     public function handleDocblockTypeInMigration(
         Codebase $codebase,
@@ -2288,7 +2288,7 @@ final class ClassLikes
      * Migrates the bounds and the defaults of the templates a docblock declares, as `Foo` and `Bar` in
      * `@template T of Foo = Bar`
      *
-     * @param lowercase-string|null $calling_method_id
+     * @param lowercase-string&non-falsy-string|null $calling_method_id
      */
     public function handleTemplatesInMigration(
         Codebase $codebase,
@@ -2323,6 +2323,53 @@ final class ClassLikes
                     }
                 } catch (DocblockParseException | TypeParseTreeException) {
                     // the scanner reports an invalid type
+                }
+            }
+        }
+    }
+
+    /**
+     * Migrates the types of the properties a docblock declares, as `Foo` and `Bar` in
+     * `@property Foo $foo` and `@property-read Bar $bar`
+     *
+     * @param lowercase-string&non-falsy-string|null $calling_method_id
+     */
+    public function handlePropertiesInMigration(
+        Codebase $codebase,
+        StatementsSource $source,
+        ?PhpParser\Comment\Doc $docblock,
+        ?string $calling_method_id,
+    ): void {
+        if ($docblock === null) {
+            return;
+        }
+
+        $tags = DocComment::parsePreservingLength($docblock, true)->tags;
+
+        foreach (['', 'psalm-'] as $prefix) {
+            foreach (['property', 'property-read', 'property-write'] as $tag) {
+                foreach ($tags[$prefix . $tag] ?? [] as $offset => $line) {
+                    try {
+                        $property = CommentAnalyzer::parseVariableDocLine($line, false);
+                        if ($property === null || $property === false) {
+                            continue;
+                        }
+
+                        $this->handleDocblockTypeInMigration(
+                            $codebase,
+                            $source,
+                            self::getWrittenType($codebase, $source, $property['type']),
+                            new DocblockTypeLocation(
+                                $source,
+                                $offset,
+                                $offset + $property['type_length'],
+                                DocblockParser::getTagLineNumber($docblock, $offset),
+                            ),
+                            $calling_method_id,
+                        );
+                    } catch (DocblockParseException | TypeParseTreeException) {
+                        // the scanner reports an invalid type
+                    }
                 }
             }
         }

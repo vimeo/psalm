@@ -2164,6 +2164,8 @@ final class Codebase
 
     /**
      * Whether or not a given method exists
+     *
+     * @param non-falsy-string|MethodIdentifier|null $calling_method_id
      */
     public function methodExists(
         string|MethodIdentifier $method_id,
@@ -2248,6 +2250,7 @@ final class Codebase
     }
 
     /**
+     * @return non-falsy-string|null
      * @psalm-mutation-free
      */
     public function getDeclaringMethodId(string|MethodIdentifier $method_id): ?string
@@ -2260,6 +2263,7 @@ final class Codebase
     /**
      * Get the class this method appears in (vs is declared in, which could give a trait)
      *
+     * @return non-falsy-string|null
      * @psalm-mutation-free
      */
     public function getAppearingMethodId(string|MethodIdentifier $method_id): ?string

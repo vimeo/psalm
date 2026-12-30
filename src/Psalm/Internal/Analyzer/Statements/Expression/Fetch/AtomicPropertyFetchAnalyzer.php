@@ -80,6 +80,7 @@ final class AtomicPropertyFetchAnalyzer
 {
     /**
      * @param array<string> $invalid_fetch_types $invalid_fetch_types
+     * @param non-falsy-string|null $var_id
      * @psalm-suppress ComplexMethod Unavoidably complex method.
      */
     public static function analyze(
@@ -1655,6 +1656,9 @@ final class AtomicPropertyFetchAnalyzer
                 && !MethodCallPurityAnalyzer::isFromGlobalState($statements_analyzer, $stmt->var));
     }
 
+    /**
+     * @param non-falsy-string|null $var_id
+     */
     private static function handleUndefinedProperty(
         Context $context,
         StatementsAnalyzer $statements_analyzer,
@@ -2037,6 +2041,9 @@ final class AtomicPropertyFetchAnalyzer
         );
     }
 
+    /**
+     * @param non-falsy-string|null $var_id
+     */
     private static function handleNonExistentProperty(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,

@@ -1367,6 +1367,7 @@ final class AssignmentAnalyzer
 
     /**
      * @param list<VarDocblockComment> $var_comments
+     * @param non-falsy-string|null $var_id
      * @return null|false
      */
     private static function analyzeAssignment(
@@ -3600,7 +3601,11 @@ final class AssignmentAnalyzer
                     $codebase,
                     new Union([$atomic]),
                     $array->fallback_params[0],
-                ),
+                )
+                    // a string key of the fallback may be an int in the array
+                    || ((new Union([$atomic]))->isInt(true)
+                        && ArrayAnalyzer::mayHideIntKey($array->fallback_params[0])
+                        && ArrayFetchAnalyzer::mayBeAnUnlistedIntKey($array, new Union([$atomic]))),
             );
 
         $fallback_key_type = $fallback_key_types !== [] ? new Union($fallback_key_types) : null;
@@ -4284,6 +4289,9 @@ final class AssignmentAnalyzer
         }
     }
 
+    /**
+     * @param non-falsy-string|null $var_id
+     */
     private static function analyzePropertyAssignment(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -4429,6 +4437,9 @@ final class AssignmentAnalyzer
         );
     }
 
+    /**
+     * @param non-falsy-string|null $var_id
+     */
     private static function analyzeAssignmentToVariable(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -4785,6 +4796,7 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * @param non-falsy-string|null $extended_var_id
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private static function analyzeVariableUse(

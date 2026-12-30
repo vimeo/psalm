@@ -716,7 +716,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $location,
             $context,
             $statements_source->getSuppressedIssues(),
-            new ClassLikeNameOptions(true, from_docblock: $type->from_docblock),
+            new ClassLikeNameOptions(true, from_docblock: $type->from_docblock, of_a_value: true),
         ) === false;
     }
 
@@ -842,6 +842,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         // Attributes are a PHP 8.0 feature: below 8.0 an `#[...]` is an inert comment that
         // references no class, so attribute-class availability is not reported there.
         if ($check_classes
+            && !$options->of_a_value
             && !$class_storage->user_defined
             && $class_storage->since_php_version_id !== null
             && ($codebase->getGuardedPhpVersionId($branch_context) ?? $codebase->analysis_php_version_id)
