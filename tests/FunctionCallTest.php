@@ -591,14 +591,23 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $from_non_empty = non-empty-lowercase-string */
                     }',
             ],
-            'trimOfANonFalsyLowercaseStringIsLowercase' => [
+            'trimKeepsALowercaseStringOrAClassString' => [
                 'code' => '<?php
-                    /** @param non-falsy-string $name */
-                    function f(string $name): void {
+                    /**
+                     * @param non-falsy-string $name
+                     * @param class-string $class
+                     */
+                    function f(string $name, string $class, string $any): void {
                         $both = trim(strtolower($name));
                         /** @psalm-check-type-exact $both = lowercase-string */
                         $left = ltrim(strtolower($name), "\\\\");
                         /** @psalm-check-type-exact $left = lowercase-string */
+                        $class_name = ltrim($class, "\\\\");
+                        /** @psalm-check-type-exact $class_name = class-string */
+                        $trimmed_class = trim($class);
+                        /** @psalm-check-type-exact $trimmed_class = string */
+                        $trimmed = trim($any);
+                        /** @psalm-check-type-exact $trimmed = string */
                     }',
             ],
             'negatedArrayIsListKeepsAnArrayThatMayBeAList' => [

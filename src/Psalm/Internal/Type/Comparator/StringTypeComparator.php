@@ -20,7 +20,6 @@ use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonDecimalIntString;
 use Psalm\Type\Atomic\TNonEmptyLowercaseString;
-use Psalm\Type\Atomic\TNonFalsyLowercaseString;
 use Psalm\Type\Atomic\TSingleLetter;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -76,9 +75,7 @@ final class StringTypeComparator
 
         // a class name is taken not to be lowercase: `trim()` of a lowercase-string would no longer be one otherwise
         if ($input instanceof TClassString
-            && ($container instanceof TLowercaseString
-                || $container instanceof TNonEmptyLowercaseString
-                || $container instanceof TNonFalsyLowercaseString)
+            && ($container instanceof TLowercaseString || $container instanceof TNonEmptyLowercaseString)
         ) {
             return false;
         }
