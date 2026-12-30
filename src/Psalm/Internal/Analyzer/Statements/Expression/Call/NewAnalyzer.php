@@ -1063,10 +1063,12 @@ final class NewAnalyzer extends CallAnalyzer
 
         if ($is_external_mutation_free
             && $codebase->alter_code
-            && !ArgumentsAnalyzer::passesByReference(
-                $method_storage->params ?? [],
+            && ($method_storage === null || !UnusedAssignmentRemover::isCalledForAnEffect(
+                $codebase,
+                $method_storage,
+                $storage,
                 $stmt->getArgs(),
-            )
+            ))
         ) {
             $may_have_effect = false;
         }
