@@ -331,6 +331,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
     /**
      * @param  TNamedObject|TTemplateParam|null $static_type
      * @param  list<Atomic> $intersection_siblings the other members of the intersection the receiver is a member of
+     * @param non-falsy-string|null $lhs_var_id
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -377,6 +378,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
      * @param  list<Atomic> $intersection_siblings the other members of the intersection the receiver is a member of
      * @param  CallTargetsVars|null $members_vars the variables of the members of an intersection receiver, the
      *      other members of which were analysed
+     * @param non-falsy-string|null $lhs_var_id
      * @psalm-suppress ComplexMethod it's really complex, but unavoidably so
      */
     private static function analyzeMember(
@@ -1055,6 +1057,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
      * @param  TNamedObject|TTemplateParam $receiver_type_part
      * @param   array<string, Atomic> $intersection_types
      * @param   list<Atomic> $intersection_siblings
+     * @param non-falsy-string|null $lhs_var_id
      * @return  array{?Union, array<string, bool>, bool} the last one is whether the class of a member is missing
      */
     private static function getIntersectionReturnType(
@@ -1225,6 +1228,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         $result->return_type = Type::combineUnionTypes($return_type_candidate, $result->return_type);
     }
 
+    /**
+     * @param non-falsy-string|null $lhs_var_id
+     */
     private static function handleInvalidClass(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
