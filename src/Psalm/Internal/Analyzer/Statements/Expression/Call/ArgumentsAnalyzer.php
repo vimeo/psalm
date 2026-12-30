@@ -5062,13 +5062,14 @@ final class ArgumentsAnalyzer
                         }
                     }
 
-                    $by_ref_type = $by_ref_out_type = self::getUnpackedTypeAfterCall(
+                    $by_ref_type = self::getUnpackedTypeAfterCall(
                         $codebase,
                         $statements_analyzer->node_data->getType($arg->value) ?? Type::getMixed(),
                         $passed_params,
                         $out_types,
                         $param_offset_known ? $argument_offset : null,
                     );
+                    $by_ref_out_type = $by_ref_type;
                 }
             }
 

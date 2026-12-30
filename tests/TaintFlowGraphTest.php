@@ -222,7 +222,8 @@ final class TaintFlowGraphTest extends TestCase
         $merged = new TaintFlowGraph();
 
         foreach ($workers as $worker_files) {
-            $codebase->taint_flow_graph = $graph = new TaintFlowGraph();
+            $codebase->taint_flow_graph = new TaintFlowGraph();
+            $graph = $codebase->taint_flow_graph;
 
             foreach ($worker_files as $name) {
                 $path = self::$src_dir_path . $name;
@@ -848,7 +849,8 @@ final class TaintFlowGraphTest extends TestCase
         $graph = new TaintFlowGraph();
 
         foreach ($taints_of_the_workers as $taints) {
-            $codebase->taint_flow_graph = $worker = new TaintFlowGraph();
+            $codebase->taint_flow_graph = new TaintFlowGraph();
+            $worker = $codebase->taint_flow_graph;
             $source = DataFlowNode::getForTaint('source', $location, TaintKind::INPUT_HTML | TaintKind::INPUT_SQL);
             $worker->addSource($source);
             $sink = $codebase->addTaintSink('sink', $location, $taints);
@@ -901,7 +903,8 @@ final class TaintFlowGraphTest extends TestCase
         ];
 
         foreach ($reversed ? array_reverse($sinks_of_the_workers) : $sinks_of_the_workers as [$taints, $message]) {
-            $codebase->taint_flow_graph = $worker = new TaintFlowGraph();
+            $codebase->taint_flow_graph = new TaintFlowGraph();
+            $worker = $codebase->taint_flow_graph;
             $source = DataFlowNode::getForTaint('source', $location, TaintKind::INPUT_HTML | TaintKind::INPUT_SQL);
             $worker->addSource($source);
             $sink = $codebase->addTaintSink('sink', $location, $taints, $message);
