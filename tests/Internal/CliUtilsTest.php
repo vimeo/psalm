@@ -525,7 +525,7 @@ final class CliUtilsTest extends TestCase
      */
     public static function provideFixedPhpVersions(): iterable
     {
-        yield '8.2.4' => [8_02_04, '8.2.27'];
+        yield '8.2.0' => [8_02_00, '8.2.27'];
         yield '8.2.26' => [8_02_26, '8.2.27'];
         yield '8.2.27' => [8_02_27, null];
         yield '8.3.0' => [8_03_00, '8.3.16'];
