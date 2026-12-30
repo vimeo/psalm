@@ -24,10 +24,10 @@ final class FinallyScope
     public array $returns = [];
 
     /**
-     * The loops and switch cases that the `break` and `continue` statements running this finally land in, which get
-     * the variables the finally assigns once it has run
+     * The loops that the `break` and `continue` statements running this finally land in, which get the variables the
+     * finally assigns once it has run, each with whether a `continue` goes on to its next iteration
      *
-     * @var list<LoopScope|CaseScope>
+     * @var list<array{LoopScope, bool}>
      */
     public array $jump_targets = [];
 
