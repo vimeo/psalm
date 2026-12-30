@@ -746,6 +746,7 @@ final class ArrayFetchAnalyzer
      *
      * @param ?string $key_prefix_path_suffix how the paths encode the key, if only its start is known (see
      *                                        getKeyPrefixPathSuffix())
+     * @param non-falsy-string|null $keyed_array_var_id
      */
     public static function taintArrayFetch(
         StatementsAnalyzer $statements_analyzer,

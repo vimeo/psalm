@@ -1078,6 +1078,7 @@ final class Config
     /**
      * Searches up a folder hierarchy for the most immediate config.
      *
+     * @return non-falsy-string|null
      * @throws ConfigException
      */
     public static function locateConfigFile(string $path): ?string
@@ -5239,6 +5240,7 @@ final class Config
      * `config.platform` installs the dependencies for
      *
      * @param array<array-key, mixed> $composer_json
+     * @return non-falsy-string|null
      * @psalm-suppress MixedAssignment
      * @psalm-suppress MixedArrayAccess
      */
@@ -5388,6 +5390,9 @@ final class Config
         ];
     }
 
+    /**
+     * @return non-falsy-string|null
+     */
     public function getPHPVersionFromComposerJson(): ?string
     {
         $composer_json = $this->readValidProjectComposerJson();

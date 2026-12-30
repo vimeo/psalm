@@ -1162,6 +1162,8 @@ final class ConstFetchAnalyzer
     /**
      * The id under which `defined()` records a constant without a declaration, so that a check of it
      * (`defined('X') && is_string(X)`) narrows it; declared constants have their own type and no id
+     *
+     * @return non-falsy-string|null
      */
     public static function getUndeclaredConstVarId(
         PhpParser\Node\Expr\ConstFetch $stmt,
@@ -1171,6 +1173,7 @@ final class ConstFetchAnalyzer
             return null;
         }
 
+        /** @var non-falsy-string $const_name PHP has no name '0' */
         $const_name = $stmt->name->toString();
 
         if (in_array(strtolower($const_name), ['true', 'false', 'null'], true)
