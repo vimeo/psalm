@@ -217,7 +217,12 @@ final class ClassLikeDocblockParser
             foreach (['', 'psalm-'] as $prefix) {
                 $properties = DocblockParser::readTags(
                     $tags[$prefix . $tag] ?? [],
-                    static fn(string $property): ?array => self::parseProperty($property, $tag),
+                    static fn(string $property, int $offset): ?array => self::parseProperty(
+                        $property,
+                        $tag,
+                        $offset,
+                        $comment,
+                    ),
                     $report,
                 );
                 $info->properties = [...$info->properties, ...$properties];
@@ -286,11 +291,18 @@ final class ClassLikeDocblockParser
 
     /**
      * @param 'property'|'property-read'|'property-write' $tag
-     * @return array{name: string, type: string, tag: 'property'|'property-read'|'property-write'}|null
+     * @return array{
+     *     name: string,
+     *     type: string,
+     *     tag: 'property'|'property-read'|'property-write',
+     *     type_start: int,
+     *     type_end: int,
+     *     line_number: int
+     * }|null
      * @throws DocblockParseException
      * @psalm-pure
      */
-    private static function parseProperty(string $property, string $tag): ?array
+    private static function parseProperty(string $property, string $tag, int $offset, Doc $comment): ?array
     {
         $parsed = CommentAnalyzer::parseVariableDocLine($property, false);
 
@@ -306,6 +318,13 @@ final class ClassLikeDocblockParser
             throw new DocblockParseException('Badly-formatted @property name');
         }
 
-        return ['name' => $parsed['name'], 'type' => $parsed['type'], 'tag' => $tag];
+        return [
+            'name' => $parsed['name'],
+            'type' => $parsed['type'],
+            'tag' => $tag,
+            'type_start' => $offset,
+            'type_end' => $offset + $parsed['type_length'],
+            'line_number' => DocblockParser::getTagLineNumber($comment, $offset),
+        ];
     }
 }

@@ -1209,6 +1209,77 @@ public static function bar() : int { return 1; }
                     'Ns1\A::make' => 'Ns2\B::make',
                 ],
             ],
+            'moveStaticMethodWithAnAnonymousClassTraitAndPropertyAcrossNamespaces' => [
+                'input' => '<?php
+                    namespace Ns1 {
+                        trait T {
+                            public function foo(): void {}
+                        }
+                        trait U {
+                            public function foo(): void {}
+                        }
+                        class D {}
+
+                        class A {
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @property D $magic
+                                     * @property-read ?D $other
+                                     * @psalm-property-write list<D> $items
+                                     */
+                                    class extends D {
+                                        use T, U {
+                                            T::foo insteadof U;
+                                        }
+                                    };
+                            }
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns1 {
+                        trait T {
+                            public function foo(): void {}
+                        }
+                        trait U {
+                            public function foo(): void {}
+                        }
+                        class D {}
+
+                        class A {
+
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @property \Ns1\D $magic
+                                     * @property-read \Ns1\D|null $other
+                                     * @psalm-property-write list<\Ns1\D> $items
+                                     */
+                                    class extends \Ns1\D {
+                                        use \Ns1\T, \Ns1\U {
+                                            \Ns1\T::foo insteadof \Ns1\U;
+                                        }
+                                    };
+                            }
+                        }
+                    }',
+                'migrations' => [
+                    'Ns1\A::make' => 'Ns2\B::make',
+                ],
+            ],
             'moveStaticMethodAndReferencesAcrossNamespacesWithExistingUse' => [
                 'input' => '<?php
                     namespace Ns1 {
