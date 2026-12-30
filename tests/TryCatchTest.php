@@ -5255,6 +5255,23 @@ final class TryCatchTest extends TestCase
                     PHP,
                 'error_message' => 'InvalidArgument',
             ],
+            'catchPassesNullByReferenceForAVariableOfTheTryThatMayNotBeSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function parse(): int { return 1; }
+                    function increment(int &$value): void { $value++; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            increment($input);
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:19',
+            ],
             'catchChecksWhetherAVariableSetBeforeTheTryIsSet' => [
                 'code' => <<<'PHP'
                     <?php
