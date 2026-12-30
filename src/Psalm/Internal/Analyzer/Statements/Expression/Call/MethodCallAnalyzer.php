@@ -188,7 +188,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             ? $lhs_var_id . '->' . strtolower($stmt->name->name) . $method_arguments_id
             : null;
 
-        if ($method_var_id !== null && $lhs_var_id && $stmt->name instanceof PhpParser\Node\Identifier) {
+        if ($method_var_id !== null && $lhs_var_id !== null && $stmt->name instanceof PhpParser\Node\Identifier) {
             ExpressionIdentifier::recordMethodName(
                 $lhs_var_id,
                 $stmt->name->name,
