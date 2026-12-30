@@ -9,7 +9,8 @@ use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\TypeNode;
 
 /**
- * Finds a key or the count of the list, however deeply nested (see TIntRange::$dependent_list_key)
+ * Finds a key or the count of the list, however deeply nested (see TIntRange::$dependent_list_key and
+ * TIntRange::$dependent_list_count)
  *
  * @internal
  */

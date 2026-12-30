@@ -2096,9 +2096,9 @@ final class Context
     }
 
     /**
-     * Whether an id of $parent_remove_vars stamps an unset() (`#unset ...`), the release of the keys of a list
-     * (`#key ...`, `#keys ...`) or a write that makes a kept type stale (`#type ...`): no variable or clause has such
-     * an id
+     * Whether an id of $parent_remove_vars stamps an unset() (`#unset ...`), the release of the keys or the count of
+     * a list (`#key ...`, `#keys ...`, `#keycount ...`) or a write that makes a kept type stale (`#type ...`): no
+     * variable or clause has such an id
      *
      * @psalm-pure
      */
@@ -2298,12 +2298,15 @@ final class Context
      * A key of a list (the one of `array_key_last()`, of a foreach) is a key the list has only as long as the list
      * is the one it was taken from: the types of the variables bound to $list_var_id are free of the binding once
      * the list is assigned, passed by reference, unset from or forgotten. A write under one of its offsets keeps it.
-     * The keys of `$a[$i]` are released with those of `$a`, and once `$i` changes.
+     * The keys of `$a[$i]` are released with those of `$a`, and once `$i` changes. The count of a list (see
+     * CountReturnTypeProvider) is its count only until an item may have been added: $count_only releases only that,
+     * as its keys stay its keys.
      *
-     * $parent_remove_vars tells the scopes around this one, with the stamp of `#keys <list id>` when the list changed
-     * and of `#key <variable id> <list id>` when only that variable no longer holds a key of it.
+     * $parent_remove_vars tells the scopes around this one, with the stamp of `#keys <list id>` when the list changed,
+     * of `#keycount <list id>` when it may have grown and of `#key <variable id> <list id>` when only that variable no
+     * longer holds a key of it.
      */
-    public function releaseKeysBoundToList(string $list_var_id): void
+    public function releaseKeysBoundToList(string $list_var_id, bool $count_only = false): void
     {
         if ($this->list_key_bound_lists === []) {
             return;
@@ -2317,42 +2320,25 @@ final class Context
                     || ExpressionIdentifier::dependsOnVar($bound_list_var_id, $changed_var_id)
                 ) {
                     foreach ($this->vars_in_scope as $var_id => $type) {
-                        if (self::hasKeyOfList($type, $bound_list_var_id)) {
-                            $this->vars_in_scope[$var_id] = self::withoutKeyOfList($type, $bound_list_var_id);
+                        if (self::hasKeyOfList($type, $bound_list_var_id, $count_only)) {
+                            $this->vars_in_scope[$var_id] = self::withoutKeyOfList(
+                                $type,
+                                $bound_list_var_id,
+                                $count_only,
+                            );
                         }
                     }
 
-                    $this->releaseKeysOfListInClauses($bound_list_var_id);
-                    $this->parent_remove_vars['#keys ' . $bound_list_var_id] = ++self::$clause_removal_count;
+                    if ($count_only) {
+                        $this->parent_remove_vars['#keycount ' . $bound_list_var_id] = ++self::$clause_removal_count;
+                    } else {
+                        $this->releaseKeysOfListInClauses($bound_list_var_id);
+                        $this->parent_remove_vars['#keys ' . $bound_list_var_id] = ++self::$clause_removal_count;
+                    }
 
                     break;
                 }
             }
-        }
-    }
-
-    /**
-     * The count of a list (see CountReturnTypeProvider) is the count only until an item is added to the list: the
-     * types of the variables bound to the count of $list_var_id, or of an item of it, are free of that binding once a
-     * write may add one. Its keys stay its keys. $parent_remove_vars tells the scopes around this one with the stamp
-     * of `#counts <list id>`.
-     */
-    public function releaseCountsOfList(string $list_var_id): void
-    {
-        foreach ($this->list_key_bound_lists as $bound_list_var_id => $_) {
-            if ($bound_list_var_id !== $list_var_id
-                && !ExpressionIdentifier::dependsOnVar($bound_list_var_id, $list_var_id)
-            ) {
-                continue;
-            }
-
-            foreach ($this->vars_in_scope as $var_id => $type) {
-                if (self::hasKeyOfList($type, $bound_list_var_id, true)) {
-                    $this->vars_in_scope[$var_id] = self::withoutKeyOfList($type, $bound_list_var_id, true);
-                }
-            }
-
-            $this->parent_remove_vars['#counts ' . $bound_list_var_id] = ++self::$clause_removal_count;
         }
     }
 
@@ -2395,9 +2381,7 @@ final class Context
             $released_ids = [];
 
             foreach ($path_remove_vars as $id => $stamp) {
-                if ($stamp > ($parent_remove_vars[$id] ?? 0)
-                    && (str_starts_with($id, '#key') || str_starts_with($id, '#counts '))
-                ) {
+                if ($stamp > ($parent_remove_vars[$id] ?? 0) && str_starts_with($id, '#key')) {
                     $released_ids[$id] = true;
                     $this->parent_remove_vars[$id] = max($stamp, $this->parent_remove_vars[$id] ?? 0);
                 }
@@ -2426,7 +2410,7 @@ final class Context
                         $has_released = true;
                     }
 
-                    if (isset($released_ids['#counts ' . $list_var_id])
+                    if (isset($released_ids['#keycount ' . $list_var_id])
                         && self::hasKeyOfList($type, $list_var_id, true)
                         && (!isset($path_vars_in_scope[$var_id])
                             || !self::hasKeyOfList($path_vars_in_scope[$var_id], $list_var_id, true))

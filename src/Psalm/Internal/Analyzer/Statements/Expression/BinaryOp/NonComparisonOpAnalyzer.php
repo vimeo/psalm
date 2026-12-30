@@ -6,16 +6,13 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\BinaryOp;
 
 use PhpParser;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\IntMask;
 use Psalm\Type;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
-use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
@@ -214,32 +211,12 @@ final class NonComparisonOpAnalyzer
         $count_type = $statements_analyzer->node_data->getType($stmt->left);
         $count = $count_type !== null && $count_type->isSingleAtomic() ? $count_type->getSingleAtomic() : null;
 
-        // the count of the list, also through a variable
-        if ($count instanceof TIntRange && $count->dependent_list_count !== null) {
-            $list_var_id = $count->dependent_list_count;
-        } else {
-            $counted_array = AssertionFinder::getCountedArray($stmt->left, $statements_analyzer);
-
-            if ($counted_array === null) {
-                return $result_type;
-            }
-
-            $list_var_id = ExpressionIdentifier::getExtendedVarId(
-                $counted_array,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-            $array_type = $statements_analyzer->node_data->getType($counted_array);
-
-            if ($list_var_id === null
-                || $array_type === null
-                || !$array_type->isSingleAtomic()
-                || !($list = $array_type->getSingleAtomic()) instanceof TKeyedArray
-                || !$list->is_list
-            ) {
-                return $result_type;
-            }
+        // the count of the list (see CountReturnTypeProvider), also through a variable
+        if (!$count instanceof TIntRange || $count->dependent_list_count === null) {
+            return $result_type;
         }
+
+        $list_var_id = $count->dependent_list_count;
 
         $context->list_key_bound_lists[$list_var_id] = true;
 

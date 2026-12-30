@@ -228,6 +228,7 @@ final class ArrayAssignmentAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         $root_type = $statements_analyzer->node_data->getType($root_array_expr) ?? Type::getMixed();
+        $root_type_before_write = $root_type;
 
         // in a loop, the append may have been done already
         $append = $context->inside_loop
@@ -419,13 +420,19 @@ final class ArrayAssignmentAnalyzer
         // the count of the list is no longer its count once an item may have been added to it
         if ($root_var_id !== null
             && ($stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch
-                || (!$offset_already_existed
+                ? self::mayAddAnItem(
+                    $statements_analyzer,
+                    $child_stmts[count($child_stmts) - 1],
+                    $root_type_before_write,
+                    $root_var_id,
+                )
+                : !$offset_already_existed
                     && !self::isKeyOfList(
                         $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null,
                         $root_var_id,
-                    )))
+                    ))
         ) {
-            $context->releaseCountsOfList($root_var_id);
+            $context->releaseKeysBoundToList($root_var_id, count_only: true);
         }
 
         if ($root_array_expr instanceof PhpParser\Node\Expr\MethodCall
@@ -4042,6 +4049,39 @@ final class ArrayAssignmentAnalyzer
 
         return $array_type->hasList()
             && (($offset_existed && $key_type?->isInt() === true) || self::isKeyOfList($key_type, $array_var_id));
+    }
+
+    /**
+     * Whether a write nested in the item of $root_dim_fetch may add an item to the root list: it doesn't under a key of
+     * the list, or under a key the list has for sure
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function mayAddAnItem(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $root_dim_fetch,
+        Union $root_type,
+        string $root_var_id,
+    ): bool {
+        $key_type = $root_dim_fetch->dim ? $statements_analyzer->node_data->getType($root_dim_fetch->dim) : null;
+
+        if ($key_type === null) {
+            return true;
+        }
+
+        if (self::isKeyOfList($key_type, $root_var_id)) {
+            return false;
+        }
+
+        $key = $key_type->isSingleIntLiteral() ? $key_type->getSingleIntLiteral()->value : null;
+
+        return $key === null
+            || !array_all(
+                $root_type->getAtomicTypes(),
+                static fn(Atomic $root_atomic_type): bool => $root_atomic_type instanceof TKeyedArray
+                    && isset($root_atomic_type->properties[$key])
+                    && !$root_atomic_type->properties[$key]->possibly_undefined,
+            );
     }
 
     /**

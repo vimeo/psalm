@@ -8556,6 +8556,32 @@ final class ArrayAssignmentTest extends TestCase
                     '$item===' => '1',
                 ],
             ],
+            'writeAtTheCountOfAListAfterANestedWriteUnderItsLastKeyAppendsToIt' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<list<int>> $rows
+                     * @return non-empty-list<list<int>>
+                     */
+                    function f(array $rows): array {
+                        $n = count($rows);
+                        $rows[$n - 1][] = 1;
+                        $rows[$n] = [];
+                        return $rows;
+                    }',
+            ],
+            'writeAtTheCountOfAListAfterANestedWriteUnderAKeyItHasAppendsToIt' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<list<int>> $rows
+                     * @return non-empty-list<list<int>>
+                     */
+                    function f(array $rows): array {
+                        $n = count($rows);
+                        $rows[0][] = 1;
+                        $rows[$n] = [];
+                        return $rows;
+                    }',
+            ],
             'writeAtTheCountOfAListPropertyTakenIntoAVariableKeepsItAList' => [
                 'code' => '<?php
                     final class Test {
@@ -11683,6 +11709,115 @@ final class ArrayAssignmentTest extends TestCase
                         return $rows;
                     }',
                 'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
+            ],
+            'writeAtTheCountOfAListCapturedByAClosure' => [
+                'code' => '<?php
+                    final class Rows {
+                        /** @var list<int> */
+                        public array $list = [];
+
+                        public function deferred(): Closure {
+                            $n = count($this->list);
+                            return function () use ($n): void {
+                                $this->list[$n] = 1;
+                            };
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33',
+            ],
+            'writeAtAKeyOfAListCapturedByAClosure' => [
+                'code' => '<?php
+                    final class Rows {
+                        /** @var list<int> */
+                        public array $list = [];
+
+                        public function deferred(): Closure {
+                            $last = array_key_last($this->list);
+                            if ($last === null) {
+                                return function (): void {};
+                            }
+                            return function () use ($last): void {
+                                $this->list[$last] = 1;
+                            };
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:33',
+            ],
+            'writeAtTheCountsOfListsAClosureReturns' => [
+                'code' => '<?php
+                    /**
+                     * @param list<list<int>> $rows
+                     * @param list<int> $row
+                     * @return list<int>
+                     */
+                    function f(array $rows, array $row): array {
+                        $counts = array_map(fn(array $row): int => count($row), $rows);
+                        foreach ($counts as $c) {
+                            $row[$c] = 1;
+                        }
+                        return $row;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
+            ],
+            'writeAtTheCountOfAListAfterANestedWriteThatMayAddAnItem' => [
+                'code' => '<?php
+                    /**
+                     * @param list<list<int>> $rows
+                     * @return list<list<int>>
+                     */
+                    function f(array $rows, int $i): array {
+                        $n = count($rows);
+                        $rows[$i][] = 1;
+                        $rows[$n] = [];
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+            ],
+            'writeAtTheCountOfAListAfterArrayPop' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        $n = count($rows);
+                        array_pop($rows);
+                        $rows[$n] = 1;
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+            ],
+            'writeAtTheCountOfAListAfterAppendsInALoop' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        $n = count($rows);
+                        for ($i = 0; $i < 3; $i++) {
+                            $rows[] = $i;
+                        }
+                        $rows[$n] = 1;
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
+            ],
+            'writeAtTheCountOfAListTakenBeforeAnAppendThroughAReference' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $r = &$rows;
+                        $n = count($rows);
+                        $r[] = 1;
+                        $rows[$n] = 2;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
             ],
             'writeAtTheRecursiveCountOfAListTakenIntoAVariable' => [
                 'code' => '<?php
