@@ -1501,6 +1501,22 @@ final class ArrayFetchAnalyzer
                 }
 
                 $has_array_access = true;
+
+                // the object may have the item that the arrays before it lack
+                if (!$in_assignment
+                    && self::canBeAnArrayKey($offset_type->getAtomicTypes(), $codebase)
+                    && self::getUncastableOffsetTypes(self::replaceTemplatesWithBounds($offset_type)) === []
+                ) {
+                    if ($expected_offset_types !== []
+                        && !$has_valid_expected_offset
+                        && $array_access_type?->isMixed()
+                    ) {
+                        $array_access_type = null;
+                    }
+
+                    $has_valid_expected_offset = true;
+                }
+
                 $array_access_type = self::handleArrayAccessOnNamedObject(
                     $statements_analyzer,
                     $stmt,
