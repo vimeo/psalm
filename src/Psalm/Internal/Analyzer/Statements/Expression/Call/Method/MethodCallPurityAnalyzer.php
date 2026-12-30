@@ -23,7 +23,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
-use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\MethodIdentifier;
@@ -57,7 +56,6 @@ use function array_pop;
 use function array_values;
 use function count;
 use function explode;
-use function in_array;
 use function preg_match;
 use function str_starts_with;
 use function strrpos;
@@ -733,7 +731,6 @@ final class MethodCallPurityAnalyzer
      * or `Ancestor::method()`
      *
      * @param ClassLikeStorage $class_storage the class of the caller
-     * @param list<?string> $kept_var_ids the properties taken as not written
      */
     public static function forgetWhatAncestorMethodWrites(
         StatementsAnalyzer $statements_analyzer,
@@ -742,7 +739,6 @@ final class MethodCallPurityAnalyzer
         MethodIdentifier $method_id,
         MethodStorage $method_storage,
         ClassLikeStorage $class_storage,
-        array $kept_var_ids = [],
     ): void {
         $ancestor_storage = $codebase->classlike_storage_provider->get(
             $codebase->methods->getAppearingMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name,
@@ -779,7 +775,6 @@ final class MethodCallPurityAnalyzer
             if ((!isset($class_storage->declaring_property_ids[$name])
                     && !isset($context->vars_in_scope['$this->' . $name]))
                 || self::isPrivateToAncestor($codebase, $ancestor_storage, $class_storage, $name)
-                || in_array('$this->' . $name, $kept_var_ids, true)
             ) {
                 unset($this_property_mutations[$path]);
 
@@ -821,65 +816,6 @@ final class MethodCallPurityAnalyzer
             null,
             false,
         );
-    }
-
-    /**
-     * Forgets the properties that the methods of the class may write as the handlers a function of
-     * GlobalAnalyzer::FUNCTIONS_RUNNING_HANDLERS runs. Handlers are given the parser and what was parsed: a method
-     * declaring fewer parameters, as a setter, is taken as not being one, as are the constructor and a method that runs
-     * the handlers. The properties of `$this` given as $args are taken as not written.
-     *
-     * @param array<PhpParser\Node\Arg> $args
-     */
-    public static function forgetWhatHandlersWrite(
-        StatementsAnalyzer $statements_analyzer,
-        Context $context,
-        array $args,
-    ): void {
-        $codebase = $statements_analyzer->codebase;
-
-        if ($context->self === null || !$codebase->classlike_storage_provider->has($context->self)) {
-            return;
-        }
-
-        $class_storage = $codebase->classlike_storage_provider->get($context->self);
-        $given_var_ids = [];
-
-        foreach ($args as $arg) {
-            $given_var_ids[] = ExpressionIdentifier::getExtendedVarId($arg->value, $context->self);
-        }
-
-        foreach ($class_storage->declaring_method_ids as $method_name => $declaring_method_id) {
-            $method_storage = $codebase->methods->getStorage($declaring_method_id);
-
-            if ($method_name === '__construct'
-                || (!isset($method_storage->params[1]) && !($method_storage->params[0]->is_variadic ?? false))
-                || GlobalAnalyzer::runsHandlers($statements_analyzer, $method_storage)
-            ) {
-                continue;
-            }
-
-            $method_id = new MethodIdentifier($class_storage->name, $method_name);
-
-            CallAnalyzer::forgetStaticPropertiesWrittenByFunctionLike(
-                $statements_analyzer,
-                $context,
-                $method_storage,
-                $method_id,
-            );
-
-            if (!$method_storage->is_static && isset($context->vars_in_scope['$this'])) {
-                self::forgetWhatAncestorMethodWrites(
-                    $statements_analyzer,
-                    $codebase,
-                    $context,
-                    $method_id,
-                    $method_storage,
-                    $class_storage,
-                    $given_var_ids,
-                );
-            }
-        }
     }
 
     /**
