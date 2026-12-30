@@ -136,6 +136,9 @@ final class TernaryAnalyzer
             $if_conditional_scope,
         );
 
+        // the `??` that each case of a switch compares with isn't in the code
+        $reports_redundancy = !$stmt->getAttribute('switchCaseCondition');
+
         $active_if_types = [];
 
         $reconcilable_if_types = Algebra::getTruthsFromFormula(
@@ -150,7 +153,12 @@ final class TernaryAnalyzer
         if ($reconcilable_if_types !== []) {
             [$if_context->vars_in_scope, $if_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_if_types,
-                AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
+                $reports_redundancy
+                    ? AndAnalyzer::removeIssetOfAssignedItems(
+                        AndAnalyzer::removeAssertionsCheckedByTheAnd($stmt->cond, $active_if_types),
+                        $assigned_in_conditional_var_ids,
+                    )
+                    : [],
                 $if_context->vars_in_scope,
                 $if_context->references_in_scope,
                 $changed_var_ids,
@@ -223,7 +231,7 @@ final class TernaryAnalyzer
         if ($if_scope->negated_types) {
             [$t_else_context->vars_in_scope, $t_else_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $if_scope->negated_types,
-                $if_scope->active_negated_types,
+                $reports_redundancy ? $if_scope->active_negated_types : [],
                 $t_else_context->vars_in_scope,
                 $t_else_context->references_in_scope,
                 $changed_var_ids,
