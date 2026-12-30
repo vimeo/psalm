@@ -3673,7 +3673,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 // a pure function that never returns is called to stop there
                 && !$function_call_info->function_storage?->return_type?->isNever()
             ) {
-                $may_have_effect = false;
+                // it may be called to check its arguments
+                $may_have_effect = (bool) $function_call_info->function_storage?->throws;
 
                 if ($is_unused) {
                     IssueBuffer::maybeAdd(

@@ -591,7 +591,7 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,
             ],
-            'keepTheCallThatNeverReturnsOrAssertsSomething' => [
+            'keepTheCallThatMayStopTheExecution' => [
                 'input' => '<?php
                     final class Fails {
                         /** @psalm-mutation-free */
@@ -614,7 +614,54 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                         abstract public function check(mixed $value): bool;
                     }
                     function asserts(Guard $guard, mixed $value): void { $x = $guard->check($value) ? 1 : 2; echo $value; }
-                    function assertsAlone(Guard $guard, mixed $value): void { $x = $guard->check($value); echo $value; }',
+                    function assertsAlone(Guard $guard, mixed $value): void { $x = $guard->check($value); echo $value; }
+
+                    class Validator {
+                        /**
+                         * @psalm-mutation-free
+                         * @throws InvalidArgumentException
+                         */
+                        public function validate(string $value): string { return $value === "" ? throw new InvalidArgumentException() : $value; }
+                    }
+                    final class ChildValidator extends Validator {
+                        /** @psalm-mutation-free */
+                        public function validate(string $value): string { return parent::validate($value); }
+                    }
+                    function throwsInMethod(Validator $o): void { $x = $o->validate("a"); }
+                    function throwsInParentMethod(ChildValidator $o): void { $x = $o->validate("a"); }
+
+                    /** @psalm-immutable */
+                    class ThrowingEmail {
+                        /** @throws InvalidArgumentException */
+                        public function __construct(string $value) { if ($value === "") { throw new InvalidArgumentException(); } }
+                    }
+                    /** @psalm-immutable */
+                    final class InheritingEmail extends ThrowingEmail {}
+                    function throwsInConstructor(): void { $x = new ThrowingEmail("a"); }
+                    function throwsInInheritedConstructor(): void { $x = new InheritingEmail("a"); }
+
+                    /** @psalm-immutable */
+                    class AssertingEmail {
+                        /** @psalm-assert non-empty-string $value */
+                        public function __construct(string $value) { if ($value === "") { throw new InvalidArgumentException(); } }
+                    }
+                    /** @psalm-immutable */
+                    final class InheritingAssertingEmail extends AssertingEmail {}
+                    function assertsInConstructor(string $value): void { $x = new AssertingEmail($value); echo $value; }
+                    function assertsInInheritedConstructor(string $value): void { $x = new InheritingAssertingEmail($value); echo $value; }
+
+                    /**
+                     * @psalm-pure
+                     * @throws InvalidArgumentException
+                     */
+                    function throws(string $value): string { return $value === "" ? throw new InvalidArgumentException() : $value; }
+                    /**
+                     * @psalm-pure
+                     * @psalm-assert non-empty-string $value
+                     */
+                    function assertsText(string $value): bool { return $value === "" ? throw new InvalidArgumentException() : true; }
+                    function throwsInFunction(): void { $x = throws("a"); }
+                    function assertsInFunction(string $value): void { $x = assertsText($value); echo $value; }',
                 'output' => '<?php
                     final class Fails {
                         /** @psalm-mutation-free */
@@ -637,7 +684,54 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                         abstract public function check(mixed $value): bool;
                     }
                     function asserts(Guard $guard, mixed $value): void { $guard->check($value) ? 1 : 2; echo $value; }
-                    function assertsAlone(Guard $guard, mixed $value): void { $guard->check($value); echo $value; }',
+                    function assertsAlone(Guard $guard, mixed $value): void { $guard->check($value); echo $value; }
+
+                    class Validator {
+                        /**
+                         * @psalm-mutation-free
+                         * @throws InvalidArgumentException
+                         */
+                        public function validate(string $value): string { return $value === "" ? throw new InvalidArgumentException() : $value; }
+                    }
+                    final class ChildValidator extends Validator {
+                        /** @psalm-mutation-free */
+                        public function validate(string $value): string { return parent::validate($value); }
+                    }
+                    function throwsInMethod(Validator $o): void { $o->validate("a"); }
+                    function throwsInParentMethod(ChildValidator $o): void { $o->validate("a"); }
+
+                    /** @psalm-immutable */
+                    class ThrowingEmail {
+                        /** @throws InvalidArgumentException */
+                        public function __construct(string $value) { if ($value === "") { throw new InvalidArgumentException(); } }
+                    }
+                    /** @psalm-immutable */
+                    final class InheritingEmail extends ThrowingEmail {}
+                    function throwsInConstructor(): void { new ThrowingEmail("a"); }
+                    function throwsInInheritedConstructor(): void { new InheritingEmail("a"); }
+
+                    /** @psalm-immutable */
+                    class AssertingEmail {
+                        /** @psalm-assert non-empty-string $value */
+                        public function __construct(string $value) { if ($value === "") { throw new InvalidArgumentException(); } }
+                    }
+                    /** @psalm-immutable */
+                    final class InheritingAssertingEmail extends AssertingEmail {}
+                    function assertsInConstructor(string $value): void { new AssertingEmail($value); echo $value; }
+                    function assertsInInheritedConstructor(string $value): void { new InheritingAssertingEmail($value); echo $value; }
+
+                    /**
+                     * @psalm-pure
+                     * @throws InvalidArgumentException
+                     */
+                    function throws(string $value): string { return $value === "" ? throw new InvalidArgumentException() : $value; }
+                    /**
+                     * @psalm-pure
+                     * @psalm-assert non-empty-string $value
+                     */
+                    function assertsText(string $value): bool { return $value === "" ? throw new InvalidArgumentException() : true; }
+                    function throwsInFunction(): void { throws("a"); }
+                    function assertsInFunction(string $value): void { assertsText($value); echo $value; }',
                 'php_version' => '8.2',
                 'issues_to_fix' => ['UnusedVariable'],
                 'safe_types' => true,

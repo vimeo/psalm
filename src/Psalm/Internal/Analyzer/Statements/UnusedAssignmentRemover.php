@@ -13,9 +13,13 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\FileManipulation;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\PhpVisitor\CheckTrivialExprVisitor;
+use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\MethodStorage;
 
 use function preg_match;
 use function rtrim;
@@ -62,6 +66,25 @@ final class UnusedAssignmentRemover
             self::REMOVABLE_CALL_ATTRIBUTE,
             !$may_have_effect && $call->getAttribute(self::REMOVABLE_CALL_ATTRIBUTE, true),
         );
+    }
+
+    /**
+     * Whether a method or constructor that changes nothing may still be called for something else than its result: to
+     * write an argument passed by reference, to stop there, or to check its arguments
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-capabilities read-props
+     */
+    public static function isCalledForAnEffect(
+        Codebase $codebase,
+        MethodStorage $method_storage,
+        ClassLikeStorage $class_storage,
+        array $args,
+    ): bool {
+        return $method_storage->throws !== []
+            || $method_storage->return_type?->isNever()
+            || AssertionsFromInheritanceResolver::resolve($codebase, $method_storage, $class_storage)[0] !== []
+            || ArgumentsAnalyzer::passesByReference($method_storage->params, $args);
     }
 
     /**
