@@ -1234,7 +1234,11 @@ final class AssignmentAnalyzer
                             'Variable ' . $var_id . ' is limited to values of type '
                                 . $outer_constraint_type->getId()
                                 . ($referenced_properties !== []
-                                    ? ' because it is a reference to ' . implode(' or ', $referenced_properties) . ', '
+                                    ? ' because it is a reference to '
+                                        . ExpressionIdentifier::nameMethodsAsWritten(
+                                            implode(' or ', $referenced_properties),
+                                            $statements_analyzer->getFilePath(),
+                                        ) . ', '
                                     : ' because it is passed by reference, ')
                                 . $assign_value_type->getId() . ' type found',
                             new CodeLocation($statements_analyzer, $assign_var),

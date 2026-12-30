@@ -24,6 +24,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\VariableOrigins;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -381,7 +382,10 @@ final class InstancePropertyAssignmentAnalyzer
         $name_for_message = null;
 
         if (count($prop_names) > 1) {
-            $name_for_message = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer)
+            $name_for_message = NullsafeAnalyzer::getDisplayName(
+                ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer),
+                $statements_analyzer->getFilePath(),
+            )
                 ?? implode('|', array_unique(array_map(
                     static fn(AssignedProperty $property): string => $property->id,
                     $assigned_properties,
