@@ -2621,12 +2621,15 @@ final class ArrayFunctionCallTest extends TestCase
                 'code' => '<?php
                     $emptied = [1];
                     unset($emptied[0]);
-                    $mapped = array_map("max", $emptied, []);
+                    $mapped = array_map("abs", $emptied);
                     $mapped[] = "x";
+                    $mapped_together = array_map("max", $emptied, []);
+                    $mapped_together[] = "x";
                     $filtered = array_filter($emptied, "is_int");
                     $filtered[] = "x";',
                 'assertions' => [
-                    '$mapped===' => "list{'x'}",
+                    '$mapped===' => "array{1: 'x'}",
+                    '$mapped_together===' => "list{'x'}",
                     '$filtered===' => "list{'x'}",
                 ],
             ],
