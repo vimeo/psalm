@@ -71,6 +71,7 @@ use Psalm\Type\Atomic\TTraitString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TTypeVariable;
+use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -645,9 +646,10 @@ final class TypeCombiner
                 $existing = $named_object_types[$type->value] ?? null;
 
                 if ($existing !== null) {
-                    // combineRelated() keeps the first, with the staticness all of them share
+                    // combineRelated() keeps the first, with the flags all of them share
                     if ($existing->is_static !== $type->is_static
                         || $existing->is_static_resolved !== $type->is_static_resolved
+                        || $existing->from_checked_offset !== $type->from_checked_offset
                     ) {
                         return null;
                     }
@@ -1909,6 +1911,11 @@ final class TypeCombiner
             }
 
             if (isset($combination->named_object_types[$type_key])) {
+                if (!$type->from_checked_offset) {
+                    $combination->named_object_types[$type_key]
+                        = $combination->named_object_types[$type_key]->setFromCheckedOffset(false);
+                }
+
                 return null;
             }
 
@@ -1927,9 +1934,12 @@ final class TypeCombiner
 
             $is_class = $codebase->classExists($type_key);
 
-            foreach ($combination->named_object_types as $key => $_) {
+            foreach ($combination->named_object_types as $key => $named_object) {
                 if ($codebase->classExists($key)) {
                     if ($codebase->classExtendsOrImplements($key, $type_key)) {
+                        $type = $type->setFromCheckedOffset(
+                            $type->from_checked_offset && $named_object->from_checked_offset,
+                        );
                         unset($combination->named_object_types[$key]);
                         continue;
                     }
@@ -1941,18 +1951,22 @@ final class TypeCombiner
                     }
                 } else {
                     if ($codebase->interfaceExtends($key, $type_key)) {
+                        $type = $type->setFromCheckedOffset(
+                            $type->from_checked_offset && $named_object->from_checked_offset,
+                        );
                         unset($combination->named_object_types[$key]);
                         continue;
                     }
 
-                    if ($is_class) {
-                        if ($codebase->classImplements($type_key, $key)) {
-                            return null;
+                    if ($is_class
+                        ? $codebase->classImplements($type_key, $key)
+                        : $codebase->interfaceExtends($type_key, $key)
+                    ) {
+                        if (!$type->from_checked_offset) {
+                            $combination->named_object_types[$key] = $named_object->setFromCheckedOffset(false);
                         }
-                    } else {
-                        if ($codebase->interfaceExtends($type_key, $key)) {
-                            return null;
-                        }
+
+                        return null;
                     }
                 }
             }
@@ -1990,6 +2004,22 @@ final class TypeCombiner
             }
 
             return null;
+        }
+
+        if ($type instanceof TKeyOf || $type instanceof TValueOf) {
+            $existing_type = $combination->value_types[$type_key] ?? null;
+
+            // the narrowed keys or values of properties-of<T> are joined: a type under the same key is of the same kind
+            if (($existing_type instanceof TKeyOf || $existing_type instanceof TValueOf)
+                && ($existing_type->bound !== null || $type->bound !== null)
+            ) {
+                $type = TemplateKeyOrValueOf::withBound(
+                    $type,
+                    $existing_type->bound !== null && $type->bound !== null
+                        ? Type::combineUnionTypes($type->bound, $existing_type->bound, $codebase, false, false)
+                        : null,
+                );
+            }
         }
 
         if ($type instanceof Scalar && isset($combination->value_types['scalar'])) {

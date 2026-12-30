@@ -3146,6 +3146,88 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callableArrayOfATraitInstanceMethodAnnotationBindsSelfAndParent' => [
+                'code' => '<?php
+                    /** @method self me(parent $base) */
+                    trait Tags {
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Base {}
+
+                    class Item extends Base {
+                        use Tags;
+                    }
+
+                    final class Child extends Item {}
+
+                    /** @param callable(Base): Item $c */
+                    function take(callable $c): void {}
+
+                    function test(Child $item): void {
+                        take([$item, "me"]);
+                        $return = Closure::fromCallable([$item, "me"])(new Base());
+                        /** @psalm-check-type-exact $return = Item */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableArrayOfATraitInstanceMethodAnnotationExpandsParentConstantInIntMask' => [
+                'code' => '<?php
+                    class Base {
+                        public const FLAG = 1;
+                    }
+
+                    /** @method int-mask<parent::FLAG> flags() */
+                    trait Tags {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return 1;
+                        }
+                    }
+
+                    class Item extends Base {
+                        use Tags;
+                    }
+
+                    final class Child extends Item {}
+
+                    $child = new Child();
+                    $direct = $child->flags();
+                    $viaArray = Closure::fromCallable([$child, "flags"])();',
+                'assertions' => ['$direct===' => '0|1', '$viaArray===' => '0|1'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableArrayOfATraitStaticMethodAnnotationBindsSelfAndParent' => [
+                'code' => '<?php
+                    /** @method static parent up(self $item) */
+                    trait Tags {
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Base {}
+
+                    class Item extends Base {
+                        use Tags;
+                    }
+
+                    final class Child extends Item {}
+
+                    /** @param callable(Item): Base $c */
+                    function take(callable $c): void {}
+
+                    take([Child::class, "up"]);
+                    $return = Closure::fromCallable([Child::class, "up"])(new Item());',
+                'assertions' => ['$return===' => 'Base'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callableOfAMagicStaticMethodOfAClassWithoutMagicCall' => [
                 'code' => '<?php
                     /** @method static int make(string $x) */
@@ -8078,6 +8160,91 @@ final class CallableTest extends TestCase
                         use Visits;
                     }',
             ],
+            'closureParamWithSelfOfATraitMethodIsTheClassUsingIt' => [
+                'code' => '<?php
+                    trait Checks {
+                        /** @param callable(self): void $callback */
+                        public function each(callable $callback): void {}
+
+                        /** @param list<callable(self): void> $callbacks */
+                        public function all(array $callbacks): void {}
+                    }
+
+                    final class Item {
+                        use Checks;
+
+                        public function use(): void {}
+                    }
+
+                    class Box {
+                        use Checks;
+                    }
+
+                    final class SmallBox extends Box {}
+
+                    final class Controller {
+                        public function run(Item $item, SmallBox $box): void {
+                            $item->each(function ($checked): void {
+                                $checked->use();
+                            });
+                            $item->all([function ($checked): void {
+                                $checked->use();
+                            }]);
+                            $box->each(function ($checked): void {
+                                /** @psalm-check-type-exact $checked = Box */;
+                            });
+                        }
+                    }',
+            ],
+            'closureParamWithParentOrTemplateOfSelfOfATraitMethod' => [
+                'code' => '<?php
+                    trait Checks {
+                        /** @param callable(parent): void $callback */
+                        public function withParent(callable $callback): void {}
+
+                        /**
+                         * @template T of self
+                         * @param callable(T): void $callback
+                         */
+                        public function withTemplate(callable $callback): void {}
+                    }
+
+                    class Base {
+                        public function ofBase(): void {}
+                    }
+
+                    final class Item extends Base {
+                        use Checks;
+
+                        public function use(): void {}
+                    }
+
+                    function run(Item $item): void {
+                        $item->withParent(function ($checked): void {
+                            $checked->ofBase();
+                        });
+                        $item->withTemplate(function ($checked): void {
+                            $checked->use();
+                        });
+                    }',
+            ],
+            'closureParamWithSelfOfATraitMethodOutsideOfAClass' => [
+                'code' => '<?php
+                    trait Checks {
+                        /** @param callable(self): void $callback */
+                        public static function each(callable $callback): void {}
+                    }
+
+                    final class Item {
+                        use Checks;
+
+                        public function use(): void {}
+                    }
+
+                    Item::each(function ($checked): void {
+                        $checked->use();
+                    });',
+            ],
             'finalGenericClassForwardsItsClosureOfStaticParamFromATrait' => [
                 'code' => '<?php
                     trait HasConditions {
@@ -11268,7 +11435,7 @@ final class CallableTest extends TestCase
                     }
 
                     final class Plain extends Command {}',
-                'error_message' => 'InvalidFunctionCall',
+                'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
             ],
             'callableCheckOfThisInAFinalClassWithoutInvoke' => [
                 'code' => '<?php
@@ -11279,7 +11446,20 @@ final class CallableTest extends TestCase
                             }
                         }
                     }',
-                'error_message' => 'InvalidFunctionCall',
+                'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33',
+            ],
+            'staticCallAfterACallableCheckOfThisInAFinalClassWithoutInvoke' => [
+                'code' => '<?php
+                    final class Plain {
+                        public static function create(): void {}
+
+                        public function run(): void {
+                            if (is_callable($this)) {
+                                static::create();
+                            }
+                        }
+                    }',
+                'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33',
             ],
             'callableArrayNamingAMagicMethodMismatchesATypedCallable' => [
                 'code' => '<?php
@@ -14403,6 +14583,55 @@ final class CallableTest extends TestCase
                         takesIntToString($c);
                     }',
                 'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'objectIsCoercedToAClosure' => [
+                'code' => '<?php
+                    function takesClosure(Closure $closure): void {}
+
+                    function f(object $object): void {
+                        takesClosure($object);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'callableObjectIsCoercedToAClosure' => [
+                'code' => '<?php
+                    /** @param callable-object $object */
+                    function f($object): Closure {
+                        return $object;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'callableObjectWithTheSignatureOfAClosureIsCoercedToIt' => [
+                'code' => '<?php
+                    /** @param Closure(string): int $closure */
+                    function takesClosure(Closure $closure): void {}
+
+                    /** @param callable-object(string): int $object */
+                    function f(object $object): void {
+                        takesClosure($object);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'callableObjectWithAnotherSignatureIsNotCoercedToAClosure' => [
+                'code' => '<?php
+                    /** @param Closure(string): int $closure */
+                    function takesClosure(Closure $closure): void {}
+
+                    /** @param callable-object(int, int): string $object */
+                    function f(object $object): void {
+                        takesClosure($object);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'objectShapeIsNotAClosure' => [
+                'code' => '<?php
+                    function takesClosure(Closure $closure): void {}
+
+                    /** @param object{a: int} $object */
+                    function f(object $object): void {
+                        takesClosure($object);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'docblockCallableParamWithADefaultNamingAMissingFunction' => [
                 'code' => '<?php

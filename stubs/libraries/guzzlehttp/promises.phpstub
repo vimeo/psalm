@@ -1,5 +1,6 @@
 <?php
 
+// @psalm-package-version ^1 || ^2
 // The taints guzzlehttp/promises 2 passes along: waiting for a promise gives what it holds. Loaded when the analysed
 // code uses the package, refining its classes (see Config::visitStubFiles()).
 

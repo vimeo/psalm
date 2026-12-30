@@ -82,7 +82,9 @@ final class CanonicalPaths
             $name = $arg->name?->name;
             if ($arg->unpack) {
                 return [];
-            } elseif ($name === 'haystack' || ($name === null && $offset === 0)) {
+            }
+
+            if ($name === 'haystack' || ($name === null && $offset === 0)) {
                 $subject = $arg->value;
             } elseif ($name === 'needle' || ($name === null && $offset === 1)) {
                 $prefix = $arg->value;

@@ -30,6 +30,7 @@ use Psalm\Internal\Type\ParseTree\TemplateAsTree;
 use Psalm\Internal\Type\ParseTree\TemplateIsTree;
 use Psalm\Internal\Type\ParseTree\UnionTree;
 use Psalm\Internal\Type\ParseTree\Value;
+use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Internal\TypeVisitor\ContainsUnresolvedReferenceVisitor;
 use Psalm\Internal\TypeVisitor\IntersectedTemplateNarrower;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
@@ -570,14 +571,13 @@ final class TypeParser
         }
 
         if ($parse_tree instanceof TemplateAsTree) {
-            $result = new TTemplateParam(
+            return new TTemplateParam(
                 $parse_tree->param_name,
                 new Union([new TNamedObject($parse_tree->as)]),
                 'class-string-map',
                 [],
                 $this->from_docblock,
             );
-            return $result;
         }
 
         if ($parse_tree instanceof ConditionalTree) {
@@ -916,6 +916,22 @@ final class TypeParser
                 'the arguments in brackets must be capability sets (e.g. pure, write-props|io) or templates declared'
                 . ' with @psalm-purity-template; an offset is read from a template, a type alias or an array type,'
                 . ' as list<int>[0]',
+            );
+        }
+
+        // a `@psalm-type Name<T> = ...`, of the class or imported
+        if ($purity_params === [] && ($this->type_aliases[$generic_type] ?? null) instanceof LinkableTypeAlias) {
+            $type_alias = $this->type_aliases[$generic_type];
+            $alias_type_params = [];
+
+            foreach ($parse_tree->children as $child_tree) {
+                $alias_type_params[] = $this->getUnionFromTree($child_tree);
+            }
+
+            return new TTypeAlias(
+                $type_alias->declaring_fq_classlike_name,
+                $type_alias->alias_name,
+                $alias_type_params,
             );
         }
 
@@ -1469,7 +1485,9 @@ final class TypeParser
                 throw new TypeParseTreeException(
                     'Invalid reference passed to int-mask-of',
                 );
-            } elseif ($param_type instanceof TClassConstant
+            }
+
+            if ($param_type instanceof TClassConstant
                 && !str_contains($param_type->const_name, '*')
             ) {
                 throw new TypeParseTreeException(
@@ -3606,9 +3624,16 @@ final class TypeParser
 
             $visited[$type->getId()] = true;
             $declaring_storage = $codebase->classlikes->getStorageFor($type->declaring_fq_classlike_name);
-            $atomic_types = $declaring_storage->type_aliases[$type->alias_name]->replacement_atomic_types ?? null;
+            $alias = $declaring_storage->type_aliases[$type->alias_name] ?? null;
 
-            if ($atomic_types === null || $atomic_types === []) {
+            // the types of an alias with templates depend on its arguments: TypeExpander puts them in
+            if ($alias === null || $alias->template_params !== []) {
+                return $type_alias;
+            }
+
+            $atomic_types = $alias->replacement_atomic_types;
+
+            if ($atomic_types === []) {
                 return $type_alias;
             }
 

@@ -10,6 +10,7 @@ use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\SimpleNegatedAssertionReconciler;
 use Psalm\Internal\Type\TemplateBound;
+use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Storage\Assertion\Falsy;
@@ -31,6 +32,8 @@ use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntMask;
+use Psalm\Type\Atomic\TIntMaskOf;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
@@ -43,6 +46,7 @@ use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
+use Psalm\Type\Atomic\TPropertiesOf;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
@@ -447,6 +451,7 @@ final class UnionTypeComparator
                 if ($ignore_null
                     && $container_type_part instanceof TNull
                     && !$input_type_part instanceof TNull
+                    && !$input_type_part instanceof TMixed
                 ) {
                     continue;
                 }
@@ -454,7 +459,9 @@ final class UnionTypeComparator
                 if ($ignore_false
                     && $container_type_part instanceof TFalse
                     && !$input_type_part instanceof TFalse
+                    && !$input_type_part instanceof TMixed
                     && $input_type_part::class !== TBool::class
+                    && !$input_type_part instanceof TScalar
                 ) {
                     continue;
                 }
@@ -737,6 +744,15 @@ final class UnionTypeComparator
             $merged->type_coerced_from_mixed = true;
         }
 
+        // a mixed whose offset is checked may be an array: where one fits, the object it may be too is as little known
+        if ($input_type_part instanceof TNamedObject
+            && $input_type_part->from_checked_offset
+            && isset($input_type->getAtomicTypes()['array'])
+        ) {
+            $merged->type_coerced = true;
+            $merged->type_coerced_from_mixed = true;
+        }
+
         return $merged;
     }
 
@@ -950,7 +966,7 @@ final class UnionTypeComparator
             return array_values($input_type->getAtomicTypes());
         }
 
-        $expand_template_projections = !self::hasTemplateProjection($container_type);
+        $expand_template_projections = !self::hasTemplateProjection($container_parts);
         $input_parts = self::withDependentGetClassesOfUnionsSplit(self::withConditionalsSplit(
             $codebase,
             self::getTypeParts($codebase, $input_type, $expand_template_projections),
@@ -963,7 +979,8 @@ final class UnionTypeComparator
             if ($expand_template_projections
                 && ($input_part instanceof TTemplateKeyOf
                     || $input_part instanceof TTemplateValueOf
-                    || $input_part instanceof TTemplateIndexedAccess)
+                    || $input_part instanceof TTemplateIndexedAccess
+                    || TemplateKeyOrValueOf::isOfPropertiesOfATemplate($input_part))
             ) {
                 $bound_parts = self::getTypeParts($codebase, new Union([$input_part]), true);
 
@@ -1176,6 +1193,7 @@ final class UnionTypeComparator
                 || $part instanceof TTemplateKeyOf
                 || $part instanceof TTemplateValueOf
                 || $part instanceof TTemplateIndexedAccess
+                || TemplateKeyOrValueOf::isOfPropertiesOfATemplate($part)
                 || self::isExpandable($codebase, $part)
             ) {
                 return true;
@@ -1668,14 +1686,6 @@ final class UnionTypeComparator
         }
 
         foreach ($container_type_parts as $container_type_part) {
-            if ($container_type_part instanceof TNull && $ignore_null) {
-                continue;
-            }
-
-            if ($container_type_part instanceof TFalse && $ignore_false) {
-                continue;
-            }
-
             foreach ($input_type_parts as $i => $input_type_part) {
                 if ($input_type_part instanceof TTypeVariable) {
                     // an unresolved type variable can still become anything
@@ -1686,6 +1696,13 @@ final class UnionTypeComparator
                     // analyzed, exactly as self::isContainedBy() treats it
                     $matching_input_keys[$input_type_part->getKey()] = true;
                     unset($input_type_parts[$i]);
+                    continue;
+                }
+
+                // a truthy value, as a non-empty-mixed, is neither
+                if (($container_type_part instanceof TNull || $container_type_part instanceof TFalse)
+                    && $input_type_part->isTruthy()
+                ) {
                     continue;
                 }
 
@@ -2018,7 +2035,10 @@ final class UnionTypeComparator
     public static function hasTemplateKeyOrValueOf(Union $type): bool
     {
         foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateKeyOf || $atomic_type instanceof TTemplateValueOf) {
+            if ($atomic_type instanceof TTemplateKeyOf
+                || $atomic_type instanceof TTemplateValueOf
+                || TemplateKeyOrValueOf::isOfPropertiesOfATemplate($atomic_type)
+            ) {
                 return true;
             }
         }
@@ -2027,16 +2047,17 @@ final class UnionTypeComparator
     }
 
     /**
+     * @param list<Atomic> $atomic_types
      * @psalm-pure
      */
-    private static function hasTemplateProjection(Union $type): bool
+    private static function hasTemplateProjection(array $atomic_types): bool
     {
-        if (self::hasTemplateKeyOrValueOf($type)) {
-            return true;
-        }
-
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateIndexedAccess) {
+        foreach ($atomic_types as $atomic_type) {
+            if ($atomic_type instanceof TTemplateKeyOf
+                || $atomic_type instanceof TTemplateValueOf
+                || $atomic_type instanceof TTemplateIndexedAccess
+                || TemplateKeyOrValueOf::isOfPropertiesOfATemplate($atomic_type)
+            ) {
                 return true;
             }
         }
@@ -2175,19 +2196,10 @@ final class UnionTypeComparator
     ): array {
         $atomic_types = [];
         foreach ($union_type->getAtomicTypes() as $atomic_type) {
-            if ($expand_template_projections
-                && ($atomic_type instanceof TTemplateKeyOf
-                    || $atomic_type instanceof TTemplateValueOf
-                    || $atomic_type instanceof TTemplateIndexedAccess)
-            ) {
-                if ($atomic_type instanceof TTemplateKeyOf) {
-                    $bound = TKeyOf::getArrayKeyType($atomic_type->as);
-                } elseif ($atomic_type instanceof TTemplateValueOf) {
-                    $bound = TValueOf::getValueType($atomic_type->as, $codebase);
-                } else {
-                    $value_of = $atomic_type->getValueOf();
-                    $bound = $value_of ? TValueOf::getValueType($value_of->as, $codebase) : null;
-                }
+            if ($expand_template_projections) {
+                // T[K] is one of the values of T
+                $value_of = $atomic_type instanceof TTemplateIndexedAccess ? $atomic_type->getValueOf() : $atomic_type;
+                $bound = $value_of ? TemplateKeyOrValueOf::getBound($value_of, $codebase) : null;
 
                 if ($bound !== null) {
                     array_push($atomic_types, ...self::getTypeParts($codebase, $bound, true));
@@ -2230,6 +2242,11 @@ final class UnionTypeComparator
     {
         return $type instanceof TTypeAlias
             || $type instanceof TIndexedAccess
+            || $type instanceof TKeyOf
+            || $type instanceof TValueOf
+            || $type instanceof TPropertiesOf
+            || $type instanceof TIntMask
+            || $type instanceof TIntMaskOf
             || ConstFetchAnalyzer::isConstantType($codebase, $type);
     }
 

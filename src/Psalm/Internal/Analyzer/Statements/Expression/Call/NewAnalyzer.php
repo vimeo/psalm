@@ -67,17 +67,21 @@ use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TAnonymousClassInstance;
+use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TDependentGetClass;
+use Psalm\Type\Atomic\TEmptyScalar;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -89,6 +93,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_diff_key;
 use function array_find_key;
 use function array_key_first;
 use function array_keys;
@@ -263,7 +268,7 @@ final class NewAnalyzer extends CallAnalyzer
                 $method_storage->params,
                 $argument_offset,
                 $arg_type,
-            ) as [$declared_type, $passed_type]) {
+            ) as [$declared_type, $passed_type, $by_ref]) {
                 $param_type = TemplateInferredTypeReplacer::replace($declared_type, $extended_result, $codebase);
 
                 if ($param_type->getId() === $declared_type->getId()) {
@@ -280,6 +285,7 @@ final class NewAnalyzer extends CallAnalyzer
                         $passed_type,
                         $argument_offset,
                         replace: $replace,
+                        by_ref: $by_ref,
                     );
                 }
             }
@@ -793,7 +799,7 @@ final class NewAnalyzer extends CallAnalyzer
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
         $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
-        GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
+        GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage, $stmt->getArgs());
 
         CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
             $statements_analyzer,
@@ -824,6 +830,8 @@ final class NewAnalyzer extends CallAnalyzer
                     $args,
                     $statements_analyzer->node_data,
                     $context->strict_types,
+                    $context,
+                    $codebase,
                 ),
                 $codebase,
                 $context,
@@ -1757,6 +1765,19 @@ final class NewAnalyzer extends CallAnalyzer
             : null;
     }
 
+    /**
+     * The string that an `array-key` or a `scalar` used as a class can be, any other type as it is
+     *
+     * @psalm-pure
+     */
+    public static function getStringPart(Atomic $class_type): Atomic
+    {
+        return $class_type instanceof TArrayKey
+            || ($class_type instanceof TScalar && !$class_type instanceof TEmptyScalar)
+            ? new TString()
+            : $class_type;
+    }
+
     public static function checkStringNamesClass(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\New_|PhpParser\Node\Expr\StaticCall $stmt,
@@ -1872,6 +1893,8 @@ final class NewAnalyzer extends CallAnalyzer
         $stmt_class_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $stmt_class_type);
 
         foreach ($stmt_class_type->getAtomicTypes() as $class_type) {
+            $class_type = self::getStringPart($class_type);
+
             if ($class_type instanceof TTemplateParam) {
                 $as = self::getNewType(
                     $statements_analyzer,
@@ -1889,7 +1912,9 @@ final class NewAnalyzer extends CallAnalyzer
             $constructed_type = self::getConstructedAtomic($class_type);
 
             if ($constructed_type === null) {
-                if (!($class_type instanceof TFalse && $stmt_class_type->ignore_falsable_issues)
+                if ($class_type instanceof TNever) {
+                    ExpressionAnalyzer::reportNoValue($statements_analyzer, $stmt_class_type, $stmt, 'class name');
+                } elseif (!($class_type instanceof TFalse && $stmt_class_type->ignore_falsable_issues)
                     && !($class_type instanceof TNull && $stmt_class_type->ignore_nullable_issues)
                 ) {
                     IssueBuffer::maybeAdd(
@@ -2294,7 +2319,10 @@ final class NewAnalyzer extends CallAnalyzer
             foreach ($method_params as $params) {
                 foreach ($params as $param) {
                     if ($param->type) {
-                        self::removeConstrainableTemplates($unconstrainable, $param->type, $storage);
+                        $unconstrainable = array_diff_key(
+                            $unconstrainable,
+                            self::getMentionedClassTemplates($param->type, $storage),
+                        );
                     }
                 }
             }
@@ -2319,7 +2347,10 @@ final class NewAnalyzer extends CallAnalyzer
             }
 
             if ($property_storage->type) {
-                self::removeConstrainableTemplates($unconstrainable, $property_storage->type, $storage);
+                $unconstrainable = array_diff_key(
+                    $unconstrainable,
+                    self::getMentionedClassTemplates($property_storage->type, $storage),
+                );
             }
         }
 
@@ -2347,17 +2378,15 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
-     * Removes from $unconstrainable the templates of the class $type mentions, directly or through a template of a
-     * parent class, interface or trait the class passes them to (not a template of a method, whatever its name)
+     * The templates of the class $type mentions, directly or through a template of a parent class, interface or trait
+     * the class passes them to (not a template of a method, whatever its name)
      *
-     * @param array<string, true> $unconstrainable
-     * @psalm-capabilities read-props|write-refs
+     * @return array<string, true>
+     * @psalm-mutation-free
      */
-    private static function removeConstrainableTemplates(
-        array &$unconstrainable,
-        Union $type,
-        ClassLikeStorage $storage,
-    ): void {
+    public static function getMentionedClassTemplates(Union $type, ClassLikeStorage $storage): array
+    {
+        $mentioned = [];
         $class_lc = strtolower($storage->name);
         $seen = [];
         $pending = $type->getTemplateTypes();
@@ -2369,7 +2398,7 @@ final class NewAnalyzer extends CallAnalyzer
             $defining_class_lc = strtolower($template_type->defining_class);
 
             if ($defining_class_lc === $class_lc) {
-                unset($unconstrainable[$template_type->param_name]);
+                $mentioned[$template_type->param_name] = true;
 
                 continue;
             }
@@ -2389,6 +2418,8 @@ final class NewAnalyzer extends CallAnalyzer
                 array_push($pending, ...$extended_type->getTemplateTypes());
             }
         }
+
+        return $mentioned;
     }
 
     /**

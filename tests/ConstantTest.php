@@ -2362,6 +2362,12 @@ final class ConstantTest extends TestCase
                     '$verbose===' => 'bool',
                 ],
             ],
+            'repeatedDefinedGuardOfAKnownConstantIsNoParadox' => [
+                'code' => '<?php
+                    defined("PHP_OS") || exit;
+                    defined("PHP_OS") || exit;
+                    echo "page";',
+            ],
             'defineIfUndefinedOfAStringKeepsWhetherItMayBeEmpty' => [
                 'code' => '<?php
                     if (!defined("SEPARATOR")) {
@@ -5180,6 +5186,13 @@ final class ConstantTest extends TestCase
                     }
 
                     echo B::VALUES["there"];',
+            ],
+            'selfClassInTheTypeOfAConstantIsTheNameOfTheClass' => [
+                'code' => '<?php
+                    final class Node {
+                        /** @var array<string, self::class> */
+                        public const NAMES = ["node" => Node::class];
+                    }',
             ],
             'internalConstWildcard' => [
                 'code' => '<?php

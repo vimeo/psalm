@@ -324,10 +324,12 @@ final class IssueBuffer
             return;
         }
 
-        $taint_analysis = $codebase->taint_flow_graph !== null
-            && $codebase->config->trackTaintsInPath($file_path);
+        $tracks_taints = $codebase->config->trackTaintsInPath($file_path);
 
         foreach ($suppressed_issues as $offset => $issue_type) {
+            // no suppression of an unsuppressible issue is used, also not in a file the taint analysis ignores
+            $taint_analysis = $codebase->taint_flow_graph !== null
+                && ($tracks_taints || !$codebase->config->isSuppressible($issue_type));
             self::addUnusedSuppression($file_path, $offset, $issue_type, $taint_analysis);
         }
     }
@@ -966,6 +968,18 @@ final class IssueBuffer
                 self::$unused_suppressions[$file] += $offsets;
             }
         }
+    }
+
+    /**
+     * Forgets the suppressions used since getUsedSuppressions() returned these
+     *
+     * @internal
+     * @param array<string, array<int, bool>> $used_suppressions
+     * @psalm-capabilities write-globals
+     */
+    public static function restoreUsedSuppressions(array $used_suppressions): void
+    {
+        self::$used_suppressions = $used_suppressions;
     }
 
     /**
@@ -1709,7 +1723,8 @@ final class IssueBuffer
 
         if ($use_color) {
             // top and bottom sides of the color block
-            $paddingTop = $paddingBottom = str_repeat(' ', $blockSize);
+            $paddingTop = str_repeat(' ', $blockSize);
+            $paddingBottom = $paddingTop;
 
             // background color, 42 = green
             $background = "42";
