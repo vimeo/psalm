@@ -1,7 +1,7 @@
 <?php
 
 /**
- * @see https://github.com/JetBrains/phpstorm-stubs/tree/master/inotify
+ * @see https://github.com/arnaud-lb/php-inotify/blob/3.x/inotify.c
  */
 
 const IN_ACCESS = 1;
@@ -24,6 +24,8 @@ const IN_MOVE = 192;
 const IN_ALL_EVENTS = 4095;
 const IN_ONLYDIR = 16777216;
 const IN_DONT_FOLLOW = 33554432;
+const IN_EXCL_UNLINK = 67108864;
 const IN_MASK_ADD = 536870912;
 const IN_ISDIR = 1073741824;
-const IN_ONESHOT = 2147483648;
+/** @var int */
+const IN_ONESHOT = UNKNOWN;

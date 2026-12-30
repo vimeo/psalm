@@ -1,7 +1,7 @@
 <?php
 
 /**
- * @see https://github.com/JetBrains/phpstorm-stubs/blob/master/xhprof/xhprof.php
+ * @see https://github.com/longxinH/xhprof/blob/master/extension/php_xhprof.h
  */
 
 const XHPROF_FLAGS_NO_BUILTINS = 1;

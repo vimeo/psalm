@@ -1,13 +1,16 @@
 <?php
 
 /**
- * @see https://github.com/JetBrains/phpstorm-stubs/blob/master/oci8/oci8.php
+ * OCI_CRED_EXT is negative before PHP 8.
+ *
+ * @see https://github.com/php/pecl-database-oci8/blob/main/oci8.stub.php
  */
 
 const OCI_DEFAULT = 0;
 const OCI_SYSOPER = 4;
 const OCI_SYSDBA = 2;
-const OCI_CRED_EXT = -2147483648;
+/** @var int */
+const OCI_CRED_EXT = UNKNOWN;
 const OCI_DESCRIBE_ONLY = 16;
 const OCI_COMMIT_ON_SUCCESS = 32;
 const OCI_NO_AUTO_COMMIT = 0;
@@ -65,5 +68,15 @@ const OCI_D_LOB = 50;
 const OCI_D_ROWID = 54;
 const OCI_TEMP_CLOB = 2;
 const OCI_TEMP_BLOB = 1;
+const OCI_FO_END = 1;
+const OCI_FO_ABORT = 2;
+const OCI_FO_REAUTH = 4;
+const OCI_FO_BEGIN = 8;
+const OCI_FO_ERROR = 16;
+const OCI_FO_NONE = 1;
+const OCI_FO_SESSION = 2;
+const OCI_FO_SELECT = 4;
+const OCI_FO_TXNAL = 8;
+const OCI_FO_RETRY = 25410;
 const SQLT_BOL = 252;
 const OCI_B_BOL = 252;

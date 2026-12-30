@@ -1,7 +1,7 @@
 <?php
 
 /**
- * @see https://github.com/JetBrains/phpstorm-stubs/blob/master/interbase/interbase.php
+ * @see https://github.com/php/pecl-database-interbase/blob/master/interbase.c
  */
 
 /** @var int */
