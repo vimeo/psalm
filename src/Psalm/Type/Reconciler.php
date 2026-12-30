@@ -1001,7 +1001,7 @@ class Reconciler
                     || (self::isLiteralOffset($key) && self::isOffsetOfGenericArray($key, $existing_types))
                 ) {
                     $kept_properties['possibly_missing_offset'] = !$asserts_offset_exists
-                        && self::nullPassesAssertions(
+                        && self::missingOffsetPassesAssertions(
                             $new_type_parts,
                             $key,
                             $statements_analyzer,
@@ -1102,8 +1102,7 @@ class Reconciler
                         $is_surely_absent,
                         $has_inverted_isset || $has_inverted_key_exists,
                         $codebase,
-                        // a shape without the offset fails an assertion that it exists, though a null value passes it
-                        static fn(): bool => !$asserts_offset_exists && self::nullPassesAssertions(
+                        static fn(): bool => !$asserts_offset_exists && self::missingOffsetPassesAssertions(
                             $new_type_parts,
                             $key,
                             $statements_analyzer,
@@ -4195,6 +4194,52 @@ class Reconciler
     }
 
     /**
+     * Whether an offset an array lacks passes the assertions: it reads as null, but fails an assertion that it exists
+     *
+     * @param array<array<int, Assertion>> $new_type_parts
+     * @param array<string, array<string, Union>> $template_type_map
+     */
+    private static function missingOffsetPassesAssertions(
+        array $new_type_parts,
+        string $key,
+        StatementsAnalyzer $statements_analyzer,
+        bool $inside_loop,
+        array $template_type_map,
+        bool $negated,
+    ): bool {
+        $parts_for_null = [];
+
+        foreach ($new_type_parts as $new_type_part_parts) {
+            $alternatives = [];
+
+            foreach ($new_type_part_parts as $new_type_part_part) {
+                if ($new_type_part_part instanceof ArrayKeyDoesNotExist) {
+                    continue 2;
+                }
+
+                if (!$new_type_part_part instanceof ArrayKeyExists) {
+                    $alternatives[] = $new_type_part_part;
+                }
+            }
+
+            if ($alternatives === []) {
+                return false;
+            }
+
+            $parts_for_null[] = $alternatives;
+        }
+
+        return self::nullPassesAssertions(
+            $parts_for_null,
+            $key,
+            $statements_analyzer,
+            $inside_loop,
+            $template_type_map,
+            $negated,
+        );
+    }
+
+    /**
      * @param array<array<int, Assertion>> $new_type_parts
      * @param array<string, array<string, Union>> $template_type_map
      */
@@ -4367,7 +4412,7 @@ class Reconciler
      * @param  list<string>          $key_parts
      * @param  array<string, Union>  $existing_types
      * @param  array<string, bool>   $changed_var_ids
-     * @param  Closure(): bool       $null_passes whether a null value of the offset passes the assertions
+     * @param  Closure(): bool       $missing_offset_passes whether a shape without the offset passes the assertions
      * @param (Closure(Union): ?Union)|null $narrow_item
      */
     private static function adjustDisjointShapes(
@@ -4379,7 +4424,7 @@ class Reconciler
         bool $key_does_not_exist,
         bool $may_be_unset,
         Codebase $codebase,
-        Closure $null_passes,
+        Closure $missing_offset_passes,
         ?Closure $narrow_item = null,
     ): bool {
         if (count($key_parts) < 4) {
@@ -4409,11 +4454,14 @@ class Reconciler
             return false;
         }
 
+        $missing_passes = null;
         $shapes = [];
         foreach ($base_atomic_type->getDisjointMembers() as $shape) {
             if (!$shape instanceof TKeyedArray || !isset($shape->properties[$offset])) {
-                // an offset the shape lacks reads as null
-                if ($may_be_unset || $result_type->possibly_undefined || $null_passes()) {
+                if ($may_be_unset
+                    || $result_type->possibly_undefined
+                    || ($missing_passes ??= $missing_offset_passes())
+                ) {
                     $shapes[] = $shape;
                 }
                 continue;
@@ -4442,28 +4490,34 @@ class Reconciler
                 continue;
             }
 
-            if (!UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $property, $result_type)) {
-                continue;
-            }
+            // where the shape lacks an optional offset, it is kept without it
+            $passes_without_offset = $property->possibly_undefined
+                && ($missing_passes ??= $missing_offset_passes());
 
             $properties = $shape->properties;
             // shapes that only differ by the bound of a template are taken for the same one where branches join
-            $common_type = $property->hasTemplate()
-                && UnionTypeComparator::isContainedBy(
-                    $codebase,
-                    $property,
-                    $result_type,
-                    allow_float_int_equality: false,
-                )
-                ? $property
-                : self::getItemTypeAmong($codebase, $property, $result_type, $narrow_item);
+            $common_type = !UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $property, $result_type)
+                ? null
+                : ($property->hasTemplate()
+                    && UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $property,
+                        $result_type,
+                        allow_float_int_equality: false,
+                    )
+                    ? $property
+                    : self::getItemTypeAmong($codebase, $property, $result_type, $narrow_item));
 
             if ($common_type === null) {
+                if ($passes_without_offset) {
+                    unset($properties[$offset]);
+                    $shapes[] = $properties !== [] ? $shape->setProperties($properties) : Type::getEmptyArrayAtomic();
+                }
                 continue;
             }
 
             $properties[$offset] = $common_type->setPossiblyUndefined(
-                $property->possibly_undefined && $result_type->possibly_undefined,
+                ($property->possibly_undefined && $result_type->possibly_undefined) || $passes_without_offset,
             );
             $shapes[] = $shape->setProperties($properties);
         }
