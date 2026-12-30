@@ -29,6 +29,34 @@ final class PropertyTypeInvarianceTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'selfInTheDocblockOfTheParentIsTheParent' => [
+                'code' => '<?php
+                    class ParentClass {
+                        /** @var self|null */
+                        public ?object $other = null;
+                    }
+
+                    final class ChildClass extends ParentClass {
+                        /** @var ParentClass|null */
+                        public ?object $other = null;
+                    }',
+            ],
+            'selfInTheDocblockOfATraitIsTheClassUsingIt' => [
+                'code' => '<?php
+                    class ParentClass {
+                        /** @var ChildClass|null */
+                        public ?object $other = null;
+                    }
+
+                    trait Other {
+                        /** @var self|null */
+                        public ?object $other = null;
+                    }
+
+                    final class ChildClass extends ParentClass {
+                        use Other;
+                    }',
+            ],
             'typedPropertyOfABuiltinClassOverriddenWithItsType' => [
                 'code' => '<?php
                     final class SkipFilter extends php_user_filter {
@@ -675,6 +703,19 @@ final class PropertyTypeInvarianceTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'selfInTheDocblockIsAnotherClassInTheChild' => [
+                'code' => '<?php
+                    class ParentClass {
+                        /** @var self|null */
+                        public ?object $other = null;
+                    }
+
+                    final class ChildClass extends ParentClass {
+                        /** @var self|null */
+                        public ?object $other = null;
+                    }',
+                'error_message' => 'NonInvariantDocblockPropertyType',
+            ],
             'typedPropertyOfABuiltinClassOverriddenWithoutAType' => [
                 'code' => '<?php
                     final class SkipFilter extends php_user_filter {
