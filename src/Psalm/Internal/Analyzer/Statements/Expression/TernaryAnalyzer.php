@@ -264,6 +264,10 @@ final class TernaryAnalyzer
             return false;
         }
 
+        // an operand that throws doesn't reach the end of the ternary, but its exception leaves the expression
+        $context->mergeExceptions($if_context);
+        $context->mergeExceptions($t_else_context);
+
         AndAnalyzer::recordPropertiesForgottenBy(
             $statements_analyzer,
             $stmt->else,

@@ -1283,6 +1283,71 @@ final class ThrowsAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testExceptionOfAnOperandOfAnExpressionIsReported(): void
+    {
+        $this->assertSame(
+            [
+                'MissingThrowsDocblock 7: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 8: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 9: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 10: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 11: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 12: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 13: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 14: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 15: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 16: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 18: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+                'MissingThrowsDocblock 21: Failure is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows('<?php
+                class Failure extends Exception {}
+
+                /** @throws Failure */
+                function fails(): int { throw new Failure(); }
+
+                function inTheElseOfATernary(bool $b): int { return $b ? 1 : fails(); }
+                function inTheIfOfATernary(bool $b): int { return $b ? fails() : 1; }
+                function thrownInATernary(bool $b): int { return $b ? 1 : throw new Failure(); }
+                function inAShortTernary(int $i): int { return $i ?: fails(); }
+                function inACoalesce(?int $i): int { return $i ?? fails(); }
+                function inAMatchArm(int $i): int { return match ($i) { 1 => 1, default => fails() }; }
+                function onTheLeftOfAnAnd(bool $b): bool { return fails() && $b; }
+                function onTheRightOfAnAnd(bool $b): bool { return $b && fails(); }
+                function onTheRightOfAnOr(bool $b): bool { return $b || fails(); }
+                function onTheRightOfAnAndInAnIf(bool $b): int { if ($b && fails()) { return 1; } return 2; }
+                function onTheRightOfAnAndInAnElseif(?int $i, bool $b): int {
+                    if ($i === null) { return 0; } elseif ($b && fails()) { return 1; }
+                    return 2;
+                }
+                function inANullsafeCall(?Thrower $t): ?int { return $t?->fails(); }
+
+                final class Thrower {
+                    /** @throws Failure */
+                    public function fails(): int { throw new Failure(); }
+                }
+
+                function caughtAroundATernary(bool $b): int {
+                    try { return $b ? 1 : fails(); } catch (Failure) { return 2; }
+                }
+
+                /** @throws Failure */
+                function documentedInATernary(bool $b): int { return $b ? 1 : fails(); }'),
+        );
+    }
+
     public function testThrowInAFinallyIsReported(): void
     {
         $this->assertSame(
