@@ -1,7 +1,7 @@
 <?php
 
 /**
- * @see https://github.com/JetBrains/phpstorm-stubs/blob/master/snmp/snmp.php
+ * @see https://github.com/php/php-src/blob/master/ext/snmp/snmp.stub.php
  */
 
 const SNMP_OID_OUTPUT_SUFFIX = 1;

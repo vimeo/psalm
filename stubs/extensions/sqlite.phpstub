@@ -1,7 +1,7 @@
 <?php
 
 /**
- * @see https://github.com/JetBrains/phpstorm-stubs/tree/master/SQLite
+ * @see https://github.com/php/php-src/blob/PHP-5.3/ext/sqlite/sqlite.c
  */
 
 const SQLITE_BOTH = 3;

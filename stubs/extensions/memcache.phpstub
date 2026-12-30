@@ -1,7 +1,7 @@
 <?php
 
 /**
- * @see https://github.com/JetBrains/phpstorm-stubs/tree/master/memcache
+ * @see https://github.com/websupport-sk/pecl-memcache/blob/main/src/memcache.c
  */
 
 const MEMCACHE_COMPRESSED = 2;

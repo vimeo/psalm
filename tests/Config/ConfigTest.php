@@ -2575,10 +2575,25 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 echo DB2_AUTOCOMMIT_ON, DB2_PARAM_IN, DB2_CHAR;',
         ];
 
+        yield 'ibm_db2 values' => [
+            'ibm_db2',
+            '<?php
+                echo match (DB2_PARAM_FILE) { 11 => "DB2_PARAM_FILE" };
+                echo match (DB2_TRUSTED_CONTEXT_ENABLE) { 2561 => "DB2_TRUSTED_CONTEXT_ENABLE" };
+                echo match (DB2_XML) { -370 => "DB2_XML" };
+                echo match (DB2_I5_FMT_JOB) { 10 => "DB2_I5_FMT_JOB" };',
+        ];
+
+        yield 'ibm_db2 value that differs on IBM i' => [
+            'ibm_db2',
+            '<?php
+                echo DB2_PARAM_OUT === 2 ? "IBM i" : "other";',
+        ];
+
         yield 'inotify' => [
             'inotify',
             '<?php
-                echo IN_MODIFY, IN_CLOSE_WRITE, IN_ALL_EVENTS;',
+                echo IN_MODIFY, IN_CLOSE_WRITE, IN_EXCL_UNLINK, IN_ALL_EVENTS;',
         ];
 
         yield 'interbase' => [
@@ -2617,6 +2632,24 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 echo OCI_DEFAULT, OCI_COMMIT_ON_SUCCESS, OCI_B_CURSOR, SQLT_CHR;',
         ];
 
+        yield 'oci8 values' => [
+            'oci8',
+            '<?php
+                echo match (OCI_SYSDBA) { 2 => "OCI_SYSDBA" };
+                echo match (OCI_SYSOPER) { 4 => "OCI_SYSOPER" };
+                echo match (OCI_COMMIT_ON_SUCCESS) { 32 => "OCI_COMMIT_ON_SUCCESS" };
+                echo match (OCI_B_CURSOR) { 116 => "OCI_B_CURSOR" };
+                echo match (SQLT_BOL) { 252 => "SQLT_BOL" };
+                echo match (OCI_FO_ERROR) { 16 => "OCI_FO_ERROR" };
+                echo match (OCI_FO_RETRY) { 25410 => "OCI_FO_RETRY" };',
+        ];
+
+        yield 'oci8 value that depends on the version' => [
+            'oci8',
+            '<?php
+                echo OCI_CRED_EXT === 2147483648 ? "PHP 8" : "PHP 7";',
+        ];
+
         yield 'snmp' => [
             'snmp',
             '<?php
@@ -2639,6 +2672,24 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             'sqlsrv',
             '<?php
                 echo SQLSRV_FETCH_ASSOC, SQLSRV_PARAM_OUT, SQLSRV_CURSOR_KEYSET;',
+        ];
+
+        yield 'sqlsrv values' => [
+            'sqlsrv',
+            '<?php
+                echo match (SQLSRV_PHPTYPE_DATETIME) { 5 => "SQLSRV_PHPTYPE_DATETIME" };
+                echo match (SQLSRV_PHPTYPE_TABLE) { 7 => "SQLSRV_PHPTYPE_TABLE" };
+                echo match (SQLSRV_SQLTYPE_BINARY) { -2 => "SQLSRV_SQLTYPE_BINARY" };
+                echo match (SQLSRV_SQLTYPE_TABLE) { -153 => "SQLSRV_SQLTYPE_TABLE" };
+                echo match (SQLSRV_SQLTYPE_JSON) { -157 => "SQLSRV_SQLTYPE_JSON" };
+                echo match (SQLSRV_PARAM_OUT) { 4 => "SQLSRV_PARAM_OUT" };
+                echo match (SQLSRV_ENC_UTF8_VARCHAR) { "utf-8-varchar" => "SQLSRV_ENC_UTF8_VARCHAR" };',
+        ];
+
+        yield 'sqlsrv value with uninitialized bits' => [
+            'sqlsrv',
+            '<?php
+                echo SQLSRV_SQLTYPE_DATETIME === 2172661341 ? "highest bit set" : "other";',
         ];
 
         yield 'xhprof' => [
