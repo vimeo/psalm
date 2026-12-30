@@ -1437,7 +1437,8 @@ final class NamedFunctionCallHandler
     }
 
     /**
-     * Reports the encodings mbstring deprecates, given to its function $function_id
+     * Reports the encodings mbstring deprecates, given to its function $function_id. An argument that can be another
+     * encoding too, such as the value of any case of an enum, isn't reported.
      *
      * @param list<?Union> $types the types of the arguments
      */
@@ -1448,26 +1449,37 @@ final class NamedFunctionCallHandler
         array $types,
     ): void {
         foreach (self::MB_ENCODING_POSITIONS[$function_id] ?? [] as $position) {
-            if (!isset($types[$position])) {
+            $type = $types[$position] ?? null;
+
+            if ($type === null || !$type->allStringLiterals()) {
                 continue;
             }
 
-            foreach ($types[$position]->getLiteralStrings() as $literal) {
+            $messages = [];
+
+            foreach ($type->getLiteralStrings() as $literal) {
+                $is_deprecated = false;
+
                 // from_encoding and encodings can list several, separated by commas
                 foreach (explode(',', $literal->value) as $encoding) {
                     $message = PhpDeprecations::getMbEncodingMessage($encoding);
 
                     if ($message !== null) {
-                        IssueBuffer::maybeAdd(
-                            new DeprecatedFunction(
-                                $message,
-                                new CodeLocation($statements_analyzer, $stmt),
-                                $function_id,
-                            ),
-                            $statements_analyzer->getSuppressedIssues(),
-                        );
+                        $is_deprecated = true;
+                        $messages[] = $message;
                     }
                 }
+
+                if (!$is_deprecated) {
+                    continue 2;
+                }
+            }
+
+            foreach ($messages as $message) {
+                IssueBuffer::maybeAdd(
+                    new DeprecatedFunction($message, new CodeLocation($statements_analyzer, $stmt), $function_id),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
             }
         }
     }
