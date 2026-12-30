@@ -1844,8 +1844,21 @@ final class NewAnalyzer extends CallAnalyzer
             return $object_type instanceof TNamedObject ? new TNamedObject($object_type->value) : new TObject();
         }
 
-        if ($class_type instanceof TNamedObject) {
-            return $class_type;
+        if ($class_type instanceof TNamedObject || $class_type instanceof TTemplateParam) {
+            $extra_types = $class_type->getIntersectionTypes();
+
+            // The original object's properties say nothing about the new instance.
+            foreach ($extra_types as $key => $extra_type) {
+                if ($extra_type instanceof TObjectWithProperties) {
+                    if ($extra_type->methods === []) {
+                        unset($extra_types[$key]);
+                    } else {
+                        $extra_types[$key] = $extra_type->setProperties([])->setNarrowedFrom([]);
+                    }
+                }
+            }
+
+            return $class_type->setIntersectionTypes($extra_types);
         }
 
         return $class_type instanceof TString || $class_type instanceof TMixed || $class_type instanceof TObject
@@ -1871,22 +1884,12 @@ final class NewAnalyzer extends CallAnalyzer
 
         foreach ($stmt_class_type->getAtomicTypes() as $class_type) {
             if ($class_type instanceof TObjectWithProperties) {
-                $extra_types = $class_type->extra_types;
-                foreach ($extra_types as $key => $extra_type) {
-                    if ($extra_type instanceof TNamedObject || $extra_type instanceof TTemplateParam) {
-                        unset($extra_types[$key]);
-                        $shape = $class_type->setIntersectionTypes([]);
-                        $class_type = $extra_type->setIntersectionTypes([
-                            ...$extra_type->getIntersectionTypes(),
-                            $shape->getKey() => $shape,
-                            ...$extra_types,
-                        ]);
-                        break;
-                    }
-                }
+                $class_type = $class_type->getIntersectionWithClassFirst(allow_template: true) ?? $class_type;
             }
 
-            if ($class_type instanceof TTemplateParam) {
+            $constructed_type = self::getConstructedAtomic($class_type);
+
+            if ($class_type instanceof TTemplateParam && $constructed_type instanceof TTemplateParam) {
                 $as = self::getNewType(
                     $statements_analyzer,
                     $context,
@@ -1895,12 +1898,10 @@ final class NewAnalyzer extends CallAnalyzer
                     $unsafe_instantiation_reported,
                 );
                 if ($as) {
-                    $new_types[] = new Union([$class_type->replaceAs($as)]);
+                    $new_types[] = new Union([$constructed_type->replaceAs($as)]);
                 }
                 continue;
             }
-
-            $constructed_type = self::getConstructedAtomic($class_type);
 
             if ($constructed_type === null) {
                 if (!($class_type instanceof TFalse && $stmt_class_type->ignore_falsable_issues)
