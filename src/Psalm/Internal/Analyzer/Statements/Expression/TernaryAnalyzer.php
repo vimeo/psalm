@@ -229,9 +229,18 @@ final class TernaryAnalyzer
         $changed_var_ids = [];
 
         if ($if_scope->negated_types) {
+            $active_else_types = $reports_redundancy ? $if_scope->active_negated_types : [];
+            if ($pre_condition_context !== null) {
+                // the else derives the assigned types by replaying the operands on the falsy path
+                $active_else_types = AndAnalyzer::removeAssignedVarIds(
+                    $active_else_types,
+                    $else_rederived_var_ids,
+                );
+            }
+
             [$t_else_context->vars_in_scope, $t_else_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $if_scope->negated_types,
-                $reports_redundancy ? $if_scope->active_negated_types : [],
+                $active_else_types,
                 $t_else_context->vars_in_scope,
                 $t_else_context->references_in_scope,
                 $changed_var_ids,

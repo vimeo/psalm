@@ -46,7 +46,10 @@ final class PropertyHookStorageCacheTest extends TestCase
             $dependencies[] = filemtime($storage_dir . $class . '.php');
         }
 
-        $classes = $files = $old_classes = $old_files = null;
+        $classes = null;
+        $files = null;
+        $old_classes = null;
+        $old_files = null;
         try {
             $path = $config->base_dir . '/src/contract.php';
             $code = '<?php interface Contract { public string $value { set(string|array $value); } }';
@@ -62,7 +65,8 @@ final class PropertyHookStorageCacheTest extends TestCase
             $dependencies[] = filemtime($storage_dir . 'FunctionLikeParameter.php');
             $old_files = new Cache($config, 'file_cache', $dependencies);
             $old_files->saveItem($path, $file_storage, hash('xxh128', $code));
-            $old_classes = $old_files = null;
+            $old_classes = null;
+            $old_files = null;
 
             $classes = new ClassLikeStorageCacheProvider($config, '');
             $files = new FileStorageCacheProvider($config, '');
@@ -86,7 +90,7 @@ final class PropertyHookStorageCacheTest extends TestCase
                 'array<array-key, mixed>|string',
                 $classes->getLatestFromCache('contract', $path, $code)?->properties['value']->hook_set?->param_type?->getId(),
             );
-            self::assertNotNull($files->getLatestFromCache($path, $code));
+            self::assertInstanceOf(FileStorage::class, $files->getLatestFromCache($path, $code));
         } finally {
             unset($classes, $files, $old_classes, $old_files);
             Config::removeCacheDirectory($cache_directory);

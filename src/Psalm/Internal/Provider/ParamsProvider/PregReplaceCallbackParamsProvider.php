@@ -8,22 +8,21 @@ use Override;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\PatternGroups;
 use Psalm\Plugin\EventHandler\Event\FunctionParamsProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionParamsProviderInterface;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
-use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TNull;
-use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
 use const PREG_OFFSET_CAPTURE;
 use const PREG_UNMATCHED_AS_NULL;
 
 /**
- * With PREG_UNMATCHED_AS_NULL the groups that didn't match are null in the array the callback gets, and with
+ * The callback gets the groups of a match, which always hold the whole match: those a literal pattern has, as
+ * `preg_match()` gives them. With PREG_UNMATCHED_AS_NULL the groups that didn't match are null, and with
  * PREG_OFFSET_CAPTURE each of them is a pair of the text and its offset
  *
  * @internal
@@ -53,34 +52,51 @@ final class PregReplaceCallbackParamsProvider implements FunctionParamsProviderI
             return null;
         }
 
-        // the params of the stub apply, unless the flags say otherwise
+        // the params of the stub apply, unless the arguments tell more
         $params = $statements_source->getCodebase()->functions->getStorage(
             $statements_source,
             'preg_replace_callback',
         )->params;
 
-        $flags_arg = ArgumentsAnalyzer::getArgByPositionOrName($event->getCallArgs(), 5, 'flags');
+        $args = $event->getCallArgs();
+        foreach ($args as $arg) {
+            if ($arg->unpack) {
+                return $params;
+            }
+        }
+
+        $flags_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 5, 'flags');
         $flags_type = $flags_arg !== null
             ? SimpleTypeInferer::inferArgType($statements_source, $flags_arg->value, $event->getContext())
-            : null;
-        $flags = $flags_type !== null && $flags_type->isSingleIntLiteral()
-            ? $flags_type->getSingleIntLiteral()->value
-            : null;
+            : Type::getInt(false, 0);
 
-        if ($flags === null || ($flags & (PREG_UNMATCHED_AS_NULL | PREG_OFFSET_CAPTURE)) === 0) {
+        if ($flags_type === null || !$flags_type->isSingleIntLiteral()) {
             return $params;
         }
 
-        // a group that did not match is null, and with PREG_OFFSET_CAPTURE each group is a pair of the text and its
-        // offset
-        $group_text = ($flags & PREG_UNMATCHED_AS_NULL) !== 0
-            ? new Union([new TString(), new TNull()])
-            : Type::getString();
-        $group = ($flags & PREG_OFFSET_CAPTURE) !== 0
-            ? new Union([TKeyedArray::make([$group_text, Type::getInt()], null, null, true)])
-            : $group_text;
+        $flags = $flags_type->getSingleIntLiteral()->value;
 
-        $matches = new Union([new TArray([Type::getArrayKey(), $group])]);
+        if (($flags & ~(PREG_UNMATCHED_AS_NULL | PREG_OFFSET_CAPTURE)) !== 0) {
+            return $params;
+        }
+
+        $pattern_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'pattern');
+        $pattern_type = $pattern_arg !== null
+            ? SimpleTypeInferer::inferArgType($statements_source, $pattern_arg->value, $event->getContext())
+            : null;
+        $pattern = $pattern_type !== null && $pattern_type->isSingleStringLiteral()
+            ? $pattern_type->getSingleStringLiteral()->value
+            : null;
+
+        // the callback only gets matches, which hold the whole match at least
+        $matches = new Union([
+            ($pattern !== null ? PatternGroups::getMatches($pattern, $flags) : null)
+                ?? TKeyedArray::make(
+                    [PatternGroups::getGroupType(Type::getString(), false, $flags)],
+                    null,
+                    [Type::getArrayKey(), PatternGroups::getGroupType(Type::getString(), true, $flags)],
+                ),
+        ]);
 
         foreach ($params as $position => $param) {
             if ($param->name !== 'callback' || !$param->type) {

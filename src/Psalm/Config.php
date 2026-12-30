@@ -220,7 +220,7 @@ final class Config
         return static::INIT_PROJECT_FILES_NOW;
     }
 
-    final public const DEFAULT_BASELINE_NAME = 'psalm-baseline.xml';
+    public const DEFAULT_BASELINE_NAME = 'psalm-baseline.xml';
     private const ZSTD_MINIMUM_VERSION = '0.15.0';
 
     private const DEFAULT_FILE_NAMES = [
@@ -228,10 +228,10 @@ final class Config
         'psalm.xml.dist',
         'psalm.dist.xml',
     ];
-    final public const CONFIG_NAMESPACE = 'https://getpsalm.org/schema/config';
-    final public const REPORT_INFO = 'info';
-    final public const REPORT_ERROR = 'error';
-    final public const REPORT_SUPPRESS = 'suppress';
+    public const CONFIG_NAMESPACE = 'https://getpsalm.org/schema/config';
+    public const REPORT_INFO = 'info';
+    public const REPORT_ERROR = 'error';
+    public const REPORT_SUPPRESS = 'suppress';
 
     /**
      * The packages whose Psalm plugin is enabled when they are installed (see loadLibraryPlugins)
@@ -873,12 +873,17 @@ final class Config
         "gmp" => null,
         "ibm_db2" => null,
         "imagick" => null,
+        "inotify" => null,
+        "interbase" => null,
         "intl" => null,
         "ldap" => null,
         "lz4" => null,
+        "mcrypt" => null,
+        "memcache" => null,
         "memcached" => null,
         "mongodb" => null,
         "mysqli" => null,
+        "oci8" => null,
         "openssl" => null,
         "pdo" => null,
         "pgsql" => null,
@@ -887,8 +892,12 @@ final class Config
         "rdkafka" => null,
         "redis" => null,
         "simplexml" => null,
+        "snmp" => null,
         "soap" => null,
+        "sqlite" => null,
+        "sqlsrv" => null,
         "xdebug" => null,
+        "xhprof" => null,
         "zip" => null,
         "zstd" => null,
     ];
