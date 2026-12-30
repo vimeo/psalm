@@ -3573,14 +3573,14 @@ final class ClassLikeStringTest extends TestCase
                     $class = "";
                     new $class(undefinedFunction());',
                 'error_message' => 'UndefinedFunction',
-                'error_levels' => ['InvalidStringClass', 'UndefinedClass'],
+                'error_levels' => ['InvalidStringClass'],
             ],
             'argumentsOfNewWithBackslashString' => [
                 'code' => '<?php
                     $class = "\\\\";
                     new $class(undefinedFunction());',
                 'error_message' => 'UndefinedFunction',
-                'error_levels' => ['InvalidStringClass', 'UndefinedClass'],
+                'error_levels' => ['InvalidStringClass'],
             ],
             'argumentsOfNewWithZeroString' => [
                 'code' => '<?php
