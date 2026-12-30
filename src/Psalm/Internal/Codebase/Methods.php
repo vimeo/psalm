@@ -1204,12 +1204,16 @@ final class Methods
     }
 
     /**
+     * @param-out ?MethodStorage $location_storage the storage of the method whose return type is at the location
+     *                                              returned, or at the one set in $defined_location
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function getMethodReturnTypeLocation(
         MethodIdentifier $method_id,
         ?CodeLocation &$defined_location = null,
+        ?MethodStorage &$location_storage = null,
     ): ?CodeLocation {
+        $location_storage = null;
         $method_id = $this->getDeclaringMethodId($method_id);
 
         if ($method_id === null) {
@@ -1232,9 +1236,12 @@ final class Methods
 
                 if ($overridden_storage->return_type_location && !$overridden_storage->stubbed) {
                     $defined_location = $overridden_storage->return_type_location;
+                    $location_storage = $overridden_storage;
                     break;
                 }
             }
+        } else {
+            $location_storage = $storage;
         }
 
         return $storage->return_type_location;
