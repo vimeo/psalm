@@ -1205,6 +1205,35 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * Whether the call passes an argument by reference
+     *
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-capabilities read-props
+     */
+    public static function passesByReference(array $function_params, array $args): bool
+    {
+        foreach ($args as $offset => $arg) {
+            $param_offset = self::getParamOffsetOfArg($function_params, $arg, $offset);
+
+            if ($param_offset === null) {
+                continue;
+            }
+
+            if ($function_params[$param_offset]->by_ref
+                || ($arg->unpack && array_any(
+                    array_slice($function_params, $param_offset),
+                    static fn(FunctionLikeParameter $param): bool => $param->by_ref,
+                ))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The offset of the parameter an argument is passed to: the one it is named after, else the one at its position, a
      * variadic one taking the rest, named arguments included. An unpacked argument starts at that parameter, and may
      * go on to those after it.

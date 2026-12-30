@@ -3325,6 +3325,22 @@ final class TryCatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'throwOfAPossiblyUndefinedVariableIsOnlyPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param array<string> $hosts */
+                    function connect(array $hosts): PDO {
+                        foreach ($hosts as $host) {
+                            try {
+                                return new PDO($host);
+                            } catch (PDOException $e) {
+                            }
+                        }
+
+                        throw $e;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedVariable'],
+            ],
             'rethrowInterfaceExceptionWithoutInvalidThrow' => [
                 'code' => '<?php
                     interface CustomThrowable {}
@@ -5163,6 +5179,28 @@ final class TryCatchTest extends TestCase
                 'error_message' => 'PossiblyUndefinedVariable',
                 'error_levels' => [],
                 'php_version' => '8.3',
+            ],
+            'throwOfAPossiblyUndefinedVariableThatMayBeNull' => [
+                'code' => '<?php
+                    /** @param array<string> $hosts */
+                    function connect(array $hosts): PDO {
+                        foreach ($hosts as $host) {
+                            $e = null;
+
+                            try {
+                                return new PDO($host);
+                            } catch (PDOException $e) {
+                            }
+
+                            if ($host === "a") {
+                                $e = null;
+                            }
+                        }
+
+                        throw $e;
+                    }',
+                'error_message' => 'InvalidThrow',
+                'error_levels' => ['PossiblyUndefinedVariable'],
             ],
             'invalidThrowClass' => [
                 'code' => '<?php
