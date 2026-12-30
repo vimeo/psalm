@@ -578,6 +578,29 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $from_any = lowercase-string */
                     }',
             ],
+            'mb_strtolowerOfANonFalsyStringIsNonFalsy' => [
+                'code' => '<?php
+                    /**
+                     * @param non-falsy-string $non_falsy
+                     * @param non-empty-string $non_empty
+                     */
+                    function f(string $non_falsy, string $non_empty): void {
+                        $from_non_falsy = mb_strtolower($non_falsy);
+                        /** @psalm-check-type-exact $from_non_falsy = lowercase-string&non-falsy-string */
+                        $from_non_empty = mb_strtolower($non_empty);
+                        /** @psalm-check-type-exact $from_non_empty = non-empty-lowercase-string */
+                    }',
+            ],
+            'trimOfANonFalsyLowercaseStringIsLowercase' => [
+                'code' => '<?php
+                    /** @param non-falsy-string $name */
+                    function f(string $name): void {
+                        $both = trim(strtolower($name));
+                        /** @psalm-check-type-exact $both = lowercase-string */
+                        $left = ltrim(strtolower($name), "\\\\");
+                        /** @psalm-check-type-exact $left = lowercase-string */
+                    }',
+            ],
             'negatedArrayIsListKeepsAnArrayThatMayBeAList' => [
                 'code' => '<?php
                     /** @param array<int, int> $a */
@@ -8848,10 +8871,10 @@ final class FunctionCallTest extends TestCase
                     }
                 ',
                 'assertions' => [
-                    '$d===' => 'non-empty-lowercase-string',
+                    '$d===' => 'lowercase-string&non-falsy-string',
                     '$e===' => 'non-empty-lowercase-string',
                     '$f===' => 'lowercase-string',
-                    '$g===' => 'non-empty-lowercase-string',
+                    '$g===' => 'lowercase-string&non-falsy-string',
                 ],
             ],
             'count_charsProducesArrayOrString' => [

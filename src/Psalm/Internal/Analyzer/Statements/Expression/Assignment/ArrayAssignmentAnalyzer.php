@@ -64,6 +64,7 @@ use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyLowercaseString;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyLowercaseString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
@@ -1658,7 +1659,10 @@ final class ArrayAssignmentAnalyzer
                     && $atomic->value !== ''
                     && ord($atomic->value[0]) < 128
                     && strtolower($atomic->value[0]) === $atomic->value[0];
-            } elseif (!$atomic instanceof TLowercaseString && !$atomic instanceof TNonEmptyLowercaseString) {
+            } elseif (!$atomic instanceof TLowercaseString
+                && !$atomic instanceof TNonEmptyLowercaseString
+                && !$atomic instanceof TNonFalsyLowercaseString
+            ) {
                 $is_lowercase_value = false;
             }
         }
@@ -1672,6 +1676,7 @@ final class ArrayAssignmentAnalyzer
         if ($is_lowercase_value
             && ($string instanceof TLowercaseString
                 || $string instanceof TNonEmptyLowercaseString
+                || $string instanceof TNonFalsyLowercaseString
                 || ($string instanceof TLiteralString && strtolower($string->value) === $string->value))
         ) {
             return new TNonEmptyLowercaseString();
