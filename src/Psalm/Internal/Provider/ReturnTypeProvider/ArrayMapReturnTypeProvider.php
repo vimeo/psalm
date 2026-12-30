@@ -59,6 +59,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_diff;
 use function array_fill;
 use function array_filter;
@@ -125,6 +126,22 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
         if (!$array_arg) {
             return Type::getArray();
+        }
+
+        $first_array_type = $statements_source->node_data->getType($array_arg->value);
+
+        // the callback is not called without elements
+        if ($first_array_type !== null && array_all(
+            array_slice($call_args, 1),
+            static fn(PhpParser\Node\Arg $arg): bool => !$arg->unpack
+                && ($array_type = $statements_source->node_data->getType($arg->value)) !== null
+                && $array_type->isEmptyArray()
+                && !$array_type->possibly_filled_by_include,
+        )) {
+            // the result for a single array is appended to at the same key as the array
+            return count($call_args) === 2
+                ? new Union([$first_array_type->getSingleAtomic()])
+                : Type::getEmptyArray();
         }
 
         [$array_arg_atomic_type, $array_arg_type, $kept_key_type] = self::getArrayArgType(

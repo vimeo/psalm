@@ -50,7 +50,7 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
     }
 
     #[Override]
-    protected function mixedCoercion(TypeComparisonResult $result): ?CodeIssue
+    protected function mixedCoercion(TypeComparisonResult $result): CodeIssue
     {
         $before = $this->name . ' expects \'' . $this->expected_type->getId() . '\',  parent type `';
         $explanation = $this->explain();
@@ -63,7 +63,7 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
     }
 
     #[Override]
-    protected function coercion(): ?CodeIssue
+    protected function coercion(): CodeIssue
     {
         $before = $this->name . ' expects \'' . $this->expected_type->getId() . '\',  parent type \'';
         $explanation = $this->explain();
@@ -79,7 +79,7 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
      * @psalm-capabilities read-props
      */
     #[Override]
-    protected function toStringCast(): ?CodeIssue
+    protected function toStringCast(): CodeIssue
     {
         return new ImplicitToStringCast(
             $this->name . ' expects \'' . $this->expected_type->__toString() . '\', '
@@ -98,7 +98,7 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
      * @psalm-capabilities read-props
      */
     #[Override]
-    protected function possiblyNullIssue(): ?CodeIssue
+    protected function possiblyNullIssue(): CodeIssue
     {
         return new PossiblyNullPropertyAssignmentValue(
             $this->name . ' with non-nullable declared type \'' . $this->expected_type->__toString()
@@ -112,7 +112,7 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
      * @psalm-capabilities read-props
      */
     #[Override]
-    protected function possiblyFalseIssue(): ?CodeIssue
+    protected function possiblyFalseIssue(): CodeIssue
     {
         return new PossiblyFalsePropertyAssignmentValue(
             $this->name . ' with non-falsable declared type \'' . $this->expected_type->__toString()

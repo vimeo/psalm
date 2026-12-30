@@ -99,6 +99,16 @@ final class AtomicMethodCallAnalysisResult
     public bool $has_unmemoizable_call = false;
 
     /**
+     * Whether a method the call may run can have an effect
+     */
+    public bool $may_have_effect = false;
+
+    /**
+     * Whether the target of the call being analysed may have an effect: it may until its method is known not to
+     */
+    public bool $target_may_have_effect = true;
+
+    /**
      * What was known of the properties the call writes before it, by var id
      *
      * @var array<string, ?Union>
@@ -155,6 +165,7 @@ final class AtomicMethodCallAnalysisResult
         $this->returns_by_ref = false;
         $this->returns_by_value = false;
         $this->undefined_magic_method_return_type = null;
+        $this->target_may_have_effect = true;
 
         return $aside;
     }
@@ -177,6 +188,8 @@ final class AtomicMethodCallAnalysisResult
             $returns_by_value,
             $undefined_magic_method_return_type,
         ] = $aside;
+
+        $this->may_have_effect = $this->may_have_effect || $this->target_may_have_effect;
 
         // the parts of an intersection are one object, which returns a reference if one of them does
         $this->returns_by_value = $returns_by_value || ($this->returns_by_value && !$this->returns_by_ref);

@@ -37,16 +37,22 @@ use function count;
 use function implode;
 use function in_array;
 use function is_string;
+use function max;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
+use function preg_replace_callback;
 use function str_contains;
+use function str_ends_with;
 use function str_starts_with;
 use function stripslashes;
+use function strlen;
 use function strpbrk;
 use function strtolower;
 use function substr;
 use function var_export;
+
+use const PREG_OFFSET_CAPTURE;
 
 /**
  * @internal
@@ -66,6 +72,14 @@ final class ExpressionIdentifier
     private const MAX_LITERAL_PROPERTY_NAMES = 8;
 
     private const CONTAINED_PREFIX = '#contained (';
+
+    /**
+     * The names of the methods called in a file, as they are written there, by the name in lowercase that ids use and
+     * the id of the receiver
+     *
+     * @var array<string, array<lowercase-string, array<string, string>>>
+     */
+    private static array $method_names = [];
 
     /**
      * Whether the id is that of a variable, not of an offset, a property or a call
@@ -123,6 +137,9 @@ final class ExpressionIdentifier
         return $names;
     }
 
+    /**
+     * @return non-falsy-string|null
+     */
     public static function getVarId(
         PhpParser\Node\Expr $stmt,
         ?string $this_class_name,
@@ -230,6 +247,9 @@ final class ExpressionIdentifier
         return $name !== null && self::isLiteralPropertyNameOfVarId($name) ? $name : null;
     }
 
+    /**
+     * @return non-falsy-string|null
+     */
     public static function getRootVarId(
         PhpParser\Node\Expr $stmt,
         ?string $this_class_name,
@@ -266,6 +286,61 @@ final class ExpressionIdentifier
             ' ',
             PrettyPrinter::printExpr($expr),
         );
+    }
+
+    /**
+     * The id of a remembered call has the method in lowercase: issue messages show it as the call writes it
+     */
+    public static function recordMethodName(string $receiver_id, string $method_name, string $file_path): void
+    {
+        self::$method_names[$file_path][strtolower($method_name)][$receiver_id] = $method_name;
+    }
+
+    /**
+     * The id, or a text made of ids, with the methods named as the calls on the same receiver write them, or else as
+     * another call does
+     */
+    public static function nameMethodsAsWritten(string $text, string $file_path): string
+    {
+        $method_names = self::$method_names[$file_path] ?? [];
+
+        if ($method_names === [] || !str_contains($text, '(')) {
+            return $text;
+        }
+
+        return (string) preg_replace_callback(
+            // skips the literal keys and arguments, not the apostrophe of `string(it's)`
+            '/(?<=[\[(]|, )\'(?:[^\'\\\\]|\\\\.)*\'(*SKIP)(*FAIL)|(?<=->)[\w\x80-\xff]++(?=\()/s',
+            static function (array $match) use ($method_names, $text): string {
+                [$method_name, $offset] = $match[0];
+                $receiver = substr($text, 0, max(0, $offset - strlen('->')));
+
+                $written_name = null;
+                $matched_length = 0;
+
+                foreach ($method_names[$method_name] ?? [] as $receiver_id => $name) {
+                    $written_name ??= $name;
+
+                    // `$b` also ends `A::$b`
+                    if (strlen($receiver_id) > $matched_length && str_ends_with($receiver, $receiver_id)) {
+                        $written_name = $name;
+                        $matched_length = strlen($receiver_id);
+                    }
+                }
+
+                return $written_name ?? $method_name;
+            },
+            $text,
+            flags: PREG_OFFSET_CAPTURE,
+        );
+    }
+
+    /**
+     * Forgets the names of the methods called in the files analysed so far
+     */
+    public static function clearMethodNames(): void
+    {
+        self::$method_names = [];
     }
 
     /**
@@ -348,6 +423,9 @@ final class ExpressionIdentifier
         return $expr;
     }
 
+    /**
+     * @return non-falsy-string|null
+     */
     public static function getExtendedVarId(
         PhpParser\Node\Expr $stmt,
         ?string $this_class_name,
@@ -430,8 +508,8 @@ final class ExpressionIdentifier
             }
         }
 
-        if ($stmt instanceof PhpParser\Node\Expr\FuncCall && $stmt->hasAttribute('function_call_id')) {
-            /** @var non-empty-string */
+        if ($stmt instanceof PhpParser\Node\Expr\FuncCall && $stmt->getAttribute('function_call_id') !== null) {
+            /** @var non-falsy-string */
             return $stmt->getAttribute('function_call_id');
         }
 
@@ -759,6 +837,7 @@ final class ExpressionIdentifier
      * remembered under this id until one of the variables is assigned ({@see self::dependsOnVar()}).
      *
      * @param array<int, FunctionLikeParameter> $function_params
+     * @return non-falsy-string|null
      * @psalm-capabilities read-props
      */
     public static function getFunctionCallId(PhpParser\Node\Expr\FuncCall $stmt, array $function_params): ?string
@@ -803,6 +882,7 @@ final class ExpressionIdentifier
      * Named arguments are allowed only by_param, ordered by the parameter they are given to.
      *
      * @param array<int, PhpParser\Node\Arg> $args
+     * @return non-falsy-string|null
      * @psalm-capabilities read-props
      */
     public static function getCallArgumentsId(array $args, bool $of_method, bool $by_param = false): ?string
