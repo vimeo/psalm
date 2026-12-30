@@ -8497,6 +8497,15 @@ final class PropertyTypeTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'propertyNamedZeroKeepsItsType' => [
+                'code' => '<?php
+                    $o = new stdClass;
+                    $o->{"0"} = 5;
+                    $x = $o->{"0"};',
+                'assertions' => [
+                    '$x===' => '5',
+                ],
+            ],
             'variablePropertyAssignmentWithADash' => [
                 'code' => '<?php
                     $o = new stdClass();
