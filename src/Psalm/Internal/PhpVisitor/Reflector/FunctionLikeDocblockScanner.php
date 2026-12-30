@@ -1425,7 +1425,20 @@ final class FunctionLikeDocblockScanner
             // a tag replaces the type of the previous one
             $storage_param->int_keyed_docblock_type = null;
 
-            if (!$docblock_param_variadic && $storage_param->is_variadic && $new_param_type->hasArray()) {
+            // `@param T[] $x` of `...$x` is the type of $x. With `T|T[]` each argument may be an array as well, unless
+            // the native type refuses it
+            $other_types = array_diff_key($new_param_type->getAtomicTypes(), ['array' => true, 'null' => true]);
+            $native_type = $storage_param->signature_type;
+
+            if (!$docblock_param_variadic
+                && $storage_param->is_variadic
+                && $new_param_type->hasArray()
+                && ($other_types === []
+                    || ($native_type !== null
+                        && !$native_type->hasMixed()
+                        && !$native_type->hasArray()
+                        && !$native_type->hasIterable()))
+            ) {
                 /**
                  * @var TArray|TKeyedArray
                  */
@@ -1443,6 +1456,10 @@ final class FunctionLikeDocblockScanner
                     static fn(Atomic $atomic_key_type): bool => $atomic_key_type instanceof TInt,
                 )) {
                     $storage_param->int_keyed_docblock_type = $array_type->getId();
+                }
+
+                if ($other_types !== []) {
+                    $new_param_type = Type::combineUnionTypes($new_param_type, new Union($other_types));
                 }
             }
 
