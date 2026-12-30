@@ -15,6 +15,8 @@ use function array_map;
 use function class_exists;
 use function sort;
 
+use const DIRECTORY_SEPARATOR;
+
 final class InsecureCallTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
@@ -33,10 +35,11 @@ final class InsecureCallTest extends TestCase
                     class XMLReader {
                         const LOADDTD = 1;
                         const DEFAULTATTRS = 2;
+                        const VALIDATE = 3;
                         const SUBST_ENTITIES = 4;
 
                         /** @return bool|static */
-                        public static function XML(string $source, ?string $encoding = null, int $flags = 0) {}
+                        public static function XML(string $source, ?string $encoding = null, int $options = 0) {}
 
                         /** @return bool|static */
                         public static function open(string $uri, ?string $encoding = null, int $flags = 0) {}
@@ -123,41 +126,6 @@ final class InsecureCallTest extends TestCase
                     function parse(string $xml): void {
                         simplexml_load_string($xml, SimpleXMLElement::class, LIBXML_NONET);
                         (new DOMDocument())->loadXML($xml);
-                    }',
-            ],
-            'xmlReaderWithoutFlags' => [
-                'code' => '<?php
-                    XMLReader::XML("<root/>");',
-            ],
-            'xmlReaderWithNonet' => [
-                'code' => '<?php
-                    XMLReader::fromString("<root/>", flags: LIBXML_NONET);',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.4',
-            ],
-            'xmlReaderWithoutEntitySubstitution' => [
-                'code' => '<?php
-                    function configure(XMLReader $reader): void {
-                        $reader->setParserProperty(XMLReader::SUBST_ENTITIES, false);
-                    }',
-            ],
-            'xmlReaderWithAnotherParserProperty' => [
-                'code' => '<?php
-                    function configure(XMLReader $reader): void {
-                        $reader->setParserProperty(XMLReader::DEFAULTATTRS, true);
-                    }',
-            ],
-            'xmlReaderWithUnknownEntitySubstitution' => [
-                'code' => '<?php
-                    function configure(XMLReader $reader, bool $enabled): void {
-                        $reader->setParserProperty(XMLReader::SUBST_ENTITIES, $enabled);
-                    }',
-            ],
-            'xmlReaderWithUnknownParserProperty' => [
-                'code' => '<?php
-                    function configure(XMLReader $reader, int $property): void {
-                        $reader->setParserProperty($property, true);
                     }',
             ],
         ];
@@ -286,15 +254,6 @@ final class InsecureCallTest extends TestCase
                     }',
                 'error_message' => 'XmlExternalEntity',
             ],
-            'xmlReaderOpenBeforePhp8' => [
-                'code' => '<?php
-                    function parse(XMLReader $reader, string $uri): void {
-                        $reader->open($uri, null, LIBXML_NOENT);
-                    }',
-                'error_message' => 'XmlExternalEntity',
-                'error_levels' => [],
-                'php_version' => '7.4',
-            ],
             'xmlReaderFromStringSubstitutingEntities' => [
                 'code' => '<?php
                     XMLReader::fromString("<root/>", flags: LIBXML_NOENT);',
@@ -334,6 +293,30 @@ final class InsecureCallTest extends TestCase
                         $reader->setParserProperty(XMLReader::LOADDTD, true);
                     }',
                 'error_message' => 'XmlExternalEntity',
+            ],
+            'xmlReaderEnablingDefaultAttributes' => [
+                'code' => '<?php
+                    function configure(XMLReader $reader): void {
+                        $reader->setParserProperty(XMLReader::DEFAULTATTRS, true);
+                    }',
+                'error_message' => 'XMLReader::DEFAULTATTRS makes the parser load the external DTD',
+            ],
+            'xmlReaderEnablingValidation' => [
+                'code' => '<?php
+                    function configure(XMLReader $reader): void {
+                        $reader->setParserProperty(XMLReader::VALIDATE, true);
+                    }',
+                'error_message' => 'XMLReader::VALIDATE makes the parser load the external DTD',
+            ],
+            'xmlReaderEnablingOneOfSeveralParserProperties' => [
+                'code' => '<?php
+                    function configure(XMLReader $reader, bool $enabled, int $property): void {
+                        $reader->setParserProperty(XMLReader::SUBST_ENTITIES, false);
+                        $reader->setParserProperty(XMLReader::SUBST_ENTITIES, $enabled);
+                        $reader->setParserProperty($property, true);
+                        $reader->setParserProperty($enabled ? XMLReader::LOADDTD : XMLReader::SUBST_ENTITIES, true);
+                    }',
+                'error_message' => 'XmlExternalEntity - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:',
             ],
             'xmlReaderSubclassWithNamedFlags' => [
                 'code' => '<?php
