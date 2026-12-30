@@ -19,9 +19,6 @@ use Psalm\Type\Union;
 use function in_array;
 use function strtolower;
 
-/**
- * @psalm-suppress UnusedClass registered as a plugin via test config, instantiated by reflection
- */
 final class FooMethodProvider implements
     MethodExistenceProviderInterface,
     MethodParamsProviderInterface,
