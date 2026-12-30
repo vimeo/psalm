@@ -806,6 +806,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
      *
      * @param array<Atomic> $lhs_types
      * @param non-empty-list<PhpParser\Node\Identifier|PhpParser\Node\Expr>|null $literal_method_names
+     * @param non-falsy-string|null $lhs_var_id
      * @return list<Union> the types the receiver may have after the call
      */
     private static function analyzeAtomicCalls(

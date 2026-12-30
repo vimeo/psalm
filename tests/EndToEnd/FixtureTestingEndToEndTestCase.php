@@ -188,8 +188,8 @@ abstract class FixtureTestingEndToEndTestCase extends TestCase
     protected function assertRun(int $exit_code, string $issues, Process $process): void
     {
         $output = str_replace(
-            ['fixtures\\', 'support\\', 'shared\\', 'more\\', 'linked\\', 'nested\\'],
-            ['fixtures/', 'support/', 'shared/', 'more/', 'linked/', 'nested/'],
+            ['fixtures\\', 'support\\', 'shared\\', 'more\\', 'linked\\', 'nested\\', 'vendor\\'],
+            ['fixtures/', 'support/', 'shared/', 'more/', 'linked/', 'nested/', 'vendor/'],
             $process->getOutput(),
         );
 

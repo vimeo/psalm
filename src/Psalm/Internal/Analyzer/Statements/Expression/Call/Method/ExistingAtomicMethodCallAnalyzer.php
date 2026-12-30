@@ -78,6 +78,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
      * @param  ?non-empty-list<Union> $mixin_user_type_params the template params of `$mixin_user_class` on the receiver
      * @param  bool $runs_on_mixin the method runs on the object as the mixin, not through the __call() of the class
      *                             using the mixin
+     * @param non-falsy-string|null $lhs_var_id
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -754,6 +755,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
     /**
      * @param list<PhpParser\Node\Arg> $args
      * @param TNamedObject|TTemplateParam|null $static_type
+     * @param non-falsy-string|null $lhs_var_id
      */
     private static function applyAssertions(
         StatementsAnalyzer $statements_analyzer,
