@@ -19,6 +19,8 @@ use function file_get_contents;
 use function file_put_contents;
 use function getcwd;
 use function sprintf;
+use function strlen;
+use function strpos;
 use function sys_get_temp_dir;
 use function tempnam;
 use function trim;
@@ -615,6 +617,35 @@ final class ConfigFileTest extends DeferredAnalyzerTestCase
             'Element "disableExtensions" is deprecated',
             $config->config_issues[0]->message,
         );
+    }
+
+    #[DataProvider('providerDeprecatedElement')]
+    public function testPositionOfADeprecatedElement(string $element): void
+    {
+        $contents = "<?xml version=\"1.0\"?>\n<psalm xmlns=\"https://getpsalm.org/schema/config\">\n$element\n</psalm>";
+        file_put_contents($this->file_path, $contents);
+
+        $config = (new ConfigFile((string) getcwd(), $this->file_path))->getConfig();
+
+        $this->assertCount(1, $config->config_issues);
+        $name_start = (int) strpos($contents, '<disableExtensions') + 1;
+        $location = $config->config_issues[0]->code_location;
+        $this->assertSame($name_start, $location->raw_file_start);
+        $this->assertSame($name_start + strlen('disableExtensions') - 1, $location->raw_file_end);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerDeprecatedElement(): array
+    {
+        return [
+            'startTagOnOneLine' => ["<disableExtensions>\n<extension name=\"pdo\"/>\n</disableExtensions>"],
+            'startTagOnTwoLines' => ["<disableExtensions\n>\n<extension name=\"pdo\"/>\n</disableExtensions>"],
+            'startTagOnTwoLinesWithTheEndTag' => ["<disableExtensions\n><extension name=\"pdo\"/></disableExtensions>"],
+            'nameInACommentBefore' => ["<!-- disableExtensions -->\n<disableExtensions><extension name=\"pdo\"/></disableExtensions>"],
+        ];
     }
 
     public function testInvalidExtension(): void

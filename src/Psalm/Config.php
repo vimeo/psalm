@@ -1376,8 +1376,13 @@ final class Config
         assert($line > 0);
 
         $offset = self::lineNumberToByteOffset($file_contents, $line);
-        $element_start = strpos($file_contents, $deprecated_element_xml->localName, $offset) ?: 0;
-        $element_end = $element_start + strlen($deprecated_element_xml->localName) - 1;
+        // the line is the one the start tag ends on, which may be after the one with its name
+        $line_end = strpos($file_contents, "\n", $offset);
+        $element_start = (int) strrpos(
+            substr($file_contents, 0, $line_end === false ? null : $line_end),
+            '<' . $deprecated_element_xml->tagName,
+        ) + 1;
+        $element_end = $element_start + strlen($deprecated_element_xml->tagName) - 1;
 
         $config->config_issues[] = new ConfigIssue(
             'Element "' . $deprecated_element_xml->localName . '" is deprecated '
