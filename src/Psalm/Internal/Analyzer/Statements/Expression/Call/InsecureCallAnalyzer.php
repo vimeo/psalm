@@ -76,15 +76,29 @@ final class InsecureCallAnalyzer
     /** The functions setting a cookie, which take its secure flag or an array of options */
     private const COOKIE_FUNCTIONS = ['setcookie', 'setrawcookie'];
 
-    /** The parameter of the functions and methods parsing XML that takes the libxml options */
+    /** The libxml options parameter of the functions and methods parsing XML, by its name before PHP 8 too */
     private const XML_OPTIONS_PARAMS = [
-        'simplexml_load_string' => 'options',
-        'simplexml_load_file' => 'options',
-        'simplexmlelement::__construct' => 'options',
-        'domdocument::load' => 'options',
-        'domdocument::loadxml' => 'options',
-        'dom\\xmldocument::createfromfile' => 'options',
-        'dom\\xmldocument::createfromstring' => 'options',
+        'simplexml_load_string' => ['options'],
+        'simplexml_load_file' => ['options'],
+        'simplexmlelement::__construct' => ['options'],
+        'domdocument::load' => ['options'],
+        'domdocument::loadxml' => ['options'],
+        'dom\\xmldocument::createfromfile' => ['options'],
+        'dom\\xmldocument::createfromstring' => ['options'],
+        'xmlreader::xml' => ['flags', 'options'],
+        'xmlreader::open' => ['flags', 'options'],
+        'xmlreader::fromstring' => ['flags'],
+        'xmlreader::fromuri' => ['flags'],
+        'xmlreader::fromstream' => ['flags'],
+    ];
+
+    /**
+     * The properties of XMLReader::setParserProperty() that do the same as LIBXML_DTDLOAD and LIBXML_NOENT, by value:
+     * Psalm also runs without the xmlreader extension
+     */
+    private const XML_READER_PROPERTIES = [
+        1 => 'XMLReader::LOADDTD makes the parser load the external DTD',
+        4 => 'XMLReader::SUBST_ENTITIES makes the parser load the external entities',
     ];
 
     /**
@@ -167,7 +181,7 @@ final class InsecureCallAnalyzer
         } elseif (isset(self::XML_OPTIONS_PARAMS[$id])
             && ($options = self::getLoadingExternalEntitiesOptions(
                 $statements_analyzer,
-                ArgumentsAnalyzer::getArgForParam($args, $function_params, self::XML_OPTIONS_PARAMS[$id]),
+                self::getArg($args, $function_params, self::XML_OPTIONS_PARAMS[$id]),
             ))
         ) {
             $issue = new XmlExternalEntity(
@@ -176,6 +190,22 @@ final class InsecureCallAnalyzer
                     . ' which can read local files or make requests (XXE)',
                 $code_location,
             );
+        } elseif ($id === 'xmlreader::setparserproperty') {
+            $property = ArgumentsAnalyzer::getArgForParam($args, $function_params, 'property');
+            $value = ArgumentsAnalyzer::getArgForParam($args, $function_params, 'value');
+            $property_type = $property !== null ? $statements_analyzer->node_data->getType($property->value) : null;
+            $value_type = $value !== null ? $statements_analyzer->node_data->getType($value->value) : null;
+
+            if ($property_type?->isSingleIntLiteral()
+                && isset(self::XML_READER_PROPERTIES[$property_type->getSingleIntLiteral()->value])
+                && $value_type?->isTrue()
+            ) {
+                $issue = new XmlExternalEntity(
+                    self::XML_READER_PROPERTIES[$property_type->getSingleIntLiteral()->value]
+                        . ' of the document, which can read local files or make requests (XXE)',
+                    $code_location,
+                );
+            }
         }
 
         if ($issue instanceof CodeIssue) {

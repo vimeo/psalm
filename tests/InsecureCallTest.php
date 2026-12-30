@@ -90,6 +90,41 @@ final class InsecureCallTest extends TestCase
                         (new DOMDocument())->loadXML($xml);
                     }',
             ],
+            'xmlReaderWithoutFlags' => [
+                'code' => '<?php
+                    XMLReader::XML("<root/>");',
+            ],
+            'xmlReaderWithNonet' => [
+                'code' => '<?php
+                    XMLReader::fromString("<root/>", flags: LIBXML_NONET);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'xmlReaderWithoutEntitySubstitution' => [
+                'code' => '<?php
+                    function configure(XMLReader $reader): void {
+                        $reader->setParserProperty(XMLReader::SUBST_ENTITIES, false);
+                    }',
+            ],
+            'xmlReaderWithAnotherParserProperty' => [
+                'code' => '<?php
+                    function configure(XMLReader $reader): void {
+                        $reader->setParserProperty(XMLReader::DEFAULTATTRS, true);
+                    }',
+            ],
+            'xmlReaderWithUnknownEntitySubstitution' => [
+                'code' => '<?php
+                    function configure(XMLReader $reader, bool $enabled): void {
+                        $reader->setParserProperty(XMLReader::SUBST_ENTITIES, $enabled);
+                    }',
+            ],
+            'xmlReaderWithUnknownParserProperty' => [
+                'code' => '<?php
+                    function configure(XMLReader $reader, int $property): void {
+                        $reader->setParserProperty($property, true);
+                    }',
+            ],
         ];
     }
 
@@ -203,6 +238,89 @@ final class InsecureCallTest extends TestCase
                         (new Document())->loadXML($xml, LIBXML_NOENT);
                     }',
                 'error_message' => 'XmlExternalEntity',
+            ],
+            'xmlReaderXmlSubstitutingEntities' => [
+                'code' => '<?php
+                    XMLReader::XML("<root/>", null, LIBXML_NOENT | LIBXML_DTDLOAD);',
+                'error_message' => 'XmlExternalEntity',
+            ],
+            'xmlReaderOpenLoadingTheDtd' => [
+                'code' => '<?php
+                    function parse(XMLReader $reader, string $uri): void {
+                        $reader->open($uri, null, LIBXML_DTDLOAD);
+                    }',
+                'error_message' => 'XmlExternalEntity',
+            ],
+            'xmlReaderOpenBeforePhp8' => [
+                'code' => '<?php
+                    function parse(XMLReader $reader, string $uri): void {
+                        $reader->open($uri, null, LIBXML_NOENT);
+                    }',
+                'error_message' => 'XmlExternalEntity',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'xmlReaderFromStringSubstitutingEntities' => [
+                'code' => '<?php
+                    XMLReader::fromString("<root/>", flags: LIBXML_NOENT);',
+                'error_message' => 'XmlExternalEntity',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'xmlReaderFromUriLoadingTheDtd' => [
+                'code' => '<?php
+                    function parse(string $uri): void {
+                        XMLReader::fromUri($uri, null, LIBXML_DTDLOAD);
+                    }',
+                'error_message' => 'XmlExternalEntity',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'xmlReaderFromStreamSubstitutingEntities' => [
+                'code' => '<?php
+                    /** @param resource $stream */
+                    function parse($stream): void {
+                        XMLReader::fromStream($stream, flags: LIBXML_NOENT);
+                    }',
+                'error_message' => 'XmlExternalEntity',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'xmlReaderEnablingEntitySubstitution' => [
+                'code' => '<?php
+                    function configure(XMLReader $reader): void {
+                        $reader->setParserProperty(XMLReader::SUBST_ENTITIES, true);
+                    }',
+                'error_message' => 'XmlExternalEntity',
+            ],
+            'xmlReaderEnablingDtdLoading' => [
+                'code' => '<?php
+                    function configure(XMLReader $reader): void {
+                        $reader->setParserProperty(XMLReader::LOADDTD, true);
+                    }',
+                'error_message' => 'XmlExternalEntity',
+            ],
+            'xmlReaderSubclassWithNamedFlags' => [
+                'code' => '<?php
+                    final class Reader extends XMLReader {}
+
+                    function parse(string $uri): void {
+                        Reader::open($uri, flags: LIBXML_NOENT);
+                    }',
+                'error_message' => 'XmlExternalEntity',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'xmlReaderSubclassEnablingEntitySubstitution' => [
+                'code' => '<?php
+                    final class Reader extends XMLReader {}
+
+                    function configure(Reader $reader): void {
+                        $reader->setParserProperty(value: true, property: 4);
+                    }',
+                'error_message' => 'XmlExternalEntity',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
         ];
     }
