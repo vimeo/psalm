@@ -2983,7 +2983,10 @@ class Reconciler
 
                         $offset_is_set = $offset_is_set && $part_has_offset;
                         $has_array_part = $has_array_part
-                            || !($existing_key_type_part instanceof TNull || $existing_key_type_part instanceof TFalse);
+                            || !($existing_key_type_part instanceof TNull
+                                || $existing_key_type_part instanceof TFalse
+                                || ($existing_key_type_part instanceof TArray
+                                    && $existing_key_type_part->isEmptyArray()));
 
                         $new_base_type = Type::combineUnionTypes(
                             $new_base_type,
@@ -2992,8 +2995,8 @@ class Reconciler
                         );
                     }
 
-                    // next to an object, only what an array (or a string) gives is known of the offset: `null`
-                    // alone, from a `?Foo` or `Foo|false`, is not
+                    // next to an object, only what an array (or a string) gives is known of the offset:
+                    // `null` alone, from a `?Foo` or `Foo|false`, is not, nor is the empty array of `Foo|array{}`
                     if ($has_object_part
                         && (!$has_array_part
                             || $new_base_type === null
