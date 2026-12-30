@@ -38,6 +38,27 @@ final class CallableTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testFalseOfAnInternalFunctionGivenAsACallableIsReportedWhenItIsNotIgnored(): void
+    {
+        $this->testConfig->ignore_internal_falsable_issues = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param callable(string): string $callback */
+                function apply(callable $callback): void {
+                    echo $callback("a");
+                }
+
+                apply("file_get_contents");',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('InvalidArgument');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testStrictOptionalCallableParamsRejectsARequiredClosureParam(): void
     {
         $this->expectException(CodeException::class);
@@ -2164,6 +2185,19 @@ final class CallableTest extends TestCase
                         return clean($s);
                     });
                     apply("clean");',
+            ],
+            'internalFunctionWhoseFalseIsIgnoredFitsACallableReturningAString' => [
+                'code' => '<?php
+                    /** @param callable(string): string $callback */
+                    function apply(callable $callback): void {
+                        echo $callback("a");
+                    }
+
+                    apply("file_get_contents");
+                    apply(file_get_contents(...));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'iterableFoundCallableIsACallable' => [
                 'code' => '<?php

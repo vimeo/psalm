@@ -670,18 +670,40 @@ final class FunctionCallReturnTypeFetcher
         string $function_id,
         TCallable $callmap_callable,
     ): Union {
-        $stmt_type = $callmap_callable->return_type ?: Type::getMixed();
+        return self::ignoreFalse($codebase, $function_id, $callmap_callable->return_type ?: Type::getMixed());
+    }
+
+    /**
+     * The return type of a function given as a callable: the false a call to it ignores is ignored too
+     */
+    public static function getReturnTypeOfCallable(
+        Codebase $codebase,
+        string $function_id,
+        ?Union $return_type,
+    ): ?Union {
+        return $return_type === null
+            || !InternalCallMapHandler::inCallMap($function_id)
+            || $codebase->functions->hasStubbedFunction($function_id)
+                ? $return_type
+                : self::ignoreFalse($codebase, $function_id, $return_type);
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function ignoreFalse(Codebase $codebase, string $function_id, Union $return_type): Union
+    {
         $function_id = strtolower($function_id);
 
         if (!isset(self::ALWAYS_FALSABLE_FUNCTIONS[$function_id])
-            && $stmt_type->isFalsable()
+            && $return_type->isFalsable()
             && ($codebase->config->ignore_internal_falsable_issues
                 || isset(self::RARELY_FALSE_FUNCTIONS[$function_id]))
         ) {
-            $stmt_type = $stmt_type->setProperties(['ignore_falsable_issues' => true]);
+            return $return_type->setProperties(['ignore_falsable_issues' => true]);
         }
 
-        return $stmt_type;
+        return $return_type;
     }
 
     /**

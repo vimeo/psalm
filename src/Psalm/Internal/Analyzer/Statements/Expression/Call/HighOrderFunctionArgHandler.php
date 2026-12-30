@@ -316,6 +316,11 @@ final class HighOrderFunctionArgHandler
                     $input_arg_expr->isFirstClassCallable()
                         ? self::getFunctionCapabilities($statements_analyzer, $function_id, $storage)
                         : null,
+                    FunctionCallReturnTypeFetcher::getReturnTypeOfCallable(
+                        $codebase,
+                        $function_id,
+                        $storage->return_type,
+                    ),
                 );
             }
 
@@ -479,7 +484,11 @@ final class HighOrderFunctionArgHandler
                 new Union([
                     new TCallable(
                         $storage->params,
-                        $storage->return_type,
+                        FunctionCallReturnTypeFetcher::getReturnTypeOfCallable(
+                            $codebase,
+                            $callable_id,
+                            $storage->return_type,
+                        ),
                         self::getFunctionCapabilities($statements_analyzer, $callable_id, $storage),
                         callable_id: $callable_id,
                     ),
