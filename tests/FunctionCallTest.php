@@ -7337,6 +7337,20 @@ final class FunctionCallTest extends TestCase
                     '$named===' => 'array{0: non-empty-string, 1: non-empty-string|null, x: non-empty-string|null}',
                 ],
             ],
+            'pregMatchGroupsAfterAnExitWhereItDoesNotReturnOne' => [
+                'code' => '<?php
+                    $s = (string) getenv("S");
+
+                    if (preg_match("/\\A0*([0-9]+)(?:\\.([0-9]{1,2})0{0,4})?\\z/", $s, $sum, PREG_UNMATCHED_AS_NULL) !== 1) {
+                        exit;
+                    }
+                    [, $rubles, $kopecks] = $sum;',
+                'assertions' => [
+                    '$sum===' => 'list{non-empty-string, non-empty-string, non-empty-string|null}',
+                    '$rubles===' => 'non-empty-string',
+                    '$kopecks===' => 'non-empty-string|null',
+                ],
+            ],
             'pregMatchOptionalGroupThatCanBeEmptyIsAlwaysThere' => [
                 'code' => '<?php
                     function more(string $post): string {
@@ -9810,6 +9824,112 @@ final class FunctionCallTest extends TestCase
 
                         return lookup($name);
                     }',
+            ],
+            'pureFunctionCalledInATraitWithAnObjectOfOneClassIsNotRemembered' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?int $n = null;
+                    }
+
+                    /** @psalm-pure */
+                    function lookup(Box|string $v): ?int {
+                        return $v instanceof Box ? null : 1;
+                    }
+
+                    trait T {
+                        public function run(): void {
+                            $v = $this->data();
+
+                            if (lookup($v) === null) {
+                                return;
+                            }
+
+                            $this->change($v);
+
+                            if (lookup($v) === null) {
+                                echo "changed";
+                            }
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        private function data(): string {
+                            return "a";
+                        }
+
+                        private function change(string &$v): void {
+                            $v .= "b";
+                        }
+                    }
+
+                    final class B {
+                        use T;
+
+                        private function data(): Box {
+                            return new Box();
+                        }
+
+                        private function change(Box $box): void {
+                            $box->n = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'pureFunctionCalledInALoopConditionOfATraitWithAnObjectOfOneClassIsNotRemembered' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?int $n = null;
+                    }
+
+                    /** @psalm-pure */
+                    function lookup(Box|string $v): ?int {
+                        return $v instanceof Box ? null : 1;
+                    }
+
+                    trait T {
+                        public function run(): void {
+                            $v = $this->data();
+
+                            while (lookup($v) === null) {
+                                $this->change($v);
+
+                                if (lookup($v) === null) {
+                                    echo "still";
+                                }
+                            }
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        private function data(): string {
+                            return "a";
+                        }
+
+                        private function change(string &$v): void {
+                            $v .= "b";
+                        }
+                    }
+
+                    final class B {
+                        use T;
+
+                        private function data(): Box {
+                            return new Box();
+                        }
+
+                        private function change(Box $box): void {
+                            $box->n = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'builtinCalledWithVariablesRemembersWhatTheConditionTold' => [
                 'code' => '<?php

@@ -81,6 +81,7 @@ use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -792,7 +793,7 @@ final class NewAnalyzer extends CallAnalyzer
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
         $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
-        GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
+        GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage, $stmt->getArgs());
 
         CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
             $statements_analyzer,
@@ -1860,8 +1861,21 @@ final class NewAnalyzer extends CallAnalyzer
             return $object_type instanceof TNamedObject ? new TNamedObject($object_type->value) : new TObject();
         }
 
-        if ($class_type instanceof TNamedObject) {
-            return $class_type;
+        if ($class_type instanceof TNamedObject || $class_type instanceof TTemplateParam) {
+            $extra_types = $class_type->getIntersectionTypes();
+
+            // The original object's properties say nothing about the new instance.
+            foreach ($extra_types as $key => $extra_type) {
+                if ($extra_type instanceof TObjectWithProperties) {
+                    if ($extra_type->methods === []) {
+                        unset($extra_types[$key]);
+                    } else {
+                        $extra_types[$key] = $extra_type->setProperties([])->setNarrowedFrom([]);
+                    }
+                }
+            }
+
+            return $class_type->setIntersectionTypes($extra_types);
         }
 
         return $class_type instanceof TString || $class_type instanceof TMixed || $class_type instanceof TObject
@@ -1888,7 +1902,13 @@ final class NewAnalyzer extends CallAnalyzer
         foreach ($stmt_class_type->getAtomicTypes() as $class_type) {
             $class_type = self::getStringPart($class_type);
 
-            if ($class_type instanceof TTemplateParam) {
+            if ($class_type instanceof TObjectWithProperties) {
+                $class_type = $class_type->getIntersectionWithClassFirst(allow_template: true) ?? $class_type;
+            }
+
+            $constructed_type = self::getConstructedAtomic($class_type);
+
+            if ($class_type instanceof TTemplateParam && $constructed_type instanceof TTemplateParam) {
                 $as = self::getNewType(
                     $statements_analyzer,
                     $context,
@@ -1897,12 +1917,10 @@ final class NewAnalyzer extends CallAnalyzer
                     $unsafe_instantiation_reported,
                 );
                 if ($as) {
-                    $new_types[] = new Union([$class_type->replaceAs($as)]);
+                    $new_types[] = new Union([$constructed_type->replaceAs($as)]);
                 }
                 continue;
             }
-
-            $constructed_type = self::getConstructedAtomic($class_type);
 
             if ($constructed_type === null) {
                 if ($class_type instanceof TNever) {

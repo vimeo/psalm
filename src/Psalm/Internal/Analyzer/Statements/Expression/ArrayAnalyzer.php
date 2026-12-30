@@ -106,7 +106,8 @@ final class ArrayAnalyzer
 
         $array_creation_info = new ArrayCreationInfo();
         $array_creation_info->is_command = $stmt->hasAttribute(ShellCommandTaints::COMMAND_ATTRIBUTE);
-        $array_creation_info->is_read_only_ref_array = $stmt->hasAttribute(self::READ_ONLY_REF_ARRAY_ATTRIBUTE);
+        $array_creation_info->is_read_only_ref_array =
+            $stmt->getAttribute(self::READ_ONLY_REF_ARRAY_ATTRIBUTE) === true;
 
         // the array built with each shape kept apart in the arrays unpacked, once one has such shapes
         $shape_creation_infos = null;

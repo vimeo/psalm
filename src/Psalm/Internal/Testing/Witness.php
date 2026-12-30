@@ -74,7 +74,8 @@ final class Witness extends CodeIssue implements AfterFileAnalysisInterface
 
         $expected = $types['expected'] ?? $types[0] ?? null;
         $expected = $expected?->isSingleStringLiteral() ? $expected->getSingleStringLiteral()->value : null;
-        $actual = $value = $types['value'] ?? $types[1] ?? null;
+        $actual = $types['value'] ?? $types[1] ?? null;
+        $value = $actual;
         if ($actual !== null) {
             // what a new object holds by now, as for @psalm-check-type-exact; the value itself stays open
             (new TypeVariableResolver($source->getCodebase(), construction_site_only: false))->traverse($actual);

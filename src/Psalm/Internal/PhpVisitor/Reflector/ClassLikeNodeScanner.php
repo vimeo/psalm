@@ -202,9 +202,10 @@ final class ClassLikeNodeScanner
             }
 
             if ($this->codebase->classlike_storage_provider->has($fq_classlike_name_lc)) {
-                $duplicate_storage = $replaced_storage = $this->codebase->classlike_storage_provider->get(
+                $duplicate_storage = $this->codebase->classlike_storage_provider->get(
                     $fq_classlike_name_lc,
                 );
+                $replaced_storage = $duplicate_storage;
 
                 // don't override data from files that are getting analyzed with data from stubs
                 // if the stubs contain the same class
@@ -278,7 +279,8 @@ final class ClassLikeNodeScanner
                     }
 
                     // we're overwriting some methods
-                    $storage = $this->storage = $duplicate_storage;
+                    $storage = $duplicate_storage;
+                    $this->storage = $duplicate_storage;
                     $this->codebase->classlike_storage_provider->makeNew($fq_classlike_name_lc);
                     $storage->populated = false;
 
@@ -301,7 +303,8 @@ final class ClassLikeNodeScanner
         $this->file_storage->classlikes_in_file[$fq_classlike_name_lc] = $fq_classlike_name;
 
         if (!$storage) {
-            $this->storage = $storage = $this->codebase->classlike_storage_provider->create($fq_classlike_name);
+            $this->storage = $this->codebase->classlike_storage_provider->create($fq_classlike_name);
+            $storage = $this->storage;
 
             // the class-likes populated from the storage this one replaces recorded themselves on it (has_children,
             // dependent_classlikes)
@@ -2684,7 +2687,8 @@ final class ClassLikeNodeScanner
                 continue;
             }
 
-            $type_alias_name = $as_alias_name = $imported_type_data[0];
+            $type_alias_name = $imported_type_data[0];
+            $as_alias_name = $imported_type_data[0];
             $declaring_classlike_name = $imported_type_data[2];
 
             if (count($imported_type_data) >= 4 && $imported_type_data[3] === 'as') {
