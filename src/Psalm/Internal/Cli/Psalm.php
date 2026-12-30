@@ -1482,6 +1482,14 @@ final class Psalm
             );
         }
 
+        $fixed_php_version = CliUtils::getFixedPhpVersion();
+        if ($force_jit && $fixed_php_version !== null) {
+            CliUtils::rejectUsage(
+                'JIT needs PHP ' . $fixed_php_version . ' or later, you are running ' . PHP_VERSION
+                . '. Update PHP or turn JIT off.',
+            );
+        }
+
         // If Xdebug is enabled, restart without it
         $ini_handler->check();
 
@@ -1489,6 +1497,15 @@ final class Psalm
             PHP_EOL . 'Running on PHP ' . PHP_VERSION . ', Psalm ' . VersionUtils::getShortPsalmVersion() . '.'
             . PHP_EOL . PHP_EOL,
         );
+
+        // not through $progress, which --no-progress silences
+        if ($fixed_php_version !== null) {
+            fwrite(
+                STDERR,
+                'Warning: PHP ' . PHP_VERSION . ' has bugs that are fixed in ' . $fixed_php_version
+                . '. If Psalm crashes, update PHP first.' . PHP_EOL,
+            );
+        }
 
         $has_opcache = function_exists('opcache_get_status');
         $hasJit = $has_opcache && true === (opcache_get_status()['jit']['on'] ?? false);

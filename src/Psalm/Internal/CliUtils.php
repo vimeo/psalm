@@ -1682,22 +1682,9 @@ final class CliUtils
         ];
         $issues = [];
 
-        $major_minor = PHP_VERSION_ID - (PHP_VERSION_ID % 100);
-        foreach ([
-            8_02_27 => '8.2.27',
-            8_03_16 => '8.3.16',
-            8_04_03 => '8.4.3',
-            8_05_00 => '8.5.0',
-            8_06_00 => '8.6.0',
-        ] as $version => $txt) {
-            $version_m = $version - ($version % 100);
-            if ($version_m === $major_minor) {
-                if (PHP_VERSION_ID < $version) {
-                    $issues[] = 'Psalm requires a PHP version ">= ' . $txt . '".'
-                        . ' You are running ' . PHP_VERSION . '.';
-                }
-                break;
-            }
+        if (PHP_VERSION_ID < 8_02_04) {
+            $issues[] = 'Psalm requires a PHP version ">= 8.2.4".'
+                . ' You are running ' . PHP_VERSION . '.';
         }
 
         $missing_extensions = array_filter(
@@ -1720,5 +1707,20 @@ final class CliUtils
             );
             exit(1);
         }
+    }
+
+    /**
+     * The release of the same minor version that fixes the bugs of this one Psalm runs into, if it has them
+     *
+     * @psalm-pure
+     */
+    public static function getFixedPhpVersion(int $php_version_id = PHP_VERSION_ID): ?string
+    {
+        return match (true) {
+            $php_version_id < 8_02_27 => '8.2.27',
+            $php_version_id >= 8_03_00 && $php_version_id < 8_03_16 => '8.3.16',
+            $php_version_id >= 8_04_00 && $php_version_id < 8_04_03 => '8.4.3',
+            default => null,
+        };
     }
 }
