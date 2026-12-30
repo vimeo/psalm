@@ -3348,7 +3348,32 @@ final class ArrayFetchAnalyzer
         TNamedObject $type,
         ?StatementsAnalyzer $statements_analyzer = null,
     ): ?Union {
-        $get_method_id = new MethodIdentifier($type->value, 'offsetget');
+        return self::getDeclaredOffsetMethodType($codebase, $type, 'offsetget', $statements_analyzer);
+    }
+
+    /**
+     * The declared result of reading a DOM collection at a literal offset.
+     */
+    public static function getDeclaredDomCollectionOffsetType(
+        Codebase $codebase,
+        TNamedObject $type,
+        int|string $offset,
+    ): ?Union {
+        $method = self::getDomCollectionOffsetMethod(strtolower($type->value), is_string($offset));
+
+        return $method === null
+            ? null
+            : self::getDeclaredOffsetMethodType($codebase, $type, strtolower($method));
+    }
+
+    /** @param lowercase-string $method */
+    private static function getDeclaredOffsetMethodType(
+        Codebase $codebase,
+        TNamedObject $type,
+        string $method,
+        ?StatementsAnalyzer $statements_analyzer = null,
+    ): ?Union {
+        $get_method_id = new MethodIdentifier($type->value, $method);
 
         if (!$codebase->methods->methodExists($codebase, $get_method_id)) {
             return null;
@@ -3370,7 +3395,7 @@ final class ArrayFetchAnalyzer
             $codebase,
             $codebase->methods->getClassLikeStorageForMethod($get_method_id),
             $codebase->classlike_storage_provider->get($type->value),
-            'offsetget',
+            $method,
             $type,
         );
 
@@ -3408,7 +3433,7 @@ final class ArrayFetchAnalyzer
             static fn(Atomic $part): bool => !$part instanceof TNamedObject
                 || !$codebase->classOrInterfaceOrEnumExists($part->value)
                 || in_array(strtolower($part->value), ['arrayaccess', 'simplexmlelement'], true)
-                || ($is_read && self::getDomCollectionOffsetMethod(strtolower($part->value), null) !== null)
+                || ($is_read && self::getDomCollectionOffsetMethod(strtolower($part->value), false) !== null)
                 || $codebase->classExtendsOrImplements($part->value, 'ArrayAccess')
                 || $codebase->classExtendsOrImplements($part->value, 'SimpleXMLElement')
                 || $codebase->interfaceExtends($part->value, 'ArrayAccess'),
@@ -3422,10 +3447,8 @@ final class ArrayFetchAnalyzer
      * @param lowercase-string $class_name_lc
      * @psalm-pure
      */
-    private static function getDomCollectionOffsetMethod(string $class_name_lc, ?Union $offset_type): ?string
+    private static function getDomCollectionOffsetMethod(string $class_name_lc, bool $by_name): ?string
     {
-        $by_name = $offset_type !== null && $offset_type->isString();
-
         return match ($class_name_lc) {
             'domnodelist', 'dom\\nodelist' => 'item',
             'domnamednodemap', 'dom\\namednodemap', 'dom\\dtdnamednodemap' => $by_name ? 'getNamedItem' : 'item',
@@ -3524,7 +3547,7 @@ final class ArrayFetchAnalyzer
         }
 
         $dim_type = $stmt->dim ? $statements_analyzer->node_data->getType($stmt->dim) : null;
-        $dom_method = self::getDomCollectionOffsetMethod(strtolower($type->value), $dim_type);
+        $dom_method = self::getDomCollectionOffsetMethod(strtolower($type->value), $dim_type?->isString() ?? false);
 
         $suppressions = [
             'PossiblyInvalidMethodCall' => 'PossiblyInvalidMethodCall',
