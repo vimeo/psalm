@@ -229,9 +229,18 @@ final class TernaryAnalyzer
         $changed_var_ids = [];
 
         if ($if_scope->negated_types) {
+            $active_else_types = $reports_redundancy ? $if_scope->active_negated_types : [];
+            if ($pre_condition_context !== null) {
+                // what the condition assigns was derived for the else with its isset() checks already applied
+                $active_else_types = AndAnalyzer::removeIssetOfAssignedItems(
+                    $active_else_types,
+                    $else_rederived_var_ids,
+                );
+            }
+
             [$t_else_context->vars_in_scope, $t_else_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $if_scope->negated_types,
-                $reports_redundancy ? $if_scope->active_negated_types : [],
+                $active_else_types,
                 $t_else_context->vars_in_scope,
                 $t_else_context->references_in_scope,
                 $changed_var_ids,

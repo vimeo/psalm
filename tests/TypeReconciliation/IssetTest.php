@@ -5422,6 +5422,108 @@ final class IssetTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
             ],
+            'ternaryElseReadsAnOffsetOfAnArrayAssignedInOr' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function getData(): array {
+                        return rand(0, 1) ? [] : ["k" => 1];
+                    }
+
+                    $r = !($x = getData()) || !isset($x["k"]) ? null : $x["k"];',
+                'assertions' => ['$r===' => 'int|null'],
+            ],
+            'ternaryElseReadsAnOffsetAfterAnAssignedArrayIsComparedWithEmpty' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function getData(): array {
+                        return rand(0, 1) ? [] : ["k" => 1];
+                    }
+
+                    $r = ($x = getData()) === [] || !isset($x["k"]) ? null : $x["k"];',
+                'assertions' => ['$r===' => 'int|null'],
+            ],
+            'ternaryElseReadsAnOffsetOfAnArrayAssignedInNegatedAnd' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function getData(): array {
+                        return rand(0, 1) ? [] : ["k" => 1];
+                    }
+
+                    $r = !(($x = getData()) && isset($x["k"])) ? null : $x["k"];',
+                'assertions' => ['$r===' => 'int|null'],
+            ],
+            'ternaryElseReadsAnOffsetOfAnArrayAssignedInLogicalOr' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function getData(): array {
+                        return rand(0, 1) ? [] : ["k" => 1];
+                    }
+
+                    $r = (!($x = getData()) or !isset($x["k"])) ? null : $x["k"];',
+                'assertions' => ['$r===' => 'int|null'],
+            ],
+            'ternaryElseReadsAnOffsetOfAnArrayAssignedOnTheRightOfOr' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function getData(): array {
+                        return rand(0, 1) ? [] : ["k" => 1];
+                    }
+
+                    $skip = (bool) rand(0, 1);
+                    $r = $skip || !($x = getData()) || !isset($x["k"]) ? null : $x["k"];',
+                'assertions' => ['$r===' => 'int|null'],
+            ],
+            'nestedTernaryElseReadsAnOffsetOfAnArrayAssignedInOr' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function getData(): array {
+                        return rand(0, 1) ? [] : ["k" => 1];
+                    }
+
+                    $skip = (bool) rand(0, 1);
+                    $r = $skip ? null : (!($x = getData()) || !isset($x["k"]) ? null : $x["k"]);',
+                'assertions' => ['$r===' => 'int|null'],
+            ],
+            'shortTernaryElseReadsAnOffsetOfAnArrayAssignedInOr' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function getData(): array {
+                        return rand(0, 1) ? [] : ["k" => 1];
+                    }
+
+                    $r = (!($x = getData()) || !isset($x["k"])) ?: $x["k"];',
+                'assertions' => ['$r===' => 'int|true'],
+            ],
+            'ternaryInCoalesceReadsAnOffsetOfAnArrayAssignedInOr' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function getData(): array {
+                        return rand(0, 1) ? [] : ["k" => 1];
+                    }
+
+                    $r = (!($x = getData()) || !isset($x["k"]) ? null : $x["k"]) ?? false;',
+                'assertions' => ['$r===' => 'false|int'],
+            ],
+            'ternaryElseChecksADifferentOffsetOfAnArrayAssignedInOr' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function getData(): array {
+                        return rand(0, 1) ? [] : ["k" => 1];
+                    }
+
+                    $r = !($x = getData()) || !isset($x["k"]) ? false : isset($x["other"]);',
+                'assertions' => ['$r===' => 'bool'],
+            ],
+            'ternaryElseAssignsTheArrayAgainBeforeCheckingTheOffset' => [
+                'code' => '<?php
+                    /** @return array<string, int> */
+                    function getData(): array {
+                        return rand(0, 1) ? [] : ["k" => 1];
+                    }
+
+                    $r = !($x = getData()) || !isset($x["k"]) ? false : isset(($x = getData())["k"]);',
+                'assertions' => ['$r===' => 'bool'],
+            ],
             'ternaryCombinesANarrowingWithAnAssignmentInTheOtherBranch' => [
                 'code' => '<?php
                     $a = rand(0, 1) ? null : 1;
@@ -7091,6 +7193,16 @@ final class IssetTest extends TestCase
                         if (($row = $x) && !is_string($row["id"])) {}
                     }',
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'ternaryWhoseOrAssignsAnArrayThatAlwaysHasTheOffset' => [
+                'code' => '<?php
+                    /** @return array{k: int} */
+                    function getData(): array {
+                        return ["k" => 1];
+                    }
+
+                    $r = rand(0, 1) || !isset(($x = getData())["k"]) ? 0 : $x["k"];',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:40',
             ],
             'issetOfAKeyWithAQuoteThatAShapeAlwaysHasIsRedundant' => [
                 'code' => <<<'PHP'
