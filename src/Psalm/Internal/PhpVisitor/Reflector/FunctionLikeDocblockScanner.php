@@ -1583,7 +1583,7 @@ final class FunctionLikeDocblockScanner
                 $storage->has_docblock_return_type = true;
 
                 // the type of `$this` is `static`, but the annotation also promises the receiver itself
-                if ($docblock_return_type === '$this' && !$fake_method && !$storage->is_static) {
+                if ($docblock_return_type === '$this' && !$storage->is_static) {
                     $storage->returns_this = true;
                 }
 
@@ -2292,7 +2292,7 @@ final class FunctionLikeDocblockScanner
         CodeLocation $location,
         string $param_name,
     ): ?string {
-        if (preg_match('/^(\w+)\[\$(\w+)\]$/', $param_name, $matches) !== 1 || !isset($matches[1], $matches[2])) {
+        if (preg_match('/^(\w+)\[\$(\w+)\]$/', $param_name, $matches) !== 1) {
             return null;
         }
 

@@ -55,6 +55,12 @@ class TNamedObject extends Atomic
     public bool $from_mixed = false;
 
     /**
+     * Whether the object is only what a value of any type may be, next to an array, once one of its offsets is checked
+     * (`isset($mixed['a'])`): unlike `$mixed instanceof ArrayAccess`, no check says that it is an object
+     */
+    public bool $from_checked_offset = false;
+
+    /**
      * @return static
      */
     public function setFromMixed(bool $from_mixed): self
@@ -64,6 +70,19 @@ class TNamedObject extends Atomic
         }
         $cloned = clone $this;
         $cloned->from_mixed = $from_mixed;
+        return $cloned;
+    }
+
+    /**
+     * @return static
+     */
+    public function setFromCheckedOffset(bool $from_checked_offset): self
+    {
+        if ($this->from_checked_offset === $from_checked_offset) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->from_checked_offset = $from_checked_offset;
         return $cloned;
     }
 
