@@ -457,6 +457,49 @@ final class InstancePropertyAssignmentAnalyzer
     private const MAX_POSSIBLE_PROPERTY_NAMES = 8;
 
     /**
+     * Records in the initialization pass of a constructor that a write to `$this->{$name}` may have initialized any of
+     * the properties `$name` can name
+     */
+    public static function markPossiblyInitialized(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+        Context $context,
+    ): void {
+        if (!$context->collect_initializations
+            || $stmt->name instanceof PhpParser\Node\Identifier
+            || !$stmt->var instanceof PhpParser\Node\Expr\Variable
+            || $stmt->var->name !== 'this'
+        ) {
+            return;
+        }
+
+        $name_type = $statements_analyzer->node_data->getType($stmt->name) ?? Type::getMixed();
+
+        foreach ($name_type->getAtomicTypes() as $atomic_type) {
+            // an int names no declared property
+            if ($atomic_type instanceof TInt) {
+                continue;
+            }
+
+            $name = $atomic_type instanceof TLiteralString ? $atomic_type->value : '';
+            $context->vars_possibly_in_scope['$this->{' . $name . '}'] = true;
+            $context->vars_possibly_in_scope['$this->{' . $name . '}@' . $context->self] = true;
+        }
+    }
+
+    /**
+     * @param bool $is_private a private property is only written by the code of its class, the one that reads it
+     * @psalm-capabilities read-props
+     */
+    public static function isPossiblyInitialized(Context $context, string $prop_name, bool $is_private): bool
+    {
+        $writer = $is_private ? '@' . $context->self : '';
+
+        return isset($context->vars_possibly_in_scope['$this->{}' . $writer])
+            || isset($context->vars_possibly_in_scope['$this->{' . $prop_name . '}' . $writer]);
+    }
+
+    /**
      * Reports `$object->$name = ...` if `$name` can be any string: the value isn't checked against the type of the
      * property
      */
@@ -1854,6 +1897,12 @@ final class InstancePropertyAssignmentAnalyzer
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
+
+            return [];
+        }
+
+        if ($lhs_type->isNever()) {
+            ExpressionAnalyzer::reportNoValue($statements_analyzer, $lhs_type, $stmt->var, 'property assignment');
 
             return [];
         }

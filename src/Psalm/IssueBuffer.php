@@ -1724,7 +1724,8 @@ final class IssueBuffer
 
         if ($use_color) {
             // top and bottom sides of the color block
-            $paddingTop = $paddingBottom = str_repeat(' ', $blockSize);
+            $paddingTop = str_repeat(' ', $blockSize);
+            $paddingBottom = $paddingTop;
 
             // background color, 42 = green
             $background = "42";
