@@ -79,11 +79,28 @@ final class ConfigEditor
             throw new ConfigException('Cannot read ' . $path);
         }
 
+        return self::edit($path, $contents);
+    }
+
+    /**
+     * @param string $path the file the contents are for, which may not exist yet
+     * @throws ConfigException
+     */
+    public static function edit(string $path, string $contents): self
+    {
         if (self::parse($contents) === null) {
             throw new ConfigException('Cannot edit ' . $path . ', which is not valid XML');
         }
 
         return new self($path, $contents);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function getContents(): string
+    {
+        return $this->contents;
     }
 
     /**

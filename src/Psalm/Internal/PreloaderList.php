@@ -1216,6 +1216,7 @@ final class PreloaderList {
         \Psalm\Internal\SerializedProperties::class,
         \Psalm\Internal\Stubs\Generator\ClassLikeStubGenerator::class,
         \Psalm\Internal\Stubs\Generator\StubsGenerator::class,
+        \Psalm\Internal\TerminalText::class,
         \Psalm\Internal\Testing\TestRun::class,
         \Psalm\Internal\Testing\Witness::class,
         \Psalm\Internal\TypeVisitor\AmbiguousTemplateRemover::class,
