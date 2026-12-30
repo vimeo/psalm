@@ -18,9 +18,13 @@ final class IsNotType extends Assertion
     use UnserializeMemoryUsageSuppressionTrait;
     /**
      * @param ?string $comparand see {@see IsType}: not being of a type that is not known says nothing
+     * @param bool $from_docblock see {@see IsType}
      */
-    public function __construct(public readonly Atomic $type, public readonly ?string $comparand = null)
-    {
+    public function __construct(
+        public readonly Atomic $type,
+        public readonly ?string $comparand = null,
+        public readonly bool $from_docblock = false,
+    ) {
     }
 
     /**
@@ -35,7 +39,7 @@ final class IsNotType extends Assertion
     #[Override]
     public function getNegation(): IsType
     {
-        return new IsType($this->type, $this->comparand);
+        return new IsType($this->type, $this->comparand, $this->from_docblock);
     }
 
     public function __toString(): string
@@ -58,7 +62,7 @@ final class IsNotType extends Assertion
     #[Override]
     public function setAtomicType(Atomic $type): static
     {
-        return new self($type, $this->comparand);
+        return new self($type, $this->comparand, $this->from_docblock);
     }
 
     #[Override]

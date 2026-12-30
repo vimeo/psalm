@@ -417,12 +417,11 @@ final class TernaryAnalyzer
 
             self::mergeChangedVars($statements_analyzer, $context, $branches, $assigned_var_ids);
         } else {
-            $branch_vars = $branches[0]->context->vars_in_scope;
-            $changed_vars = $branches[0]->context->getRedefinedVars($context->vars_in_scope)
-                + array_intersect_key($assigned_var_ids, $branch_vars);
+            $changed_vars = array_intersect_key($branches[0]->context->vars_in_scope, $assigned_var_ids)
+                + $branches[0]->context->getRedefinedVars($context->vars_in_scope);
 
-            foreach ($changed_vars as $var_id => $_) {
-                $context->vars_in_scope[$var_id] = $branch_vars[$var_id];
+            foreach ($changed_vars as $var_id => $type) {
+                $context->vars_in_scope[$var_id] = $type;
             }
         }
 
@@ -498,13 +497,19 @@ final class TernaryAnalyzer
     ): void {
         /** @var array<string, non-empty-list<TernaryBranch>> $branches_by_var_id */
         $branches_by_var_id = [];
+        /** @var array<string, non-empty-list<Union>> $types_by_var_id */
+        $types_by_var_id = [];
 
         foreach ($branches as $branch) {
-            $changed_vars = $branch->context->getRedefinedVars($context->vars_in_scope)
-                + array_intersect_key($assigned_var_ids, $branch->context->vars_in_scope, $context->vars_in_scope);
+            $changed_vars = array_intersect_key(
+                $branch->context->vars_in_scope,
+                $assigned_var_ids,
+                $context->vars_in_scope,
+            ) + $branch->context->getRedefinedVars($context->vars_in_scope);
 
-            foreach ($changed_vars as $var_id => $_) {
+            foreach ($changed_vars as $var_id => $type) {
                 $branches_by_var_id[$var_id][] = $branch;
+                $types_by_var_id[$var_id][] = $type;
             }
         }
 
@@ -532,8 +537,8 @@ final class TernaryAnalyzer
             } else {
                 $type = $changed_in_both ? null : $outer_type;
 
-                foreach ($changing_branches as $branch) {
-                    $type = Type::combineUnionTypes($type, $branch->context->vars_in_scope[$var_id]);
+                foreach ($types_by_var_id[$var_id] as $branch_type) {
+                    $type = Type::combineUnionTypes($type, $branch_type);
                 }
             }
 

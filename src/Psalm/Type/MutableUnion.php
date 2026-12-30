@@ -56,6 +56,11 @@ final class MutableUnion implements TypeNode
     public bool $kind_from_docblock = false;
 
     /**
+     * Whether only a docblock says that the value is none of the values the type leaves out, see Union
+     */
+    public bool $excludes_by_docblock = false;
+
+    /**
      * Whether the type originated from integer calculation
      */
     public bool $from_calculation = false;
@@ -381,6 +386,7 @@ final class MutableUnion implements TypeNode
     {
         $this->from_docblock = $fromDocblock;
         $this->kind_from_docblock = false;
+        $this->excludes_by_docblock = false;
 
         (new FromDocblockSetter($fromDocblock))->traverseArray($this->types);
 

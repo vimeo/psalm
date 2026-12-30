@@ -9,6 +9,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
@@ -1444,6 +1445,7 @@ final class ArithmeticOpAnalyzer
             return $result_type;
         }
 
+        $marks_exclusion = ProjectAnalyzer::getInstance()->getCodebase()->alter_code;
         $from_docblock = false;
 
         foreach ([$left, $right] as $operand) {
@@ -1451,6 +1453,10 @@ final class ArithmeticOpAnalyzer
 
             if ($operand_type === null) {
                 continue;
+            }
+
+            if ($marks_exclusion && $operand_type->excludes_by_docblock) {
+                $result_type = $result_type->setProperties(['excludes_by_docblock' => true]);
             }
 
             // a division by zero never gives a value, whatever a docblock says of the operands

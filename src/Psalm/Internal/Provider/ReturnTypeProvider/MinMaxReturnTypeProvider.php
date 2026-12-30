@@ -84,6 +84,7 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
         return self::getIntType($compared_types, $event->getFunctionId() === 'min')->setProperties([
             // the call returns one of the values it compares, whatever its type is
             'kind_from_docblock' => $combined_type->from_docblock || $combined_type->kind_from_docblock,
+            'excludes_by_docblock' => $codebase->alter_code && $combined_type->excludes_by_docblock,
         ]);
     }
 

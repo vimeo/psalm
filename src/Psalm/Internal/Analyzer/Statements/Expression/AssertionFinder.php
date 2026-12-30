@@ -2139,6 +2139,15 @@ final class AssertionFinder
                 $rules = self::withContainedNeedle($rules, $expr, $this_class_name, $source);
             }
 
+            if ($source->getCodebase()->alter_code) {
+                $rules = array_map(
+                    static fn(Assertion $rule): Assertion => $rule instanceof IsType || $rule instanceof IsNotType
+                        ? new ($rule::class)($rule->type, $rule->comparand, true)
+                        : $rule,
+                    $rules,
+                );
+            }
+
             // the variable satisfies at least one of the rules, or with $negate none of them
             $alternatives = $negate ? self::getNegatedRules($rules) : [$rules];
 

@@ -182,7 +182,7 @@ final class LooseEqualityAnalyzer
             default => null,
         };
 
-        return $kinds !== $cast_kind && $type !== null && ($type->from_docblock || $type->kind_from_docblock);
+        return $kinds !== $cast_kind && $type !== null && $type->dependsOnDocblock();
     }
 
     /**

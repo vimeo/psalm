@@ -213,6 +213,79 @@ final class RedundantCastManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['RedundantCast'],
                 'safe_types' => true,
             ],
+            'RemoveRedundantCastOfATypeABranchGivesFromADocblock' => [
+                'input' => '<?php
+                    /** @param int $doc */
+                    function f(int $native, $doc, bool $b): int {
+                        $x = ~$native;
+                        if ($b) {
+                            $x = ~$doc;
+                        }
+                        return (int) $x;
+                    }
+                ',
+                'output' => '<?php
+                    /** @param int $doc */
+                    function f(int $native, $doc, bool $b): int {
+                        $x = ~$native;
+                        if ($b) {
+                            $x = ~$doc;
+                        }
+                        return $x;
+                    }
+                ',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['RedundantCast'],
+                'safe_types' => false,
+            ],
+            'RemoveRedundantCastOfATypeATernaryGivesFromADocblock' => [
+                'input' => '<?php
+                    /** @param int $doc */
+                    function f(int $native, $doc, bool $b): int {
+                        $x = ~$native;
+                        echo $b ? ($x = ~$doc) : 0;
+                        return (int) $x;
+                    }
+                ',
+                'output' => '<?php
+                    /** @param int $doc */
+                    function f(int $native, $doc, bool $b): int {
+                        $x = ~$native;
+                        echo $b ? ($x = ~$doc) : 0;
+                        return $x;
+                    }
+                ',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['RedundantCast'],
+                'safe_types' => false,
+            ],
+            'RemoveRedundantCastOfATypeALoopGivesFromADocblock' => [
+                'input' => '<?php
+                    /** @param int $doc */
+                    function f(int $native, $doc): int {
+                        $x = ~$native;
+                        while (rand(0, 1)) {
+                            echo (int) $x;
+                            $x = ~$doc;
+                        }
+                        return (int) $x;
+                    }
+                ',
+                'output' => '<?php
+                    /** @param int $doc */
+                    function f(int $native, $doc): int {
+                        $x = ~$native;
+                        while (rand(0, 1)) {
+                            echo $x;
+                            $x = ~$doc;
+                        }
+                        return $x;
+                    }
+                ',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['RedundantCast'],
+                'safe_types' => false,
+            ],
             'RemoveRedundantCastGivenDocblockType' => [
                 'input' => '<?php
                     /** @param int $test */

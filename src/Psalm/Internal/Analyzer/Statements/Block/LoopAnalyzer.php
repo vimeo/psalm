@@ -407,6 +407,8 @@ final class LoopAnalyzer
                 $vars_to_remove = [];
                 // what the variables known before the loop start the next pass with
                 $next_pass_types = [];
+                // those that start another pass with the same types, but knowing what only a docblock excludes
+                $marked_pass_types = [];
 
                 $loop_scope->iteration_count++;
 
@@ -512,6 +514,15 @@ final class LoopAnalyzer
                             ) {
                                 $has_changes = true;
                             }
+                        }
+
+                        if ($statements_analyzer->codebase->alter_code
+                            && isset($pass_start_types[$var_id])
+                            && $type->dependsOnDocblock()
+                            && !$pass_start_types[$var_id]->dependsOnDocblock()
+                        ) {
+                            $marked_pass_types[$var_id]
+                                = $pass_start_types[$var_id]->setProperties(['excludes_by_docblock' => true]);
                         }
                     } else {
                         // the next iteration starts with what this one left in the variable (see below)
@@ -628,9 +639,14 @@ final class LoopAnalyzer
 
                 // if there are no changes to the types, no need to re-examine
                 if (!$has_changes && !$force_pass) {
-                    $settled = true;
+                    if ($marked_pass_types === []) {
+                        $settled = true;
 
-                    break;
+                        break;
+                    }
+
+                    $next_pass_types = $marked_pass_types + $next_pass_types;
+                    ++$max_passes;
                 }
 
                 $force_pass = false;
@@ -1119,6 +1135,17 @@ final class LoopAnalyzer
                             ...$continue_context->vars_in_scope[$var_id]->parent_nodes,
                         ])
                     ;
+
+                    if ($statements_analyzer->codebase->alter_code
+                        && !$type->dependsOnDocblock()
+                        && $continue_context->vars_in_scope[$var_id]->dependsOnDocblock()
+                    ) {
+                        $loop_parent_context->vars_in_scope[$var_id] =
+                            $loop_parent_context->vars_in_scope[$var_id]->setProperties([
+                                'excludes_by_docblock' => true,
+                            ])
+                        ;
+                    }
                 }
             }
         }

@@ -527,6 +527,402 @@ final class LooseEqualityComparisonManipulationTest extends FileManipulationTest
                 'php_version' => '8.0',
                 ...$fix,
             ],
+            'safeTypesKeepANativeTypeWiderThanTheDocblock' => [
+                'input' => '<?php
+                    final class A {
+                        /** @var int */
+                        public int|string $property = 0;
+                        /** @var int */
+                        public static int|string $static = 0;
+                        /** @param int $param */
+                        public function __construct(
+                            public int|string $param,
+                            /** @var int */
+                            public int|string $promoted,
+                            public int $native,
+                        ) {}
+                        /** @return int */
+                        public function method(): int|string { return $this->property; }
+                    }
+                    /**
+                     * @param int $wide
+                     * @param int $nullable
+                     * @param int|null $both
+                     */
+                    function f(A $a, int|string|bool $wide, ?int $nullable, int|string|null $both): void {
+                        if ($a->property == 1) {}
+                        if (A::$static == 1) {}
+                        if ($a->param == 1) {}
+                        if ($a->promoted == 1) {}
+                        if ($a->native == 1) {}
+                        if ($a->method() == 1) {}
+                        if ($wide == 1) {}
+                        if ($wide + 1 == 1) {}
+                        if (-$wide == 1) {}
+                        if (~$wide == 1) {}
+                        if (max($wide, 1) == 1) {}
+                        if ($wide == 1 && $wide == 1) {}
+                        if ($both == 1 && $both == 1) {}
+                        if (is_int($wide) && $wide == 1) {}
+                        if ($nullable !== null && $nullable == 1) {}
+                    }',
+                'output' => '<?php
+                    final class A {
+                        /** @var int */
+                        public int|string $property = 0;
+                        /** @var int */
+                        public static int|string $static = 0;
+                        /** @param int $param */
+                        public function __construct(
+                            public int|string $param,
+                            /** @var int */
+                            public int|string $promoted,
+                            public int $native,
+                        ) {}
+                        /** @return int */
+                        public function method(): int|string { return $this->property; }
+                    }
+                    /**
+                     * @param int $wide
+                     * @param int $nullable
+                     * @param int|null $both
+                     */
+                    function f(A $a, int|string|bool $wide, ?int $nullable, int|string|null $both): void {
+                        if ($a->property == 1) {}
+                        if (A::$static == 1) {}
+                        if ($a->param == 1) {}
+                        if ($a->promoted == 1) {}
+                        if ($a->native === 1) {}
+                        if ($a->method() == 1) {}
+                        if ($wide == 1) {}
+                        if ($wide + 1 == 1) {}
+                        if (-$wide == 1) {}
+                        if (~$wide == 1) {}
+                        if (max($wide, 1) == 1) {}
+                        if ($wide == 1 && $wide == 1) {}
+                        if ($both == 1 && $both == 1) {}
+                        if (is_int($wide) && $wide === 1) {}
+                        if ($nullable !== null && $nullable === 1) {}
+                    }',
+                'php_version' => '8.0',
+                ...$fix,
+            ],
+            'safeTypesKeepATypeAfterAGuardThatContinues' => [
+                'input' => '<?php
+                    /**
+                     * @param int $doc
+                     * @param int $wide
+                     */
+                    function f($doc, int|string $wide): bool {
+                        if (!is_int($doc)) {
+                            error_log("not an int");
+                        }
+                        if (!is_int($wide)) {
+                            error_log("not an int");
+                        }
+                        return $doc == 1 || $wide == 1;
+                    }
+                    /** @param int $doc */
+                    function afterSwitch($doc): bool {
+                        switch (true) {
+                            case is_int($doc):
+                                break;
+                            default:
+                                error_log("not an int");
+                        }
+                        return $doc == 1;
+                    }
+                    /**
+                     * @param int $doc
+                     * @param int $wide
+                     */
+                    function g($doc, int|string $wide): bool {
+                        if (!is_int($doc)) {
+                            return false;
+                        }
+                        if (!is_int($wide)) {
+                            throw new Exception("not an int");
+                        }
+                        return $doc == 1 || $wide == 1;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param int $doc
+                     * @param int $wide
+                     */
+                    function f($doc, int|string $wide): bool {
+                        if (!is_int($doc)) {
+                            error_log("not an int");
+                        }
+                        if (!is_int($wide)) {
+                            error_log("not an int");
+                        }
+                        return $doc == 1 || $wide == 1;
+                    }
+                    /** @param int $doc */
+                    function afterSwitch($doc): bool {
+                        switch (true) {
+                            case is_int($doc):
+                                break;
+                            default:
+                                error_log("not an int");
+                        }
+                        return $doc == 1;
+                    }
+                    /**
+                     * @param int $doc
+                     * @param int $wide
+                     */
+                    function g($doc, int|string $wide): bool {
+                        if (!is_int($doc)) {
+                            return false;
+                        }
+                        if (!is_int($wide)) {
+                            throw new Exception("not an int");
+                        }
+                        return $doc === 1 || $wide === 1;
+                    }',
+                'php_version' => '8.0',
+                ...$fix,
+            ],
+            'safeTypesKeepChecksWiderThanTheDocblock' => [
+                'input' => '<?php
+                    /**
+                     * @param int $int
+                     * @param array-key $key
+                     * @param "a"|"b" $literal
+                     * @param mixed $mixed
+                     * @param Exception $object
+                     */
+                    function f($int, $key, $literal, $mixed, $object, string $string): void {
+                        if (ctype_digit($int) && $int == 1) {}
+                        if (is_scalar($int) && $int == 1) {}
+                        if (is_numeric($key) && !is_string($key) && $key == 1) {}
+                        if (is_string($literal) && $literal == $string) {}
+                        if ((is_int($int) || is_bool($int)) && $int == 1) {}
+                        if (is_scalar($int) && is_int($int) && $int == 1) {}
+                        if (is_int($key) && $key == 1) {}
+                        if (is_numeric($mixed) && !is_string($mixed) && !is_float($mixed) && $mixed == 1) {}
+                        if ($object instanceof Exception && $object == null) {}
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param int $int
+                     * @param array-key $key
+                     * @param "a"|"b" $literal
+                     * @param mixed $mixed
+                     * @param Exception $object
+                     */
+                    function f($int, $key, $literal, $mixed, $object, string $string): void {
+                        if (ctype_digit($int) && $int == 1) {}
+                        if (is_scalar($int) && $int == 1) {}
+                        if (is_numeric($key) && !is_string($key) && $key == 1) {}
+                        if (is_string($literal) && $literal == $string) {}
+                        if ((is_int($int) || is_bool($int)) && $int == 1) {}
+                        if (is_scalar($int) && is_int($int) && $int === 1) {}
+                        if (is_int($key) && $key === 1) {}
+                        if (is_numeric($mixed) && !is_string($mixed) && !is_float($mixed) && $mixed === 1) {}
+                        if ($object instanceof Exception && $object === null) {}
+                    }',
+                'php_version' => '8.0',
+                ...$fix,
+            ],
+            'safeTypesKeepKeysOfAnArrayADocblockTypes' => [
+                'input' => '<?php
+                    /**
+                     * @param list<int> $list
+                     * @param array{a: int} $shape
+                     */
+                    function f(array $list, array $shape, string $string): void {
+                        foreach ($list as $key => $_) {
+                            if ($key == 0) {}
+                            if (is_int($key) && $key == 1) {}
+                        }
+                        foreach ($shape as $key => $_) {
+                            if ($key == "a") {}
+                            if (is_string($key) && $key == $string) {}
+                        }
+                        foreach ([1, 2] as $key => $_) {
+                            if ($key == 0) {}
+                        }
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param list<int> $list
+                     * @param array{a: int} $shape
+                     */
+                    function f(array $list, array $shape, string $string): void {
+                        foreach ($list as $key => $_) {
+                            if ($key == 0) {}
+                            if (is_int($key) && $key === 1) {}
+                        }
+                        foreach ($shape as $key => $_) {
+                            if ($key == "a") {}
+                            if (is_string($key) && $key == $string) {}
+                        }
+                        foreach ([1, 2] as $key => $_) {
+                            if ($key === 0) {}
+                        }
+                    }',
+                'php_version' => '8.0',
+                ...$fix,
+            ],
+            'safeTypesKeepWhatAFunctionDocblockSays' => [
+                'input' => '<?php
+                    /** @param-out int $x */
+                    function set(mixed &$x): void { $x = json_decode("1"); }
+                    /** @psalm-assert-if-true int $x */
+                    function isInt(mixed $x): bool { return is_numeric($x); }
+                    /** @psalm-assert-if-false int $x */
+                    function isNoInt(mixed $x): bool { return !is_numeric($x); }
+                    /** @psalm-assert-if-true !=null $x */
+                    function isFilled(mixed $x): bool { return $x !== 0; }
+                    /** @psalm-assert-if-true !~null $x */
+                    function isLooselyFilled(mixed $x): bool { return $x !== 0; }
+                    /** @psalm-assert-if-true ~1 $x */
+                    function isOne(mixed $x): bool { return $x !== 0; }
+                    /** @psalm-assert-if-true =int $x */
+                    function isSmallInt(mixed $x): bool { return is_numeric($x) && $x < 9; }
+                    /**
+                     * @param int $wide
+                     * @param list<int> $ids
+                     */
+                    function f(mixed $out, mixed $mixed, int|string $union, int $native, int|string $wide, array $ids, ?int $nullable): void {
+                        set($out);
+                        if ($out == 1) {}
+                        if (isInt($mixed) && $mixed == 1) {}
+                        if (!isInt($union) && $union == "abc") {}
+                        if (!isNoInt($union) && $union == 1) {}
+                        if (isSmallInt($union) && $union == 1) {}
+                        if (isInt($wide) && $wide == 1) {}
+                        if (isOne($union) && $union == 1) {}
+                        if (isFilled($nullable) && $nullable == 0) {}
+                        if (isLooselyFilled($nullable) && $nullable == 0) {}
+                        if ($nullable !== null && $nullable == 0) {}
+                        if ($union === $wide && $union == 1) {}
+                        if (in_array($union, $ids, true) && $union == 1) {}
+                        if (in_array($union, [1, 2], true) && $union == 1) {}
+                        if ($union === $native && $union == 1) {}
+                        if (isInt($native) && $native == 1) {}
+                    }',
+                'output' => '<?php
+                    /** @param-out int $x */
+                    function set(mixed &$x): void { $x = json_decode("1"); }
+                    /** @psalm-assert-if-true int $x */
+                    function isInt(mixed $x): bool { return is_numeric($x); }
+                    /** @psalm-assert-if-false int $x */
+                    function isNoInt(mixed $x): bool { return !is_numeric($x); }
+                    /** @psalm-assert-if-true !=null $x */
+                    function isFilled(mixed $x): bool { return $x !== 0; }
+                    /** @psalm-assert-if-true !~null $x */
+                    function isLooselyFilled(mixed $x): bool { return $x !== 0; }
+                    /** @psalm-assert-if-true ~1 $x */
+                    function isOne(mixed $x): bool { return $x !== 0; }
+                    /** @psalm-assert-if-true =int $x */
+                    function isSmallInt(mixed $x): bool { return is_numeric($x) && $x < 9; }
+                    /**
+                     * @param int $wide
+                     * @param list<int> $ids
+                     */
+                    function f(mixed $out, mixed $mixed, int|string $union, int $native, int|string $wide, array $ids, ?int $nullable): void {
+                        set($out);
+                        if ($out == 1) {}
+                        if (isInt($mixed) && $mixed == 1) {}
+                        if (!isInt($union) && $union == "abc") {}
+                        if (!isNoInt($union) && $union == 1) {}
+                        if (isSmallInt($union) && $union == 1) {}
+                        if (isInt($wide) && $wide == 1) {}
+                        if (isOne($union) && $union == 1) {}
+                        if (isFilled($nullable) && $nullable == 0) {}
+                        if (isLooselyFilled($nullable) && $nullable == 0) {}
+                        if ($nullable !== null && $nullable === 0) {}
+                        if ($union === $wide && $union == 1) {}
+                        if (in_array($union, $ids, true) && $union == 1) {}
+                        if (in_array($union, [1, 2], true) && $union === 1) {}
+                        if ($union === $native && $union === 1) {}
+                        if (isInt($native) && $native === 1) {}
+                    }',
+                'php_version' => '8.0',
+                ...$fix,
+            ],
+            'safeTypesKeepATypeABranchOrALoopAssigns' => [
+                'input' => '<?php
+                    /** @param int $wide */
+                    function f(int $a, int $b, int $c, int $d, int $native, int|string $wide): void {
+                        if ($native > 1) {
+                            $a = $wide;
+                        }
+                        if ($a == 1) {}
+                        echo $native > 1 ? ($d = $wide) : 0;
+                        if ($d == 1) {}
+                        while (rand(0, 1)) {
+                            if ($b == 1) {}
+                            $b = $wide;
+                        }
+                        if ($b == 1) {}
+                        for ($i = 0; $i < 9; $i++) {
+                            if ($c == 1) {}
+                            $c = $native;
+                        }
+                        if ($c == 1) {}
+                    }
+                    /** @param int $wide */
+                    function chain(int $a, int $b, int $c, int $d, int|string $wide): void {
+                        while (rand(0, 1)) {
+                            if ($a == 1) {}
+                            $a = max($b, 1);
+                            $b = max($c, 1);
+                            $c = max($d, 1);
+                            $d = max($wide, 1);
+                        }
+                    }
+                    /** @param int $doc */
+                    function g(int $a, $doc): void {
+                        while (rand(0, 1)) {
+                            $a = $doc;
+                        }
+                        if ($a == 1) {}
+                    }',
+                'output' => '<?php
+                    /** @param int $wide */
+                    function f(int $a, int $b, int $c, int $d, int $native, int|string $wide): void {
+                        if ($native > 1) {
+                            $a = $wide;
+                        }
+                        if ($a == 1) {}
+                        echo $native > 1 ? ($d = $wide) : 0;
+                        if ($d == 1) {}
+                        while (rand(0, 1)) {
+                            if ($b == 1) {}
+                            $b = $wide;
+                        }
+                        if ($b == 1) {}
+                        for ($i = 0; $i < 9; $i++) {
+                            if ($c === 1) {}
+                            $c = $native;
+                        }
+                        if ($c === 1) {}
+                    }
+                    /** @param int $wide */
+                    function chain(int $a, int $b, int $c, int $d, int|string $wide): void {
+                        while (rand(0, 1)) {
+                            if ($a == 1) {}
+                            $a = max($b, 1);
+                            $b = max($c, 1);
+                            $c = max($d, 1);
+                            $d = max($wide, 1);
+                        }
+                    }
+                    /** @param int $doc */
+                    function g(int $a, $doc): void {
+                        while (rand(0, 1)) {
+                            $a = $doc;
+                        }
+                        if ($a == 1) {}
+                    }',
+                'php_version' => '8.0',
+                ...$fix,
+            ],
             'keepWhatLooseEqualityNarrowedTo' => [
                 'input' => '<?php
                     function f(int|string $x, int|string $y): bool {

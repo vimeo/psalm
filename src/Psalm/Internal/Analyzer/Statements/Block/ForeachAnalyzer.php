@@ -1802,7 +1802,12 @@ final class ForeachAnalyzer
             if ($iterator_atomic_type instanceof TArray
                 || $iterator_atomic_type instanceof TKeyedArray
             ) {
+                $keys_from_docblock = false;
+
                 if ($iterator_atomic_type instanceof TKeyedArray) {
+                    $keys_from_docblock = $codebase->alter_code
+                        && ($iterator_atomic_type->from_docblock || $iterator_atomic_type->refines_native_array);
+
                     if (!$iterator_atomic_type->isNonEmpty()) {
                         $always_non_empty_array = false;
                     }
@@ -1832,6 +1837,10 @@ final class ForeachAnalyzer
                 $key_type_part = self::getKeyTypeOfAnArray($iterator_atomic_type->type_params[0]);
 
                 $key_type = Type::combineUnionTypes($key_type, $key_type_part);
+
+                if ($keys_from_docblock) {
+                    $key_type = $key_type->setProperties(['excludes_by_docblock' => true]);
+                }
 
                 ArrayFetchAnalyzer::taintArrayFetch(
                     $statements_analyzer,

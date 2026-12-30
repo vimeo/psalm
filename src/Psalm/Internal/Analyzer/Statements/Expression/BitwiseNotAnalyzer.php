@@ -114,6 +114,8 @@ final class BitwiseNotAnalyzer
                     $stmt,
                     TypeCombiner::combine($acceptable_types, $statements_analyzer->codebase)->setProperties([
                         'kind_from_docblock' => ArithmeticOpAnalyzer::isKindFromDocblock($stmt->expr, $stmt_expr_type),
+                        'excludes_by_docblock' => $statements_analyzer->codebase->alter_code
+                            && $stmt_expr_type->excludes_by_docblock,
                     ]),
                 );
             }

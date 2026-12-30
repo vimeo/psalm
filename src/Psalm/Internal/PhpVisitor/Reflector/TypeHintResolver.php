@@ -26,6 +26,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function count;
 use function strtolower;
 
 /**
@@ -297,6 +298,13 @@ final class TypeHintResolver
         if ($all_typehint_types_match) {
             /** @psalm-suppress InaccessibleProperty We just created this type */
             $docblock_type->from_docblock = false;
+
+            // the callers add a null the docblock leaves out
+            if (count($signature_atomic_types) > count($docblock_type->getAtomicTypes())
+                    + (int) ($signature_type->isNullable() && !$docblock_type->isNullable())
+            ) {
+                $docblock_type = $docblock_type->setProperties(['excludes_by_docblock' => true]);
+            }
         }
 
         // what a shape or list adds to a native `array` is the docblock's (see Reconciler)

@@ -743,7 +743,8 @@ function f(int $i, string $s, string $t, float $f): bool {
 ```
 
 By default Psalter trusts docblock types too. PHP doesn't check them, so both operators give the same result only if the
-docblocks are right. With `--safe-types` Psalter keeps the comparison if the type of an operand comes from a docblock:
+docblocks are right. With `--safe-types` Psalter keeps the comparison if only a docblock rules out a value for which the
+result would change:
 
 ```php
 <?php
@@ -757,20 +758,42 @@ final class User {
 /**
  * @param int $doc
  * @param int $wide
- * @param User $docUser
  */
-function g(User $user, string $s, $doc, int|string $wide, $docUser): void {
+function g(User $user, string $s, $doc, int|string $wide): void {
     if ($user->id == 1) {}            // becomes $user->id === 1
     if ($user->verified == 1) {}      // stays
     if ($doc == 1) {}                 // stays
+    if ($wide == 1) {}                // stays, PHP accepts a string too
     if ((int) $doc == 1) {}           // becomes (int) $doc === 1
-    if (strlen($s) == 0) {}           // stays, Psalm types strlen() with a docblock
-    if ($wide == 1) {}                // becomes $wide === 1, though only the docblock rules out a string
-    if ($docUser->id == 1) {}         // becomes $docUser->id === 1, though only the docblock says it is a User
     if (is_int($doc) && $doc == 1) {} // becomes $doc === 1
     if (!is_int($doc)) {
         error_log('not an int');
     }
-    if ($doc == 1) {}                 // becomes $doc === 1, though $doc may still not be an int
+    if ($doc == 1) {}                 // stays, $doc may still not be an int
+    if (strlen($s) == 0) {}           // stays, Psalm types strlen() with a docblock
+}
+```
+
+It still trusts docblocks for the class of an object, some array keys, and the arrays `@param-out` describes:
+
+```php
+<?php
+
+final class User {
+    public int $id = 0;
+}
+
+/**
+ * @param User $user
+ * @param list<int> $ids
+ */
+function h($user, array $ids): void {
+    if ($user->id == 1) {}    // becomes $user->id === 1, though only the docblock says that $user is a User
+    foreach ($ids as $key => $id) {
+        if ($key == 0) {}     // stays
+    }
+    foreach (array_keys($ids) as $key) {
+        if ($key == 0) {}     // becomes $key === 0, though only the docblock says that $ids is a list
+    }
 }
 ```

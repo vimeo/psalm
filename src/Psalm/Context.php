@@ -1454,6 +1454,13 @@ final class Context
             )
             ) {
                 $redefined_vars[$var_id] = $this_type;
+            } elseif ($this->branch_point !== null
+                && $this_type->dependsOnDocblock()
+                && !$new_type->dependsOnDocblock()
+            ) {
+                // equal types, but Psalter, for which the branch point is set, needs to know the difference. The other
+                // flags stay as they were: issues depend on them
+                $redefined_vars[$var_id] = $new_type->setProperties(['excludes_by_docblock' => true]);
             }
         }
 

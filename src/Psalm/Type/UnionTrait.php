@@ -157,6 +157,10 @@ trait UnionTrait
             $properties['kind_from_docblock'] = true;
         }
 
+        if ($this->excludes_by_docblock) {
+            $properties['excludes_by_docblock'] = true;
+        }
+
         if ($this->from_calculation) {
             $properties['from_calculation'] = true;
         }
@@ -279,6 +283,17 @@ trait UnionTrait
     public function getAtomicTypes(): array
     {
         return $this->types;
+    }
+
+    /**
+     * Whether the value may be something else than the type says if a docblock is wrong
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function dependsOnDocblock(): bool
+    {
+        return $this->from_docblock || $this->kind_from_docblock || $this->excludes_by_docblock;
     }
 
     /**

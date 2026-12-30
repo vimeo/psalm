@@ -92,6 +92,7 @@ use Psalm\Storage\Assertion\PassesCtype;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
 use Psalm\Type\Atomic\DependentType;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallableObject;
@@ -734,6 +735,16 @@ class Reconciler
                                 'kind_from_docblock' => true,
                             ]);
                         }
+                    }
+
+                    if ($codebase->alter_code) {
+                        $result_type_candidate = self::markExclusionByDocblock(
+                            $result_type_candidate,
+                            $result_type,
+                            $new_type_part_part,
+                            $existing_types,
+                            $codebase,
+                        );
                     }
 
                     // one of several alternatives is the property not being set: it has no value there, and the
@@ -3814,6 +3825,64 @@ class Reconciler
                     && !$atomic_type instanceof TMixed
                     && !$atomic_type->isFalsy(),
             );
+    }
+
+    /**
+     * Marks a type that an assertion leaves where a docblock, not the assertion, says that the value is of no other
+     * type: `is_int($x)` proves that an `@param int $x` is an int, `is_scalar($x)` doesn't
+     *
+     * @param array<string, Union> $existing_types
+     */
+    private static function markExclusionByDocblock(
+        Union $type,
+        ?Union $type_before,
+        Assertion $assertion,
+        array $existing_types,
+        Codebase $codebase,
+    ): Union {
+        // `$x == 5` gives the assertion of `$x === 5` where the types say that both are the same
+        $is_loose = $assertion instanceof IsLooselyEqual
+            || ($assertion instanceof IsIdentical && $type_before?->excludes_by_docblock);
+        $comparand = $assertion instanceof IsIdentical ? $assertion->comparand : null;
+        $asserted_atomic_type = $is_loose || $assertion->isNegation() ? null : $assertion->getAtomicType();
+        $asserted_type = $assertion instanceof InArray
+            ? $assertion->type
+            : ($asserted_atomic_type === null ? null : new Union([$asserted_atomic_type]));
+
+        $is_asserted_by_docblock = $asserted_type?->dependsOnDocblock()
+            || (($assertion instanceof IsType || $assertion instanceof IsNotType) && $assertion->from_docblock)
+            || (($assertion instanceof IsIdentical
+                    || $assertion instanceof IsNotIdentical
+                    || $assertion instanceof IsNotLooselyEqual)
+                && !$assertion->is_negatable)
+            || ($comparand !== null && ($existing_types[$comparand] ?? null)?->excludes_by_docblock);
+
+        $excludes_by_docblock = ($is_asserted_by_docblock && $type->getId() !== $type_before?->getId())
+            || ($type_before?->dependsOnDocblock()
+                && ($is_asserted_by_docblock
+                    || $asserted_type === null
+                    || !self::provesType($asserted_type, $type, $codebase)));
+
+        return $type->setProperties(['excludes_by_docblock' => $excludes_by_docblock]);
+    }
+
+    /**
+     * Whether a value of the asserted type is one of the other type too, but for the range of an int or what else a
+     * docblock says of a scalar: `is_string($x)` proves a `non-empty-string` well enough, but not an `'a'|'b'`
+     */
+    private static function provesType(Union $asserted_type, Union $type, Codebase $codebase): bool
+    {
+        if (UnionTypeComparator::isContainedBy($codebase, $asserted_type, $type)) {
+            return true;
+        }
+
+        $asserted_atomic_type = $asserted_type->isSingleAtomic() ? $asserted_type->getSingleAtomic() : null;
+
+        return $asserted_atomic_type instanceof Scalar && array_all(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic_type): bool => $atomic_type instanceof $asserted_atomic_type
+                && !$atomic_type instanceof TLiteralString,
+        );
     }
 
     /**

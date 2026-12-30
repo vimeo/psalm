@@ -27,6 +27,7 @@ use function ksort;
  * @psalm-type TProperties=array{
  *      from_docblock?: bool,
  *      kind_from_docblock?: bool,
+ *      excludes_by_docblock?: bool,
  *      from_calculation?: bool,
  *      from_array_key?: bool,
  *      int_mask_bits?: ?int,
@@ -161,6 +162,13 @@ class Union implements TypeNode
      * On never, whether only a docblock says that the conditions leave no value
      */
     public bool $kind_from_docblock = false;
+
+    /**
+     * Whether only a docblock says that the value is none of the values the type leaves out: the `string` of a native
+     * `int|string` documented as `int`, or what is left of a docblock type a check doesn't prove. It says nothing of
+     * where the types themselves come from, and changes nothing but what LooseEqualityAnalyzer replaces.
+     */
+    public bool $excludes_by_docblock = false;
 
     /**
      * Whether the type originated from integer calculation
@@ -514,6 +522,7 @@ class Union implements TypeNode
     {
         $cloned = clone $this;
         $cloned->kind_from_docblock = false;
+        $cloned->excludes_by_docblock = false;
         /** @psalm-suppress ImpureMethodCall Acting on clone */
         (new FromDocblockSetter($fromDocblock))->traverse($cloned);
         return $cloned;

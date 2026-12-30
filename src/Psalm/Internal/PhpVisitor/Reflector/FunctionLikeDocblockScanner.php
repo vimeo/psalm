@@ -2471,7 +2471,7 @@ final class FunctionLikeDocblockScanner
         if ($is_closure_this) {
             $storage->params[$param_offset]->closure_this_type = $param_type;
         } else {
-            $storage->params[$param_offset]->out_type = $param_type;
+            $storage->params[$param_offset]->out_type = $param_type->setProperties(['excludes_by_docblock' => true]);
         }
     }
 

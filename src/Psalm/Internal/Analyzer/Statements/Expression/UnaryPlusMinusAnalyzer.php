@@ -71,6 +71,7 @@ final class UnaryPlusMinusAnalyzer
                     [
                         'from_calculation' => $stmt_expr_type->from_calculation || $may_overflow,
                         'kind_from_docblock' => ArithmeticOpAnalyzer::isKindFromDocblock($stmt->expr, $stmt_expr_type),
+                        'excludes_by_docblock' => $stmt_expr_type->excludes_by_docblock,
                     ],
                 ),
             );

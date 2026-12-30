@@ -22,15 +22,19 @@ final class IsType extends Assertion
     /**
      * @param ?string $comparand when set, the check that says the value is of some unknown type within $type (the `T`
      *  of a `Handler<covariant Node>`): not being of it says nothing
+     * @param bool $from_docblock whether an `@psalm-assert-if-true` or `@psalm-assert-if-false` says so
      */
-    public function __construct(public readonly Atomic $type, public readonly ?string $comparand = null)
-    {
+    public function __construct(
+        public readonly Atomic $type,
+        public readonly ?string $comparand = null,
+        public readonly bool $from_docblock = false,
+    ) {
     }
 
     #[Override]
     public function getNegation(): IsNotType
     {
-        return new IsNotType($this->type, $this->comparand);
+        return new IsNotType($this->type, $this->comparand, $this->from_docblock);
     }
 
     public function __toString(): string
@@ -66,7 +70,7 @@ final class IsType extends Assertion
     #[Override]
     public function setAtomicType(Atomic $type): static
     {
-        return new self($type, $this->comparand);
+        return new self($type, $this->comparand, $this->from_docblock);
     }
 
     #[Override]
