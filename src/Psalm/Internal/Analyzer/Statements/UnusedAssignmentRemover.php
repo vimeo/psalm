@@ -83,6 +83,7 @@ final class UnusedAssignmentRemover
     ): bool {
         return $method_storage->throws !== []
             || $method_storage->return_type?->isNever()
+            || $method_storage->signature_return_type?->isNever()
             || AssertionsFromInheritanceResolver::resolve($codebase, $method_storage, $class_storage)[0] !== []
             || ArgumentsAnalyzer::passesByReference($method_storage->params, $args);
     }

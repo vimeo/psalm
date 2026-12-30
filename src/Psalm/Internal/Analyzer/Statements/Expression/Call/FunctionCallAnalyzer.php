@@ -3691,6 +3691,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 )
                 // a pure function that never returns is called to stop there
                 && !$function_call_info->function_storage?->return_type?->isNever()
+                && !$function_call_info->function_storage?->signature_return_type?->isNever()
             ) {
                 // it may be called to check its arguments
                 $may_have_effect = (bool) $function_call_info->function_storage?->throws;
