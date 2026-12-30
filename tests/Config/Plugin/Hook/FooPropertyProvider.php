@@ -36,7 +36,7 @@ final class FooPropertyProvider implements
      * @psalm-mutation-free
      */
     #[Override]
-    public static function doesPropertyExist(PropertyExistenceProviderEvent $event): ?bool
+    public static function doesPropertyExist(PropertyExistenceProviderEvent $event): bool
     {
         $property_name = $event->getPropertyName();
         return $property_name === 'magic_property';
@@ -46,13 +46,13 @@ final class FooPropertyProvider implements
      * @psalm-pure
      */
     #[Override]
-    public static function isPropertyVisible(PropertyVisibilityProviderEvent $event): ?bool
+    public static function isPropertyVisible(PropertyVisibilityProviderEvent $event): bool
     {
         return true;
     }
 
     #[Override]
-    public static function getPropertyType(PropertyTypeProviderEvent $event): ?Union
+    public static function getPropertyType(PropertyTypeProviderEvent $event): Union
     {
         return Type::getString();
     }

@@ -90,7 +90,7 @@ final class FooMethodProvider implements
     }
 
     #[Override]
-    public static function getMethodReturnType(MethodReturnTypeProviderEvent $event): ?Union
+    public static function getMethodReturnType(MethodReturnTypeProviderEvent $event): Union
     {
         $method_name_lowercase = $event->getMethodNameLowercase();
         if ($method_name_lowercase === 'magicmethod') {
