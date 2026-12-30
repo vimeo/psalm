@@ -2764,14 +2764,52 @@ final class AnnotationTest extends TestCase
                         return count($types);
                     }
 
+
+                    wrap(new Type, [new Type, new Type]);
+                    echo untyped("a", [1]) + typed("a", 1);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicAnnotationWithAnArrayOrNull' => [
+                'code' => '<?php
+                    final class Type {}
+
                     /** @param Type[]|null $types */
                     function nullable(...$types): int {
+                        /** @psalm-check-type-exact $types = array<array-key, array<Type>|null> */;
+                        return count($types);
+                    }
+
+                    /** @param ?Type[] $types */
+                    function short_nullable(...$types): int {
+                        /** @psalm-check-type-exact $types = array<array-key, array<Type>|null> */;
+                        return count($types);
+                    }
+
+                    /** @param Type[]|null $types */
+                    function native_array(?array ...$types): int {
+                        /** @psalm-check-type-exact $types = array<array-key, array<Type>|null> */;
+                        return count($types);
+                    }
+
+                    /** @param Type[]|null $types */
+                    function native_item(?Type ...$types): int {
+                        /** @psalm-check-type-exact $types = array<array-key, Type|null> */;
+                        return count($types);
+                    }
+
+                    /** @param Type[] $types */
+                    function items(...$types): int {
                         /** @psalm-check-type-exact $types = array<array-key, Type> */;
                         return count($types);
                     }
 
-                    wrap(new Type, [new Type, new Type]);
-                    echo untyped("a", [1]) + typed("a", 1);',
+                    echo nullable([new Type], null)
+                        + short_nullable([new Type], null)
+                        + native_array([new Type], null)
+                        + native_item(new Type, null)
+                        + items(new Type);',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -6050,6 +6088,26 @@ final class AnnotationTest extends TestCase
                 'error_message' => 'MismatchingDocblockParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:37',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'itemGivenToAVariadicAnnotatedWithAnArrayOrNull' => [
+                'code' => '<?php
+                    final class Type {}
+
+                    /** @param Type[]|null $types */
+                    function nullable(...$types): int {
+                        return count($types);
+                    }
+
+                    echo nullable(new Type);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'variadicAnnotationWithAnArrayOrNullOfANativeTypeWithoutNull' => [
+                'code' => '<?php
+                    /** @param string[]|null $names */
+                    function join_names(string ...$names): string {
+                        return implode(",", $names);
+                    }',
+                'error_message' => 'MismatchingDocblockParamType',
             ],
             'variadicListAnnotationWithoutNativeType' => [
                 'code' => '<?php

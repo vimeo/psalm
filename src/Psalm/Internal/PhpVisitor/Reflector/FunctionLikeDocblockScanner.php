@@ -1425,9 +1425,9 @@ final class FunctionLikeDocblockScanner
             // a tag replaces the type of the previous one
             $storage_param->int_keyed_docblock_type = null;
 
-            // `@param T[] $x` or `T[]|null $x` of `...$x` is the type of $x. With `T|T[]` each argument may be an array
-            // as well, unless the native type refuses it
-            $other_types = array_diff_key($new_param_type->getAtomicTypes(), ['array' => true, 'null' => true]);
+            // `@param T[] $x` of `...$x` is the type of $x. `T|T[]` and `T[]|null` are the type of each argument,
+            // unless the native type refuses an array
+            $other_types = array_diff_key($new_param_type->getAtomicTypes(), ['array' => true]);
             $native_type = $storage_param->signature_type;
 
             if (!$docblock_param_variadic
