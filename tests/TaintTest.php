@@ -6501,13 +6501,13 @@ final class TaintTest extends TestCase
     }
 
     /**
-     * The sinks of the curl options and of the `Location` header with several, which a test expecting an issue can't
-     * check: it only sees the first one reported.
+     * Check every taint issue reported by the curl, Location header and LDAP sink fixtures.
      *
      * @param list<string> $expected_issues
      */
     #[DataProvider('providerCurlSinks')]
     #[DataProvider('providerLocationHeaderSinks')]
+    #[DataProvider('providerLdapSinks')]
     public function testCurlSinks(string $code, array $expected_issues, bool $track_unused_variables): void
     {
         if ($track_unused_variables) {
@@ -10018,6 +10018,74 @@ final class TaintTest extends TestCase
         }
 
         return $data;
+    }
+
+    /**
+     * @return array<string, array{string, list<string>, bool}>
+     * @psalm-pure
+     */
+    public static function providerLdapSinks(): array
+    {
+        $code = <<<'PHP'
+            <?php
+            $ds = ldap_connect('example.com');
+            ldap_add($ds, $_GET['dn'], ['cn' => 'alice']);
+            ldap_add_ext($ds, $_GET['dn'], ['cn' => 'alice']);
+            ldap_delete($ds, $_GET['dn']);
+            ldap_delete_ext($ds, $_GET['dn']);
+            ldap_modify($ds, $_GET['dn'], ['cn' => 'alice']);
+            ldap_modify_batch($ds, $_GET['dn'], [
+                ['attrib' => 'cn', 'modtype' => LDAP_MODIFY_BATCH_REPLACE, 'values' => ['alice']],
+            ]);
+            ldap_mod_add($ds, $_GET['dn'], ['cn' => 'alice']);
+            ldap_mod_add_ext($ds, $_GET['dn'], ['cn' => 'alice']);
+            ldap_mod_replace($ds, $_GET['dn'], ['cn' => 'alice']);
+            ldap_mod_replace_ext($ds, $_GET['dn'], ['cn' => 'alice']);
+            ldap_mod_del($ds, $_GET['dn'], ['cn' => 'alice']);
+            ldap_mod_del_ext($ds, $_GET['dn'], ['cn' => 'alice']);
+            ldap_rename($ds, $_GET['dn'], 'cn=alice', 'ou=people,dc=example', true);
+            ldap_rename($ds, 'cn=alice,dc=example', $_GET['rdn'], 'ou=people,dc=example', true);
+            ldap_rename($ds, 'cn=alice,dc=example', 'cn=alice', $_GET['parent'], true);
+            ldap_rename_ext($ds, $_GET['dn'], 'cn=alice', 'ou=people,dc=example', true);
+            ldap_rename_ext($ds, 'cn=alice,dc=example', $_GET['rdn'], 'ou=people,dc=example', true);
+            ldap_rename_ext($ds, 'cn=alice,dc=example', 'cn=alice', $_GET['parent'], true);
+            ldap_compare($ds, $_GET['dn'], 'cn', 'alice');
+            ldap_bind($ds, $_GET['dn'], 'password');
+            ldap_bind_ext($ds, $_GET['dn'], 'password');
+            ldap_exop_passwd($ds, $_GET['dn'], '', 'new');
+            ldap_exop_refresh($ds, $_GET['dn'], 60);
+            ldap_sasl_bind($ds, $_GET['dn']);
+            PHP;
+        $expected_issues = [
+            'TaintedLdap on line 11',
+            'TaintedLdap on line 12',
+            'TaintedLdap on line 13',
+            'TaintedLdap on line 14',
+            'TaintedLdap on line 15',
+            'TaintedLdap on line 16',
+            'TaintedLdap on line 17',
+            'TaintedLdap on line 18',
+            'TaintedLdap on line 19',
+            'TaintedLdap on line 20',
+            'TaintedLdap on line 21',
+            'TaintedLdap on line 22',
+            'TaintedLdap on line 23',
+            'TaintedLdap on line 24',
+            'TaintedLdap on line 25',
+            'TaintedLdap on line 26',
+            'TaintedLdap on line 27',
+            'TaintedLdap on line 3',
+            'TaintedLdap on line 4',
+            'TaintedLdap on line 5',
+            'TaintedLdap on line 6',
+            'TaintedLdap on line 7',
+            'TaintedLdap on line 8',
+        ];
+
+        return [
+            'ldapSinks' => [$code, $expected_issues, false],
+            'ldapSinks tracking unused variables' => [$code, $expected_issues, true],
+        ];
     }
 
     /**
@@ -53935,176 +54003,6 @@ final class TaintTest extends TestCase
                     $dn = \'o=Psalm, c=US\';
                     $filter = $_GET[\'filter\'];
                     ldap_search($ds, $dn, $filter, []);',
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapAdd' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_add($ds, $_GET['dn'], ['cn' => 'alice']);
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapAddExt' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_add_ext($ds, $_GET['dn'], ['cn' => 'alice']);
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapDelete' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_delete($ds, $_GET['dn']);
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapDeleteExt' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_delete_ext($ds, $_GET['dn']);
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapModify' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_modify($ds, $_GET['dn'], ['cn' => 'alice']);
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapModifyBatch' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_modify_batch($ds, $_GET['dn'], [
-                        ['attrib' => 'cn', 'modtype' => LDAP_MODIFY_BATCH_REPLACE, 'values' => ['alice']],
-                    ]);
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapModAdd' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_mod_add($ds, $_GET['dn'], ['cn' => 'alice']);
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapModAddExt' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_mod_add_ext($ds, $_GET['dn'], ['cn' => 'alice']);
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapModReplace' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_mod_replace($ds, $_GET['dn'], ['cn' => 'alice']);
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapModReplaceExt' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_mod_replace_ext($ds, $_GET['dn'], ['cn' => 'alice']);
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapModDel' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_mod_del($ds, $_GET['dn'], ['cn' => 'alice']);
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapModDelExt' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_mod_del_ext($ds, $_GET['dn'], ['cn' => 'alice']);
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapRename' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_rename($ds, $_GET['dn'], 'cn=alice', 'ou=people,dc=example', true);
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapRenameNewRdn' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_rename($ds, 'cn=alice,dc=example', $_GET['rdn'], 'ou=people,dc=example', true);
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapRenameNewParent' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_rename($ds, 'cn=alice,dc=example', 'cn=alice', $_GET['parent'], true);
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapRenameExt' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_rename_ext($ds, $_GET['dn'], 'cn=alice', 'ou=people,dc=example', true);
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapRenameExtNewRdn' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_rename_ext($ds, 'cn=alice,dc=example', $_GET['rdn'], 'ou=people,dc=example', true);
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapRenameExtNewParent' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_rename_ext($ds, 'cn=alice,dc=example', 'cn=alice', $_GET['parent'], true);
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapCompare' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_compare($ds, $_GET['dn'], 'cn', 'alice');
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapBind' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_bind($ds, $_GET['dn'], 'password');
-                    PHP,
-                'error_message' => 'TaintedLdap',
-            ],
-            'taintedLdapBindExt' => [
-                'code' => <<<'PHP'
-                    <?php
-                    $ds = ldap_connect('example.com');
-                    ldap_bind_ext($ds, $_GET['dn'], 'password');
-                    PHP,
                 'error_message' => 'TaintedLdap',
             ],
             'taintedFile' => [

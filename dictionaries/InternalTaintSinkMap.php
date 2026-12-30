@@ -85,6 +85,8 @@ return [
 'ldap_compare' => [0, TaintKind::INPUT_LDAP],
 'ldap_delete' => [0, TaintKind::INPUT_LDAP],
 'ldap_delete_ext' => [0, TaintKind::INPUT_LDAP],
+'ldap_exop_passwd' => [0, TaintKind::INPUT_LDAP],
+'ldap_exop_refresh' => [0, TaintKind::INPUT_LDAP],
 'ldap_mod_add' => [0, TaintKind::INPUT_LDAP],
 'ldap_mod_add_ext' => [0, TaintKind::INPUT_LDAP],
 'ldap_mod_del' => [0, TaintKind::INPUT_LDAP],
