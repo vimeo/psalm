@@ -16,7 +16,7 @@ use function trim;
 
 final class TemplateScanner extends Psalm\Internal\Scanner\FileScanner
 {
-    final public const VIEW_CLASS = 'Your\\View\\Class';
+    public const VIEW_CLASS = 'Your\\View\\Class';
 
     #[\Override]
     public function scan(
