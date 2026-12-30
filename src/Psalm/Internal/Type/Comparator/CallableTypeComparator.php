@@ -993,11 +993,7 @@ final class CallableTypeComparator
 
                 $callable = new TCallable(
                     $function_storage->params,
-                    FunctionCallReturnTypeFetcher::getReturnTypeOfCallable(
-                        $codebase,
-                        $function_id,
-                        $function_storage->return_type,
-                    ),
+                    $function_storage->return_type,
                     $purity,
                     callable_id: $function_id,
                 );
@@ -1741,11 +1737,13 @@ final class CallableTypeComparator
 
         return new TCallable(
             $matching_callable->params,
-            FunctionCallReturnTypeFetcher::getReturnTypeOfCallable(
-                $codebase,
-                $function_id,
-                $matching_callable->return_type,
-            ),
+            $matching_callable->return_type === null
+                ? null
+                : FunctionCallReturnTypeFetcher::ignoreFalse(
+                    $codebase,
+                    $function_id,
+                    $matching_callable->return_type,
+                ),
             $codebase->functions->getCallMapFunctionCapabilities(
                 $statements_analyzer,
                 $codebase,

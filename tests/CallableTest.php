@@ -2199,6 +2199,26 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'internalFunctionWithSeveralSignaturesWhoseFalseIsIgnored' => [
+                'code' => '<?php
+                    /** @param callable(int, string): string $callback */
+                    function apply(callable $callback): void {
+                        echo $callback(LC_ALL, "a");
+                    }
+
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    apply("setlocale");
+                    apply(setlocale(...));
+
+                    $closure = setlocale(...);
+                    takesString($closure(LC_ALL, "a", "b"));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'iterableFoundCallableIsACallable' => [
                 'code' => '<?php
                     function setCallback(callable $c): void {}
@@ -10278,6 +10298,16 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'falseOfStrrposIsReportedWhenItIsGivenAsACallable' => [
+                'code' => '<?php
+                    /** @param callable(string, string): int $callback */
+                    function apply(callable $callback): void {
+                        echo $callback("a", "b");
+                    }
+
+                    apply("strrpos");',
+                'error_message' => 'InvalidArgument',
+            ],
             'privateMethodCallableOfAParentFromOutsideItsClass' => [
                 'code' => '<?php
                     abstract class Display

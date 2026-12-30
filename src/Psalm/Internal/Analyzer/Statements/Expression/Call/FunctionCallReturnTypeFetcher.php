@@ -674,24 +674,11 @@ final class FunctionCallReturnTypeFetcher
     }
 
     /**
-     * The return type of a function given as a callable: the false a call to it ignores is ignored too
-     */
-    public static function getReturnTypeOfCallable(
-        Codebase $codebase,
-        string $function_id,
-        ?Union $return_type,
-    ): ?Union {
-        return $return_type === null
-            || !InternalCallMapHandler::inCallMap($function_id)
-            || $codebase->functions->hasStubbedFunction($function_id)
-                ? $return_type
-                : self::ignoreFalse($codebase, $function_id, $return_type);
-    }
-
-    /**
+     * The return type of an internal function, whose false is ignored if it isn't reported
+     *
      * @psalm-capabilities read-props
      */
-    private static function ignoreFalse(Codebase $codebase, string $function_id, Union $return_type): Union
+    public static function ignoreFalse(Codebase $codebase, string $function_id, Union $return_type): Union
     {
         $function_id = strtolower($function_id);
 
