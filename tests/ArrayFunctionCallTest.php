@@ -2603,7 +2603,7 @@ final class ArrayFunctionCallTest extends TestCase
                     '$c===' => 'array<never, never>',
                 ],
             ],
-            'arrayMapOfAnArrayAnIncludedFileMayFill' => [
+            'arrayMapAndFilterOfAnArrayAnIncludedFileMayFill' => [
                 'code' => '<?php
                     function f(string $file): void {
                         $rows = [];
@@ -2612,6 +2612,10 @@ final class ArrayFunctionCallTest extends TestCase
 
                         if (isset(array_map("strlen", $rows)[0])) {
                             echo "mapped";
+                        }
+
+                        if (isset(array_filter($rows, "is_string")[0])) {
+                            echo "filtered";
                         }
                     }',
                 'assertions' => [],
