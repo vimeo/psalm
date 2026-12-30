@@ -1583,7 +1583,7 @@ final class FunctionLikeDocblockScanner
                 $storage->has_docblock_return_type = true;
 
                 // the type of `$this` is `static`, but the annotation also promises the receiver itself
-                if ($docblock_return_type === '$this' && !$fake_method && !$storage->is_static) {
+                if ($docblock_return_type === '$this' && !$storage->is_static) {
                     $storage->returns_this = true;
                 }
 

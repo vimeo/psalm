@@ -35,6 +35,7 @@ use function ksort;
  *      from_global_state?: bool,
  *      possibly_filled_by_include?: bool,
  *      possibly_missing_offset?: bool,
+ *      offset_asserted_set?: bool,
  *      initialized?: bool,
  *      initialized_class?: ?string,
  *      checked?: bool,
@@ -211,6 +212,12 @@ class Union implements TypeNode
      * read of the item gives, which isn't reported possibly undefined, but the array may not have it
      */
     public bool $possibly_missing_offset = false;
+
+    /**
+     * Whether this item of an array was asserted to be in the array (`isset($a[$k])`, `array_key_exists($k, $a)`): the
+     * array has it under the key its id names, even where the type of the array doesn't tell which keys it has
+     */
+    public bool $offset_asserted_set = false;
 
     /**
      * Whether the property that this type has been derived from has been initialized in a constructor

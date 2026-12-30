@@ -540,11 +540,9 @@ final class ConfigFileTest extends DeferredAnalyzerTestCase
      */
     protected static function compareContentWithTemplateAndTrailingLineEnding(string $expected_template, string $contents): bool
     {
-        $passed = array_any(
+        return array_any(
             [PHP_EOL, "\n", "\r", "\r\n"],
             static fn(string $eol): bool => $contents === ($expected_template . $eol),
         );
-
-        return $passed;
     }
 }

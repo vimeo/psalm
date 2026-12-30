@@ -1033,6 +1033,10 @@ class Reconciler
                 $result_type = $result_type->setProperties($kept_properties);
             }
 
+            if ($asserts_offset_exists && str_ends_with($key, ']')) {
+                $result_type = $result_type->setProperties(['offset_asserted_set' => true]);
+            }
+
             $type_changed = !$before_adjustment
                 || !$result_type->equals($before_adjustment)
                 || $result_type->different
@@ -1650,6 +1654,17 @@ class Reconciler
                 continue;
             }
 
+            // an item that isset() or array_key_exists() found on the first pass of a loop is what a later iteration
+            // assigns, as for isset() of its offset: the next pass knows its type, and an asserted array would widen it
+            if (str_contains($array_key, '[')
+                && !array_intersect(array_slice($key_parts, 0, -3), ['->', '::$'])
+                && $array_type->isSingleAtomic()
+                && ($placeholder = $array_type->getSingleAtomic()) instanceof TMixed
+                && $placeholder->from_loop_isset
+            ) {
+                continue;
+            }
+
             // reconciling an array that is already non-empty would forget what is known of its offsets
             $array_assertions = $array_type->isAlwaysTruthy() ? [] : [[new NonEmpty()]];
 
@@ -1989,15 +2004,18 @@ class Reconciler
 
                 $value_type = $array_atomic_type->properties[$index_atomic_type->value] ?? null;
 
-                if ($value_type === null || $value_type->possibly_undefined) {
+                // an optional key is there if the array was asserted to have the item under the index: the type of
+                // the array says nothing of which key that was (`array_key_exists($k, $a)` for a union of keys)
+                if ($value_type === null || ($value_type->possibly_undefined && !$known_type->offset_asserted_set)) {
                     return null;
                 }
 
-                $value_types[] = $value_type;
+                $value_types[] = $value_type->setPossiblyUndefined(false);
             }
         }
 
-        return Type::intersectUnionTypes($known_type, Type::combineUnionTypeArray($value_types, $codebase), $codebase);
+        return Type::intersectUnionTypes($known_type, Type::combineUnionTypeArray($value_types, $codebase), $codebase)
+            ?->setProperties(['offset_asserted_set' => $known_type->offset_asserted_set]);
     }
 
     /**
@@ -2965,7 +2983,10 @@ class Reconciler
 
                         $offset_is_set = $offset_is_set && $part_has_offset;
                         $has_array_part = $has_array_part
-                            || !($existing_key_type_part instanceof TNull || $existing_key_type_part instanceof TFalse);
+                            || !($existing_key_type_part instanceof TNull
+                                || $existing_key_type_part instanceof TFalse
+                                || ($existing_key_type_part instanceof TArray
+                                    && $existing_key_type_part->isEmptyArray()));
 
                         $new_base_type = Type::combineUnionTypes(
                             $new_base_type,
@@ -2974,8 +2995,8 @@ class Reconciler
                         );
                     }
 
-                    // next to an object, only what an array (or a string) gives is known of the offset: `null`
-                    // alone, from a `?Foo` or `Foo|false`, is not
+                    // next to an object, only what an array (or a string) gives is known of the offset:
+                    // `null` alone, from a `?Foo` or `Foo|false`, is not, nor is the empty array of `Foo|array{}`
                     if ($has_object_part
                         && (!$has_array_part
                             || $new_base_type === null
@@ -3584,7 +3605,9 @@ class Reconciler
             $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
             foreach ([$fq_class_name, ...array_values($class_storage->parent_classes)] as $candidate) {
-                if (isset($codebase->classlike_storage_provider->get($candidate)->used_traits[$trait_lc])) {
+                if ($codebase->classlike_storage_provider->has($candidate)
+                    && isset($codebase->classlike_storage_provider->get($candidate)->used_traits[$trait_lc])
+                ) {
                     return false;
                 }
             }

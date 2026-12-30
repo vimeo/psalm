@@ -315,6 +315,11 @@ final class ArrayAnalyzer
                     continue;
                 }
 
+                if ($atomic_key_type instanceof TNever) {
+                    ExpressionAnalyzer::reportNoValue($statements_analyzer, $written_key_type, $stmt, 'offset');
+                    continue;
+                }
+
                 $message = 'Cannot create offset of type ' . $written_key_type->getId() . ', expecting array-key';
                 $location = new CodeLocation($statements_analyzer, $stmt);
 
@@ -1430,18 +1435,27 @@ final class ArrayAnalyzer
             }
 
             if (!$unpacked_atomic_type->isIterable($codebase)) {
-                IssueBuffer::maybeAdd(
-                    $iterable_part_count !== 0
-                        ? new PossiblyInvalidOperand(
-                            "Cannot use spread operator on possibly non-iterable type {$unpacked_array_type->getId()}",
-                            new CodeLocation($statements_analyzer, $item->value),
-                        )
-                        : new InvalidOperand(
-                            "Cannot use spread operator on non-iterable type {$unpacked_array_type->getId()}",
-                            new CodeLocation($statements_analyzer, $item->value),
-                        ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
+                if ($unpacked_atomic_type instanceof TNever) {
+                    ExpressionAnalyzer::reportNoValue(
+                        $statements_analyzer,
+                        $unpacked_array_type,
+                        $item->value,
+                        'spread',
+                    );
+                } else {
+                    $type_id = $unpacked_array_type->getId();
+                    $location = new CodeLocation($statements_analyzer, $item->value);
+
+                    IssueBuffer::maybeAdd(
+                        $iterable_part_count !== 0
+                            ? new PossiblyInvalidOperand(
+                                "Cannot use spread operator on possibly non-iterable type $type_id",
+                                $location,
+                            )
+                            : new InvalidOperand("Cannot use spread operator on non-iterable type $type_id", $location),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
 
                 // a value whose type rules out a Traversable throws: it overwrites no key and moves no offset
                 if (!$unpacked_atomic_type instanceof TMixed
