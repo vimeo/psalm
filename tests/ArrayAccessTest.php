@@ -3865,6 +3865,95 @@ final class ArrayAccessTest extends TestCase
                     '$a===' => 'int|null|string',
                 ],
             ],
+            'issetOnAnEmptyArrayOrAnObjectLeavesTheObject' => [
+                'code' => '<?php
+                    /** @param ArrayObject<string, string> $o */
+                    function withStringKey(ArrayObject $o, bool $b): string {
+                        $x = [];
+                        if ($b) {
+                            $x = $o;
+                        }
+
+                        return isset($x["k"]) ? $x["k"] . $x->count() : "";
+                    }
+
+                    /** @param ArrayObject<int, string> $o */
+                    function withIntKey(ArrayObject $o, bool $b, int $i): string {
+                        $x = $b ? [] : $o;
+
+                        return isset($x[$i]) ? $x[$i] . $x->count() : "";
+                    }
+
+                    function inALoop(SimpleXMLElement $xml): void {
+                        $attributes = [];
+                        foreach ([1, 2] as $_) {
+                            if (isset($attributes["iso_code"])) {
+                                echo (string) $attributes["iso_code"];
+                            }
+                            $attributes = $xml;
+                        }
+                    }',
+            ],
+            'issetOnATemplateOfAnEmptyArrayOrAnObjectLeavesTheObject' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayObject<string, string>|array{}
+                     * @param T $x
+                     */
+                    function f($x): string {
+                        if (isset($x["a"])) {
+                            return $x["a"];
+                        }
+
+                        return $x["k"] ?? "d";
+                    }
+
+                    /** @template T of ArrayObject<int, string>|array{}|null */
+                    final class C {
+                        /** @param T $x */
+                        public function __construct(private $x) {}
+
+                        public function g(int $i): string {
+                            return isset($this->x[$i]) ? $this->x[$i] : ($this->x[$i + 1] ?? "q");
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOnAnEmptyArrayAnIncludedFileMayFillLeavesTheArray' => [
+                'code' => '<?php
+                    /** @param ArrayObject<string, string> $o */
+                    function f(ArrayObject $o, bool $b, string $file): void {
+                        $x = [];
+                        /** @psalm-suppress UnresolvableInclude */
+                        include $file;
+                        if ($b) {
+                            $x = $o;
+                        }
+                        if (isset($x["k"]) && is_array($x)) {
+                            echo "filled";
+                        }
+                    }',
+            ],
+            'coalesceOfAnOffsetOfAnObjectOrAnEmptyArrayHasTheTypesOfBoth' => [
+                'code' => '<?php
+                    /** @param ArrayObject<string, bool> $o */
+                    function f(ArrayObject $o, bool $b): int {
+                        $x = $b ? $o : [];
+                        $r = $x["nullable"] ?? 5;
+
+                        return $r === 5 ? 1 : ($r === false ? 2 : 3);
+                    }
+
+                    /** @param list<ArrayObject<string, bool>> $list */
+                    function g(array $list): void {
+                        foreach ([1, 2] as $n) {
+                            $x = $list[$n] ?? [];
+                            echo $x["nullable"] ?? "none";
+                        }
+                    }',
+            ],
             'destructuringAndForeachIntoAnArrayAccessItemHaveNoValueToCheck' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<string, list<int>> */
@@ -7532,6 +7621,56 @@ final class ArrayAccessTest extends TestCase
                 'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:41',
                 'error_levels' => ['MixedArgument'],
                 'php_version' => '8.1',
+            ],
+            'offsetOfAnObjectOrAnEmptyArrayIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param ArrayObject<int, string>|array{} $a */
+                    function f(ArrayObject|array $a, int $i): string {
+                        return $a[$i];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetOfAStringOrAnEmptyArrayIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param non-empty-string|array{} $a */
+                    function f(array|string $a): string {
+                        return $a[0];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetOfATemplateOfAnObjectOrAnEmptyArrayIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayObject<int, string>
+                     * @param T|array{} $a
+                     */
+                    function f($a, int $i): string {
+                        return $a[$i];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'offsetOfNullOrAnEmptyArrayIsStillAnEmptyArrayAccess' => [
+                'code' => '<?php
+                    /** @param array{}|null $a */
+                    function f(?array $a): void {
+                        echo $a[0];
+                    }',
+                'error_message' => 'EmptyArrayAccess',
+                'error_levels' => ['PossiblyNullArrayAccess'],
+            ],
+            'offsetOfAnEmptyArrayOrAnObjectWithoutOffsetsIsStillAnEmptyArrayAccess' => [
+                'code' => '<?php
+                    /** @param array{}|DateTime $a */
+                    function f(array|DateTime $a): void {
+                        echo $a[0];
+                    }',
+                'error_message' => 'EmptyArrayAccess',
+                'error_levels' => ['InvalidArrayAccess', 'PossiblyInvalidArrayAccess'],
+                'php_version' => '8.0',
             ],
             'unsetOfAnElementOfAnArrayAccessItemThatIsNotAnArrayIsStillReported' => [
                 'code' => '<?php

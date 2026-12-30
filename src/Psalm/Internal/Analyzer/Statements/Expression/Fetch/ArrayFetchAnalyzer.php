@@ -1392,6 +1392,24 @@ final class ArrayFetchAnalyzer
                 continue;
             }
 
+            // next to an object or a string that may have the offset, the empty array only lacks it
+            if ($type instanceof TArray
+                && $type->isEmptyArray()
+                && !$in_assignment
+                && !$context->inside_unset
+                && !$context->inside_by_ref_offset
+                && self::hasOffsetsOutsideArrays($codebase, $array_type, $offset_type)
+            ) {
+                $has_array_access = true;
+                $has_valid_expected_offset = true;
+                $array_access_type = Type::combineUnionTypes(
+                    $array_access_type,
+                    Type::getNever()->setPossiblyUndefined(true),
+                );
+
+                continue;
+            }
+
             if ($type instanceof TArray
                 || $type instanceof TKeyedArray
                 || $type instanceof TClassStringMap
@@ -2095,6 +2113,23 @@ final class ArrayFetchAnalyzer
             $array_type->defining_class,
             false,
             new Union([$array_type]),
+        );
+    }
+
+    /**
+     * Whether the offset can be read from an object or a string the type may be
+     */
+    private static function hasOffsetsOutsideArrays(Codebase $codebase, Union $array_type, Union $offset_type): bool
+    {
+        $offset_type = self::replaceTemplatesWithBounds($offset_type);
+
+        // the offsets of a string are integers
+        $may_be_in_string = $offset_type->hasInt() || $offset_type->hasMixed();
+
+        return array_any(
+            self::replaceTemplatesWithBounds($array_type)->getAtomicTypes(),
+            static fn(Atomic $type): bool => ($type instanceof TString && $may_be_in_string)
+                || ($type instanceof TNamedObject && self::isIndexableObject($codebase, $type, true)),
         );
     }
 
