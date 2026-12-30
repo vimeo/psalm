@@ -1871,6 +1871,157 @@ final class MethodCallTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testMessagesNameTheMethodOfAMemoizedCallAsItIsWritten(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @psalm-immutable */
+                final class A {
+                    public ?A $next = null;
+                    public int $count = 0;
+                    public static int $total = 0;
+
+                    public function getNext(): ?A { return null; }
+                    public function getNextOf(int $i): ?A { return null; }
+                    public function getSelf(): A { return $this; }
+                    public function getString(): string { return ""; }
+                    public function getInt(int $i): int { return $i; }
+                    /** @return mixed */
+                    public function getMixed() { return null; }
+                    public function getArray(): array { return []; }
+                }
+
+                function f(A $a, array $array): void {
+                    $a->getNext()->count;
+                    $a->getNextOf(1)->count;
+                    $a->getSelf()->getNext()->count;
+                    $a->getSelf()?->getNext()->count;
+                    $a->getMixed()->do();
+                    $a->getString()->do();
+                    $a->getArray()["a"]["b"];
+                    $array[$a->getMixed()];
+                    [$b] = $a->getMixed();
+                    [$c] = $a->getString();
+                    [$d] = $a->getNext();
+                    $a->getNext()::$total;
+                }
+
+                function g(A $a): void {
+                    if ($a->getInt(1) === "a") {}
+                }
+
+                function h(A $a): void {
+                    if ($a->getSelf()->count) {
+                        if (!$a->getSelf()->count) {}
+                    }
+                }
+
+                function i(A $a): void {
+                    if ($a->getSelf()->count) {
+                        if ($a->getSelf()->count) {}
+                    }
+                }
+
+                function j(A $a): void {
+                    while (rand(0, 1)) {
+                        $a->getNext()::$total;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                '19: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                    . ' $a->getNext() of type A|null',
+                '20: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                    . ' $a->getNextOf(1) of type A|null',
+                '21: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                    . ' $a->getSelf()->getNext() of type A|null',
+                '22: TypeDoesNotContainNull: A does not contain null',
+                '22: RedundantCondition: Type A for $a->getSelf() is never null',
+                '22: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                    . ' $a->getSelf()?->getNext() of type A|null',
+                '23: MixedMethodCall: Cannot determine the type of $a->getMixed() when calling method do',
+                '24: InvalidMethodCall: Cannot call method on string variable $a->getString()',
+                '25: MixedArrayAccess: Cannot access array value on mixed variable $a->getArray()[\'a\']',
+                '26: MixedArrayOffset: Cannot access value on variable $array using mixed offset'
+                    . ' $a->getMixed()',
+                '27: MixedAssignment: Unable to determine the type of this assignment',
+                '27: MixedArrayAccess: Cannot access array value on mixed variable $a->getMixed()',
+                '28: InvalidArrayOffset: Cannot destructure non-array of type string',
+                '28: InvalidArrayAccess: Cannot access array value on non-array variable $a->getString()'
+                    . ' of type string',
+                '29: InvalidArrayOffset: Cannot destructure non-array of type A|null',
+                '29: InvalidArrayAccess: Cannot access array value on non-array variable $a->getNext()'
+                    . ' of type A',
+                '29: PossiblyNullArrayAccess: Cannot access array value on null variable $a->getNext()',
+                '30: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                    . ' $a->getNext() of type A|null',
+                '34: TypeDoesNotContainType: \'a\' cannot be identical to int',
+                '34: TypeDoesNotContainType: Type int for $a->getInt(1) is never \'a\'',
+                '39: ParadoxicalCondition: Condition (!$a->getSelf()->count) contradicts a'
+                    . ' previously-established condition ($a->getSelf()->count)',
+                '45: RedundantCondition: $a->getSelf()->count has already been asserted',
+                '51: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                    . ' $a->getNext() of type A|null',
+            ],
+            array_map(
+                static fn(IssueData $issue): string =>
+                    $issue->line_from . ': ' . $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testMessagesNameTheMethodOfACallAsItIsWrittenMemoize(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->memoize_method_calls = true;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    /** @var array{a?: int} */
+                    public array $shape = [];
+
+                    public function getSelf(): A { return $this; }
+                }
+
+                function f(A $a): void {
+                    $a->getSelf();
+                    $a->getSelf()->shape["a"];
+                }
+
+                function g(A $a): void {
+                    $a->getSelf();
+                    $b = &$a->getSelf()->shape["a"];
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                '11: PossiblyUndefinedArrayOffset: Possibly undefined array key $a->getSelf()->shape[\'a\'] on array{a?: int}',
+                '16: PossiblyInvalidPropertyAssignmentValue: Binding a reference to $a->getSelf()->shape[\'a\'] creates it'
+                    . ' as null when it is not set, but it is declared as int',
+            ],
+            array_map(
+                static fn(IssueData $issue): string =>
+                    $issue->line_from . ': ' . $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testMessagesOfANullsafeOnACallNameTheCodeOfTheReceiver(): void
     {
         $this->project_analyzer->setPhpVersion('8.1', 'tests');
