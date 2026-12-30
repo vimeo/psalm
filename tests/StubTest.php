@@ -3581,6 +3581,22 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->assertFalse($codebase->classlike_storage_provider->get('WeakReference')->final);
     }
 
+    public function testBundledStubWithASyntaxErrorIsNotReported(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(new TestConfig(), '8.3');
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $codebase = $this->project_analyzer->getCodebase();
+        $stub_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'bundled.phpstub';
+        $this->file_provider->registerFile($stub_path, '<?php function broken(: int {}');
+
+        $codebase->scanner->addStubFileToDeepScan($stub_path, true);
+        $codebase->register_stub_files = true;
+        $codebase->scanFiles();
+        $codebase->register_stub_files = false;
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($stub_path));
+    }
+
     /**
      * A stub that extends a class from an already scanned real file forces its rescan before the stubs are registered.
      */
@@ -4849,34 +4865,10 @@ final class StubTest extends DeferredAnalyzerTestCase
             ['ParseError'],
             array_column(IssueBuffer::getIssuesDataForFile($stub_path), 'type'),
         );
-    }
 
-    public function testPluginStubWithASyntaxErrorReportsIt(): void
-    {
-        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
-            TestConfig::loadFromXML(
-                dirname(__DIR__),
-                '<?xml version="1.0"?>
-                <psalm errorLevel="1">
-                    <projectFiles>
-                        <directory name="src" />
-                    </projectFiles>
-                </psalm>',
-            ),
-        );
-        $this->project_analyzer->getConfig()->throw_exception = false;
-
-        $stub_path = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'fixtures'
-            . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'stub_with_a_syntax_error.phpstub';
-        (new PluginRegistrationSocket(
-            $this->project_analyzer->getConfig(),
-            $this->project_analyzer->getCodebase(),
-        ))->addStubFile($stub_path);
-
-        $file_path = (string) getcwd() . '/src/somefile.php';
-        $this->addFile($file_path, '<?php echo 1;');
-        $this->analyzeFile($file_path, new Context());
-
+        IssueBuffer::clear();
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->visitStubFiles($codebase);
         self::assertSame(
             ['ParseError'],
             array_column(IssueBuffer::getIssuesDataForFile($stub_path), 'type'),
