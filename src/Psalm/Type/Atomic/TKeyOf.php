@@ -18,7 +18,11 @@ use function array_values;
  */
 final class TKeyOf extends TArrayKey
 {
-    public function __construct(public Union $type, bool $from_docblock = false)
+    /**
+     * @param Union|null $bound for the {@see TTemplatePropertiesOf} of a template: what it was narrowed to, null if it
+     *                          wasn't
+     */
+    public function __construct(public Union $type, bool $from_docblock = false, public ?Union $bound = null)
     {
         parent::__construct($from_docblock);
     }
@@ -41,7 +45,7 @@ final class TKeyOf extends TArrayKey
     #[Override]
     public function getId(bool $exact = true): string
     {
-        return 'key-of<' . $this->type->getId() . '>';
+        return 'key-of<' . $this->type->getId() . ($this->bound !== null ? ' as ' . $this->bound->getId() : '') . '>';
     }
 
     /**
@@ -87,6 +91,7 @@ final class TKeyOf extends TArrayKey
                 && !$type instanceof TKeyedArray
                 && !$type instanceof TShapeWithConstantKeys
                 && !$type instanceof TPropertiesOf
+                && !$type instanceof TTemplatePropertiesOf
                 && !$type instanceof TTypeAlias
                 && !$type instanceof TIndexedAccess
             ) {
@@ -110,6 +115,9 @@ final class TKeyOf extends TArrayKey
                 $array_key_atomics = $atomic_type->type_params[0];
             } elseif ($atomic_type instanceof TKeyedArray) {
                 $array_key_atomics = $atomic_type->getGenericKeyType();
+            } elseif ($atomic_type instanceof TTemplatePropertiesOf) {
+                // the class is not known yet
+                $array_key_atomics = new Union([new TNonEmptyString()]);
             } elseif ($atomic_type instanceof TTemplateParam) {
                 if ($keep_template_params) {
                     $array_key_atomics = new Union([$atomic_type]);

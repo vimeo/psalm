@@ -1607,6 +1607,146 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'conditionNamingATemplateNoParamNamesBindsItFromTheArgument' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(): void {}
+                    }
+
+                    interface Container {
+                        /**
+                         * @template T
+                         * @param string $id
+                         * @return ($id is class-string<T> ? T : mixed)
+                         */
+                        public function get($id);
+                    }
+
+                    function f(Container $container, string $id, bool $b): void {
+                        $mailer = $container->get(Mailer::class);
+                        /** @psalm-check-type-exact $mailer = Mailer */;
+                        $mailer->send();
+
+                        $either = $container->get($b ? Mailer::class : stdClass::class);
+                        /** @psalm-check-type-exact $either = Mailer|stdClass */;
+
+                        $any = $container->get($id);
+                        /** @psalm-check-type-exact $any = mixed */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'conditionNamingATemplateNoParamNamesBindsItFromAClassStringOfATemplateOfTheCaller' => [
+                'code' => '<?php
+                    interface Container {
+                        /**
+                         * @template T
+                         * @param string $id
+                         * @return ($id is class-string<T> ? T : mixed)
+                         */
+                        public function get($id);
+                    }
+
+                    final class Locator {
+                        public function __construct(private Container $c) {}
+
+                        /**
+                         * @template U of object
+                         * @param class-string<U> $id
+                         * @return U
+                         */
+                        public function get(string $id): object {
+                            $service = $this->c->get($id);
+                            return $service;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionNamingATemplateAParamNamesBindsItFromAClassStringOfATemplateOfTheCaller' => [
+                'code' => '<?php
+                    interface Manager {
+                        /**
+                         * @template T of object
+                         * @param string|class-string<T> $className
+                         * @return ($className is class-string<T> ? T : object)
+                         */
+                        public function get(string $className): object;
+
+                        /**
+                         * @template T of object
+                         * @param class-string<T>|null $className
+                         * @return ($className is class-string<T> ? T : object)
+                         */
+                        public function getOrNull(?string $className): object;
+                    }
+
+                    final class Locator {
+                        public function __construct(private Manager $m) {}
+
+                        /**
+                         * @template U of object
+                         * @param class-string<U> $id
+                         * @return U
+                         */
+                        public function get(string $id): object {
+                            return $this->m->get($id);
+                        }
+
+                        /**
+                         * @template U of object
+                         * @param class-string<U> $id
+                         * @return U
+                         */
+                        public function getOrNull(string $id): object {
+                            return $this->m->getOrNull($id);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionNamingABoundedTemplateNoParamNamesGivesItsBoundForAnyClassName' => [
+                'code' => '<?php
+                    class Foo {}
+                    final class Bar extends Foo {}
+
+                    interface Container {
+                        /**
+                         * @template T of Foo
+                         * @param string $id
+                         * @return ($id is class-string<T> ? T : null)
+                         */
+                        public function get($id);
+                    }
+
+                    function f(Container $container, string $id): void {
+                        $any = $container->get($id);
+                        /** @psalm-check-type-exact $any = Foo|null */;
+
+                        $bar = $container->get(Bar::class);
+                        /** @psalm-check-type-exact $bar = Bar */;
+                    }',
+            ],
+            'negatedConditionNamingATemplateNoParamNamesBindsItFromTheArgument' => [
+                'code' => '<?php
+                    final class Mailer {}
+
+                    interface Container {
+                        /**
+                         * @template T
+                         * @param string $id
+                         * @return ($id is not class-string<T> ? null : T)
+                         */
+                        public function get($id);
+                    }
+
+                    function f(Container $container): void {
+                        $mailer = $container->get(Mailer::class);
+                        /** @psalm-check-type-exact $mailer = Mailer */;
+                    }',
+            ],
             'negatedConditionalReturnType' => [
                 'code' => '<?php
                     /**
