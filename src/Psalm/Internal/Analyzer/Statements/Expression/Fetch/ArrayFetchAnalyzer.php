@@ -3352,18 +3352,40 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * The declared result of reading a DOM collection at a literal offset.
+     * The declared result of reading a DOM collection by position, by name, or either.
      */
     public static function getDeclaredDomCollectionOffsetType(
         Codebase $codebase,
         TNamedObject $type,
-        int|string $offset,
+        int|string|Union|null $offset,
     ): ?Union {
-        $method = self::getDomCollectionOffsetMethod(strtolower($type->value), is_string($offset));
+        $class_name = strtolower($type->value);
+        $positional_method = self::getDomCollectionOffsetMethod($class_name, false);
 
-        return $method === null
-            ? null
-            : self::getDeclaredOffsetMethodType($codebase, $type, strtolower($method));
+        if ($positional_method === null) {
+            return null;
+        }
+
+        $named_method = self::getDomCollectionOffsetMethod($class_name, true);
+
+        if ($named_method !== null && (is_string($offset) || ($offset instanceof Union && $offset->isString(true)))) {
+            return self::getDeclaredOffsetMethodType($codebase, $type, strtolower($named_method));
+        }
+
+        $positional_result = self::getDeclaredOffsetMethodType($codebase, $type, strtolower($positional_method));
+
+        if ($positional_result === null
+            || $named_method === null
+            || $named_method === $positional_method
+            || is_int($offset)
+            || ($offset instanceof Union && $offset->isInt(true))
+        ) {
+            return $positional_result;
+        }
+
+        $named_result = self::getDeclaredOffsetMethodType($codebase, $type, strtolower($named_method));
+
+        return $named_result === null ? null : Type::combineUnionTypes($positional_result, $named_result, $codebase);
     }
 
     /** @param lowercase-string $method */
