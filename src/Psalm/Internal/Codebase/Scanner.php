@@ -1311,11 +1311,25 @@ final class Scanner
      */
     public function addRuntimeAliasOfNeverDeclaredClassLike(string $file_path, string $name): void
     {
+        $this->addRuntimeAlias($file_path, $name, false);
+    }
+
+    /**
+     * A file the autoloader of the project has run may give the name with class_alias() in a way that a scan can't
+     * follow: the class-like it gave the name to in this process is that name. An alias that the scan read wins, as it
+     * follows the analysed PHP version rather than the running one.
+     */
+    private function addRuntimeAlias(string $file_path, string $name, bool $deep_scan): void
+    {
+        if ($this->codebase->classlikes->isClassAlias($name)) {
+            return;
+        }
+
         $aliased_name = self::getClassAliasedBy($file_path, $name);
 
         if ($aliased_name !== null) {
             $this->codebase->classlikes->addClassAlias($aliased_name, $name);
-            $this->queueClassLikeForScanning($aliased_name);
+            $this->queueClassLikeForScanning($aliased_name, $deep_scan);
         }
     }
 
@@ -1341,18 +1355,13 @@ final class Scanner
 
             $composer_file_path = self::getRealPath($composer_file_path);
 
-            // a file the autoloader of the project has run may give the name with class_alias() in a way that a scan
-            // can't follow: the class it gives the name to is looked for too. The file is still scanned for what it
-            // declares of the name under `if (false)`, such as `@deprecated`, unless a `return` before ends the scan
-            $aliased_name = self::getClassAliasedBy($composer_file_path, $fq_class_name);
-
-            if ($aliased_name !== null) {
-                $classlikes->addClassAlias($aliased_name, $fq_class_name);
-                $this->queueClassLikeForScanning(
-                    $aliased_name,
-                    isset($this->classes_to_deep_scan[$fq_class_name_lc]),
-                );
-            }
+            // the file is still scanned when the process gives the name to another class-like, for what it declares of
+            // the name under `if (false)`, such as `@deprecated`, unless a `return` before ends the scan
+            $this->addRuntimeAlias(
+                $composer_file_path,
+                $fq_class_name,
+                isset($this->classes_to_deep_scan[$fq_class_name_lc]),
+            );
 
             $this->setClassLikeFilePath($fq_class_name_lc, $composer_file_path);
 
