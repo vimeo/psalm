@@ -9954,6 +9954,123 @@ final class ArrayAssignmentTest extends TestCase
                         return $rows;
                     }',
             ],
+            'nestedWriteInACatchUnderAKeyCheckedOnlyInTheTryAddsTheKey' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mayThrow(): void {
+                        if (random_int(0, 1) === 1) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    function f(string $key): bool {
+                        $rows = ["total" => ["n" => 0]];
+                        try {
+                            mayThrow();
+                            if (!isset($rows[$key])) {
+                                return false;
+                            }
+                            mayThrow();
+                        } catch (RuntimeException $_) {
+                            $rows[$key]["b"] = 2;
+                            /** @psalm-check-type-exact $rows = array{total: array{b?: 2, n: 0}, ...<string, array{b: 2, n: 0}>} */
+                            return isset($rows["x"]);
+                        }
+                        return true;
+                    }
+                PHP,
+            ],
+            'writeInACatchUnderAKeyOfAListCheckedOnlyInTheTryDoesNotKeepTheList' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mayThrow(): void {
+                        if (random_int(0, 1) === 1) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @param non-empty-list<int> $rows */
+                    function f(array $rows, int $key): void {
+                        try {
+                            mayThrow();
+                            if (!isset($rows[$key])) {
+                                return;
+                            }
+                            mayThrow();
+                        } catch (RuntimeException $_) {
+                            $rows[$key] = 2;
+                            /** @psalm-check-type-exact $rows = non-empty-array<int, int> */
+                        }
+                    }
+                PHP,
+            ],
+            'writeInACatchUnderAKeyOfAListCheckedAgainInItKeepsTheList' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mayThrow(): void {
+                        if (random_int(0, 1) === 1) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @param non-empty-list<int> $rows */
+                    function f(array $rows, int $key): void {
+                        try {
+                            mayThrow();
+                            if (!isset($rows[$key])) {
+                                return;
+                            }
+                            mayThrow();
+                        } catch (RuntimeException $_) {
+                            if (array_key_exists($key, $rows)) {
+                                $rows[$key] = 2;
+                                /** @psalm-check-type-exact $rows = non-empty-list<int> */
+                            }
+                        }
+                    }
+                PHP,
+            ],
+            'writeInACatchUnderAKeyKnownBeforeTheTryDoesNotAddTheKey' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mayThrow(): void {
+                        if (random_int(0, 1) === 1) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    function shape(string $key): void {
+                        $rows = ["total" => ["n" => 0]];
+                        if (!isset($rows[$key])) {
+                            return;
+                        }
+                        try {
+                            mayThrow();
+                            if (!isset($rows[$key]["n"])) {
+                                return;
+                            }
+                            mayThrow();
+                        } catch (RuntimeException $_) {
+                            $rows[$key]["b"] = 2;
+                            /** @psalm-check-type-exact $rows = array{total: array{b?: 2, n: 0}} */
+                        }
+                    }
+
+                    /** @param non-empty-list<int> $rows */
+                    function items(array $rows): void {
+                        foreach ($rows as $key => $row) {
+                            try {
+                                mayThrow();
+                                $rows[$key] = $row + 1;
+                                mayThrow();
+                            } catch (RuntimeException $_) {
+                                $rows[$key] = 2;
+                                /** @psalm-check-type-exact $rows = non-empty-list<int> */
+                            }
+                        }
+                    }
+                PHP,
+            ],
             'writeUnderACheckedComputedKeyOfAListInALoopKeepsTheList' => [
                 'code' => '<?php
                     /**
