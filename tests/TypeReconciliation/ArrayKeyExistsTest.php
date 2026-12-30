@@ -25,6 +25,27 @@ final class ArrayKeyExistsTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'itemFoundByArrayKeyExistsInAnArrayTheLoopFillsKeepsItsOtherKeys' => [
+                'code' => '<?php
+                    /** @return list<array{id: string, cnt: int}> */
+                    function rows(): array {
+                        return [];
+                    }
+
+                    $o = new stdClass();
+                    $freq = [];
+                    foreach (rows() as $row) {
+                        $id = $row["id"];
+                        if (array_key_exists($id, $freq)) {
+                            $freq[$id]["cnt"] += $row["cnt"];
+                        } else {
+                            $freq[$id] = ["o" => $o, "cnt" => $row["cnt"]];
+                        }
+                    }',
+                'assertions' => [
+                    '$freq===' => 'array<string, array{cnt: int, o: stdClass}>',
+                ],
+            ],
             'arrayKeyExistsOfATemplateOfIntOrStringNarrowsItToTheKeys' => [
                 'code' => '<?php
                     /**
@@ -1935,6 +1956,27 @@ final class ArrayKeyExistsTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'keyOnlySomeBranchesOfTheLoopWriteIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param list<array{id: string, cnt: int}> $rows */
+                    function f(array $rows, stdClass $o): void {
+                        $freq = [];
+                        foreach ($rows as $row) {
+                            $id = $row["id"];
+                            if (array_key_exists($id, $freq)) {
+                                $freq[$id]["cnt"] += $row["cnt"];
+                            } elseif ($row["cnt"] > 0) {
+                                $freq[$id] = ["o" => $o, "cnt" => $row["cnt"]];
+                            } else {
+                                $freq[$id] = ["cnt" => 0];
+                            }
+                        }
+                        foreach ($freq as $item) {
+                            echo get_class($item["o"]);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
             'arrayKeyExistsOfAStringInAnArrayOfIntKeysDoesNotMakeAnyOffsetValid' => [
                 'code' => '<?php
                     function lookup(string $key, string $other): string {
