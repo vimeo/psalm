@@ -1502,6 +1502,174 @@ final class ReferenceTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'globalMayBeWrittenByTheHandlersOfAnXmlParser' => [
+                'code' => '<?php
+                    function parse(XMLParser $parser, string $data): string {
+                        global $result;
+                        $result = ["errors" => 0];
+                        xml_parse($parser, $data, true);
+
+                        return $result["errors"] > 0 ? "error" : (string) $result["value"];
+                    }
+
+                    function parseIntoStruct(XMLParser $parser, string $data): string {
+                        global $result;
+                        $result = ["errors" => 0];
+                        \XML_Parse_Into_Struct($parser, $data, $values);
+
+                        return $result["errors"] > 0 ? "error" : (string) $result["value"];
+                    }
+
+                    function parseOrFail(XMLParser $parser, string $data): string {
+                        global $result;
+                        $result = ["errors" => 0];
+                        if (!xml_parse($parser, $data, true)) {
+                            throw new RuntimeException("Bad XML");
+                        }
+
+                        return $result["errors"] > 0 ? "error" : (string) $result["value"];
+                    }
+
+                    function parseChunks(XMLParser $parser): void {
+                        global $errors;
+                        $errors = 0;
+                        foreach (["<a>", "</a>"] as $chunk) {
+                            if ($errors > 0) {
+                                echo "error";
+                            }
+                            xml_parse($parser, $chunk);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedOperand'],
+                'php_version' => '8.0',
+            ],
+            'globalOfTheFileScopeMayBeWrittenByTheHandlersOfAnXmlParser' => [
+                'code' => '<?php
+                    function startElement(XMLParser $parser, string $name, array $attributes): void {
+                        global $errors;
+                        $errors = 1;
+                    }
+
+                    $errors = 0;
+                    define("_errors", 5);
+                    $parser = xml_parser_create();
+                    xml_set_element_handler($parser, "startElement", null);
+                    xml_parse($parser, "<a/>", true);
+                    $constant = _errors;
+                    /** @psalm-check-type-exact $constant = 5 */;
+                    if ($errors > 0) {
+                        echo "error";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidArgument', 'NullArgument'],
+                'php_version' => '8.0',
+            ],
+            'globalMayBeWrittenWhenAFunctionRunsTheHandlersOfAnXmlParser' => [
+                'code' => '<?php
+                    function run(XMLParser $parser): void {
+                        xml_parse($parser, "<a/>", true);
+                    }
+
+                    function runLater(XMLParser $parser): void {
+                        run($parser);
+                    }
+
+                    function parse(XMLParser $parser): string {
+                        global $errors;
+                        $errors = 0;
+                        run($parser);
+
+                        return $errors > 0 ? "error" : "";
+                    }
+
+                    function parseLater(): string {
+                        global $errors, $parser;
+                        $errors = 0;
+                        $parser = xml_parser_create();
+                        runLater($parser);
+                        echo xml_get_error_code($parser);
+
+                        return $errors > 0 ? "error" : "";
+                    }
+
+                    $errors = 0;
+                    run(xml_parser_create());
+                    if ($errors > 0) {
+                        echo "error";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'globalMayBeWrittenWhenAMethodRunsTheHandlersOfAnXmlParser' => [
+                'code' => '<?php
+                    final class Runner {
+                        public function __construct(XMLParser $parser) {
+                            xml_parse($parser, "<a>");
+                        }
+
+                        public function run(XMLParser $parser): void {
+                            xml_parse($parser, "</a>", true);
+                        }
+
+                        public static function runStatically(XMLParser $parser): void {
+                            xml_parse($parser, "<a/>", true);
+                        }
+                    }
+
+                    function parse(XMLParser $parser): void {
+                        global $errors;
+                        $errors = 0;
+                        $runner = new Runner($parser);
+                        if ($errors > 0) {
+                            echo "error";
+                        }
+                        $errors = 0;
+                        $runner->run($parser);
+                        if ($errors > 0) {
+                            echo "error";
+                        }
+                        $errors = 0;
+                        Runner::runStatically($parser);
+                        if ($errors > 0) {
+                            echo "error";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'globalOfTheFileScopeMayBeWrittenWhileAFiberIsSuspended' => [
+                'code' => '<?php
+                    function f(): void {
+                        global $count;
+                        $count = 1;
+                    }
+
+                    $count = 0;
+                    Fiber::suspend();
+                    if ($count > 0) {
+                        echo "changed";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'globalsGivenToAnXmlParserAreNotWrittenByItsHandlers' => [
+                'code' => '<?php
+                    function parse(string $data): int {
+                        global $parser, $values, $index;
+                        $parser = xml_parser_create();
+                        xml_parse_into_struct($parser, $data, $values, $index);
+                        echo xml_get_error_code($parser);
+
+                        return count($values) + count($index);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'itemOfAGlobalMayHoldAnotherValueWhenTheFunctionIsCalled' => [
                 'code' => '<?php
                     $config = ["user" => null, "plugins" => [], "db" => ["port" => null], "name" => "a"];
@@ -4836,6 +5004,47 @@ final class ReferenceTest extends TestCase
                         sort($b[0]);
                     }',
                 'error_message' => 'InvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:30 - Cannot access array value on non-array variable $b of type Box',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'globalIsNotWrittenByAnXmlFunctionThatParsesNothing' => [
+                'code' => '<?php
+                    function parse(XMLParser $parser): string {
+                        global $result;
+                        $result = ["errors" => 0];
+                        xml_get_error_code($parser);
+
+                        return $result["errors"] > 0 ? "error" : "";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variableThatNoFunctionBindsIsNotWrittenByTheHandlersOfAnXmlParser' => [
+                'code' => '<?php
+                    function startElement(XMLParser $parser, string $name, array $attributes): void {
+                        global $depth;
+                        $depth = 1;
+                    }
+
+                    $errors = 0;
+                    xml_parse(xml_parser_create(), "<a/>", true);
+                    if ($errors > 0) {
+                        echo "error";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'localIsNotWrittenByTheHandlersOfAnXmlParser' => [
+                'code' => '<?php
+                    function parse(XMLParser $parser, string $data): string {
+                        $result = ["errors" => 0];
+                        xml_parse($parser, $data, true);
+
+                        return $result["errors"] > 0 ? "error" : "";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

@@ -7317,6 +7317,26 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'pregMatchGroupsOfALiteralPatternWithFlags' => [
+                'code' => '<?php
+                    $s = (string) getenv("S");
+
+                    preg_match("/\\A0*([0-9]+)(?:\\.([0-9]{1,2})0{0,4})?\\z/", $s, $sum, PREG_UNMATCHED_AS_NULL) === 1 || exit;
+                    [, $rubles, $kopecks] = $sum;
+                    preg_match("/(a)(b)?(c*)?/", $s, $null, PREG_UNMATCHED_AS_NULL) || exit;
+                    preg_match("/(a)(b)?(c)?/", $s, $offset, PREG_OFFSET_CAPTURE) || exit;
+                    preg_match("/(a)(b)?/", $s, $both, PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL) || exit;
+                    preg_match("/(?<x>a)?b/", $s, $named, PREG_UNMATCHED_AS_NULL) || exit;',
+                'assertions' => [
+                    '$sum===' => 'list{non-empty-string, non-empty-string, non-empty-string|null}',
+                    '$rubles===' => 'non-empty-string',
+                    '$kopecks===' => 'non-empty-string|null',
+                    '$null===' => 'list{non-empty-string, non-empty-string, non-empty-string|null, string}',
+                    '$offset===' => "list{0: list{non-empty-string, int<0, max>}, 1: list{non-empty-string, int<0, max>}, 2?: list{'', -1}|list{non-empty-string, int<0, max>}, 3?: list{non-empty-string, int<0, max>}}",
+                    '$both===' => 'list{list{non-empty-string, int<0, max>}, list{non-empty-string, int<0, max>}, list{non-empty-string, int<0, max>}|list{null, -1}}',
+                    '$named===' => 'array{0: non-empty-string, 1: non-empty-string|null, x: non-empty-string|null}',
+                ],
+            ],
             'pregMatchOptionalGroupThatCanBeEmptyIsAlwaysThere' => [
                 'code' => '<?php
                     function more(string $post): string {
@@ -7624,7 +7644,7 @@ final class FunctionCallTest extends TestCase
                      */
                     function(array $ids): array {
                         return \preg_replace_callback(
-                            "//",
+                            "/(a)(b)(c)(d)/",
                             fn (array $matches) => $matches[4],
                             $ids
                         );
@@ -9791,6 +9811,112 @@ final class FunctionCallTest extends TestCase
                         return lookup($name);
                     }',
             ],
+            'pureFunctionCalledInATraitWithAnObjectOfOneClassIsNotRemembered' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?int $n = null;
+                    }
+
+                    /** @psalm-pure */
+                    function lookup(Box|string $v): ?int {
+                        return $v instanceof Box ? null : 1;
+                    }
+
+                    trait T {
+                        public function run(): void {
+                            $v = $this->data();
+
+                            if (lookup($v) === null) {
+                                return;
+                            }
+
+                            $this->change($v);
+
+                            if (lookup($v) === null) {
+                                echo "changed";
+                            }
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        private function data(): string {
+                            return "a";
+                        }
+
+                        private function change(string &$v): void {
+                            $v .= "b";
+                        }
+                    }
+
+                    final class B {
+                        use T;
+
+                        private function data(): Box {
+                            return new Box();
+                        }
+
+                        private function change(Box $box): void {
+                            $box->n = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'pureFunctionCalledInALoopConditionOfATraitWithAnObjectOfOneClassIsNotRemembered' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?int $n = null;
+                    }
+
+                    /** @psalm-pure */
+                    function lookup(Box|string $v): ?int {
+                        return $v instanceof Box ? null : 1;
+                    }
+
+                    trait T {
+                        public function run(): void {
+                            $v = $this->data();
+
+                            while (lookup($v) === null) {
+                                $this->change($v);
+
+                                if (lookup($v) === null) {
+                                    echo "still";
+                                }
+                            }
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        private function data(): string {
+                            return "a";
+                        }
+
+                        private function change(string &$v): void {
+                            $v .= "b";
+                        }
+                    }
+
+                    final class B {
+                        use T;
+
+                        private function data(): Box {
+                            return new Box();
+                        }
+
+                        private function change(Box $box): void {
+                            $box->n = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'builtinCalledWithVariablesRemembersWhatTheConditionTold' => [
                 'code' => '<?php
                     function before(string $haystack, string $needle): int {
@@ -10104,6 +10230,49 @@ final class FunctionCallTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedArgument', 'ArgumentTypeCoercion', 'PossiblyInvalidArgument', 'InvalidArgument'],
+            ],
+            'pregReplaceCallbackGetsTheGroupsOfAMatch' => [
+                'code' => '<?php
+                    /** @param list{0: string, 1: string, 2: string} $m */
+                    function takesThreeGroups(array $m): string {
+                        return $m[2];
+                    }
+
+                    /** @param non-empty-string $pattern */
+                    function f(string $s, string $pattern): void {
+                        $link = "~\\[([^[|]+)\\|([^]]+)\\]~";
+                        preg_replace_callback($link, "takesThreeGroups", $s);
+
+                        preg_replace_callback("/a(b)?/", function ($m): string {
+                            /** @psalm-check-type-exact $m = list{0: non-empty-string, 1?: non-empty-string} */
+                            [$whole] = $m;
+                            return $whole;
+                        }, $s);
+
+                        preg_replace_callback("/(a)?b/", function ($m): string {
+                            /** @psalm-check-type-exact $m = list{non-empty-string, non-empty-string|null} */
+                            return "";
+                        }, $s, flags: PREG_UNMATCHED_AS_NULL);
+
+                        preg_replace_callback("/(a)?b/", function ($m): string {
+                            /** @psalm-check-type-exact $m = list{list{non-empty-string, int<0, max>}, list{non-empty-string, int<0, max>}|list{null, -1}} */
+                            return "";
+                        }, $s, flags: PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL);
+
+                        preg_replace_callback($pattern, function ($m): string {
+                            /** @psalm-check-type-exact $m = array{0: string, ...<array-key, string>} */
+                            [$whole] = $m;
+                            return $whole;
+                        }, $s);
+
+                        preg_replace_callback($pattern, function ($m): string {
+                            /** @psalm-check-type-exact $m = array{0: list{string, int<0, max>}, ...<array-key, list{\'\', -1}|list{string, int<0, max>}>} */
+                            return "";
+                        }, $s, flags: PREG_OFFSET_CAPTURE);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'pregReplaceCallbackWithUnmatchedAsNullFlag' => [
                 'code' => '<?php
@@ -14414,8 +14583,7 @@ final class FunctionCallTest extends TestCase
                         $count,
                         0,
                     );',
-                'error_message' => 'DocblockTypeContradiction',
-                'error_levels' => ['PossiblyUndefinedIntArrayOffset'],
+                'error_message' => 'TypeDoesNotContainNull',
             ],
             'pregReplaceCallbackWithUnmatchedAsNullFlagMayGiveNull' => [
                 'code' => '<?php

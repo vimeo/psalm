@@ -130,7 +130,7 @@ final class CoalesceAnalyzer
             '/\'(?:[^\'\\\\]|\\\\.)*\'(*SKIP)(*FAIL)'
                 . '|(?<![\w\\\\$])[a-z_\x80-\xff][\w\\\\\x80-\xff]*::\$?[\w\x80-\xff]+/i',
             static function (array $match) use ($code_location): string {
-                $member = $match[0] ?? '';
+                $member = $match[0];
                 [$class_name, $member_name] = explode('::', $member, 2) + ['', ''];
                 $trait_name = self::getTraitDeclaring($class_name, $member_name, $code_location);
 
@@ -203,12 +203,14 @@ final class CoalesceAnalyzer
                 $statements_analyzer,
             );
 
-            if ($item_id !== null
+            $is_of_asserted_item = $item_id !== null
                 && !isset($context->assigned_var_ids[$item_id])
                 && ($context->vars_in_scope[$item_id] ?? null)?->isMixed()
-                && !self::isKeyOfItsArray($operand->var, $statements_analyzer, $context)
-            ) {
-                $operand->setAttribute(self::COALESCED_OFFSET_ATTRIBUTE, true);
+                && !self::isKeyOfItsArray($operand->var, $statements_analyzer, $context);
+
+            // an earlier analysis of the node, as for another class using the trait, may have found otherwise
+            if ($operand->getAttribute(self::COALESCED_OFFSET_ATTRIBUTE, false) !== $is_of_asserted_item) {
+                $operand->setAttribute(self::COALESCED_OFFSET_ATTRIBUTE, $is_of_asserted_item);
             }
 
             $operand = $operand->var;

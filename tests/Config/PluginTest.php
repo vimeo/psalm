@@ -21,6 +21,9 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Scanner\FileScanner;
+use Psalm\Issue\MissingPureAnnotation;
+use Psalm\Issue\MissingReturnType;
+use Psalm\Issue\PluginIssue;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\DynamicFunctionStorage;
 use Psalm\Plugin\EventHandler\AfterClassLikeAnalysisInterface;
@@ -66,8 +69,20 @@ use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use Psalm\StatementsSource;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Tests\Config\Plugin\AfterAnalysisPlugin;
+use Psalm\Tests\Config\Plugin\FilePlugin;
 use Psalm\Tests\Config\Plugin\FixableIssuePlugin;
+use Psalm\Tests\Config\Plugin\FunctionPlugin;
+use Psalm\Tests\Config\Plugin\LegacyCall;
+use Psalm\Tests\Config\Plugin\MethodCapabilitiesPlugin;
+use Psalm\Tests\Config\Plugin\MethodPlugin;
 use Psalm\Tests\Config\Plugin\NotAFileScanner;
+use Psalm\Tests\Config\Plugin\NullFunctionParamsPlugin;
+use Psalm\Tests\Config\Plugin\PropertyPlugin;
+use Psalm\Tests\Config\Plugin\SealedStaticMethodPlugin;
+use Psalm\Tests\Config\Plugin\StoragePlugin;
+use Psalm\Tests\Config\Plugin\TemplateParameterPlugin;
+use Psalm\Tests\Config\Plugin\TypeVariablePlugin;
 use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
@@ -532,7 +547,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\FilePlugin" />
+                        <pluginClass class="' . FilePlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1042,7 +1057,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\PropertyPlugin" />
+                        <pluginClass class="' . PropertyPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1405,7 +1420,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodPlugin" />
+                        <pluginClass class="' . MethodPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1470,7 +1485,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodPlugin" />
+                        <pluginClass class="' . MethodPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1513,7 +1528,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodPlugin" />
+                        <pluginClass class="' . MethodPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1556,7 +1571,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\TypeVariablePlugin" />
+                        <pluginClass class="' . TypeVariablePlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1718,7 +1733,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\TemplateParameterPlugin" />
+                        <pluginClass class="' . TemplateParameterPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1768,7 +1783,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodPlugin" />
+                        <pluginClass class="' . MethodPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1842,7 +1857,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\SealedStaticMethodPlugin" />
+                        <pluginClass class="' . SealedStaticMethodPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1889,7 +1904,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\SealedStaticMethodPlugin" />
+                        <pluginClass class="' . SealedStaticMethodPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1930,7 +1945,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\FunctionPlugin" />
+                        <pluginClass class="' . FunctionPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1966,7 +1981,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\PropertyPlugin" />
+                        <pluginClass class="' . PropertyPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -2007,7 +2022,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodPlugin" />
+                        <pluginClass class="' . MethodPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -2048,7 +2063,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodCapabilitiesPlugin" />
+                        <pluginClass class="' . MethodCapabilitiesPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -2101,7 +2116,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodCapabilitiesPlugin" />
+                        <pluginClass class="' . MethodCapabilitiesPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -2152,7 +2167,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodCapabilitiesPlugin" />
+                        <pluginClass class="' . MethodCapabilitiesPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -2208,7 +2223,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodCapabilitiesPlugin" />
+                        <pluginClass class="' . MethodCapabilitiesPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -2262,7 +2277,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                     <directory name="src" />
                 </projectFiles>
                 <plugins>
-                    <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodCapabilitiesPlugin" />
+                    <pluginClass class="' . MethodCapabilitiesPlugin::class . '" />
                 </plugins>
             </psalm>',
         );
@@ -2336,7 +2351,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\FunctionPlugin" />
+                        <pluginClass class="' . FunctionPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -2512,7 +2527,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\FunctionPlugin" />
+                        <pluginClass class="' . FunctionPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -2574,7 +2589,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\NullFunctionParamsPlugin" />
+                        <pluginClass class="' . NullFunctionParamsPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -2604,7 +2619,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="tests/fixtures/DummyProject" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\AfterAnalysisPlugin" />
+                        <pluginClass class="' . AfterAnalysisPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -2612,7 +2627,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
         $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
 
-        $this->assertNotNull($this->project_analyzer->stdout_report_options);
+        $this->assertInstanceOf(ReportOptions::class, $this->project_analyzer->stdout_report_options);
 
         $this->project_analyzer->stdout_report_options->format = Report::TYPE_JSON;
 
@@ -5693,7 +5708,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\StoragePlugin" />
+                        <pluginClass class="' . StoragePlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -6003,7 +6018,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         require_once __DIR__ . '/Plugin/FilePlugin.php';
 
         $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin(
-            other_plugins: '<pluginClass class="Psalm\Tests\Config\Plugin\FilePlugin" />',
+            other_plugins: '<pluginClass class="' . FilePlugin::class . '" />',
         );
         $this->project_analyzer->setIssuesToFix(['LegacyCall' => true]);
 
@@ -6013,7 +6028,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
     public function testPluginDeclaringOnlyAnIssuePsalmFixesKeepsTheSupportedIssues(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin(
-            '<fixableIssue>Psalm\Issue\MissingReturnType</fixableIssue>',
+            '<fixableIssue>' . MissingReturnType::class . '</fixableIssue>',
         );
 
         $this->expectException(UnsupportedIssueToFixException::class);
@@ -6025,10 +6040,10 @@ final class PluginTest extends DeferredAnalyzerTestCase
     public function testPluginDeclaringIssuesPsalmFixesKeepsWhatAllFixes(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin(
-            '<fixableIssue>Psalm\Issue\MissingReturnType</fixableIssue>
-            <fixableIssue>Psalm\Issue\MissingPureAnnotation</fixableIssue>
-            <fixableIssue>Psalm\Tests\Config\Plugin\LegacyCall</fixableIssue>
-            <fixableIssue>Psalm\Tests\Config\Plugin\LegacyCall</fixableIssue>',
+            '<fixableIssue>' . MissingReturnType::class . '</fixableIssue>
+            <fixableIssue>' . MissingPureAnnotation::class . '</fixableIssue>
+            <fixableIssue>' . LegacyCall::class . '</fixableIssue>
+            <fixableIssue>' . LegacyCall::class . '</fixableIssue>',
         );
         $all_issues_to_fix = [...ProjectAnalyzer::getSupportedIssuesToFix(), 'LegacyCall'];
 
@@ -6045,14 +6060,14 @@ final class PluginTest extends DeferredAnalyzerTestCase
     public static function provideNonIssueClasses(): iterable
     {
         yield 'not an issue class' => ['stdClass'];
-        yield 'abstract issue class' => ['Psalm\Issue\PluginIssue'];
+        yield 'abstract issue class' => [PluginIssue::class];
     }
 
     #[DataProvider('provideNonIssueClasses')]
     public function testPluginDeclaringANonIssueClassFails(string $class): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin(
-            '<fixableIssue>' . $class . '</fixableIssue><fixableIssue>Psalm\Tests\Config\Plugin\LegacyCall</fixableIssue>',
+            '<fixableIssue>' . $class . '</fixableIssue><fixableIssue>' . LegacyCall::class . '</fixableIssue>',
         );
 
         $this->expectException(ConfigException::class);
@@ -6076,7 +6091,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>' . $other_plugins . '
-                        <pluginClass class="Psalm\Tests\Config\Plugin\FixableIssuePlugin">'
+                        <pluginClass class="' . FixableIssuePlugin::class . '">'
                             . $plugin_config
                         . '</pluginClass>
                     </plugins>
