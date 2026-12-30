@@ -1,4 +1,5 @@
-<?php
+<?php // phpcs:disable PSR1.Files.SideEffects.FoundWithSymbols
+
 
 declare(strict_types=1);
 
@@ -39,6 +40,8 @@ use function strtolower;
 use function substr;
 use function uksort;
 use function var_export;
+
+require_once __DIR__ . '/export_array.php';
 
 /**
  * @param array<int|string, string> $entry
@@ -324,7 +327,7 @@ function writeCallMap(string $file, array $callMap): void
 
     file_put_contents($file, '<?php // phpcs:ignoreFile
 
-return '.var_export($callMap, true).';');
+return '.exportArray($callMap).';');
 }
 
 /**
@@ -358,7 +361,7 @@ function writeCallMapIntroductions(string $file, array $callMaps): void
 
     file_put_contents($file, '<?php // phpcs:ignoreFile
 
-return '.var_export($introductions, true).';');
+return '.exportArray($introductions).';');
 }
 
 /**

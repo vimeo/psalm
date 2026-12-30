@@ -937,8 +937,8 @@ final class InternalCallMapHandler
 
     /**
      * The names of the parameters of the builtin $function_id in the newest PHP version, for the builtins the taint
-     * maps name parameters of. They are read line by line from the callmap of that version, which var_export()
-     * writes, rather than loaded with the rest of it.
+     * maps name parameters of. They are read line by line from the callmap of that version, which
+     * bin/stubs/gen_callmap.php writes, rather than loaded with the rest of it.
      *
      * @return list<string>
      * @psalm-capabilities read-globals|write-globals|io
@@ -957,7 +957,7 @@ final class InternalCallMapHandler
             assert($file !== false);
             $function = null;
             while (($line = fgets($file)) !== false) {
-                if (preg_match("/^  '((?:[^'\\\\]|\\\\.)*)' => $/", rtrim($line, "\n"), $matches)
+                if (preg_match("/^  '((?:[^'\\\\]|\\\\.)*)' => \\[$/", rtrim($line, "\n"), $matches)
                     && isset($matches[1])
                 ) {
                     $function = strtolower(stripslashes($matches[1]));

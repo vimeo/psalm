@@ -3,6 +3,8 @@
 
 declare(strict_types=1);
 
+use function Psalm\Internal\Stubs\exportArray;
+
 /**
  * Writes dictionaries/ConstantIntroductions.php: the PHP version (a php_version_id, e.g. 80500) that
  * introduced each global constant, dated by the official php:<version>-cli-<debian> images.
@@ -13,6 +15,8 @@ declare(strict_types=1);
  *
  * Usage: php bin/stubs/gen_constant_introductions.php [--repository=mirror.gcr.io/library/php]
  */
+
+require __DIR__ . '/export_array.php';
 
 /** each version and the previous one, with image tags of the same Debian release */
 const PAIRS = [
@@ -103,5 +107,5 @@ ksort($introductions);
 
 file_put_contents(
     __DIR__ . '/../../dictionaries/ConstantIntroductions.php',
-    "<?php // phpcs:ignoreFile\n\nreturn " . var_export($introductions, true) . ";\n",
+    "<?php // phpcs:ignoreFile\n\nreturn " . exportArray($introductions) . ";\n",
 );

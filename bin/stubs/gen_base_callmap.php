@@ -3,6 +3,8 @@
 
 declare(strict_types=1);
 
+use function Psalm\Internal\Stubs\exportArray;
+
 // This file runs in the stub image of every PHP version, from 7.0 (see gen_callmap.sh): keep PHP 7.0 syntax, and check
 // PHP_VERSION_ID before calling newer functions.
 
@@ -17,6 +19,8 @@ foreach (explode(' ', $argv[2] ?? '') as $extension) {
         throw new RuntimeException('Required extension is not loaded: ' . $extension);
     }
 }
+
+require __DIR__ . '/export_array.php';
 
 $callmap = [];
 // the extension of each entry: gen_callmap.php keeps the overrides of the extensions a version's image lacks
@@ -204,7 +208,7 @@ foreach (array_merge(get_declared_classes(), get_declared_interfaces()) as $clas
 
 $payload = '<?php // phpcs:ignoreFile
 
-return '.var_export($callmap, true).';';
+return '.exportArray($callmap).';';
 $f = __DIR__.'/../../dictionaries/autogen/CallMap_'.PHP_MAJOR_VERSION.PHP_MINOR_VERSION.'.php';
 
 file_put_contents($f, $payload);
@@ -212,7 +216,7 @@ file_put_contents($f, $payload);
 ksort($extensions);
 $payload = '<?php // phpcs:ignoreFile
 
-return '.var_export($extensions, true).';';
+return '.exportArray($extensions).';';
 $f = __DIR__.'/../../dictionaries/autogen/CallMapExtensions_'.PHP_MAJOR_VERSION.PHP_MINOR_VERSION.'.php';
 
 // one argument per line would need a trailing comma, which PHP 7.0-7.2 don't parse
