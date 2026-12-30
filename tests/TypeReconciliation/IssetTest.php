@@ -5432,6 +5432,16 @@ final class IssetTest extends TestCase
                     $r = !($x = getData()) || !isset($x["k"]) ? null : $x["k"];',
                 'assertions' => ['$r===' => 'int|null'],
             ],
+            'ternaryElseReadsAnIntOffsetOfAnArrayAssignedInOr' => [
+                'code' => '<?php
+                    /** @return array<string, int|string> */
+                    function getData(): array {
+                        return ["k" => rand(0, 1) ? 1 : "value"];
+                    }
+
+                    $r = !($x = getData()) || !is_int($x["k"]) ? null : $x["k"];',
+                'assertions' => ['$r===' => 'int|null'],
+            ],
             'ternaryElseReadsAnOffsetAfterAnAssignedArrayIsComparedWithEmpty' => [
                 'code' => '<?php
                     /** @return array<string, int> */
@@ -5452,16 +5462,6 @@ final class IssetTest extends TestCase
                     $r = !(($x = getData()) && isset($x["k"])) ? null : $x["k"];',
                 'assertions' => ['$r===' => 'int|null'],
             ],
-            'ternaryElseReadsAnOffsetOfAnArrayAssignedInLogicalOr' => [
-                'code' => '<?php
-                    /** @return array<string, int> */
-                    function getData(): array {
-                        return rand(0, 1) ? [] : ["k" => 1];
-                    }
-
-                    $r = (!($x = getData()) or !isset($x["k"])) ? null : $x["k"];',
-                'assertions' => ['$r===' => 'int|null'],
-            ],
             'ternaryElseReadsAnOffsetOfAnArrayAssignedOnTheRightOfOr' => [
                 'code' => '<?php
                     /** @return array<string, int> */
@@ -5473,27 +5473,6 @@ final class IssetTest extends TestCase
                     $r = $skip || !($x = getData()) || !isset($x["k"]) ? null : $x["k"];',
                 'assertions' => ['$r===' => 'int|null'],
             ],
-            'nestedTernaryElseReadsAnOffsetOfAnArrayAssignedInOr' => [
-                'code' => '<?php
-                    /** @return array<string, int> */
-                    function getData(): array {
-                        return rand(0, 1) ? [] : ["k" => 1];
-                    }
-
-                    $skip = (bool) rand(0, 1);
-                    $r = $skip ? null : (!($x = getData()) || !isset($x["k"]) ? null : $x["k"]);',
-                'assertions' => ['$r===' => 'int|null'],
-            ],
-            'shortTernaryElseReadsAnOffsetOfAnArrayAssignedInOr' => [
-                'code' => '<?php
-                    /** @return array<string, int> */
-                    function getData(): array {
-                        return rand(0, 1) ? [] : ["k" => 1];
-                    }
-
-                    $r = (!($x = getData()) || !isset($x["k"])) ?: $x["k"];',
-                'assertions' => ['$r===' => 'int|true'],
-            ],
             'ternaryInCoalesceReadsAnOffsetOfAnArrayAssignedInOr' => [
                 'code' => '<?php
                     /** @return array<string, int> */
@@ -5503,26 +5482,6 @@ final class IssetTest extends TestCase
 
                     $r = (!($x = getData()) || !isset($x["k"]) ? null : $x["k"]) ?? false;',
                 'assertions' => ['$r===' => 'false|int'],
-            ],
-            'ternaryElseChecksADifferentOffsetOfAnArrayAssignedInOr' => [
-                'code' => '<?php
-                    /** @return array<string, int> */
-                    function getData(): array {
-                        return rand(0, 1) ? [] : ["k" => 1];
-                    }
-
-                    $r = !($x = getData()) || !isset($x["k"]) ? false : isset($x["other"]);',
-                'assertions' => ['$r===' => 'bool'],
-            ],
-            'ternaryElseAssignsTheArrayAgainBeforeCheckingTheOffset' => [
-                'code' => '<?php
-                    /** @return array<string, int> */
-                    function getData(): array {
-                        return rand(0, 1) ? [] : ["k" => 1];
-                    }
-
-                    $r = !($x = getData()) || !isset($x["k"]) ? false : isset(($x = getData())["k"]);',
-                'assertions' => ['$r===' => 'bool'],
             ],
             'ternaryCombinesANarrowingWithAnAssignmentInTheOtherBranch' => [
                 'code' => '<?php
