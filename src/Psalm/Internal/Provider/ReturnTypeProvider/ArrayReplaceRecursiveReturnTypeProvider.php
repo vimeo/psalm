@@ -94,7 +94,7 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
     {
         $results = [];
 
-        foreach ($unpacked->getAtomicTypes() as $atomic) {
+        foreach ($unpacked->getAtomics() as $atomic) {
             $result = self::replaceWithUnpackedArray($replaced, $atomic, $codebase);
 
             if ($result === null) {
@@ -171,8 +171,8 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
     {
         $atomics = [];
 
-        foreach ($replaced->getAtomicTypes() as $replaced_atomic) {
-            foreach ($replacements->getAtomicTypes() as $replacement_atomic) {
+        foreach ($replaced->getAtomics() as $replaced_atomic) {
+            foreach ($replacements->getAtomics() as $replacement_atomic) {
                 $atomics[] = self::replaceArray($replaced_atomic, $replacement_atomic, $codebase);
             }
         }
@@ -320,7 +320,7 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
         // a key the replaced array may not have, or a value that may not be an array, just takes the replacement
         $can_be_not_array = ($replaced->flags & Union::POSSIBLY_UNDEFINED) !== 0;
 
-        foreach ($replaced->getAtomicTypes() as $atomic) {
+        foreach ($replaced->getAtomics() as $atomic) {
             if ($atomic instanceof TArray || $atomic instanceof TKeyedArray) {
                 $replaced_arrays[] = $atomic;
 
@@ -337,7 +337,7 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
 
         $atomics = [];
 
-        foreach ($replacement->getAtomicTypes() as $atomic) {
+        foreach ($replacement->getAtomics() as $atomic) {
             if (($atomic instanceof TArray || $atomic instanceof TKeyedArray) && $replaced_arrays !== []) {
                 foreach ($replaced_arrays as $replaced_array) {
                     $atomics[] = self::replaceArray($replaced_array, $atomic, $codebase);
@@ -378,7 +378,7 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
         $other_atomics = [];
         $all_lists = true;
 
-        foreach ($value_type->getAtomicTypes() as $atomic) {
+        foreach ($value_type->getAtomics() as $atomic) {
             if ($atomic instanceof TArray || $atomic instanceof TKeyedArray) {
                 if (!self::isEmptyArray($atomic)) {
                     $is_generic = $is_generic && $atomic instanceof TArray;

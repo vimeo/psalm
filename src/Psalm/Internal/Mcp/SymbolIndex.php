@@ -215,7 +215,7 @@ final readonly class SymbolIndex
 
         $output = [];
 
-        foreach ($union->getAtomicTypes() as $atomic_type) {
+        foreach ($union->getAtomics() as $atomic_type) {
             if (!$atomic_type instanceof TNamedObject) {
                 continue;
             }

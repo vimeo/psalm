@@ -76,13 +76,13 @@ final class GeneratedParamNamer extends MutableTypeVisitor
         $atomic_types = [];
         $replaced = false;
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam
                 && str_starts_with($atomic_type->param_name, self::TEMPLATE_PREFIX)
             ) {
                 $replaced = true;
 
-                foreach ($atomic_type->as->getAtomicTypes() as $as_atomic_type) {
+                foreach ($atomic_type->as->getAtomics() as $as_atomic_type) {
                     $atomic_types[] = $as_atomic_type;
                 }
             } else {

@@ -768,7 +768,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $closure_types = [];
 
             if ($input_type = $type_provider->getType($function_name)) {
-                foreach ($input_type->getAtomicTypes() as $atomic_type) {
+                foreach ($input_type->getAtomics() as $atomic_type) {
                     // a closure keeps the function or method it was made from
                     if ($atomic_type instanceof TClosure) {
                         $closure_types[] = $atomic_type;
@@ -1157,7 +1157,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             || $stmt_type === null
             || $callable_type->parent_nodes === []
             || !array_all(
-                $callable_type->getAtomicTypes(),
+                $callable_type->getAtomics(),
                 static fn(Atomic $atomic): bool => $atomic instanceof TClosure,
             )
             || ($callable_ids !== [] && !FunctionCallReturnTypeFetcher::mayBeUnknownCallable($callable_type))
@@ -1271,7 +1271,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $capabilities = Capabilities::NONE;
 
-        foreach ($callable->properties[0]->getAtomicTypes() as $object_type) {
+        foreach ($callable->properties[0]->getAtomics() as $object_type) {
             $capabilities |= MethodCallPurityAnalyzer::getClassContractCapabilities($codebase, $object_type);
         }
 
@@ -2589,7 +2589,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             )->getAtomicTypes());
         }
 
-        $as_types = array_values($template->as->getAtomicTypes());
+        $as_types = array_values($template->as->getAtomics());
 
         // a type template the enclosing function-like inherits its purity from
         // (`@psalm-purity-from-template T`): calling it is deferred to the callers
@@ -2812,7 +2812,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     /** @psalm-pure */
     private static function hasCallableWithSignature(Union $callee_type): bool
     {
-        foreach ($callee_type->getAtomicTypes() as $atomic_type) {
+        foreach ($callee_type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TClosure
                 || $atomic_type instanceof TCallable
                 || ($atomic_type instanceof TCallableObject && $atomic_type->callable !== null)
@@ -2946,7 +2946,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         if (count($array->properties) !== 2
             || !isset($array->properties[0], $array->properties[1])
             || ($array->properties[1]->flags & Union::POSSIBLY_UNDEFINED) !== 0
-            || count($method_names = $array->properties[1]->getAtomicTypes()) < 2
+            || count($method_names = $array->properties[1]->getAtomics()) < 2
             || !array_all(
                 $method_names,
                 static fn(Atomic $method_name): bool => $method_name instanceof TLiteralString,
@@ -3864,7 +3864,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         // (`get_defined_vars()`, `func_get_args()`) reads the scope, which no argument tracks
         if ($stmt->getArgs() === []
             || isset(self::ARGUMENT_ASSERTING_BUILTINS[strtolower($function_call_info->function_id)])
-            || array_all($stmt_type->getAtomicTypes(), static fn(Atomic $atomic): bool => $atomic instanceof TBool)
+            || array_all($stmt_type->getAtomics(), static fn(Atomic $atomic): bool => $atomic instanceof TBool)
         ) {
             return false;
         }
@@ -3886,7 +3886,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      */
     public static function isOnlyObjects(Union $type): bool
     {
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             // a template is one of the types it is bounded by (`T of Traversable`)
             if ($atomic instanceof TTemplateParam) {
                 if (!self::isOnlyObjects($atomic->as)) {
@@ -3910,7 +3910,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     private static function isOnlyLiteralMethodsOfObjects(Union $type): bool
     {
         // the object of `[$object, 'method']` gives the class, not the name of what is called
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if (!$atomic instanceof TKeyedArray
                 || !isset($atomic->properties[0], $atomic->properties[1])
                 || !self::isOnlyObjects($atomic->properties[0])
@@ -3973,7 +3973,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             }
         }
 
-        foreach ($array_type->getAtomicTypes() as $atomic_type) {
+        foreach ($array_type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray && $atomic_type->is_list) {
                 continue;
             }

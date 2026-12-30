@@ -76,7 +76,7 @@ final class StrtolowerReturnTypeProvider implements FunctionReturnTypeProviderIn
     {
         $literals = [];
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if ($atomic_type::class !== TLiteralString::class) {
                 return null;
             }

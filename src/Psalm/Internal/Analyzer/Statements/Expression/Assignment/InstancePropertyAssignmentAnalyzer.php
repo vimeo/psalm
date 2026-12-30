@@ -255,16 +255,16 @@ final class InstancePropertyAssignmentAnalyzer
         // isn't the class-string of
         if ($class_property_type
             && array_any(
-                $class_property_type->getAtomicTypes(),
+                $class_property_type->getAtomics(),
                 static fn(Atomic $atomic): bool => $atomic instanceof TTemplateParamClass,
             )
             && array_all(
-                $class_property_type->getAtomicTypes(),
+                $class_property_type->getAtomics(),
                 static fn(Atomic $atomic): bool => $atomic instanceof TTemplateParamClass
                     || $atomic instanceof TNull,
             )
             && array_all(
-                $default_type->getAtomicTypes(),
+                $default_type->getAtomics(),
                 static fn(Atomic $atomic): bool => $atomic instanceof TLiteralClassString
                     && self::isWithinATemplateBound($codebase, $atomic, $class_property_type),
             )
@@ -440,7 +440,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         $names = [];
 
-        foreach ($name_type->getAtomicTypes() as $atomic_type) {
+        foreach ($name_type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TLiteralString) {
                 $name = $atomic_type->value;
                 $names[$name] = [$name, Type::getString($name)];
@@ -479,7 +479,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         $name_type = $statements_analyzer->node_data->getType($stmt->name) ?? Type::getMixed();
 
-        foreach ($name_type->getAtomicTypes() as $atomic_type) {
+        foreach ($name_type->getAtomics() as $atomic_type) {
             // an int names no declared property
             if ($atomic_type instanceof TInt) {
                 continue;
@@ -520,7 +520,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         if ($object_type === null
             || ($name_type !== null && array_all(
-                $name_type->getAtomicTypes(),
+                $name_type->getAtomics(),
                 static fn(Atomic $type): bool => $type instanceof TLiteralString || $type instanceof TInt,
             ))
         ) {
@@ -706,7 +706,7 @@ final class InstancePropertyAssignmentAnalyzer
                 // clone() writes the properties itself, and what is internal to PHP converts scalars in any file
                 $context->strict_types && $stmt->getAttribute(self::CLONE_WITH) !== true,
                 true,
-                can_fit: count($not_callable_here) < count($assignment_type->getAtomicTypes()),
+                can_fit: count($not_callable_here) < count($assignment_type->getAtomics()),
             );
 
             if (!$mismatch_reporter->reportComparison($type_match_found, $union_comparison_results)) {
@@ -753,7 +753,7 @@ final class InstancePropertyAssignmentAnalyzer
             $atomic_types = [];
             $changed = false;
 
-            foreach ($type->getAtomicTypes() as $atomic_type) {
+            foreach ($type->getAtomics() as $atomic_type) {
                 if ($atomic_type instanceof TGenericObject) {
                     $type_params = $atomic_type->type_params;
 
@@ -811,7 +811,7 @@ final class InstancePropertyAssignmentAnalyzer
         TLiteralClassString $class_string,
         Union $template_class_strings,
     ): bool {
-        foreach ($template_class_strings->getAtomicTypes() as $template_class_string) {
+        foreach ($template_class_strings->getAtomics() as $template_class_string) {
             if (!$template_class_string instanceof TTemplateParamClass) {
                 continue;
             }
@@ -1096,7 +1096,7 @@ final class InstancePropertyAssignmentAnalyzer
     {
         $kept_types = [];
 
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if (UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $other_type, new Union([$atomic]))) {
                 $kept_types[] = $atomic;
             }
@@ -1980,7 +1980,7 @@ final class InstancePropertyAssignmentAnalyzer
             if ($lhs_type_part instanceof TNull
                 || ($lhs_type_part instanceof TFalse
                     && ($lhs_type->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0
-                    && count($lhs_type->getAtomicTypes()) > 1)
+                    && count($lhs_type->getAtomics()) > 1)
             ) {
                 continue;
             }
@@ -2967,7 +2967,7 @@ final class InstancePropertyAssignmentAnalyzer
         $other_types = [];
         $floats = [];
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TInt) {
                 $numbers = CastAnalyzer::castScalarToNumber($codebase, $atomic_type, false);
 
@@ -3132,7 +3132,7 @@ final class InstancePropertyAssignmentAnalyzer
                     $context->parent,
                 );
 
-                foreach ($self_out_type->getAtomicTypes() as $self_out_type_part) {
+                foreach ($self_out_type->getAtomics() as $self_out_type_part) {
                     if ($self_out_type_part instanceof TGenericObject
                         && strtolower($self_out_type_part->value) === strtolower($fq_class_name)
                     ) {

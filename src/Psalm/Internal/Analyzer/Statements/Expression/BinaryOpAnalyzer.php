@@ -359,7 +359,7 @@ final class BinaryOpAnalyzer
 
         $values = [];
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TLiteralInt
                 || ($atomic_type instanceof TLiteralFloat && !is_nan($atomic_type->value))
                 // a class-string may be the name of a child class, or be written in another case
@@ -490,7 +490,7 @@ final class BinaryOpAnalyzer
             return;
         }
 
-        foreach ($stmt_right_type->getAtomicTypes() as $atomic_right_type) {
+        foreach ($stmt_right_type->getAtomics() as $atomic_right_type) {
             // numeric strings compare equal whatever their length ("1e3" == "1000")
             if (!$atomic_right_type instanceof TLiteralString
                 || strlen($atomic_right_type->value) <= $string_length
@@ -503,7 +503,7 @@ final class BinaryOpAnalyzer
         $is_equality = $stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical;
 
-        foreach ($stmt_right_type->getAtomicTypes() as $literal) {
+        foreach ($stmt_right_type->getAtomics() as $literal) {
             $literal_id = $literal->getId();
             $message = $literal_id . ($is_equality ? ' string is longer than ' : ' string is always longer than ')
                 . $string_length;
@@ -541,12 +541,12 @@ final class BinaryOpAnalyzer
 
         $codebase = $statements_analyzer->codebase;
 
-        foreach ($literal_type->getAtomicTypes() as $literal) {
+        foreach ($literal_type->getAtomics() as $literal) {
             if ($literal::class !== TLiteralString::class) {
                 continue;
             }
 
-            foreach ($class_type->getAtomicTypes() as $class_string) {
+            foreach ($class_type->getAtomics() as $class_string) {
                 if ($class_string instanceof TLiteralClassString) {
                     $matches = $literal->value === $class_string->value;
                 } elseif ($class_string instanceof TClassString
@@ -618,7 +618,7 @@ final class BinaryOpAnalyzer
         if ($is_number) {
             // also when the analysis doesn't know the type of the result, such as with a mixed operand: the type then
             // says so to the next operations on the value
-            $mixed = $result_type->getAtomicTypes()['mixed'] ?? null;
+            $mixed = $result_type->getAtomicType('mixed');
             if ($mixed instanceof TMixed && $result_type->isMixed()) {
                 $result_type = new Union([TMixed::number($mixed->from_loop_isset)]);
             }
@@ -702,7 +702,7 @@ final class BinaryOpAnalyzer
      */
     private static function mayBeArray(Union $type): bool
     {
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if ($atomic->isFromTypeVariable()) {
                 return true;
             }
@@ -743,7 +743,7 @@ final class BinaryOpAnalyzer
                 continue;
             }
 
-            foreach (CastAnalyzer::getStringConvertedObjects(array_values($object_type->getAtomicTypes())) as $object) {
+            foreach (CastAnalyzer::getStringConvertedObjects(array_values($object_type->getAtomics())) as $object) {
                 MethodCallPurityAnalyzer::signalImplicitToStringCall(
                     $statements_analyzer,
                     $context,

@@ -3416,7 +3416,7 @@ final class LoopAnalyzer
     {
         if (!$mixed->isMixedNumber()
             || array_all(
-                $type_before->getAtomicTypes(),
+                $type_before->getAtomics(),
                 static fn(Atomic $type): bool => $type instanceof TInt
                     || $type instanceof TFloat
                     || $type instanceof TNull,

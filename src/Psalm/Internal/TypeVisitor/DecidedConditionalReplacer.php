@@ -45,7 +45,7 @@ final class DecidedConditionalReplacer extends MutableTypeVisitor
         $parts = [];
         $decided = false;
 
-        foreach ($type->getAtomicTypes() as $part) {
+        foreach ($type->getAtomics() as $part) {
             $branches = $part instanceof TConditional
                 ? TemplateInferredTypeReplacer::getDecidedBranches($part, $this->template_result, $this->codebase)
                 : null;
@@ -53,7 +53,7 @@ final class DecidedConditionalReplacer extends MutableTypeVisitor
             if ($branches === null || (!$this->with_mixed && $branches->hasMixed())) {
                 $parts[] = $part;
             } else {
-                $parts = [...$parts, ...array_values($branches->getAtomicTypes())];
+                $parts = [...$parts, ...array_values($branches->getAtomics())];
                 $decided = true;
             }
         }

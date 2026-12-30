@@ -122,7 +122,7 @@ final class NullsafeAnalyzer
 
             if ($base_type === null
                 || !array_all(
-                    $base_type->getAtomicTypes(),
+                    $base_type->getAtomics(),
                     static fn(Atomic $atomic): bool => $atomic instanceof TArray || $atomic instanceof TKeyedArray,
                 )
             ) {
@@ -168,7 +168,7 @@ final class NullsafeAnalyzer
             return false;
         }
 
-        foreach ($dim_type->getAtomicTypes() as $key) {
+        foreach ($dim_type->getAtomics() as $key) {
             if (!$key instanceof TLiteralString && !$key instanceof TLiteralInt) {
                 return false;
             }

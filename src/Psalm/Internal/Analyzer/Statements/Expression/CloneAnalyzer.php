@@ -274,7 +274,7 @@ final class CloneAnalyzer
         CodeLocation $location,
         Union $type,
     ): bool {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TNamedObject
                 && ClassLikeAnalyzer::isOfAMissingClass(
                     $statements_analyzer,
@@ -547,7 +547,7 @@ final class CloneAnalyzer
             return $copy_type;
         }
 
-        foreach ($copy_type->getAtomicTypes() as $atomic_type) {
+        foreach ($copy_type->getAtomics() as $atomic_type) {
             // members beyond those of the first class are not known to the assignment
             if ($atomic_type instanceof TNamedObject && $atomic_type->extra_types) {
                 return $copy_type;

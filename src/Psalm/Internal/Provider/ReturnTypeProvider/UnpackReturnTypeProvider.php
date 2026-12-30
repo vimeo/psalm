@@ -72,7 +72,7 @@ final class UnpackReturnTypeProvider implements FunctionReturnTypeProviderInterf
         // before PHP 8.0, an offset outside of the data returns false
         $return_type = $has_offset && $codebase->analysis_php_version_id < 8_00_00 ? Type::getFalse() : null;
 
-        foreach ($format_type->getAtomicTypes() as $format) {
+        foreach ($format_type->getAtomics() as $format) {
             $array = $format instanceof TLiteralString
                 ? self::getArray($format->value, $config->max_shaped_array_size)
                 : null;

@@ -365,7 +365,7 @@ final class Capabilities
     {
         $capabilities = self::NONE;
 
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if ($atomic instanceof TCapabilities) {
                 $capabilities |= $atomic->capabilities;
             } elseif ($atomic instanceof TTemplateParam) {
@@ -417,7 +417,7 @@ final class Capabilities
             return false;
         }
 
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if ($atomic instanceof TCapabilities) {
                 continue;
             }

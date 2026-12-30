@@ -187,7 +187,7 @@ final class ArrayCreationInfo
     {
         $min_key = false;
 
-        foreach ($key_type->getAtomicTypes() as $atomic_type) {
+        foreach ($key_type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TLiteralInt) {
                 $int_key = $atomic_type->value;
             } elseif ($atomic_type instanceof TIntRange && $atomic_type->min_bound !== null) {
@@ -252,7 +252,7 @@ final class ArrayCreationInfo
      */
     public function addItemKeyTypes(Union $key_type): void
     {
-        foreach ($key_type->getAtomicTypes() as $atomic_type) {
+        foreach ($key_type->getAtomics() as $atomic_type) {
             $this->item_key_atomic_types[] = $atomic_type;
         }
     }
@@ -263,7 +263,7 @@ final class ArrayCreationInfo
      */
     public function addItemValueTypes(Union $value_type): void
     {
-        foreach ($value_type->getAtomicTypes() as $atomic_type) {
+        foreach ($value_type->getAtomics() as $atomic_type) {
             $this->item_value_atomic_types[] = $atomic_type;
         }
     }
@@ -356,7 +356,7 @@ final class ArrayCreationInfo
     {
         $atomic_type = null;
 
-        foreach ($unpacked_type->getAtomicTypes() as $part) {
+        foreach ($unpacked_type->getAtomics() as $part) {
             // unpacking null or a scalar throws; the arrays of a union are combined into one
             if (!$part instanceof TNull && !$part instanceof Scalar) {
                 if ($atomic_type !== null) {
@@ -396,7 +396,7 @@ final class ArrayCreationInfo
             $this->int_key_seen = true;
         }
 
-        foreach (self::castConstantKeyType($rest[0])->getAtomicTypes() as $key_atomic_type) {
+        foreach (self::castConstantKeyType($rest[0])->getAtomics() as $key_atomic_type) {
             // the integer keys are renumbered
             $this->item_key_atomic_types[] = $key_atomic_type instanceof TInt ? new TInt() : $key_atomic_type;
         }
@@ -514,7 +514,7 @@ final class ArrayCreationInfo
         $cast_types = [];
         $changed = false;
 
-        foreach ($key_type->getAtomicTypes() as $atomic_type) {
+        foreach ($key_type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TInt || $atomic_type instanceof TString || $atomic_type instanceof TArrayKey) {
                 $cast_types[] = $atomic_type;
                 continue;

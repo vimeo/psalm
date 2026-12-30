@@ -967,7 +967,7 @@ final class NegatedAssertionReconciler extends Reconciler
         $as_changed = false;
         $as_has_reverse_match = false;
 
-        foreach ($template_param->as->getAtomicTypes() as $as_part) {
+        foreach ($template_param->as->getAtomics() as $as_part) {
             if ($allow_string && $as_part instanceof TTemplateParamClass) {
                 $narrowed = self::narrowTemplateParamClassBounds(
                     $codebase,

@@ -109,7 +109,7 @@ final class TIterable extends Atomic
      */
     public function hasDefaultPurity(): bool
     {
-        foreach ($this->purity->getAtomicTypes() as $atomic) {
+        foreach ($this->purity->getAtomics() as $atomic) {
             if (!$atomic instanceof TCapabilities || $atomic->capabilities !== Capabilities::ALL) {
                 return false;
             }

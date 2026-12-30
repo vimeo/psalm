@@ -532,7 +532,7 @@ final class FunctionCallReturnTypeFetcher
 
         $atomic_types = [];
 
-        foreach ($stmt_type->getAtomicTypes() as $atomic_type) {
+        foreach ($stmt_type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TArray) {
                 $atomic_type = $atomic_type->setTypeParams([
                     $atomic_type->type_params[0],
@@ -608,7 +608,7 @@ final class FunctionCallReturnTypeFetcher
 
         $atomic_types = [];
 
-        foreach ($stmt_type->getAtomicTypes() as $atomic_type) {
+        foreach ($stmt_type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray && $atomic_type->is_list) {
                 $second_part = $atomic_type->properties[1] ?? $atomic_type->fallback_params[1] ?? null;
 
@@ -1235,7 +1235,7 @@ final class FunctionCallReturnTypeFetcher
     public static function mayBeUnknownCallable(Union $callee_type): bool
     {
         return array_any(
-            $callee_type->getAtomicTypes(),
+            $callee_type->getAtomics(),
             static fn(Atomic $atomic): bool => ($atomic instanceof TClosure || $atomic instanceof TCallable)
                 && $atomic->callable_id === null,
         );
@@ -1284,7 +1284,7 @@ final class FunctionCallReturnTypeFetcher
     ): void {
         $param_type = isset($storage->params[$param_offset]) ? $storage->params[$param_offset]->type : null;
 
-        foreach ($input_type->getAtomicTypes() as $atomic) {
+        foreach ($input_type->getAtomics() as $atomic) {
             if ($atomic instanceof TClosure || $atomic instanceof TCallable) {
                 $return_node = DataFlowNode::getForCallableParamReturn(
                     $cased_method_id,
@@ -1665,7 +1665,7 @@ final class FunctionCallReturnTypeFetcher
             }
 
             $callable_ids = [];
-            foreach ($value_type->getAtomicTypes() as $value_atomic) {
+            foreach ($value_type->getAtomics() as $value_atomic) {
                 if ($value_atomic instanceof TClosure || $value_atomic instanceof TCallable) {
                     if ($value_atomic->callable_id !== null) {
                         $callable_ids[] = $value_atomic->callable_id;
@@ -1712,7 +1712,7 @@ final class FunctionCallReturnTypeFetcher
             return true;
         }
 
-        foreach ($param_type->getAtomicTypes() as $atomic) {
+        foreach ($param_type->getAtomics() as $atomic) {
             if ($atomic instanceof TCallableString
                 || $atomic instanceof TCallableObject
                 || ($atomic instanceof TKeyedArray && $atomic->is_callable)
@@ -1733,7 +1733,7 @@ final class FunctionCallReturnTypeFetcher
     {
         $value_type = null;
 
-        foreach ($param_type->getAtomicTypes() as $atomic) {
+        foreach ($param_type->getAtomics() as $atomic) {
             if ($atomic instanceof TArray) {
                 $value_type = Type::combineUnionTypes($value_type, $atomic->type_params[1]);
             } elseif ($atomic instanceof TKeyedArray && !$atomic->is_callable) {
@@ -2226,7 +2226,7 @@ final class FunctionCallReturnTypeFetcher
         Union $callable_type,
     ): array {
         $nodes = [];
-        foreach ($callable_type->getAtomicTypes() as $atomic) {
+        foreach ($callable_type->getAtomics() as $atomic) {
             if ($atomic instanceof TClosure || $atomic instanceof TCallable) {
                 $callable_ids = $atomic->callable_id === null ? [] : [$atomic->callable_id];
             } else {
@@ -2809,7 +2809,7 @@ final class FunctionCallReturnTypeFetcher
      */
     private static function holdsOnlyArrays(Union $type): bool
     {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray) {
                 $value_type = $atomic_type->getGenericValueType();
             } elseif ($atomic_type instanceof TArray) {
@@ -2818,7 +2818,7 @@ final class FunctionCallReturnTypeFetcher
                 return false;
             }
 
-            foreach ($value_type->getAtomicTypes() as $value_atomic_type) {
+            foreach ($value_type->getAtomics() as $value_atomic_type) {
                 if (!$value_atomic_type instanceof TArray && !$value_atomic_type instanceof TKeyedArray) {
                     return false;
                 }
@@ -2870,7 +2870,7 @@ final class FunctionCallReturnTypeFetcher
 
             // only what every branch the arguments leave possible removes is removed
             $removed_taints = ~0;
-            foreach ($possible_branches->getAtomicTypes() as $branch_number) {
+            foreach ($possible_branches->getAtomics() as $branch_number) {
                 $branch_taints = 0;
                 $branch = $branch_number instanceof TLiteralInt ? $branches[$branch_number->value] ?? null : null;
                 $literal_strings = $branch === null || $branch->isNullable() ? [] : $branch->getLiteralStrings();

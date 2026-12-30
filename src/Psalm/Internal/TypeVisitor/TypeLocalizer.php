@@ -67,7 +67,7 @@ final class TypeLocalizer extends MutableTypeVisitor
         $atomic_types = [];
         $replaced = false;
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             $localized_types = $this->localizeAtomic($atomic_type);
             $replaced = $replaced || $localized_types !== [$atomic_type];
             $atomic_types = [...$atomic_types, ...$localized_types];
@@ -89,7 +89,7 @@ final class TypeLocalizer extends MutableTypeVisitor
         $expression = $this->localizeTemplateExpression($atomic_type);
 
         if ($expression !== null) {
-            return array_values($expression->getAtomicTypes());
+            return array_values($expression->getAtomics());
         }
 
         $intersection = $atomic_type instanceof TClassString && !$atomic_type instanceof TTemplateParamClass

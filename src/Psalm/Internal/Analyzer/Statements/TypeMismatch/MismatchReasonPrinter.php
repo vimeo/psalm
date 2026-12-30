@@ -45,7 +45,7 @@ final class MismatchReasonPrinter
     ): MismatchExplanation {
         // only the comparison of an array shape names a part that does not fit
         if (!array_any(
-            $container_type->getAtomicTypes(),
+            $container_type->getAtomics(),
             static fn(Atomic $container_type_part): bool => $container_type_part instanceof TKeyedArray,
         )) {
             return new MismatchExplanation();

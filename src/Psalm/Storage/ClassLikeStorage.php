@@ -823,7 +823,7 @@ final class ClassLikeStorage implements HasAttributesInterface
     public function getNamedMixinDeclaringClass(TNamedObject $mixin): string
     {
         foreach ($mixin instanceof TGenericObject ? $mixin->type_params : [] as $type_param) {
-            foreach ($type_param->getAtomicTypes() as $atomic_type) {
+            foreach ($type_param->getAtomics() as $atomic_type) {
                 if ($atomic_type instanceof TTemplateParam) {
                     return $atomic_type->defining_class;
                 }

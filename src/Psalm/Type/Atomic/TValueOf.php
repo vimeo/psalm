@@ -90,7 +90,7 @@ final class TValueOf extends Atomic
      */
     public static function isViableTemplateType(Union $template_type): bool
     {
-        foreach ($template_type->getAtomicTypes() as $type) {
+        foreach ($template_type->getAtomics() as $type) {
             if (!$type instanceof TArray
                 && !$type instanceof TClassConstant
                 && !$type instanceof TKeyedArray
@@ -114,7 +114,7 @@ final class TValueOf extends Atomic
     ): ?Union {
         $value_types = [];
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TMixed) {
                 return new Union([$atomic_type]);
             }
@@ -163,7 +163,7 @@ final class TValueOf extends Atomic
                 continue;
             }
 
-            $value_types = [...$value_types, ...array_values($value_atomics->getAtomicTypes())];
+            $value_types = [...$value_types, ...array_values($value_atomics->getAtomics())];
         }
 
         if ($value_types === []) {

@@ -190,7 +190,7 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
 
         $ranges = [];
         foreach ($compared_types as [$type]) {
-            foreach ($type->getAtomicTypes() as $atomic_type) {
+            foreach ($type->getAtomics() as $atomic_type) {
                 $range = $atomic_type instanceof TInt
                     ? TIntRange::intersectIntRanges(TIntRange::convertToIntRange($atomic_type), $possible_range)
                     : null;

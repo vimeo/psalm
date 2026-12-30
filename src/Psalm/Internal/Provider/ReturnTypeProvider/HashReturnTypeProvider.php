@@ -90,7 +90,7 @@ final class HashReturnTypeProvider implements FunctionReturnTypeProviderInterfac
             return null;
         }
 
-        foreach ($algo_type->getAtomicTypes() as $atomic_type) {
+        foreach ($algo_type->getAtomics() as $atomic_type) {
             if (!$atomic_type instanceof TLiteralString
                 || !self::isSupported(
                     strtolower($atomic_type->value),
@@ -114,7 +114,7 @@ final class HashReturnTypeProvider implements FunctionReturnTypeProviderInterfac
             return false;
         }
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if (!($atomic_type instanceof TLiteralInt && $atomic_type->value >= $min)
                 && !($atomic_type instanceof TIntRange
                     && $atomic_type->min_bound !== null

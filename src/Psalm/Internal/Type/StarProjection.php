@@ -135,7 +135,7 @@ final class StarProjection
     private static function mentionsAStarBinding(Union $type, TemplateResult $template_result): bool
     {
         $collector = new TemplateTypeCollector(true);
-        $collector->traverseArray($type->getAtomicTypes());
+        $collector->traverseArray($type->getAtomics());
 
         foreach ($collector->getTemplateTypes() as $template) {
             $binding = $template_result->star_bindings[$template->param_name][$template->defining_class] ?? null;

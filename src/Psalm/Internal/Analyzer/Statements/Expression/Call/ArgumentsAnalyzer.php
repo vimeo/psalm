@@ -1558,7 +1558,7 @@ final class ArgumentsAnalyzer
                     continue 2;
                 }
 
-                foreach ($closure_type->getAtomicTypes() as $atomic) {
+                foreach ($closure_type->getAtomics() as $atomic) {
                     if ($atomic instanceof TCallable || $atomic instanceof TClosure) {
                         $returned_templates = $atomic->return_type
                             ? self::getTemplateKeys($atomic->return_type)
@@ -1935,7 +1935,7 @@ final class ArgumentsAnalyzer
     {
         $array_types = [];
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray) {
                 $array_types = [...$array_types, ...$atomic_type->getDisjointMembers()];
             } elseif ($atomic_type instanceof TArray || $atomic_type instanceof TIterable) {
@@ -2017,7 +2017,7 @@ final class ArgumentsAnalyzer
 
                     // `static::A` of a class that isn't known
                     if (array_any(
-                        $property->getAtomicTypes(),
+                        $property->getAtomics(),
                         static fn(Atomic $type): bool => $type instanceof TClassConstant,
                     )) {
                         return true;
@@ -2263,7 +2263,7 @@ final class ArgumentsAnalyzer
             }
 
             $collector = new TemplateTypeCollector(true);
-            $collector->traverseArray($type->getAtomicTypes());
+            $collector->traverseArray($type->getAtomics());
 
             $fixed[$template_name] = $collector->getTemplateTypes() === [] ? $type : null;
         }
@@ -3125,7 +3125,7 @@ final class ArgumentsAnalyzer
     {
         $atomics = [];
 
-        foreach (ClosureAnalyzer::widenLiterals($type)->getAtomicTypes() as $atomic) {
+        foreach (ClosureAnalyzer::widenLiterals($type)->getAtomics() as $atomic) {
             if ($atomic instanceof TKeyedArray) {
                 $atomic = $atomic->is_list && array_any(
                     $atomic->properties,
@@ -3227,7 +3227,7 @@ final class ArgumentsAnalyzer
                 // inferred), as the closure's storage is shared by every class using a trait it is in
                 $hint_type = $param_storage->signature_type !== null ? $typed_replaced_type : $untyped_replaced_type;
 
-                foreach ($hint_type->getAtomicTypes() as $replaced_type_part) {
+                foreach ($hint_type->getAtomics() as $replaced_type_part) {
                     // a generic callable takes any type its templates allow: it types no parameter of the closure
                     if (($replaced_type_part instanceof TCallable
                             || $replaced_type_part instanceof TClosure)
@@ -3631,7 +3631,7 @@ final class ArgumentsAnalyzer
         callable $replace_once,
     ): void {
         $collector = new TemplateTypeCollector(true);
-        $collector->traverseArray($type->getAtomicTypes());
+        $collector->traverseArray($type->getAtomics());
 
         foreach ($collector->getTemplateTypes() as $template) {
             $k = $template->param_name;
@@ -4674,7 +4674,7 @@ final class ArgumentsAnalyzer
             if ($var_id === null
                 || $arg_type === null
                 || !array_any(
-                    $arg_type->getAtomicTypes(),
+                    $arg_type->getAtomics(),
                     static fn(Atomic $type): bool => $type instanceof TGenericObject
                         && in_array(TypeArgumentProjection::Inferred, $type->getProjections(), true),
                 )
@@ -4778,7 +4778,7 @@ final class ArgumentsAnalyzer
         }
 
         $collector = new TemplateTypeCollector(true);
-        $collector->traverseArray($type->getAtomicTypes());
+        $collector->traverseArray($type->getAtomics());
 
         $names = [];
 
@@ -4797,7 +4797,7 @@ final class ArgumentsAnalyzer
     private static function namesATemplateOf(Union $type, string $defining_class): bool
     {
         $collector = new TemplateTypeCollector(true);
-        $collector->traverseArray($type->getAtomicTypes());
+        $collector->traverseArray($type->getAtomics());
 
         return array_any(
             $collector->getTemplateTypes(),
@@ -5719,7 +5719,7 @@ final class ArgumentsAnalyzer
                     );
 
                     $t = $context->vars_in_scope[$var_id]->getBuilder();
-                    foreach ($t->getAtomicTypes() as $type) {
+                    foreach ($t->getAtomics() as $type) {
                         if ($type instanceof TArray && $type->isEmptyArray()) {
                             $t->removeType('array');
                             $t->addType(
@@ -5782,7 +5782,7 @@ final class ArgumentsAnalyzer
             return;
         }
 
-        foreach ($receiver_type->getAtomicTypes() as $atomic_type) {
+        foreach ($receiver_type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TNamedObject) {
                 self::handleByRefReadonlyArg(
                     $statements_analyzer,

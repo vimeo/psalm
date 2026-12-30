@@ -220,7 +220,7 @@ final class TypeCombination
         if (!$this->objectlike_key_type) {
             return false;
         }
-        foreach ($this->objectlike_key_type->getAtomicTypes() as $t) {
+        foreach ($this->objectlike_key_type->getAtomics() as $t) {
             if ($t instanceof TArrayKey) {
                 return true;
             }
@@ -253,7 +253,7 @@ final class TypeCombination
         if (!$this->objectlike_key_type) {
             return false;
         }
-        foreach ($this->objectlike_key_type->getAtomicTypes() as $t) {
+        foreach ($this->objectlike_key_type->getAtomics() as $t) {
             if ($t::class === TArrayKey::class) {
                 return true;
             }

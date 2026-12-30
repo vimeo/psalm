@@ -388,7 +388,7 @@ final class TypeExpander
         $parts = [];
         $is_recursive = false;
 
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if ($atomic instanceof TTypeAlias && self::isRecursiveAlias($codebase, $atomic)) {
                 $is_recursive = true;
                 // the same alias whatever the case or the class_alias() its class is named with
@@ -535,7 +535,7 @@ final class TypeExpander
         $int_mask_bits = $return_type->int_mask_bits;
         $changed = $int_mask_bits !== null;
 
-        foreach ($return_type->getAtomicTypes() as $return_type_part) {
+        foreach ($return_type->getAtomics() as $return_type_part) {
             if (isset(LeafTypes::LEAF_CLASSES[$return_type_part::class])) {
                 $new_return_type_parts[] = $return_type_part;
 
@@ -686,7 +686,7 @@ final class TypeExpander
             $builder ??= $type->getBuilder();
             $builder->removeType($atomic_key);
 
-            foreach (self::expandTemplateKeyOfAndValueOf($codebase, $bound)->getAtomicTypes() as $bound_atomic) {
+            foreach (self::expandTemplateKeyOfAndValueOf($codebase, $bound)->getAtomics() as $bound_atomic) {
                 $builder->addType($bound_atomic);
             }
         }
@@ -1092,7 +1092,7 @@ final class TypeExpander
             $new_as_type = $this->expand($return_type->as);
 
             if ($this->expand_templates) {
-                return array_values($new_as_type->getAtomicTypes());
+                return array_values($new_as_type->getAtomics());
             }
 
             // `T as (T as X)`, from a `static` bound read on a receiver typed T, is `T as X`
@@ -1132,7 +1132,7 @@ final class TypeExpander
             $declared_type = $this->evaluate_class_constants ? $this->getLateStaticType($return_type) : null;
 
             if ($declared_type !== null) {
-                return array_values($declared_type->getAtomicTypes());
+                return array_values($declared_type->getAtomics());
             }
 
             $static_class = self::getStaticClass($this->self_class, $this->static_class_type);
@@ -1513,7 +1513,7 @@ final class TypeExpander
      */
     private static function hasBareInvariantClass(Codebase $codebase, Union $type): bool
     {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if (!$atomic_type instanceof TNamedObject) {
                 continue;
             }
@@ -1852,7 +1852,7 @@ final class TypeExpander
      */
     private static function templateExtends(Codebase $codebase, TTemplateParam $template, string $class_name): bool
     {
-        foreach ($template->as->getAtomicTypes() as $bound) {
+        foreach ($template->as->getAtomics() as $bound) {
             if (!$bound instanceof TNamedObject
                 || ($bound::class !== TNamedObject::class && !$bound instanceof TGenericObject)
                 || (strtolower($bound->value) !== strtolower($class_name)
@@ -2060,7 +2060,7 @@ final class TypeExpander
 
         try {
             $atomic_types = TypeParser::intersectTypes(
-                array_map(static fn(Union $type): array => array_values($type->getAtomicTypes()), $types),
+                array_map(static fn(Union $type): array => array_values($type->getAtomics()), $types),
                 $this->codebase,
                 $return_type->from_docblock,
             );
@@ -2117,7 +2117,7 @@ final class TypeExpander
         // a `never` would end the code that reads the offset
         return $type === null || $type->isNever()
             ? [new TMixed(false, $return_type->from_docblock)]
-            : array_values($type->getAtomicTypes());
+            : array_values($type->getAtomics());
     }
 
     /**
@@ -2241,7 +2241,7 @@ final class TypeExpander
 
         $types = [];
 
-        foreach ($narrowed_branch->getAtomicTypes() as $atomic_type) {
+        foreach ($narrowed_branch->getAtomics() as $atomic_type) {
             $types = [...$types, ...$this->expandPart($atomic_type)];
         }
 
@@ -2719,7 +2719,7 @@ final class TypeExpander
         $const_atomic_types = [];
 
         foreach (ConstFetchAnalyzer::getTypesOfGlobalConstant($codebase, $constant) as $const_type) {
-            foreach ($const_type->getAtomicTypes() as $const_atomic_type) {
+            foreach ($const_type->getAtomics() as $const_atomic_type) {
                 $const_atomic_types[] = $const_atomic_type;
             }
         }
@@ -2734,7 +2734,7 @@ final class TypeExpander
     {
         // Expand class constants to their atomics
         $type_atomics = [];
-        foreach ($return_type->type->getAtomicTypes() as $type_param) {
+        foreach ($return_type->type->getAtomics() as $type_param) {
             if (!$this->evaluate_class_constants || !$type_param instanceof TClassConstant) {
                 $type_param_expanded = $this->expandPart($type_param);
                 $type_atomics = [...$type_atomics, ...$type_param_expanded];
@@ -2788,7 +2788,7 @@ final class TypeExpander
 
             $type_atomics = array_merge(
                 $type_atomics,
-                array_values($constant_type->getAtomicTypes()),
+                array_values($constant_type->getAtomics()),
             );
         }
         $type = new Union(TypeCombiner::combineSharingKey($type_atomics, $this->codebase));
@@ -2808,6 +2808,6 @@ final class TypeExpander
             return [$return_type];
         }
 
-        return array_values($new_return_types->getAtomicTypes());
+        return array_values($new_return_types->getAtomics());
     }
 }

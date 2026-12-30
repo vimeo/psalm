@@ -125,7 +125,7 @@ final class ReflectionReferenceReturnTypeProvider implements MethodReturnTypePro
             return false;
         }
 
-        foreach ($container_type->getAtomicTypes() as $atomic) {
+        foreach ($container_type->getAtomics() as $atomic) {
             if (!$atomic instanceof TArray && !$atomic instanceof TKeyedArray && !$atomic instanceof TNull) {
                 return false;
             }

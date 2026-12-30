@@ -62,7 +62,7 @@ final class ArraySumReturnTypeProvider implements FunctionReturnTypeProviderInte
     private static function alwaysHasFloat(Union $array_type): bool
     {
         return array_all(
-            $array_type->getAtomicTypes(),
+            $array_type->getAtomics(),
             static fn(Atomic $atomic_type): bool => match (true) {
                 $atomic_type instanceof TTemplateParam => self::alwaysHasFloat($atomic_type->as),
                 $atomic_type instanceof TKeyedArray => self::isNumber($atomic_type->getGenericValueType())
@@ -83,7 +83,7 @@ final class ArraySumReturnTypeProvider implements FunctionReturnTypeProviderInte
     private static function isNumber(Union $type): bool
     {
         return array_all(
-            $type->getAtomicTypes(),
+            $type->getAtomics(),
             static fn(Atomic $atomic_type): bool => $atomic_type instanceof TInt
                 || $atomic_type instanceof TFloat
                 || ($atomic_type instanceof TTemplateParam && self::isNumber($atomic_type->as)),
@@ -96,7 +96,7 @@ final class ArraySumReturnTypeProvider implements FunctionReturnTypeProviderInte
     private static function isFloat(Union $type): bool
     {
         return array_all(
-            $type->getAtomicTypes(),
+            $type->getAtomics(),
             static fn(Atomic $atomic_type): bool => $atomic_type instanceof TFloat
                 || ($atomic_type instanceof TTemplateParam && self::isFloat($atomic_type->as)),
         );

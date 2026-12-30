@@ -159,7 +159,7 @@ final class BitwiseNotAnalyzer
     private static function getOperandParts(Union $operand_type): array
     {
         $operand_parts = [];
-        $type_parts = array_values($operand_type->getAtomicTypes());
+        $type_parts = array_values($operand_type->getAtomics());
 
         for ($i = 0; isset($type_parts[$i]); $i++) {
             $type_part = $type_parts[$i];

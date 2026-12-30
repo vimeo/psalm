@@ -253,7 +253,7 @@ final class IncDecExpressionAnalyzer
      */
     private static function mayBeNonNumericString(Union $type): bool
     {
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if ($atomic instanceof TString
                 && !$atomic instanceof TNumericString
                 && !($atomic instanceof TLiteralString && is_numeric($atomic->value))

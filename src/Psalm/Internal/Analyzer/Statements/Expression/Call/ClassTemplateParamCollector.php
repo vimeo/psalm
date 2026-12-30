@@ -469,7 +469,7 @@ final class ClassTemplateParamCollector
 
         $types = [];
 
-        foreach ($extended_type->getAtomicTypes() as $atomic_type) {
+        foreach ($extended_type->getAtomics() as $atomic_type) {
             if (!ConstFetchAnalyzer::isConstantType($codebase, $atomic_type)) {
                 $types[] = $atomic_type;
                 continue;

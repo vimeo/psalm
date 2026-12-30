@@ -284,7 +284,7 @@ final class TGenericObject extends TNamedObject
 
         $keys = [];
 
-        foreach ($type_param->getAtomicTypes() as $atomic_type) {
+        foreach ($type_param->getAtomics() as $atomic_type) {
             $key = match (true) {
                 $atomic_type instanceof TLiteralInt => 'int',
                 $atomic_type instanceof TLiteralFloat => 'float',
@@ -533,7 +533,7 @@ final class TGenericObject extends TNamedObject
             }
 
             $collector = new TemplateTypeCollector(true);
-            $collector->traverseArray($type_param->getAtomicTypes());
+            $collector->traverseArray($type_param->getAtomics());
 
             foreach ($collector->getTemplateTypes() as $template) {
                 $binding = $template_result->star_bindings[$template->param_name][$template->defining_class] ?? null;

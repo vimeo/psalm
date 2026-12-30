@@ -59,7 +59,7 @@ final class UnaryPlusMinusAnalyzer
             // -PHP_INT_MIN is a float, so negating an int that may be PHP_INT_MIN may overflow
             $may_overflow = false;
 
-            foreach ($stmt_expr_type->getAtomicTypes() as $type_part) {
+            foreach ($stmt_expr_type->getAtomics() as $type_part) {
                 self::addResultTypes($type_part, $stmt instanceof UnaryMinus, $may_overflow, $acceptable_types);
             }
 
@@ -108,7 +108,7 @@ final class UnaryPlusMinusAnalyzer
         } elseif ($type_part instanceof TInt || $type_part instanceof TFloat) {
             $result_types[] = $is_minus ? self::negate($type_part, $may_overflow) : $type_part;
         } elseif ($type_part instanceof TTemplateParam) {
-            foreach ($type_part->as->getAtomicTypes() as $as_type_part) {
+            foreach ($type_part->as->getAtomics() as $as_type_part) {
                 self::addResultTypes($as_type_part, $is_minus, $may_overflow, $result_types);
             }
         } elseif ($type_part instanceof TNamedObject && ArithmeticOpAnalyzer::overloadsOperators($type_part->value)) {

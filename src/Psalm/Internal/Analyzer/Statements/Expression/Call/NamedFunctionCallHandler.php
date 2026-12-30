@@ -463,7 +463,7 @@ final class NamedFunctionCallHandler
                 // array_values() makes the next append use the key after the last item, whatever unset() removed
                 && ($function_id !== 'array_values'
                     || array_all(
-                        $first_arg_type->getAtomicTypes(),
+                        $first_arg_type->getAtomics(),
                         static fn(Atomic $type): bool => (!$type instanceof TArray && !$type instanceof TKeyedArray)
                             || $type->next_key === null,
                     ))
@@ -1072,7 +1072,7 @@ final class NamedFunctionCallHandler
             ) {
                 $class_string_types = [];
 
-                foreach ($var_type->getAtomicTypes() as $class_type) {
+                foreach ($var_type->getAtomics() as $class_type) {
                     $bound = $class_type instanceof TTemplateParam && $class_type->as->isSingleAtomic()
                         ? $class_type->as->getSingleAtomic()
                         : $class_type;

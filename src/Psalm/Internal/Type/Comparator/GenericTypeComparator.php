@@ -637,7 +637,7 @@ final class GenericTypeComparator
 
         $arms = [];
 
-        foreach ($input_param->getAtomicTypes() as $arm) {
+        foreach ($input_param->getAtomics() as $arm) {
             if (self::getOwnTemplates($codebase, $input_type_part, new Union([$arm])) === []) {
                 $arms[] = $arm;
             }
@@ -675,7 +675,7 @@ final class GenericTypeComparator
         Union $input_param,
         Union $container_param,
     ): bool {
-        foreach ($input_param->getAtomicTypes() as $arm) {
+        foreach ($input_param->getAtomics() as $arm) {
             if ($arm instanceof TTemplateParam
                 && self::getOwnTemplates($codebase, $input_type_part, new Union([$arm])) !== []
                 && UnionTypeComparator::isContainedBy($codebase, $container_param, $arm->as)
@@ -811,7 +811,7 @@ final class GenericTypeComparator
         }
 
         $enum_names = [];
-        foreach ($container_param->getAtomicTypes() as $container_atomic) {
+        foreach ($container_param->getAtomics() as $container_atomic) {
             if ($container_atomic::class === TNamedObject::class && !$container_atomic->extra_types) {
                 $enum_names[strtolower($container_atomic->value)] = true;
             }
@@ -820,7 +820,7 @@ final class GenericTypeComparator
         $literals = [];
         $has_other_parts = false;
 
-        foreach ($input_param->getAtomicTypes() as $input_atomic) {
+        foreach ($input_param->getAtomics() as $input_atomic) {
             $input_part = new Union([$input_atomic]);
 
             if ($input_atomic instanceof TEnumCase

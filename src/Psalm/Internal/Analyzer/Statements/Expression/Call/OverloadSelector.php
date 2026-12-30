@@ -156,9 +156,9 @@ final class OverloadSelector
 
         $atomic_types = [];
 
-        foreach ($param_type->getAtomicTypes() as $param_atomic_type) {
+        foreach ($param_type->getAtomics() as $param_atomic_type) {
             if ($param_atomic_type instanceof TTemplateParam) {
-                foreach ($param_atomic_type->as->getAtomicTypes() as $bound_atomic_type) {
+                foreach ($param_atomic_type->as->getAtomics() as $bound_atomic_type) {
                     $atomic_types[] = $bound_atomic_type;
                 }
             } elseif ($relax_static && $param_atomic_type instanceof TNamedObject && $param_atomic_type->is_static) {

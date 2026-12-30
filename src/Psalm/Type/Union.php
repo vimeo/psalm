@@ -13,8 +13,10 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TTypeAlias;
 
+use function array_key_first;
 use function array_keys;
 use function array_values;
+use function count;
 use function implode;
 use function ksort;
 
@@ -169,10 +171,32 @@ class Union implements TypeNode
     }
 
     /**
+     * The atomic types by key, or the only one: most unions have one, and an array takes more room than the union
+     *
      * @psalm-readonly
-     * @var non-empty-array<string, Atomic>
+     * @var Atomic|non-empty-array<string, Atomic>
      */
-    private array $types;
+    private Atomic|array $types;
+
+    /**
+     * @param non-empty-array<Atomic> $types
+     * @return Atomic|non-empty-array<string, Atomic>
+     * @psalm-pure
+     */
+    private static function packTypes(array $types): Atomic|array
+    {
+        if (count($types) === 1) {
+            return $types[array_key_first($types)];
+        }
+
+        $keyed_types = [];
+
+        foreach ($types as $type) {
+            $keyed_types[$type->getKey()] = $type;
+        }
+
+        return count($keyed_types) === 1 ? $keyed_types[array_key_first($keyed_types)] : $keyed_types;
+    }
 
     /**
      * The flags of the type: a bit of each of the constants of Union, packed in one property as there are millions
@@ -496,7 +520,12 @@ class Union implements TypeNode
      */
     public function setTypes(array $types): self
     {
-        if ($types === $this->types) {
+        $current_types = $this->types;
+
+        if ($current_types instanceof Atomic
+            ? count($types) === 1 && $types[array_key_first($types)] === $current_types
+            : $types === $current_types
+        ) {
             return $this;
         }
 
@@ -515,13 +544,13 @@ class Union implements TypeNode
      */
     public function forgetMixedNumber(): self
     {
-        $mixed = $this->types['mixed'] ?? null;
+        $mixed = $this->getAtomicType('mixed');
 
         if (!$mixed instanceof TMixed || !$mixed->is_number) {
             return $this;
         }
 
-        return $this->setTypes(['mixed' => new TMixed($mixed->from_loop_isset, $mixed->from_docblock)] + $this->types);
+        return $this->setTypes(['mixed' => new TMixed($mixed->from_loop_isset, $mixed->from_docblock)] + $this->getAtomicTypes());
     }
 
     /**
@@ -530,7 +559,7 @@ class Union implements TypeNode
      */
     public function getBuilder(): MutableUnion
     {
-        return new MutableUnion($this->types, $this->getNonDefaultProperties());
+        return new MutableUnion($this->getAtomics(), $this->getNonDefaultProperties());
     }
 
     /**
@@ -554,7 +583,7 @@ class Union implements TypeNode
     {
         $result = true;
         $changed = false;
-        $types = $node->types;
+        $types = $node->getAtomics();
         foreach ($types as $key => $type) {
             $type_orig = $type;
             $result = $visitor->traverse($type);

@@ -281,7 +281,7 @@ final class InsecureCallAnalyzer
         $weak_literal = null;
         $can_be_strong = false;
 
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if ($atomic instanceof TLiteralString && preg_match($weak_pattern, $atomic->value) === 1) {
                 $weak_literal ??= $atomic->value;
             } else {
@@ -317,7 +317,7 @@ final class InsecureCallAnalyzer
 
         $storage_provider = $statements_analyzer->codebase->classlike_storage_provider;
 
-        foreach ($enum_type->getAtomicTypes() as $atomic) {
+        foreach ($enum_type->getAtomics() as $atomic) {
             if (!$atomic instanceof TNamedObject
                 || $atomic instanceof TEnumCase
                 || !$storage_provider->has($atomic->value)
@@ -387,7 +387,7 @@ final class InsecureCallAnalyzer
 
         $set = 0;
 
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if ($atomic instanceof TLiteralInt) {
                 $set |= $atomic->value;
             }

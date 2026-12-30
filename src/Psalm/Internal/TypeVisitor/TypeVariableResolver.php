@@ -202,7 +202,7 @@ final class TypeVariableResolver extends MutableTypeVisitor
                 $construction_site_only,
                 $nested_unrolling,
                 $from_call,
-            ) ?? array_values($resolved->getAtomicTypes());
+            ) ?? array_values($resolved->getAtomics());
 
             foreach ($resolved_atomics as $resolved_atomic) {
                 $resolved_types[] = $resolved_atomic;
@@ -295,7 +295,7 @@ final class TypeVariableResolver extends MutableTypeVisitor
         /** @var array<int, array{Atomic, array<string, true>}> */
         $replacements = [];
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             $resolved_atomics = $atomic_type instanceof TTypeVariable
                 ? self::resolveAtomics(
                     [$atomic_type],

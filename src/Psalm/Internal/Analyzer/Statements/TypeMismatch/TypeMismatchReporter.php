@@ -270,11 +270,11 @@ abstract class TypeMismatchReporter
      */
     private static function typeAcceptsFalse(Union $type): bool
     {
-        if ($type->isFalsable() || isset($type->getAtomicTypes()['bool']) || $type->hasScalar()) {
+        if ($type->isFalsable() || $type->hasType('bool') || $type->hasScalar()) {
             return true;
         }
 
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if ($atomic instanceof TConditional
                 && (self::typeAcceptsFalse($atomic->if_type) || self::typeAcceptsFalse($atomic->else_type))
             ) {
@@ -293,7 +293,7 @@ abstract class TypeMismatchReporter
      */
     final protected function expectsTypeVariable(): bool
     {
-        foreach ($this->expected_type->getAtomicTypes() as $atomic_type) {
+        foreach ($this->expected_type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TTypeVariable) {
                 return true;
             }
@@ -314,7 +314,7 @@ abstract class TypeMismatchReporter
             return false;
         }
 
-        foreach ($this->expected_type->getAtomicTypes() as $atomic_type) {
+        foreach ($this->expected_type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam
                 && AtomicTypeComparator::isContainedBy(
                     $this->statements_analyzer->codebase,

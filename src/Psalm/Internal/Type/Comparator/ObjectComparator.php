@@ -46,8 +46,8 @@ final class ObjectComparator
         if ($container_type_part instanceof TTemplateParam
             && $input_type_part instanceof TTemplateParam
             && $container_type_part->defining_class !== $input_type_part->defining_class
-            && 1 === count($container_type_part->as->getAtomicTypes())
-            && 1 === count($input_type_part->as->getAtomicTypes())
+            && 1 === count($container_type_part->as->getAtomics())
+            && 1 === count($input_type_part->as->getAtomics())
             // FIXME Missing analysis for additional cases, for example :
             // - input from a parameter in a static function that is defined in the container class
             // - input and container are both defined on function parameters
@@ -224,7 +224,7 @@ final class ObjectComparator
                 continue;
             }
 
-            foreach ($type->as->getAtomicTypes() as $as_atomic_type) {
+            foreach ($type->as->getAtomics() as $as_atomic_type) {
                 if ($as_atomic_type instanceof TTemplateParam) {
                     $intersection_types[$key] = $type->replaceAs($as_atomic_type->as);
                     $intersection_types += self::getIntersectionTypesWithBounds($as_atomic_type, $is_intersected);
@@ -295,7 +295,7 @@ final class ObjectComparator
 
                 return ($input_is_of_function && $container_is_of_function && $input_owner !== $container_owner)
                     || array_any(
-                        $intersection_input_type->as->getAtomicTypes(),
+                        $intersection_input_type->as->getAtomics(),
                         static fn(Atomic $input_as_atomic): bool
                             => $input_as_atomic->equals($intersection_container_type, false),
                     );

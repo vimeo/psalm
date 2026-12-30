@@ -388,7 +388,7 @@ final class ArgumentAnalyzer
             return false;
         }
 
-        foreach (ArrayAnalyzer::getUnpackedType($codebase, $arg_value_type)->getAtomicTypes() as $atomic_type) {
+        foreach (ArrayAnalyzer::getUnpackedType($codebase, $arg_value_type)->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray
                 && ($atomic_type->is_list || !$atomic_type->fallback_params)
             ) {
@@ -441,7 +441,7 @@ final class ArgumentAnalyzer
             return false;
         }
 
-        foreach (ArrayAnalyzer::getUnpackedType($codebase, $arg_value_type)->getAtomicTypes() as $atomic_type) {
+        foreach (ArrayAnalyzer::getUnpackedType($codebase, $arg_value_type)->getAtomics() as $atomic_type) {
             if (!$atomic_type instanceof TKeyedArray
                 || !self::hasValueForParam($atomic_type, $function_param, $unpacked_argument_offset, $function_params)
             ) {
@@ -802,7 +802,7 @@ final class ArgumentAnalyzer
         $codebase = $statements_analyzer->codebase;
         $arg_type_param = null;
 
-        foreach ($arg_value_type->getAtomicTypes() as $arg_atomic_type) {
+        foreach ($arg_value_type->getAtomics() as $arg_atomic_type) {
             if ($arg_atomic_type instanceof TKeyedArray) {
                 $positional_shape = self::getPositionalShape($arg_atomic_type, $function_param);
 
@@ -976,7 +976,7 @@ final class ArgumentAnalyzer
         $codebase = $statements_analyzer->codebase;
         $unpacked_atomic_array = self::getPositionalShape($arg_value_type->getArray(), $function_param);
 
-        foreach ($arg_value_type->getAtomicTypes() as $unpacked_atomic_type) {
+        foreach ($arg_value_type->getAtomics() as $unpacked_atomic_type) {
             if (!$unpacked_atomic_type instanceof TClassStringMap
                 && !$unpacked_atomic_type instanceof TMixed
                 && !$unpacked_atomic_type->isIterable($codebase)
@@ -1026,7 +1026,7 @@ final class ArgumentAnalyzer
         }
 
         // the iterators of the union pass their values too
-        foreach ($arg_value_type->getAtomicTypes() as $unpacked_atomic_type) {
+        foreach ($arg_value_type->getAtomics() as $unpacked_atomic_type) {
             if ($unpacked_atomic_type !== $arg_value_type->getArray()
                 && $unpacked_atomic_type->isIterable($codebase)
             ) {
@@ -1090,7 +1090,7 @@ final class ArgumentAnalyzer
         $invalid_key = false;
         $invalid_string_key = false;
         $possibly_matches = false;
-        foreach ($arg_value_type->getAtomicTypes() as $atomic_type) {
+        foreach ($arg_value_type->getAtomics() as $atomic_type) {
             if (!$atomic_type->isIterable($codebase)) {
                 $non_iterable = true;
             } else {
@@ -1281,7 +1281,7 @@ final class ArgumentAnalyzer
 
         $naming_type = self::atBounds($codebase, new Union($naming_types));
 
-        foreach ($arg_type->getAtomicTypes() as $arg_atomic) {
+        foreach ($arg_type->getAtomics() as $arg_atomic) {
             $comparison_result = new TypeComparisonResult();
 
             if (UnionTypeComparator::isContainedBy(
@@ -1743,7 +1743,7 @@ final class ArgumentAnalyzer
             $param_type = self::resolveTypeVariablesInCallables($param_type, $input_type, $codebase);
         }
 
-        foreach ($param_type->getAtomicTypes() as $param_atomic_type) {
+        foreach ($param_type->getAtomics() as $param_atomic_type) {
             if ($param_atomic_type instanceof TCallable
                 || $param_atomic_type instanceof TClosure
                 || $param_atomic_type instanceof TCallableString
@@ -1755,7 +1755,7 @@ final class ArgumentAnalyzer
                     ? null
                     : $input_expr->getAttribute(HighOrderFunctionArgHandler::ORIGINAL_ARG_TYPE_ATTRIBUTE);
 
-                foreach (($original_input_type ?? $input_type)->getAtomicTypes() as $input_atomic_type) {
+                foreach (($original_input_type ?? $input_type)->getAtomics() as $input_atomic_type) {
                     if ($input_atomic_type instanceof TLiteralString) {
                         CallableStringResolver::resolveUse(
                             $statements_analyzer,
@@ -1888,7 +1888,7 @@ final class ArgumentAnalyzer
             $callable_input_type,
             $param_type,
             true,
-            !isset($param_type->getAtomicTypes()['true']),
+            !$param_type->hasType('true'),
             $union_comparison_results,
         );
 
@@ -2001,7 +2001,7 @@ final class ArgumentAnalyzer
 
             $callable_input_type = self::getCallablePairOfScope($codebase, $input_type, $context->self);
 
-            foreach ($callable_input_type->getAtomicTypes() as $input_type_part) {
+            foreach ($callable_input_type->getAtomics() as $input_type_part) {
                 if ($input_type_part instanceof TKeyedArray) {
                     $pairs = CallableTypeComparator::expandUnionBoundClassStringPair($input_type_part)
                         ?? [$input_type_part];
@@ -2165,11 +2165,11 @@ final class ArgumentAnalyzer
      */
     private static function castsToANumericString(Union $input_type, Union $param_type, Union $signature_type): bool
     {
-        if (!$signature_type->isSingleAndMaybeNullable() || !isset($signature_type->getAtomicTypes()['string'])) {
+        if (!$signature_type->isSingleAndMaybeNullable() || !$signature_type->hasType('string')) {
             return false;
         }
 
-        foreach ($param_type->getAtomicTypes() as $param_atomic_type) {
+        foreach ($param_type->getAtomics() as $param_atomic_type) {
             if (!$param_atomic_type instanceof TNumericString && !$param_atomic_type instanceof TNull) {
                 return false;
             }
@@ -2177,7 +2177,7 @@ final class ArgumentAnalyzer
 
         $has_number = false;
 
-        foreach ($input_type->getAtomicTypes() as $input_atomic_type) {
+        foreach ($input_type->getAtomics() as $input_atomic_type) {
             // a null or a false next to a number is reported on its own
             if ($input_atomic_type instanceof TNull || $input_atomic_type instanceof TFalse) {
                 continue;
@@ -2354,7 +2354,7 @@ final class ArgumentAnalyzer
      */
     private static function acceptsAStringThatIsNoClassString(Union $type, string $literal): bool
     {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TLiteralString) {
                 if ($atomic_type->value === $literal) {
                     return true;
@@ -2392,7 +2392,7 @@ final class ArgumentAnalyzer
     ): void {
         $codebase = $statements_analyzer->codebase;
 
-        foreach ($param_type->getAtomicTypes() as $param_type_part) {
+        foreach ($param_type->getAtomics() as $param_type_part) {
             if ($param_type_part instanceof TClassString
                 && $input_expr instanceof PhpParser\Node\Scalar\String_
                 && $param_type->isSingleAtomic()
@@ -2411,7 +2411,7 @@ final class ArgumentAnalyzer
             } elseif ($param_type_part instanceof TArray
                 && $input_expr instanceof PhpParser\Node\Expr\Array_
             ) {
-                foreach ($param_type_part->type_params[1]->getAtomicTypes() as $param_array_type_part) {
+                foreach ($param_type_part->type_params[1]->getAtomics() as $param_array_type_part) {
                     if ($param_array_type_part instanceof TClassString) {
                         foreach ($input_expr->items as $item) {
                             if ($item->value instanceof PhpParser\Node\Scalar\String_
@@ -2660,7 +2660,7 @@ final class ArgumentAnalyzer
 
         if (!$input_type_changed && ($param_type->flags & Union::FROM_DOCBLOCK) !== 0 && !$input_type->hasMixed()) {
             $types = $input_type->getAtomicTypes();
-            foreach ($param_type->getAtomicTypes() as $param_atomic_type) {
+            foreach ($param_type->getAtomics() as $param_atomic_type) {
                 if ($param_atomic_type instanceof TGenericObject) {
                     foreach ($types as &$input_atomic_type) {
                         if ($input_atomic_type instanceof TGenericObject
@@ -2823,7 +2823,7 @@ final class ArgumentAnalyzer
      */
     private static function isCappedDelay(Union $type): bool
     {
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if ($atomic->isFromTypeVariable()
                 || !$atomic instanceof TIntRange
                 || $atomic->max_bound === null
@@ -2841,7 +2841,7 @@ final class ArgumentAnalyzer
      */
     private static function hasStringableObject(Union $type): bool
     {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TObjectWithProperties && isset($atomic_type->methods['__tostring'])) {
                 return true;
             }
@@ -2938,7 +2938,7 @@ final class ArgumentAnalyzer
     {
         $value_type = null;
 
-        foreach ($iterable_type->getAtomicTypes() as $atomic_type) {
+        foreach ($iterable_type->getAtomics() as $atomic_type) {
             if ($atomic_type->isIterable($codebase)) {
                 $value_type = Type::combineUnionTypes(
                     $value_type,
@@ -3899,7 +3899,7 @@ final class ArgumentAnalyzer
     public static function mayBeObjectOrOther(Union $type): bool
     {
         return !$type->holdsNoObject() && array_any(
-            $type->getAtomicTypes(),
+            $type->getAtomics(),
             static fn(Atomic $atomic): bool => !$atomic instanceof TNamedObject
                 && !$atomic instanceof TObject
                 && !$atomic instanceof TNull
@@ -3915,7 +3915,7 @@ final class ArgumentAnalyzer
     public static function mayBeObject(Union $type): bool
     {
         return $type->isFromTypeVariable() || array_any(
-            $type->getAtomicTypes(),
+            $type->getAtomics(),
             static fn(Atomic $atomic): bool => !$atomic instanceof Scalar
                 && !$atomic instanceof TNull
                 && !$atomic instanceof TArray
@@ -4370,7 +4370,7 @@ final class ArgumentAnalyzer
         $changed = false;
         $resolved_atomic_types = [];
 
-        foreach ($param_type->getAtomicTypes() as $atomic_type) {
+        foreach ($param_type->getAtomics() as $atomic_type) {
             if (($atomic_type instanceof TCallable || $atomic_type instanceof TClosure)
                 && ($atomic_type->params !== null || $atomic_type->return_type !== null)
             ) {
@@ -4472,7 +4472,7 @@ final class ArgumentAnalyzer
         Union $all_values_type,
         Codebase $codebase,
     ): bool {
-        foreach ($input_type->getAtomicTypes() as $input_atomic) {
+        foreach ($input_type->getAtomics() as $input_atomic) {
             if (($input_atomic instanceof TCallable || $input_atomic instanceof TClosure)
                 && isset($input_atomic->params[$param_offset]->type)
             ) {

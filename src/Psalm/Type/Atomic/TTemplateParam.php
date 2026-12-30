@@ -131,7 +131,7 @@ final class TTemplateParam extends Atomic
      */
     private static function isMixedBound(Union $bound): bool
     {
-        foreach ($bound->getAtomicTypes() as $atomic) {
+        foreach ($bound->getAtomics() as $atomic) {
             if (!$atomic instanceof TMixed || $atomic instanceof TNonEmptyMixed) {
                 return false;
             }

@@ -365,7 +365,7 @@ final class CastAnalyzer
      */
     public static function getTemplateBoundAtomics(TTemplateParam $template): array
     {
-        $bound_atomics = array_values($template->as->getAtomicTypes());
+        $bound_atomics = array_values($template->as->getAtomics());
 
         if (!$template->extra_types) {
             return $bound_atomics;
@@ -800,7 +800,7 @@ final class CastAnalyzer
             $atomic_type = array_pop($atomic_types);
 
             if ($atomic_type instanceof TTemplateParam) {
-                $atomic_types = [...$atomic_types, ...array_values($atomic_type->as->getAtomicTypes())];
+                $atomic_types = [...$atomic_types, ...array_values($atomic_type->as->getAtomics())];
 
                 continue;
             }
@@ -824,7 +824,7 @@ final class CastAnalyzer
      */
     public static function mayBeString(Union $type): bool
     {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam) {
                 // a template intersected with an object type (`T&Countable`) is an object, whatever its bound
                 foreach ($atomic_type->extra_types as $extra_type) {
@@ -941,7 +941,7 @@ final class CastAnalyzer
                 $object_string = self::castObjectToString($codebase, $atomic_type);
 
                 if ($object_string !== null) {
-                    $castable_types = [...$castable_types, ...array_values($object_string->getAtomicTypes())];
+                    $castable_types = [...$castable_types, ...array_values($object_string->getAtomics())];
 
                     continue;
                 }
@@ -1088,7 +1088,7 @@ final class CastAnalyzer
             return false;
         }
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             $is_non_empty = $atomic_type instanceof TLiteralString
                 ? $atomic_type->value !== ''
                 : $atomic_type instanceof TNonEmptyString
@@ -1670,7 +1670,7 @@ final class CastAnalyzer
             return TaintFlowGraph::ARRAY_CONVERSION_SUFFIX;
         }
 
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if (self::isArray($atomic)
                 || $atomic instanceof TMixed
                 || $atomic instanceof TIterable

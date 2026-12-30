@@ -380,7 +380,7 @@ final class StubsGenerator
         /** @var array<string, PhpParser\Node\Identifier|PhpParser\Node\Name|PhpParser\Node\IntersectionType> $nodes */
         $nodes = [];
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TNull) {
                 continue;
             }
@@ -491,7 +491,7 @@ final class StubsGenerator
      */
     public static function getExpressionFromType(Union $type, bool $allow_new = false) : PhpParser\Node\Expr
     {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TLiteralClassString) {
                 return new VirtualClassConstFetch(new VirtualName('\\' . $atomic_type->value), new VirtualIdentifier('class'));
             }

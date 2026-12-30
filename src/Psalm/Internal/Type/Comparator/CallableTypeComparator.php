@@ -1354,7 +1354,7 @@ final class CallableTypeComparator
             }
 
             if ($calling_method_id || $file_name) {
-                foreach ($lhs->getAtomicTypes() as $lhs_atomic_type) {
+                foreach ($lhs->getAtomics() as $lhs_atomic_type) {
                     if ($lhs_atomic_type instanceof TNamedObject) {
                         $codebase->analyzer->addMixedMemberName(
                             strtolower($lhs_atomic_type->value) . '::',
@@ -1458,19 +1458,19 @@ final class CallableTypeComparator
         $codebase = $statements_analyzer->codebase;
         $non_callable_container_types = [];
 
-        foreach ($container_type->getAtomicTypes() as $container_atomic) {
+        foreach ($container_type->getAtomics() as $container_atomic) {
             if (!$container_atomic instanceof TCallable && !$container_atomic instanceof TCallableString) {
                 $non_callable_container_types[] = $container_atomic;
             }
         }
 
-        if (count($non_callable_container_types) === count($container_type->getAtomicTypes())) {
+        if (count($non_callable_container_types) === count($container_type->getAtomics())) {
             return [];
         }
 
         $not_callable = [];
 
-        foreach ($input_type->getAtomicTypes() as $input_atomic) {
+        foreach ($input_type->getAtomics() as $input_atomic) {
             if (self::isNonStaticMethodNotCallableInScope(
                 $codebase,
                 $input_atomic,

@@ -354,7 +354,7 @@ final class TemplateLowerBoundInference
     ): bool {
         $type_variable_bounds = [];
 
-        foreach ($upper_bound->getAtomicTypes() as $atomic_type) {
+        foreach ($upper_bound->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TTypeVariable) {
                 $type_variable_bounds[] = [$atomic_type->name, new TemplateBound($lower_bound)];
             }

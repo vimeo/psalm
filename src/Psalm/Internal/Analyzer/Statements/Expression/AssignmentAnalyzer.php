@@ -2642,7 +2642,7 @@ final class AssignmentAnalyzer
 
             $item_types = [];
 
-            foreach ($array_type->getAtomicTypes() as $atomic_type) {
+            foreach ($array_type->getAtomics() as $atomic_type) {
                 if ($atomic_type instanceof TMixed) {
                     return Type::getMixed();
                 }
@@ -2676,7 +2676,7 @@ final class AssignmentAnalyzer
             $property_name = $expr->name->name;
             $property_type = null;
 
-            foreach ($object_type->getAtomicTypes() as $atomic_type) {
+            foreach ($object_type->getAtomics() as $atomic_type) {
                 if (!$atomic_type instanceof TNamedObject
                     || !$codebase->classlike_storage_provider->has($atomic_type->value)
                 ) {
@@ -2895,7 +2895,7 @@ final class AssignmentAnalyzer
 
         $keys = [];
 
-        foreach ($key_type->getAtomicTypes() as $key_atomic_type) {
+        foreach ($key_type->getAtomics() as $key_atomic_type) {
             if (!$key_atomic_type instanceof TLiteralInt && !$key_atomic_type instanceof TLiteralString) {
                 return null;
             }
@@ -2905,7 +2905,7 @@ final class AssignmentAnalyzer
 
         $is_set = true;
 
-        foreach ($array_type->getAtomicTypes() as $atomic_type) {
+        foreach ($array_type->getAtomics() as $atomic_type) {
             // the binding makes a null array one that holds the offset ({@see self::makeReferencedArrayNonNull()})
             if (($atomic_type instanceof TArray && $atomic_type->isEmptyArray()) || $atomic_type instanceof TNull) {
                 $is_set = false;
@@ -3015,7 +3015,7 @@ final class AssignmentAnalyzer
                 || $holder_type === null
                 || !$holder_type->isNullable()
                 || !array_all(
-                    $holder_type->getAtomicTypes(),
+                    $holder_type->getAtomics(),
                     static fn(Atomic $atomic): bool => $atomic instanceof TArray
                         || $atomic instanceof TKeyedArray
                         || $atomic instanceof TNull,
@@ -3041,7 +3041,7 @@ final class AssignmentAnalyzer
             return;
         }
 
-        foreach ($root_type->getAtomicTypes() as $atomic_type) {
+        foreach ($root_type->getAtomics() as $atomic_type) {
             if (!$atomic_type instanceof TArray
                 && !$atomic_type instanceof TKeyedArray
                 && !$atomic_type instanceof TNull
@@ -3712,13 +3712,13 @@ final class AssignmentAnalyzer
         // a template as its bound does
         $may_be_string = $fallback_key_type === null && is_string($offset_value);
         $may_be_int = $fallback_key_type === null && !is_string($offset_value);
-        $fallback_keys = $fallback_key_type ? array_values($fallback_key_type->getAtomicTypes()) : [];
+        $fallback_keys = $fallback_key_type ? array_values($fallback_key_type->getAtomics()) : [];
 
         while ($fallback_keys) {
             $fallback_key = array_shift($fallback_keys);
 
             if ($fallback_key instanceof TTemplateParam) {
-                array_push($fallback_keys, ...array_values($fallback_key->as->getAtomicTypes()));
+                array_push($fallback_keys, ...array_values($fallback_key->as->getAtomics()));
 
                 continue;
             }
@@ -3920,7 +3920,7 @@ final class AssignmentAnalyzer
         $has_type_without_key = false;
         $has_other_type = false;
 
-        foreach ($array_type->getAtomicTypes() as $atomic_type) {
+        foreach ($array_type->getAtomics() as $atomic_type) {
             if (($atomic_type instanceof TKeyedArray
                     && !isset($atomic_type->properties[$offset_value])
                     && ($atomic_type->fallback_params === null
@@ -4199,7 +4199,7 @@ final class AssignmentAnalyzer
             $has_shape_with_key = false;
             $may_miss_key = false;
 
-            foreach ($assign_value_type->getAtomicTypes() as $assign_value_atomic_type) {
+            foreach ($assign_value_type->getAtomics() as $assign_value_atomic_type) {
                 if ($assign_value_atomic_type instanceof TKeyedArray
                     && $offset_value !== null
                     && ($shape_item_type = $assign_value_atomic_type->properties[$offset_value] ?? null)
@@ -4392,7 +4392,7 @@ final class AssignmentAnalyzer
             if (($assign_var_type = $statements_analyzer->node_data->getType($assign_var->var))
                 && !$context->ignore_variable_property
             ) {
-                foreach ($assign_var_type->getAtomicTypes() as $type) {
+                foreach ($assign_var_type->getAtomics() as $type) {
                     if ($type instanceof TNamedObject) {
                         $codebase->analyzer->addMixedMemberName(
                             strtolower($type->value) . '::$',

@@ -1264,14 +1264,14 @@ final class DatabaseTaints
     {
         $type = $statements_analyzer->node_data->getType($expr);
 
-        if ($type === null || count($type->getAtomicTypes()) > self::MAX_SQL_LITERALS) {
+        if ($type === null || count($type->getAtomics()) > self::MAX_SQL_LITERALS) {
             return null;
         }
 
         $writes = [];
         $reads = null;
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if (!$atomic_type instanceof TLiteralString) {
                 return null;
             }
@@ -1457,7 +1457,7 @@ final class DatabaseTaints
                 continue;
             }
 
-            foreach ($type->getAtomicTypes() as $atomic) {
+            foreach ($type->getAtomics() as $atomic) {
                 if (!$atomic instanceof TInt && !$atomic instanceof TFloat && !$atomic instanceof TBool
                     && !$atomic instanceof TNull
                 ) {

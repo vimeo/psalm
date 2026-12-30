@@ -383,7 +383,7 @@ final class ReturnsThisAnalyzer
      */
     private static function providesTemplate(Union $type, TTemplateParam $template): bool
     {
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if ($atomic instanceof TTemplateParam && !self::isTemplate(new Union([$atomic]), $template)) {
                 // a parameter of a conditional return type is a template of its own, of the parameter's type
                 if (self::providesTemplate($atomic->as, $template)) {

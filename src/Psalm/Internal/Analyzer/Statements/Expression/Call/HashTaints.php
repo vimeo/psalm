@@ -151,7 +151,7 @@ final class HashTaints
             return false;
         }
 
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if (!$atomic instanceof TLiteralString || preg_match(self::CHECKSUM_ALGORITHMS, $atomic->value) !== 1) {
                 return false;
             }

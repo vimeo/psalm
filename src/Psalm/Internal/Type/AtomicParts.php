@@ -380,7 +380,7 @@ final class AtomicParts
     {
         $array_keys = [];
 
-        foreach ($key->getAtomicTypes() as $atomic) {
+        foreach ($key->getAtomics() as $atomic) {
             if ($atomic instanceof TTemplateParam) {
                 $as = self::getArrayKeys($atomic->as, $codebase);
 
@@ -394,7 +394,7 @@ final class AtomicParts
             $atomic_array_keys = Type::intersectUnionTypes(new Union([$atomic]), Type::getArrayKey(), $codebase);
 
             if ($atomic_array_keys !== null && !$atomic_array_keys->isNever()) {
-                $array_keys = [...$array_keys, ...array_values($atomic_array_keys->getAtomicTypes())];
+                $array_keys = [...$array_keys, ...array_values($atomic_array_keys->getAtomics())];
             }
         }
 

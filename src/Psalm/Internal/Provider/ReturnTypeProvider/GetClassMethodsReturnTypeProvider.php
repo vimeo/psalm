@@ -51,7 +51,7 @@ final class GetClassMethodsReturnTypeProvider implements FunctionReturnTypeProvi
 
         $codebase = $statements_source->getCodebase();
 
-        foreach ($first_arg_type->getAtomicTypes() as $atomic_type) {
+        foreach ($first_arg_type->getAtomics() as $atomic_type) {
             $is_known = $atomic_type instanceof TTemplateParam
                 ? $atomic_type->as->isObjectType()
                 : $atomic_type instanceof TObject

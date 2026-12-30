@@ -972,7 +972,7 @@ final class TaintStore
     private static function getExactNames(Codebase $codebase, Union $type): ?array
     {
         $names = [];
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if ($atomic instanceof TLiteralClassString) {
                 $atomic_names = self::getClassAndDescendants($codebase, $atomic->value, $atomic->definite_class);
             } elseif ($atomic instanceof TTemplateParamClass

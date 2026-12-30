@@ -270,7 +270,7 @@ final class Populator
 
         $types = [];
 
-        foreach ($storage->inheritors->getAtomicTypes() as $type) {
+        foreach ($storage->inheritors->getAtomics() as $type) {
             if ($type instanceof TTypeAlias) {
                 $types = [
                     ...$types,
@@ -378,7 +378,7 @@ final class Populator
 
         // TypeChecker remembers on the type that it checked it without an issue, while a class name is checked again
         // at each place: its casing next to the file's `use` imports, its deprecation, the uses it records
-        if ((new ContainsClassLikeVisitor())->isInAny($type->getAtomicTypes())) {
+        if ((new ContainsClassLikeVisitor())->isInAny($type->getAtomics())) {
             return $type;
         }
 
@@ -509,7 +509,7 @@ final class Populator
     {
         $atomic_types = [];
 
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if (!$atomic instanceof TTypeAlias) {
                 $atomic_types[] = $atomic;
 
@@ -542,7 +542,7 @@ final class Populator
                 return null;
             }
 
-            foreach ($resolved->getAtomicTypes() as $resolved_atomic) {
+            foreach ($resolved->getAtomics() as $resolved_atomic) {
                 $atomic_types[] = $resolved_atomic;
             }
         }
@@ -616,7 +616,7 @@ final class Populator
             if ($iterator_type === null) {
                 $purity = Capabilities::ALL;
             } else {
-                foreach ($iterator_type->getAtomicTypes() as $iterator_atomic_type) {
+                foreach ($iterator_type->getAtomics() as $iterator_atomic_type) {
                     $purity |= $this->getIterationPurityOfType($iterator_atomic_type, $depth + 1);
                 }
             }
@@ -1119,7 +1119,7 @@ final class Populator
     {
         $capabilities = Capabilities::NONE;
 
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if ($atomic instanceof TCapabilities) {
                 $capabilities |= $atomic->capabilities;
             } elseif ($atomic instanceof TTemplateParam) {
@@ -1824,7 +1824,7 @@ final class Populator
     ): Union {
         $extended_types = [];
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam || $atomic_type instanceof TTemplateParamClass) {
                 $referenced_type
                     = $storage->template_extended_params[$atomic_type->defining_class][$atomic_type->param_name]
@@ -1864,7 +1864,7 @@ final class Populator
                         ? []
                         : array_replace_recursive($parent_extended_params, $storage->template_extended_params ?? []);
 
-                    foreach ($referenced_type->getAtomicTypes() as $atomic_referenced_type) {
+                    foreach ($referenced_type->getAtomics() as $atomic_referenced_type) {
                         if (!$atomic_referenced_type instanceof TTemplateParam) {
                             $extended_types[] = Methods::intersectWithMembersOf(
                                 $atomic_type,

@@ -294,7 +294,7 @@ final class UnsetAnalyzer
         $atomic_types = [];
         $changed = false;
 
-        foreach ($object_type->getAtomicTypes() as $atomic_type) {
+        foreach ($object_type->getAtomics() as $atomic_type) {
             $new_atomic_type = self::markShapePropertyUnsetInAtomic($atomic_type, $property_name);
             $changed = $changed || $new_atomic_type !== $atomic_type;
             $atomic_types[] = $new_atomic_type;
@@ -363,7 +363,7 @@ final class UnsetAnalyzer
             // removed from null
             if ($container_type !== null
                 && array_all(
-                    $container_type->getAtomicTypes(),
+                    $container_type->getAtomics(),
                     static fn(Atomic $type): bool => $type instanceof TNull || $type->isObjectType(),
                 )
             ) {
@@ -425,7 +425,7 @@ final class UnsetAnalyzer
             return;
         }
 
-        $array_type = $old_type->getAtomicTypes()['array'] ?? null;
+        $array_type = $old_type->getAtomicType('array');
 
         // the type of the array in the context does not say that it keeps an element of several, or stays a list
         if (($array_type instanceof TNonEmptyArray && max($array_type->count ?? 1, $array_type->min_count ?? 1) > 1)
@@ -490,7 +490,7 @@ final class UnsetAnalyzer
         $key = ArrayAssignmentAnalyzer::getOnlyLiteralKey($key_type);
         $atomic_types = [];
 
-        foreach ($array_type->getAtomicTypes() as $atomic_type) {
+        foreach ($array_type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray && $key === null) {
                 $atomic_types[] = self::removeItemUnderOneOf($atomic_type, $key_type);
             } elseif ($atomic_type instanceof TKeyedArray && $atomic_type->disjoint_shapes !== null) {
@@ -499,7 +499,7 @@ final class UnsetAnalyzer
                 foreach ($atomic_type->disjoint_shapes as $shape) {
                     $shapes_left[] = self::removeItem($shape, $key);
                 }
-                foreach (TypeCombiner::combine($shapes_left, $codebase)->getAtomicTypes() as $shape_left) {
+                foreach (TypeCombiner::combine($shapes_left, $codebase)->getAtomics() as $shape_left) {
                     $atomic_types[] = $shape_left;
                 }
             } elseif ($atomic_type instanceof TKeyedArray) {
@@ -513,7 +513,7 @@ final class UnsetAnalyzer
             }
         }
 
-        return $atomic_types === array_values($array_type->getAtomicTypes())
+        return $atomic_types === array_values($array_type->getAtomics())
             ? $array_type
             : $array_type->setTypes($atomic_types);
     }
@@ -606,7 +606,7 @@ final class UnsetAnalyzer
      */
     private static function canBeKey(Union $key_type, int|string $key): bool
     {
-        foreach ($key_type->getAtomicTypes() as $atomic_type) {
+        foreach ($key_type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TLiteralInt || $atomic_type instanceof TLiteralString) {
                 // PHP takes a decimal integer string as that integer
                 $can_be_key = (string) $atomic_type->value === (string) $key;
@@ -826,14 +826,14 @@ final class UnsetAnalyzer
 
         $atomic_types = [];
         $changed = false;
-        foreach ($array_type->getAtomicTypes() as $atomic_type) {
+        foreach ($array_type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray && $atomic_type->disjoint_shapes !== null && $key !== null) {
                 $changed = true;
                 $shapes = [];
                 foreach ($atomic_type->disjoint_shapes as $shape) {
                     $shapes[] = self::replaceItem($codebase, $shape, $key_type, $key, $element_type, $path);
                 }
-                foreach (TypeCombiner::combine($shapes, $codebase)->getAtomicTypes() as $shape) {
+                foreach (TypeCombiner::combine($shapes, $codebase)->getAtomics() as $shape) {
                     $atomic_types[] = $shape;
                 }
                 continue;

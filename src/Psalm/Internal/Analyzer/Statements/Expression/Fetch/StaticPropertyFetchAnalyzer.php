@@ -848,7 +848,7 @@ final class StaticPropertyFetchAnalyzer
     {
         $receiver_types = [];
 
-        foreach ($class_type->getAtomicTypes() as $atomic_type) {
+        foreach ($class_type->getAtomics() as $atomic_type) {
             $object_types = [];
 
             if ($atomic_type instanceof TTemplateParam) {
@@ -939,7 +939,7 @@ final class StaticPropertyFetchAnalyzer
         if ($class_type instanceof TDependentGetClass) {
             $fq_class_names = [];
 
-            foreach ($class_type->as_type->getAtomicTypes() as $object_type) {
+            foreach ($class_type->as_type->getAtomics() as $object_type) {
                 if (!$object_type instanceof TNamedObject) {
                     return null;
                 }

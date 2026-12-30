@@ -214,7 +214,7 @@ final class TTypeVariable extends Atomic
 
         try {
             foreach ($this->bounds->lower_bounds as $bound) {
-                foreach ($bound->type->getAtomicTypes() as $atomic_type) {
+                foreach ($bound->type->getAtomics() as $atomic_type) {
                     if (!$atomic_type instanceof TNever
                         && !($atomic_type instanceof TTypeVariable && $atomic_type->isNeverBound())
                     ) {

@@ -2047,7 +2047,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return false;
         }
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if (!$atomic_type instanceof TNamedObject) {
                 continue;
             }

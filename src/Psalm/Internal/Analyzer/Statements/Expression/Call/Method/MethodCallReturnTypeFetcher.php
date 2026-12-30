@@ -357,7 +357,7 @@ final class MethodCallReturnTypeFetcher
 
         $types = [];
 
-        foreach ($return_type->getAtomicTypes() as $atomic) {
+        foreach ($return_type->getAtomics() as $atomic) {
             $types[] = $atomic instanceof TKeyedArray && $atomic->is_list ? $atomic->setNonEmpty() : $atomic;
         }
 

@@ -699,7 +699,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         $widened = [];
         $changed = false;
 
-        foreach ($type->getAtomicTypes() as $original) {
+        foreach ($type->getAtomics() as $original) {
             $atomic = $original;
 
             if ($atomic instanceof TLiteralClassString) {
@@ -893,7 +893,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             return $type;
         }
 
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if ($atomic instanceof TNonEmptyMixed) {
                 return $type->getBuilder()
                     ->addType(new TMixed($atomic->from_loop_isset, $atomic->from_docblock))
@@ -1467,7 +1467,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     private static function forgetVarsNotCaptured(Context $use_context): void
     {
         foreach ($use_context->vars_in_scope as $var_id => $type) {
-            foreach ($type->getAtomicTypes() as $atomic_type) {
+            foreach ($type->getAtomics() as $atomic_type) {
                 if ($atomic_type instanceof DependentType
                     && (!isset($use_context->vars_in_scope[$atomic_type->getVarId()])
                         || isset($use_context->captured_by_ref[$atomic_type->getVarId()]))
@@ -1585,7 +1585,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             return false;
         }
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if (!$atomic_type instanceof TNamedObject) {
                 return false;
             }

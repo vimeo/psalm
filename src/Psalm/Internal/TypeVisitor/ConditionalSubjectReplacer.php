@@ -35,7 +35,7 @@ final class ConditionalSubjectReplacer extends MutableTypeVisitor
     ) {
         $subject_ids = [];
 
-        foreach ($subject_type->getAtomicTypes() as $subject_atomic_type) {
+        foreach ($subject_type->getAtomics() as $subject_atomic_type) {
             $subject_ids[$subject_atomic_type->getId()] = true;
         }
 
@@ -54,19 +54,19 @@ final class ConditionalSubjectReplacer extends MutableTypeVisitor
 
         $kept_types = [];
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if (!isset($this->subject_ids[$atomic_type->getId()])) {
                 $kept_types[] = $atomic_type;
             }
         }
 
         // only the whole subject, e.g. all of `key-of<T>|value-of<T>`
-        if (count($type->getAtomicTypes()) - count($kept_types) !== count($this->subject_ids)) {
+        if (count($type->getAtomics()) - count($kept_types) !== count($this->subject_ids)) {
             return null;
         }
 
         $type = $type->setTypes(TypeCombiner::combine(
-            [...$kept_types, ...array_values($this->replacement_type->getAtomicTypes())],
+            [...$kept_types, ...array_values($this->replacement_type->getAtomics())],
             $this->codebase,
         )->getAtomicTypes());
 

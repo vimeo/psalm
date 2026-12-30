@@ -81,7 +81,7 @@ final class ArrayIntersectKeyReturnTypeProvider implements FunctionReturnTypePro
 
             $kept = [];
 
-            foreach ($other->getGenericKeyType()->getAtomicTypes() as $other_key) {
+            foreach ($other->getGenericKeyType()->getAtomics() as $other_key) {
                 if (UnionTypeComparator::isContainedBy($codebase, new Union([$other_key]), $key_type)) {
                     $kept[] = $other_key;
                 }

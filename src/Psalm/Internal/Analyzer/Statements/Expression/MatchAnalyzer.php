@@ -355,7 +355,7 @@ final class MatchAnalyzer
                     && AtomicKind::isSingleValue($cond_type->getSingleAtomic());
             });
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TNull) {
                 $only_null_or_bool = $only_null_or_bool && ($type->flags & Union::IGNORE_NULLABLE_ISSUES) === 0;
             } elseif ($atomic_type instanceof TBool) {

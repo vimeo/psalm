@@ -46,13 +46,13 @@ final class StrlenReturnTypeProvider implements FunctionReturnTypeProviderInterf
         $statements_source = $event->getStatementsSource();
         $string_type = $statements_source->getNodeTypeProvider()->getType($call_args[0]->value);
 
-        if ($string_type === null || count($string_type->getAtomicTypes()) > self::MAX_LITERALS) {
+        if ($string_type === null || count($string_type->getAtomics()) > self::MAX_LITERALS) {
             return null;
         }
 
         $lengths = [];
 
-        foreach ($string_type->getAtomicTypes() as $atomic_type) {
+        foreach ($string_type->getAtomics() as $atomic_type) {
             if (!$atomic_type instanceof TLiteralString) {
                 return null;
             }

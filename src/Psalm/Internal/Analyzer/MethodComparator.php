@@ -1198,7 +1198,7 @@ final class MethodComparator
     {
         $capabilities = Capabilities::NONE;
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             $capabilities |= $atomic_type instanceof TConditional
                 ? self::getLeastCapabilities($atomic_type->if_type)
                     & self::getLeastCapabilities($atomic_type->else_type)
@@ -1234,7 +1234,7 @@ final class MethodComparator
                 continue;
             }
 
-            foreach ($bound_type->getAtomicTypes() as $bound_atomic) {
+            foreach ($bound_type->getAtomics() as $bound_atomic) {
                 // the extended params chain the templates: Iterator's may be that of an abstract parent, which the
                 // class binds in turn
                 while ($bound_atomic instanceof TTemplateParam
@@ -1963,7 +1963,7 @@ final class MethodComparator
         Union $implementer_type,
     ): bool {
         return array_any(
-            $guide_type->getAtomicTypes(),
+            $guide_type->getAtomics(),
             static fn(Atomic $part): bool => ($part::class === TBool::class || $part instanceof TIntRange)
                 && !UnionTypeComparator::isContainedBy($codebase, new Union([$part]), $implementer_type),
         );
@@ -2276,7 +2276,7 @@ final class MethodComparator
         $atomic_types = [];
         $changed = false;
 
-        foreach ($return_type->getAtomicTypes() as $atomic_type) {
+        foreach ($return_type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TConditional
                 && str_starts_with($atomic_type->param_name, 'TGeneratedFromParam')
                 && ($guide_param_type = $this->guide_method_storage->params[
@@ -2301,7 +2301,7 @@ final class MethodComparator
                 );
 
                 if (UnionTypeComparator::isContainedBy($this->codebase, $guide_values, $condition)) {
-                    $atomic_types = [...$atomic_types, ...array_values($atomic_type->if_type->getAtomicTypes())];
+                    $atomic_types = [...$atomic_types, ...array_values($atomic_type->if_type->getAtomics())];
                     $changed = true;
 
                     continue;
@@ -2313,7 +2313,7 @@ final class MethodComparator
                     $condition,
                     coerced_parts_match: true,
                 )) {
-                    $atomic_types = [...$atomic_types, ...array_values($atomic_type->else_type->getAtomicTypes())];
+                    $atomic_types = [...$atomic_types, ...array_values($atomic_type->else_type->getAtomics())];
                     $changed = true;
 
                     continue;
@@ -2567,7 +2567,7 @@ final class MethodComparator
                 $builder->removeType($k);
 
                 // a bound may be another template of the method
-                foreach (self::replaceFunctionTemplatesWithBounds($t->as)->getAtomicTypes() as $as_t) {
+                foreach (self::replaceFunctionTemplatesWithBounds($t->as)->getAtomics() as $as_t) {
                     $builder->addType($as_t);
                 }
             }

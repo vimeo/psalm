@@ -68,7 +68,7 @@ final class BasenameReturnTypeProvider implements FunctionReturnTypeProviderInte
             $generic = false;
             $non_empty = false;
             if ($union !== null) {
-                foreach ($union->getAtomicTypes() as $atomic) {
+                foreach ($union->getAtomics() as $atomic) {
                     if ($atomic instanceof Type\Atomic\TNonFalsyString) {
                         continue;
                     }

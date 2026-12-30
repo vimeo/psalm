@@ -62,7 +62,7 @@ final class ArrayFindReturnTypeProvider implements FunctionReturnTypeProviderInt
         $is_key = $event->getFunctionId() === 'array_find_key';
         $found_type = Type::getNever();
 
-        foreach ($array_type->getAtomicTypes() as $atomic_type) {
+        foreach ($array_type->getAtomics() as $atomic_type) {
             $array = ArrayType::infer($atomic_type);
 
             if (!$array) {

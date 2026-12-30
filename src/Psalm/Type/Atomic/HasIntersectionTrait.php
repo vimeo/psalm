@@ -221,7 +221,7 @@ trait HasIntersectionTrait
                     $codebase,
                 );
 
-                foreach ($template_type->getAtomicTypes() as $template_type_part) {
+                foreach ($template_type->getAtomics() as $template_type_part) {
                     if ($template_type_part instanceof TNamedObject
                         || $template_type_part instanceof TTemplateParam
                         || ($template_type->isSingleAtomic()

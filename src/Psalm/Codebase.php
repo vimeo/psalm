@@ -2941,7 +2941,7 @@ final class Codebase
 
         $type = TypeParser::parseTypeId($type_string);
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TNamedObject) {
                 try {
                     $class_storage = $this->classlike_storage_provider->get($atomic_type->value);
@@ -3302,7 +3302,7 @@ final class Codebase
     public function getCompletionItemsForType(Union $type): array
     {
         $completion_items = [];
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TBool) {
                 $bools = $atomic_type instanceof TTrue || $atomic_type instanceof TFalse
                     ? [(string) $atomic_type]
@@ -3362,7 +3362,7 @@ final class Codebase
     ): array {
         $completion_items = [];
         $type = TypeParser::parseTypeId($type_string);
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray) {
                 foreach ($atomic_type->properties as $property_name => $property) {
                     $completion_items[] = new CompletionItem(
@@ -4155,7 +4155,7 @@ final class Codebase
             }
 
             $min = null;
-            foreach ($type->getAtomicTypes() as $atomic) {
+            foreach ($type->getAtomics() as $atomic) {
                 if ($atomic instanceof TLiteralInt) {
                     $atomic_min = $atomic->value;
                 } elseif ($atomic instanceof TIntRange && $atomic->min_bound !== null) {

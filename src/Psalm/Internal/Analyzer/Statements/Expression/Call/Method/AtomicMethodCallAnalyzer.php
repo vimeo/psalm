@@ -255,7 +255,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         if ($type instanceof TTemplateParam) {
             $is_intersection = $is_intersection || $type->extra_types !== [];
-            $bounds = array_values($type->as->getAtomicTypes());
+            $bounds = array_values($type->as->getAtomics());
 
             // `T&Foo` with `T of A|null` is never null
             if ($is_intersection) {
@@ -1299,7 +1299,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                         // that of the whole receiver, so that all its parts give one message
                         $known_type = $lhs_type_part instanceof TObject
                             && !array_any(
-                                $lhs_type->getAtomicTypes(),
+                                $lhs_type->getAtomics(),
                                 static fn(Atomic $part): bool => $part instanceof TMixed
                                     || ($part instanceof TTemplateParam
                                         && ($part->as->hasMixed() || $part->as->hasTemplate())),

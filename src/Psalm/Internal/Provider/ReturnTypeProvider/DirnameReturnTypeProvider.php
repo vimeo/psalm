@@ -43,7 +43,7 @@ final class DirnameReturnTypeProvider implements FunctionReturnTypeProviderInter
         $union = $node_type_provider->getType($call_args[0]->value);
         $generic = false;
         if ($union !== null) {
-            foreach ($union->getAtomicTypes() as $atomic) {
+            foreach ($union->getAtomics() as $atomic) {
                 if ($atomic instanceof Type\Atomic\TNonFalsyString) {
                     continue;
                 }

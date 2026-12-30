@@ -1416,7 +1416,7 @@ final class ClassLikeNodeScanner
                 );
 
                 $converted_aliases[$key] = new ClassTypeAlias(
-                    array_values($union->getAtomicTypes()),
+                    array_values($union->getAtomics()),
                     $union->int_mask_bits,
                     $template_params,
                 );
@@ -1662,7 +1662,7 @@ final class ClassLikeNodeScanner
 
         $counts = [];
 
-        foreach ($union_type->getAtomicTypes() as $atomic_type) {
+        foreach ($union_type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TNamedObject
                 && !isset($related_classes[strtolower($atomic_type->value)])
                 && !isset($related_classes[

@@ -63,7 +63,7 @@ final class ReturnTypeVariables
         $atomic_types = [];
         $opened = false;
 
-        foreach ($return_type->getAtomicTypes() as $atomic_type) {
+        foreach ($return_type->getAtomics() as $atomic_type) {
             $class_name = $atomic_type instanceof TGenericObject
                 ? self::getClassName($codebase, $atomic_type, $callee)
                 : null;
@@ -421,7 +421,7 @@ final class ReturnTypeVariables
 
             $declared_types = [];
 
-            foreach ($arg_type->getAtomicTypes() as $atomic_type) {
+            foreach ($arg_type->getAtomics() as $atomic_type) {
                 if (($atomic_type instanceof TClosure || $atomic_type instanceof TCallable)
                     && $atomic_type->params !== null
                 ) {

@@ -168,13 +168,13 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
     {
         $callbacks = [];
 
-        foreach ($callback_type->getAtomicTypes() as $atomic_type) {
+        foreach ($callback_type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray
                 && isset($atomic_type->properties[0], $atomic_type->properties[1])
                 && count($atomic_type->properties) === 2
             ) {
-                foreach ($atomic_type->properties[0]->getAtomicTypes() as $receiver) {
-                    foreach ($atomic_type->properties[1]->getAtomicTypes() as $method_name) {
+                foreach ($atomic_type->properties[0]->getAtomics() as $receiver) {
+                    foreach ($atomic_type->properties[1]->getAtomics() as $method_name) {
                         if (!$receiver instanceof TNull) {
                             $callbacks[] = TKeyedArray::make(
                                 [new Union([$receiver]), new Union([$method_name])],

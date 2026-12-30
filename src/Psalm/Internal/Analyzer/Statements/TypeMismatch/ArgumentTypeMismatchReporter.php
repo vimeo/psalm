@@ -149,7 +149,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
     #[Override]
     protected function ignoresFalse(): bool
     {
-        return !isset($this->expected_type->getAtomicTypes()['true']);
+        return !$this->expected_type->hasType('true');
     }
 
     /**

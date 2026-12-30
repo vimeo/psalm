@@ -621,7 +621,7 @@ final class MethodSignatureInheritor
 
         $widened_types = [];
 
-        foreach ($signature_type->getAtomicTypes() as $atomic_type) {
+        foreach ($signature_type->getAtomics() as $atomic_type) {
             if (!array_any(
                 $overridden_signature_types,
                 fn(Union $overridden_signature_type): bool => UnionTypeComparator::isContainedBy(

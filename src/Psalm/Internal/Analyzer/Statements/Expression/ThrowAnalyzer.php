@@ -84,7 +84,7 @@ final class ThrowAnalyzer
             $file_analyzer = $statements_analyzer->getFileAnalyzer();
             $codebase = $statements_analyzer->codebase;
 
-            foreach ($throw_type->getAtomicTypes() as $throw_type_part) {
+            foreach ($throw_type->getAtomics() as $throw_type_part) {
                 // a class that does not exist is reported where it is named, and may well be a Throwable
                 if ($throw_type_part instanceof TNamedObject
                     && !$codebase->classlikes->classOrInterfaceOrEnumExists($throw_type_part->value, null, $context)
@@ -130,7 +130,7 @@ final class ThrowAnalyzer
                         if ($throw_atomic_type instanceof TTemplateParam) {
                             $templates[] = [$throw_atomic_type->param_name, $throw_atomic_type->defining_class];
 
-                            foreach ($throw_atomic_type->as->getAtomicTypes() as $bound_atomic_type) {
+                            foreach ($throw_atomic_type->as->getAtomics() as $bound_atomic_type) {
                                 $throw_atomic_types[] = [$bound_atomic_type, $templates];
                             }
                         } elseif ($throw_atomic_type instanceof TNamedObject) {
@@ -228,7 +228,7 @@ final class ThrowAnalyzer
             return false;
         }
 
-        foreach ($thrown_type->getAtomicTypes() as $atomic_type) {
+        foreach ($thrown_type->getAtomics() as $atomic_type) {
             if (!$atomic_type instanceof TNamedObject || !$codebase->classOrInterfaceExists($atomic_type->value)) {
                 return false;
             }
@@ -254,7 +254,7 @@ final class ThrowAnalyzer
             return true;
         }
 
-        foreach ($thrown_type->getAtomicTypes() as $atomic_type) {
+        foreach ($thrown_type->getAtomics() as $atomic_type) {
             if (!$atomic_type instanceof TNamedObject
                 || !$codebase->classOrInterfaceExists($atomic_type->value)
                 || TypeExpander::isOrExtends($codebase, $atomic_type->value, $catch_class)

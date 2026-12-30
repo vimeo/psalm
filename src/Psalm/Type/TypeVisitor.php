@@ -52,7 +52,7 @@ abstract class TypeVisitor
         $is_outermost = $this->visited_recursive === [];
         $this->visited_recursive[$id] = true;
 
-        foreach ($node->getAtomicTypes() as $type) {
+        foreach ($node->getAtomics() as $type) {
             $result = $this->traverse($type);
 
             if (!$result) {

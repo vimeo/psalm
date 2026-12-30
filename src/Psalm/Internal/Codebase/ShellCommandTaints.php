@@ -66,7 +66,7 @@ final class ShellCommandTaints
         }
 
         $paths = $unpacked ? ['arg' => TaintKind::INPUT_SHELL] : [];
-        foreach ($unpacked ? [] : $input_type->getAtomicTypes() as $atomic) {
+        foreach ($unpacked ? [] : $input_type->getAtomics() as $atomic) {
             foreach (self::getPaths($atomic) as $path => $taints) {
                 $paths[$path] = ($paths[$path] ?? 0) | $taints;
             }

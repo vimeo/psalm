@@ -183,7 +183,7 @@ final class TTemplateParamClass extends TClassString
 
         $union_parts = [];
 
-        foreach ($bound->getAtomicTypes() as $atomic) {
+        foreach ($bound->getAtomics() as $atomic) {
             if ($atomic instanceof TNamedObject || $atomic instanceof TTemplateParam) {
                 $union_parts[] = $atomic;
             }
@@ -214,7 +214,7 @@ final class TTemplateParamClass extends TClassString
         }
 
         $named_objects = [];
-        $queue = array_values($union_bound->getAtomicTypes());
+        $queue = array_values($union_bound->getAtomics());
 
         while ($queue !== []) {
             $part = array_shift($queue);
@@ -228,7 +228,7 @@ final class TTemplateParamClass extends TClassString
                 if ($part->as->hasMixed() || $part->as->hasObject()) {
                     return null;
                 }
-                foreach ($part->as->getAtomicTypes() as $nested) {
+                foreach ($part->as->getAtomics() as $nested) {
                     $queue[] = $nested;
                 }
                 continue;
@@ -261,7 +261,7 @@ final class TTemplateParamClass extends TClassString
 
         $classes = [];
 
-        foreach ($declared_bound->getAtomicTypes() as $bound_part) {
+        foreach ($declared_bound->getAtomics() as $bound_part) {
             if (!$bound_part instanceof TNamedObject) {
                 return null;
             }

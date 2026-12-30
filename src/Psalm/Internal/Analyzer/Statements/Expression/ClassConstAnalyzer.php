@@ -523,7 +523,7 @@ final class ClassConstAnalyzer
 
         // Check all union members, not just the single-type variable case below.
         if (!$codebase->config->allow_string_standin_for_class) {
-            foreach ($lhs_type->getAtomicTypes() as $lhs_atomic_type) {
+            foreach ($lhs_type->getAtomics() as $lhs_atomic_type) {
                 $lhs_atomic_type = NewAnalyzer::getStringPart($lhs_atomic_type);
 
                 if ($lhs_atomic_type instanceof TString
@@ -651,7 +651,7 @@ final class ClassConstAnalyzer
 
         $has_mixed_or_object = false;
 
-        foreach ($lhs_type->getAtomicTypes() as $lhs_atomic_type) {
+        foreach ($lhs_type->getAtomics() as $lhs_atomic_type) {
             if ($lhs_atomic_type instanceof TNamedObject) {
                 $class_string_types[] = new TClassString(
                     $lhs_atomic_type->value,
@@ -711,7 +711,7 @@ final class ClassConstAnalyzer
 
         $const_types = [];
 
-        foreach ($name_type->getAtomicTypes() as $atomic) {
+        foreach ($name_type->getAtomics() as $atomic) {
             if (!$atomic instanceof TLiteralString) {
                 return true;
             }
@@ -1705,7 +1705,7 @@ final class ClassConstAnalyzer
     {
         $types = [];
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             // the class-string of a template bounded by a union only has one of its classes
             $bound = $atomic_type instanceof TTemplateParamClass
                 ? $template_type_map[$atomic_type->param_name][$atomic_type->defining_class] ?? null

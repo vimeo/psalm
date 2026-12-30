@@ -934,7 +934,7 @@ final class ReturnTypeAnalyzer
             if (($inferred_return_type->flags & Union::IGNORE_NULLABLE_ISSUES) === 0
                 && $inferred_return_type->isNullable()
                 // the body of a trait method may return the null its type names, whatever the class gives the templates
-                && !isset($declared_return_type->getAtomicTypes()['null'])
+                && !$declared_return_type->hasType('null')
                 // a mixed template of the trait in the declared type would turn the nullable check off
                 && ($nullable_declared_return_type = $localized_return_type === null
                     ? $declared_return_type
@@ -975,7 +975,7 @@ final class ReturnTypeAnalyzer
                 && $inferred_return_type->isFalsable()
                 && !$declared_return_type->isFalsable()
                 // true does not accept false
-                && !isset($declared_return_type->getAtomicTypes()['bool'])
+                && !$declared_return_type->hasType('bool')
                 && !$declared_return_type->hasScalar()
             ) {
                 if (!$is_in_trait
@@ -1140,7 +1140,7 @@ final class ReturnTypeAnalyzer
         }
 
         if (!$storage->signature_return_type || $storage->signature_return_type === $storage->return_type) {
-            foreach ($storage->return_type->getAtomicTypes() as $type) {
+            foreach ($storage->return_type->getAtomics() as $type) {
                 if ($type instanceof TNamedObject
                     && 'parent' === $type->value
                     && null === $parent_class

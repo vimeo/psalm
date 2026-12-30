@@ -48,7 +48,7 @@ final class ArrayUserCompareDiffReturnTypeProvider implements FunctionReturnType
 
         $arrays = [];
 
-        foreach ($first_arg_type->getAtomicTypes() as $atomic_type) {
+        foreach ($first_arg_type->getAtomics() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray) {
                 $atomic_type = $atomic_type->getGenericArrayType();
             }

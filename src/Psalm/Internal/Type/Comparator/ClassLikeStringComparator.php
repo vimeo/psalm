@@ -74,7 +74,7 @@ final class ClassLikeStringComparator
                 return false;
             }
 
-            foreach ($class_string->as_type->getAtomicTypes() as $bound) {
+            foreach ($class_string->as_type->getAtomics() as $bound) {
                 if (self::classSatisfiesBound($codebase, $class_name, $bound, $allow_interface_equality)) {
                     return true;
                 }

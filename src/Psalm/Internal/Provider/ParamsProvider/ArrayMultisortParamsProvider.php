@@ -297,7 +297,7 @@ final class ArrayMultisortParamsProvider implements FunctionParamsProviderInterf
     {
         $sorted_types = [];
 
-        foreach ($type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomics() as $atomic_type) {
             if (!$atomic_type instanceof TKeyedArray) {
                 $sorted_types[] = ArrayFunctionArgumentsAnalyzer::renumberIntKeys($atomic_type, $max_shaped_array_size);
 
@@ -337,7 +337,7 @@ final class ArrayMultisortParamsProvider implements FunctionParamsProviderInterf
     {
         if ($shape->fallback_params === null
             || !array_any(
-                $shape->fallback_params[0]->getAtomicTypes(),
+                $shape->fallback_params[0]->getAtomics(),
                 static fn(Atomic $key): bool => $key instanceof TInt,
             )
         ) {

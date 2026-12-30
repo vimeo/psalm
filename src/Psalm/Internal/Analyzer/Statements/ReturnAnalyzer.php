@@ -656,7 +656,7 @@ final class ReturnAnalyzer
             $param = null;
             $other_types = [];
 
-            foreach ($context->vars_in_scope[$var_id]->getAtomicTypes() as $atomic) {
+            foreach ($context->vars_in_scope[$var_id]->getAtomics() as $atomic) {
                 if ($atomic instanceof TTemplateParam
                     && $atomic->param_name === 'TGeneratedFromParam' . $offset
                     && $atomic->extra_types === []
@@ -673,7 +673,7 @@ final class ReturnAnalyzer
                 $narrowed_params[$param->param_name][$param->defining_class] = $other_types === []
                     ? $param->as
                     : TypeCombiner::combine(
-                        [...array_values($param->as->getAtomicTypes()), ...$other_types],
+                        [...array_values($param->as->getAtomics()), ...$other_types],
                         $codebase,
                     );
             }
@@ -687,7 +687,7 @@ final class ReturnAnalyzer
         $types = [];
         $decided = false;
 
-        $atomics = array_values($return_type->getAtomicTypes());
+        $atomics = array_values($return_type->getAtomics());
 
         // the branch taken may be a conditional on another parameter in turn
         while (($atomic = array_pop($atomics)) !== null) {
@@ -698,7 +698,7 @@ final class ReturnAnalyzer
             if ($branch === null) {
                 $types[] = $atomic;
             } else {
-                $atomics = [...$atomics, ...array_values($branch->getAtomicTypes())];
+                $atomics = [...$atomics, ...array_values($branch->getAtomics())];
                 $decided = true;
             }
         }
@@ -947,7 +947,7 @@ final class ReturnAnalyzer
         PhpParser\Node\Expr $expr,
         Context $context,
     ): bool {
-        foreach ($local_return_type->getAtomicTypes() as $local_type_part) {
+        foreach ($local_return_type->getAtomics() as $local_type_part) {
             if ($local_type_part instanceof TClassString
                 && $expr instanceof PhpParser\Node\Scalar\String_
             ) {
@@ -967,7 +967,7 @@ final class ReturnAnalyzer
             ) {
                 $value_param = $local_type_part->type_params[1];
 
-                foreach ($value_param->getAtomicTypes() as $local_array_type_part) {
+                foreach ($value_param->getAtomics() as $local_array_type_part) {
                     if ($local_array_type_part instanceof TClassString) {
                         foreach ($expr->items as $item) {
                             if ($item->value instanceof PhpParser\Node\Scalar\String_) {
@@ -1176,7 +1176,7 @@ final class ReturnAnalyzer
     ): bool {
         $has_generator = false;
 
-        foreach ($declared_type->getAtomicTypes() as $atomic) {
+        foreach ($declared_type->getAtomics() as $atomic) {
             $parts = [$atomic];
 
             if ($atomic instanceof TNamedObject
@@ -1424,7 +1424,7 @@ final class ReturnAnalyzer
     /** @psalm-pure */
     public static function hasThisBranch(Union $type): bool
     {
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if ($atomic instanceof TConditional
                 ? self::hasThisBranch($atomic->if_type) || self::hasThisBranch($atomic->else_type)
                 : $atomic instanceof TTemplateParam
@@ -1445,7 +1445,7 @@ final class ReturnAnalyzer
     {
         $types = [];
 
-        foreach ($type->getAtomicTypes() as $atomic) {
+        foreach ($type->getAtomics() as $atomic) {
             if ($atomic instanceof TConditional) {
                 $types = [
                     ...$types,
