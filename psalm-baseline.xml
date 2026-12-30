@@ -2186,20 +2186,4 @@
       <code><![CDATA[public function __construct()]]></code>
     </MethodSignatureMismatch>
   </file>
-  <file src="tests/TypeParseTest.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$e]]></code>
-      <code><![CDATA[$e]]></code>
-      <code><![CDATA[$e]]></code>
-      <code><![CDATA[$e]]></code>
-      <code><![CDATA[$e]]></code>
-    </ImplicitToStringCast>
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$param_type_1]]></code>
-      <code><![CDATA[$param_type_2]]></code>
-      <code><![CDATA[$param_type_3]]></code>
-      <code><![CDATA[$param_type_4]]></code>
-      <code><![CDATA[$return_type]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
 </files>
