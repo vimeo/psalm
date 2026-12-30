@@ -571,14 +571,13 @@ final class TypeParser
         }
 
         if ($parse_tree instanceof TemplateAsTree) {
-            $result = new TTemplateParam(
+            return new TTemplateParam(
                 $parse_tree->param_name,
                 new Union([new TNamedObject($parse_tree->as)]),
                 'class-string-map',
                 [],
                 $this->from_docblock,
             );
-            return $result;
         }
 
         if ($parse_tree instanceof ConditionalTree) {

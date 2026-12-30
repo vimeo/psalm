@@ -519,6 +519,29 @@ final class CliUtilsTest extends TestCase
         }
     }
 
+    /**
+     * @return iterable<string, array{int, ?string}>
+     * @psalm-pure
+     */
+    public static function provideFixedPhpVersions(): iterable
+    {
+        yield '8.2.0' => [8_02_00, '8.2.27'];
+        yield '8.2.26' => [8_02_26, '8.2.27'];
+        yield '8.2.27' => [8_02_27, null];
+        yield '8.3.0' => [8_03_00, '8.3.16'];
+        yield '8.3.15' => [8_03_15, '8.3.16'];
+        yield '8.3.16' => [8_03_16, null];
+        yield '8.4.2' => [8_04_02, '8.4.3'];
+        yield '8.4.3' => [8_04_03, null];
+        yield '8.5.0' => [8_05_00, null];
+    }
+
+    #[DataProvider('provideFixedPhpVersions')]
+    public function testGetFixedPhpVersion(int $php_version_id, ?string $expected): void
+    {
+        self::assertSame($expected, CliUtils::getFixedPhpVersion($php_version_id));
+    }
+
     #[DataProvider('provideVendorDirs')]
     public function testVendorDir(?string $composer_json, string|false $variable, string $expected): void
     {

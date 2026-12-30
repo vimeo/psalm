@@ -1082,8 +1082,9 @@ final class CacheTest extends TestCase
             (new ClassLikeStorageCacheProvider($config, ''))
                 ->writeToCache($codebase->classlike_storage_provider->get('D'), $file_path, $code);
 
-            self::assertNotNull((new FileStorageCacheProvider($config, ''))->getLatestFromCache($file_path, $code));
-            self::assertNotNull(
+            self::assertInstanceOf(FileStorage::class, (new FileStorageCacheProvider($config, ''))->getLatestFromCache($file_path, $code));
+            self::assertInstanceOf(
+                ClassLikeStorage::class,
                 (new ClassLikeStorageCacheProvider($config, ''))->getLatestFromCache('d', $file_path, $code),
             );
         });

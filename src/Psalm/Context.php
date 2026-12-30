@@ -3033,9 +3033,11 @@ final class Context
             $class_storage = $codebase->classlike_storage_provider->get($class_name);
 
             foreach ([$class_name, ...array_values($class_storage->parent_classes)] as $candidate) {
-                if (isset($codebase->classlike_storage_provider->get($candidate)->used_traits[
-                    strtolower($declaring_class)
-                ])) {
+                if ($codebase->classlike_storage_provider->has($candidate)
+                    && isset($codebase->classlike_storage_provider->get($candidate)->used_traits[
+                        strtolower($declaring_class)
+                    ])
+                ) {
                     return strtolower($candidate);
                 }
             }

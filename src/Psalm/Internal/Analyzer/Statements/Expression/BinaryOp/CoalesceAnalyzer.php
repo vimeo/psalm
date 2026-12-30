@@ -130,7 +130,7 @@ final class CoalesceAnalyzer
             '/\'(?:[^\'\\\\]|\\\\.)*\'(*SKIP)(*FAIL)'
                 . '|(?<![\w\\\\$])[a-z_\x80-\xff][\w\\\\\x80-\xff]*::\$?[\w\x80-\xff]+/i',
             static function (array $match) use ($code_location): string {
-                $member = $match[0] ?? '';
+                $member = $match[0];
                 [$class_name, $member_name] = explode('::', $member, 2) + ['', ''];
                 $trait_name = self::getTraitDeclaring($class_name, $member_name, $code_location);
 
