@@ -7048,6 +7048,76 @@ final class ArrayAccessTest extends TestCase
                         }
                     }',
             ],
+            'issetOfAnIntOffsetOfStringKeys' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function flipped(array $names, int $i): bool {
+                        $keys = array_flip($names);
+                        return isset($keys[3]) || isset($keys[$i]) || ($keys[4] ?? 0) > 1;
+                    }
+
+                    /** @param list<string> $names */
+                    function written(array $names): bool {
+                        $seen = [];
+                        foreach ($names as $name) {
+                            $seen[$name] = true;
+                        }
+                        return isset($seen[1]);
+                    }
+
+                    /** @param array{id: int, ...<string, int>} $shape */
+                    function shape(array $shape, int $i): int {
+                        return isset($shape[2]) ? 1 : ($shape[3] ?? $shape[$i] ?? 0);
+                    }',
+            ],
+            'issetOfAnIntOffsetOfStringKeysNextToAnIntOne' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function written(array $names): bool {
+                        $seen = [0 => true];
+                        foreach ($names as $name) {
+                            $seen[$name] = true;
+                        }
+                        unset($seen[9]);
+                        return isset($seen[7]);
+                    }',
+            ],
+            'issetOfATemplateOfIntOffsetOfStringKeys' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $i
+                     * @param array<string, int> $array
+                     */
+                    function f($i, array $array): bool {
+                        unset($array[$i]);
+                        return isset($array[$i]);
+                    }
+
+                    /**
+                     * @template K of string|0
+                     * @param array<K, int> $array
+                     */
+                    function g(array $array): bool {
+                        return isset($array[5]);
+                    }',
+            ],
+            'unsetOfAnIntOffsetOfStringKeys' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function flipped(array $names, int $i): void {
+                        $keys = array_flip($names);
+                        unset($keys[3], $keys[$i]);
+                    }
+
+                    /**
+                     * @param array{id: int, ...<string, int>} $shape
+                     * @param array<string, array<string, int>> $nested
+                     */
+                    function shape(array $shape, array $nested, int $i): void {
+                        unset($shape[2], $shape[$i], $nested[3]["a"]);
+                    }',
+            ],
             'offsetOfAStringOrANonArrayKeepsTheCharacter' => [
                 'code' => '<?php
                     function orFalse(string|false $s): void {
@@ -7673,6 +7743,50 @@ final class ArrayAccessTest extends TestCase
                 'error_message' => 'InvalidArrayOffset',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'issetOfAnIntOffsetOfKeysThatAreNoInt' => [
+                'code' => '<?php
+                    /** @param array<non-decimal-int-string, string> $names */
+                    function has(array $names): bool {
+                        return isset($names[3]);
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'issetOfAnIntOffsetOfKeysThatAreOtherInts' => [
+                'code' => '<?php
+                    /** @param array<1|2|non-decimal-int-string, string> $names */
+                    function has(array $names): bool {
+                        return isset($names[3]);
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'unsetOfAnIntOffsetOfKeysThatAreNoInt' => [
+                'code' => '<?php
+                    /** @param array<non-decimal-int-string, string> $names */
+                    function remove(array $names): void {
+                        unset($names[3]);
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'intOffsetOfStringKeysReadInAnUnset' => [
+                'code' => '<?php
+                    function find(string $name): stdClass {
+                        return (object) ["entry" => $name];
+                    }
+
+                    /** @param array<string, string> $names */
+                    function remove(array $names): void {
+                        unset(find($names[3])->entry);
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'intOffsetOfStringKeysOutsideIsset' => [
+                'code' => '<?php
+                    /** @param array<string, string> $names */
+                    function get(array $names): string {
+                        return $names[3];
+                    }',
+                'error_message' => 'InvalidArrayOffset',
             ],
             'issetOfASealedArrayWithATemplateOffsetBoundedByATypeOfNoKey' => [
                 'code' => '<?php
