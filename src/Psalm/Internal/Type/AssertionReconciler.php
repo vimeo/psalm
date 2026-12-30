@@ -3113,15 +3113,6 @@ final class AssertionReconciler extends Reconciler
         return AtomicTypeComparator::isContainedBy($codebase, $narrowed, $parent) ? $narrowed : null;
     }
 
-    private static function intersectObjectsOrClassStrings(
-        Atomic $type_1_atomic,
-        Atomic $type_2_atomic,
-        Codebase $codebase,
-    ): ?Atomic {
-        return self::intersectNamedObjects($type_1_atomic, $type_2_atomic, $codebase)
-            ?? self::intersectClassStrings($type_1_atomic, $type_2_atomic, $codebase);
-    }
-
     /**
      * The intersection of the classes of two class-strings, as a class-string of it. A template class-string is
      * narrowed bound by bound, as is_a() narrows it, so a bound that does not meet the assertion is dropped.
@@ -3868,7 +3859,8 @@ final class AssertionReconciler extends Reconciler
             );
         }
 
-        $object_intersection = self::intersectObjectsOrClassStrings($type_1_atomic, $type_2_atomic, $codebase);
+        $object_intersection = self::intersectNamedObjects($type_1_atomic, $type_2_atomic, $codebase)
+            ?? self::intersectClassStrings($type_1_atomic, $type_2_atomic, $codebase);
         if ($object_intersection !== null) {
             return $object_intersection;
         }
