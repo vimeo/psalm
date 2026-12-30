@@ -9,7 +9,6 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Scope\CaseScope;
 use Psalm\Internal\Scope\FinallyScope;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Issue\ContinueOutsideLoop;
@@ -56,7 +55,7 @@ final class BreakAnalyzer
 
             if ($case_scope) {
                 $case_scope->addBreak($context);
-                self::addVarsToFinally($statements_analyzer, $context, $case_scope->finally_scope, $case_scope);
+                self::addVarsToFinally($statements_analyzer, $context, $case_scope->finally_scope);
             }
         } else {
             // a break with more levels than there are is taken as one out of the innermost loop
@@ -85,18 +84,21 @@ final class BreakAnalyzer
      * way, but the code after the target may throw, where the variables the try defines are not all known
      *
      * @param ?FinallyScope $finally_scope_of_target the finally the loop or switch the jump targets is in
-     * @param LoopScope|CaseScope $target the loop or the case of the switch the jump lands in
+     * @param ?LoopScope $target_loop the loop the jump lands in, which gets what the finally assigns (a switch case
+     *     gets it through FinallyScope::$case_scopes)
+     * @param bool $continues whether the jump goes on to the next iteration of $target_loop
      */
     public static function addVarsToFinally(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         ?FinallyScope $finally_scope_of_target,
-        LoopScope|CaseScope $target,
+        ?LoopScope $target_loop = null,
+        bool $continues = false,
     ): void {
         $finally_scope = $context->finally_scope;
 
-        if ($finally_scope !== null && $finally_scope !== $finally_scope_of_target) {
-            $finally_scope->jump_targets[] = $target;
+        if ($target_loop !== null && $finally_scope !== null && $finally_scope !== $finally_scope_of_target) {
+            $finally_scope->jump_targets[] = [$target_loop, $continues];
         }
 
         $finally_scope?->addVarsAtExit(

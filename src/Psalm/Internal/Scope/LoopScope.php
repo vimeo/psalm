@@ -378,6 +378,24 @@ final class LoopScope
     }
 
     /**
+     * What a finally that a `continue` to this loop runs assigns, which the next iteration may start with
+     *
+     * @param array<string, Union> $types
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function addTypesAssignedAfterContinue(array $types): void
+    {
+        foreach ($types as $var_id => $type) {
+            if ($this->isPossiblyUndefinedBeforeLoop($var_id)) {
+                $this->possibly_defined_loop_vars[$var_id] = Type::combineUnionTypes(
+                    $type,
+                    $this->possibly_defined_loop_vars[$var_id] ?? null,
+                );
+            }
+        }
+    }
+
+    /**
      * @psalm-mutation-free
      */
     private function isPossiblyUndefinedBeforeLoop(string $var_id): bool

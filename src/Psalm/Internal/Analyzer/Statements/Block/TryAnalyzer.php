@@ -21,7 +21,6 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Scope\CaseScope;
 use Psalm\Internal\Scope\FinallyScope;
-use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Scope\TryScope;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\InvalidCatch;
@@ -1299,19 +1298,21 @@ final class TryAnalyzer
         $vars_possibly_assigned_by_finally = array_diff_key(
             $finally_context->vars_possibly_in_scope,
             $vars_possibly_in_scope_before_finally,
-        );
+        ) + array_intersect_key($finally_context->vars_possibly_in_scope, $finally_assigned_var_ids);
 
-        foreach ($finally_context->has_returned ? [] : $finally_scope->jump_targets as $jump_target) {
-            if ($jump_target instanceof LoopScope) {
-                $jump_target->vars_possibly_in_scope += $vars_possibly_assigned_by_finally;
-                $finally_scope_of_target = $jump_target->loop_parent_context->finally_scope;
-            } else {
-                $jump_target->vars_possibly_in_scope_at_breaks += $vars_possibly_assigned_by_finally;
-                $finally_scope_of_target = $jump_target->finally_scope;
+        foreach ($finally_context->has_returned ? [] : $finally_scope->jump_targets as [$target_loop, $continues]) {
+            $target_loop->vars_possibly_in_scope += $vars_possibly_assigned_by_finally;
+
+            if ($continues) {
+                $target_loop->addTypesAssignedAfterContinue(
+                    array_intersect_key($finally_context->vars_in_scope, $vars_possibly_assigned_by_finally),
+                );
             }
 
-            if ($context->finally_scope !== null && $context->finally_scope !== $finally_scope_of_target) {
-                $context->finally_scope->jump_targets[] = $jump_target;
+            if ($context->finally_scope !== null
+                && $context->finally_scope !== $target_loop->loop_parent_context->finally_scope
+            ) {
+                $context->finally_scope->jump_targets[] = [$target_loop, $continues];
             }
         }
 

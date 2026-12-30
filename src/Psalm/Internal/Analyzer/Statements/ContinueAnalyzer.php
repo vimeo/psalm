@@ -72,6 +72,7 @@ final class ContinueAnalyzer
                 $context,
                 $loop_scope->loop_parent_context->finally_scope,
                 $loop_scope,
+                continues: true,
             );
         }
 
