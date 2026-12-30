@@ -4424,6 +4424,93 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => ['RedundantConditionGivenDocblockType'],
                 'php_version' => '8.0',
             ],
+            'variableOnlyHoldingThisReturnsThis' => [
+                'code' => '<?php
+                    class A {
+                        /** @return $this */
+                        public function save() {
+                            return $this;
+                        }
+                    }
+
+                    class B extends A {
+                        public bool $saved = false;
+
+                        /** @return $this */
+                        public function save() {
+                            $result = parent::save();
+                            echo "saved";
+                            return $result;
+                        }
+
+                        /** @return $this */
+                        public function saveAndLog() {
+                            $result = parent::save();
+                            $result->saved = true;
+                            echo spl_object_id($result);
+                            return $result;
+                        }
+
+                        /** @return $this */
+                        public function saveIf(bool $save) {
+                            $result = $this;
+                            if ($save) {
+                                $result = $result === $this ? $this->save() : parent::save();
+                            }
+                            return $result;
+                        }
+                    }',
+            ],
+            'writeThroughAPseudoMethodReturningThisIsAWriteToThis' => [
+                'code' => '<?php
+                    /** @method $this named(string $name) */
+                    class A {
+                        public int $count = 0;
+
+                        /**
+                         * @param array<mixed> $arguments
+                         * @psalm-mutation-free
+                         */
+                        public function __call(string $method, array $arguments): mixed {
+                            return $this;
+                        }
+
+                        /** @psalm-external-mutation-free */
+                        public function init(): void {
+                            $this->named("a")->count = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callOfAPseudoMethodReturningThisReturnsThis' => [
+                'code' => '<?php
+                    /**
+                     * @method $this named(string $name)
+                     * @method aged(int $age): $this
+                     */
+                    class Person {
+                        /** @param array<mixed> $arguments */
+                        public function __call(string $method, array $arguments): mixed {
+                            return $this;
+                        }
+
+                        /** @return $this */
+                        public function both() {
+                            return $this->named("a")->aged(1);
+                        }
+
+                        /** @return $this */
+                        public function one() {
+                            $result = $this->named("a");
+                            return $result;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'unionMemberThisReturnedAsThisNullOrAnotherMember' => [
                 'code' => '<?php
                     final class Other {}
@@ -13204,6 +13291,282 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36 - The declared return type \'$this\' for Counter::copyIf requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variableThatMayHoldAnotherObjectIsNotThis' => [
+                'code' => '<?php
+                    class A {
+                        /**
+                         * @return $this
+                         */
+                        public function save(bool $copy) {
+                            $result = $this;
+                            if ($copy) {
+                                $result = clone $this;
+                            }
+                            return $result;
+                        }
+                    }',
+                'error_message' => 'requires returning $this, but this may return another object',
+            ],
+            'parameterThatMayBeAssignedThisIsNotThis' => [
+                'code' => '<?php
+                    class A {
+                        /**
+                         * @param static $result
+                         * @return $this
+                         */
+                        public function save(A $result, bool $own) {
+                            if ($own) {
+                                $result = $this;
+                            }
+                            return $result;
+                        }
+                    }',
+                'error_message' => 'requires returning $this, but this may return another object',
+            ],
+            'variableWrittenByAForeachIsNotThis' => [
+                'code' => '<?php
+                    class A {
+                        /**
+                         * @return $this
+                         */
+                        public function save() {
+                            $result = $this;
+                            foreach ([clone $this] as $result) {
+                            }
+                            return $result;
+                        }
+                    }',
+                'error_message' => 'requires returning $this, but this may return another object',
+            ],
+            'variableWrittenByAListIsNotThis' => [
+                'code' => '<?php
+                    class A {
+                        /**
+                         * @return $this
+                         */
+                        public function save() {
+                            $result = $this;
+                            [$result] = [clone $this];
+                            return $result;
+                        }
+                    }',
+                'error_message' => 'requires returning $this, but this may return another object',
+            ],
+            'variableWrittenByAClosureIsNotThis' => [
+                'code' => '<?php
+                    class A {
+                        /**
+                         * @return $this
+                         */
+                        public function save() {
+                            $result = $this;
+                            (function () use (&$result): void {
+                                $result = clone $this;
+                            })();
+                            return $result;
+                        }
+                    }',
+                'error_message' => 'requires returning $this, but this may return another object',
+            ],
+            'variableKeptFromAnotherCallIsNotThis' => [
+                'code' => '<?php
+                    class A {
+                        /**
+                         * @return $this
+                         */
+                        public function save(bool $own) {
+                            static $result;
+                            if ($own) {
+                                $result = $this;
+                            }
+                            /** @var static $result */
+                            return $result;
+                        }
+                    }',
+                'error_message' => 'requires returning $this, but this may return another object',
+            ],
+            'globalVariableIsNotThis' => [
+                'code' => '<?php
+                    class A {
+                        /**
+                         * @return $this
+                         */
+                        public function save(bool $own) {
+                            global $result;
+                            if ($own) {
+                                $result = $this;
+                            }
+                            /** @var static $result */
+                            return $result;
+                        }
+                    }',
+                'error_message' => 'requires returning $this, but this may return another object',
+            ],
+            'variableWrittenByReferenceIsNotThis' => [
+                'code' => '<?php
+                    class A {
+                        /** @param static $other */
+                        private function copyInto(A &$other): void {
+                            $other = clone $this;
+                        }
+
+                        /**
+                         * @return $this
+                         */
+                        public function save() {
+                            $result = $this;
+                            $this->copyInto($result);
+                            return $result;
+                        }
+                    }',
+                'error_message' => 'requires returning $this, but this may return another object',
+            ],
+            'variableThatExtractMayWriteIsNotThis' => [
+                'code' => '<?php
+                    class A {
+                        /**
+                         * @return $this
+                         */
+                        public function save(array $values) {
+                            $result = $this;
+                            extract($values);
+                            return $result;
+                        }
+                    }',
+                'error_message' => 'requires returning $this, but this may return another object',
+            ],
+            'variableThatAVariableVariableMayWriteIsNotThis' => [
+                'code' => '<?php
+                    class A {
+                        /**
+                         * @return $this
+                         */
+                        public function save(string $name) {
+                            $result = $this;
+                            $$name = clone $this;
+                            return $result;
+                        }
+                    }',
+                'error_message' => 'requires returning $this, but this may return another object',
+            ],
+            'variableThatAVariableVariablePassedByReferenceMayWriteIsNotThis' => [
+                'code' => '<?php
+                    class A {
+                        /** @param mixed $other */
+                        private function copyInto(&$other): void {
+                            $other = clone $this;
+                        }
+
+                        /**
+                         * @return $this
+                         */
+                        public function save(string $name) {
+                            $result = $this;
+                            $this->copyInto($$name);
+                            return $result;
+                        }
+                    }',
+                'error_message' => 'requires returning $this, but this may return another object',
+            ],
+            'pseudoMethodOfAMixinOfAnInterfaceIsNotThis' => [
+                'code' => '<?php
+                    /** @method $this active() */
+                    class Query {
+                        /** @param array<mixed> $arguments */
+                        public function __call(string $method, array $arguments): mixed {
+                            return $this;
+                        }
+                    }
+
+                    /** @mixin Query */
+                    interface Queried {}
+
+                    class A {
+                        /** @return $this */
+                        public function get() {
+                            if ($this instanceof Queried) {
+                                return $this->active();
+                            }
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'pseudoMethodOfOneTypeOfThisThatAnotherImplementsIsNotThis' => [
+                'code' => '<?php
+                    class A {
+                        /**
+                         * @return $this
+                         */
+                        public function get() {
+                            if ($this instanceof C || $this instanceof B) {
+                                return $this->copy();
+                            }
+                            return $this;
+                        }
+                    }
+
+                    class B extends A {
+                        /** @return static */
+                        public function copy() {
+                            return clone $this;
+                        }
+                    }
+
+                    /** @method $this copy() */
+                    class C extends A {
+                        /** @param array<mixed> $arguments */
+                        public function __call(string $method, array $arguments): mixed {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'mutationFreeWriteThroughAPseudoMethodReturningThis' => [
+                'code' => '<?php
+                    /** @method $this named(string $name) */
+                    class A {
+                        public int $count = 0;
+
+                        /**
+                         * @param array<mixed> $arguments
+                         * @psalm-mutation-free
+                         */
+                        public function __call(string $method, array $arguments): mixed {
+                            return $this;
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function init(): void {
+                            $this->named("a")->count = 1;
+                        }
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'pseudoMethodReturningStaticIsNotThis' => [
+                'code' => '<?php
+                    /** @method static copy() */
+                    class A {
+                        /** @param array<mixed> $arguments */
+                        public function __call(string $method, array $arguments): mixed {
+                            return clone $this;
+                        }
+
+                        /** @return $this */
+                        public function get() {
+                            return $this->copy();
+                        }
+                    }',
+                'error_message' => 'requires returning $this, but this may return another object',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
