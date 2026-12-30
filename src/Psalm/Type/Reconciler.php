@@ -1033,6 +1033,10 @@ class Reconciler
                 $result_type = $result_type->setProperties($kept_properties);
             }
 
+            if ($asserts_offset_exists && str_ends_with($key, ']')) {
+                $result_type = $result_type->setProperties(['offset_asserted_set' => true]);
+            }
+
             $type_changed = !$before_adjustment
                 || !$result_type->equals($before_adjustment)
                 || $result_type->different
@@ -1989,15 +1993,18 @@ class Reconciler
 
                 $value_type = $array_atomic_type->properties[$index_atomic_type->value] ?? null;
 
-                if ($value_type === null || $value_type->possibly_undefined) {
+                // an optional key is there if the array was asserted to have the item under the index: the type of
+                // the array says nothing of which key that was (`array_key_exists($k, $a)` for a union of keys)
+                if ($value_type === null || ($value_type->possibly_undefined && !$known_type->offset_asserted_set)) {
                     return null;
                 }
 
-                $value_types[] = $value_type;
+                $value_types[] = $value_type->setPossiblyUndefined(false);
             }
         }
 
-        return Type::intersectUnionTypes($known_type, Type::combineUnionTypeArray($value_types, $codebase), $codebase);
+        return Type::intersectUnionTypes($known_type, Type::combineUnionTypeArray($value_types, $codebase), $codebase)
+            ?->setProperties(['offset_asserted_set' => $known_type->offset_asserted_set]);
     }
 
     /**
