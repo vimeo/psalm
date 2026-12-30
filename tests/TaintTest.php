@@ -33887,7 +33887,7 @@ final class TaintTest extends TestCase
             'taintAStaticPropertyOfStaticPassedByReference' => [
                 'code' => '<?php // --taint-analysis
                     class Box {
-                        /** @var list<string> */
+                        /** @var array<array-key, string> */
                         protected static array $matches = [];
 
                         public static function fill(string $s): void {
