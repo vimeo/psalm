@@ -96,33 +96,51 @@ final class ClassConstAnalyzer
         }
 
         $codebase = $statements_analyzer->codebase;
-        $trait_lc = strtolower($trait_analyzer->getFQCLN());
+        $traits = [strtolower($trait_analyzer->getFQCLN())];
         $types = [];
         $all_declared = true;
 
-        foreach ($codebase->classlike_storage_provider->getAll() as $user_storage) {
-            if (!isset($user_storage->used_traits[$trait_lc])) {
-                continue;
+        for ($i = 0; isset($traits[$i]); $i++) {
+            foreach ($codebase->classlike_storage_provider->getAll() as $user_storage) {
+                if (!isset($user_storage->used_traits[$traits[$i]])) {
+                    continue;
+                }
+
+                // `self` is never a trait: it is a class using the trait that uses this one
+                if ($user_storage->is_trait) {
+                    $user_trait_lc = strtolower($user_storage->name);
+
+                    if (!in_array($user_trait_lc, $traits, true)) {
+                        $traits[] = $user_trait_lc;
+                    }
+
+                    continue;
+                }
+
+                $user_constant = $user_storage->constants[$constant_name] ?? null;
+                $binds_late = $late_static_binding && !$user_storage->final && !$user_constant?->final;
+
+                $type = $codebase->classlikes->getClassConstantType(
+                    $user_storage->name,
+                    $constant_name,
+                    ReflectionProperty::IS_PRIVATE,
+                    $statements_analyzer,
+                    [],
+                    $binds_late,
+                );
+
+                if ($type === null) {
+                    return null;
+                }
+
+                $all_declared = $all_declared && (!$binds_late || self::hasDeclaredType($user_constant));
+                $types[] = TypeExpander::expandClassConstantType(
+                    $codebase,
+                    $type,
+                    $user_storage->name,
+                    $constant_name,
+                );
             }
-
-            $user_constant = $user_storage->constants[$constant_name] ?? null;
-            $binds_late = $late_static_binding && !$user_storage->final && !$user_constant?->final;
-
-            $type = $codebase->classlikes->getClassConstantType(
-                $user_storage->name,
-                $constant_name,
-                ReflectionProperty::IS_PRIVATE,
-                $statements_analyzer,
-                [],
-                $binds_late,
-            );
-
-            if ($type === null) {
-                return null;
-            }
-
-            $all_declared = $all_declared && (!$binds_late || self::hasDeclaredType($user_constant));
-            $types[] = TypeExpander::expandClassConstantType($codebase, $type, $user_storage->name, $constant_name);
         }
 
         if ($types === []) {
