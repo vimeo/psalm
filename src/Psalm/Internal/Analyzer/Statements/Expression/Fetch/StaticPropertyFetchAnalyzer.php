@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
@@ -662,6 +663,8 @@ final class StaticPropertyFetchAnalyzer
             if ($class_atomic_type instanceof TNull) {
                 continue;
             }
+
+            $class_atomic_type = NewAnalyzer::getStringPart($class_atomic_type);
 
             // The literal fast-path below otherwise bypasses the strict string-class policy.
             if ($class_atomic_type::class === TLiteralString::class

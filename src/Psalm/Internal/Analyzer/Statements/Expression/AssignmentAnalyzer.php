@@ -3170,6 +3170,8 @@ final class AssignmentAnalyzer
             && !$stmt->name instanceof PhpParser\Node\Identifier
             && ($object_type = $statements_analyzer->node_data->getType($stmt->var)) !== null
         ) {
+            InstancePropertyAssignmentAnalyzer::markPossiblyInitialized($statements_analyzer, $stmt, $context);
+
             DynamicPropertyTaints::taintAssignment(
                 $statements_analyzer,
                 $stmt,
@@ -3752,7 +3754,8 @@ final class AssignmentAnalyzer
             );
         } elseif ($assign_value_atomic_type instanceof TNull) {
             return true;
-        } elseif (!$assign_value_atomic_type instanceof TArray
+        } elseif (!$assign_value_type->isNever()
+            && !$assign_value_atomic_type instanceof TArray
             && !$assign_value_atomic_type instanceof TKeyedArray
             && !$assign_value_type->hasArrayAccessInterface($statements_analyzer->codebase)
         ) {
@@ -4135,7 +4138,9 @@ final class AssignmentAnalyzer
             );
         }
 
-        if (!$assign_value_type->hasArray()
+        if ($assign_value_type->isNever()) {
+            ExpressionAnalyzer::reportNoValue($statements_analyzer, $assign_value_type, $assign_var, 'destructuring');
+        } elseif (!$assign_value_type->hasArray()
             && !$assign_value_type->hasMixed()
             && !$assign_value_type->hasArrayAccessInterface($codebase)
         ) {
@@ -4323,6 +4328,8 @@ final class AssignmentAnalyzer
                 $context->remove($assigned_var_id);
                 $context->forgetPropertiesAliasedBy($assigned_var_id, $assign_value_type);
             }
+
+            InstancePropertyAssignmentAnalyzer::markPossiblyInitialized($statements_analyzer, $assign_var, $context);
 
             $possible_prop_names = InstancePropertyAssignmentAnalyzer::getPossiblePropertyNames(
                 $statements_analyzer,

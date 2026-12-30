@@ -15,6 +15,7 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -505,6 +506,8 @@ final class ClassConstAnalyzer
         // Check all union members, not just the single-type variable case below.
         if (!$codebase->config->allow_string_standin_for_class) {
             foreach ($lhs_type->getAtomicTypes() as $lhs_atomic_type) {
+                $lhs_atomic_type = NewAnalyzer::getStringPart($lhs_atomic_type);
+
                 if ($lhs_atomic_type instanceof TString
                     && !$lhs_atomic_type instanceof TClassString
                     && !$lhs_atomic_type instanceof TDependentGetClass

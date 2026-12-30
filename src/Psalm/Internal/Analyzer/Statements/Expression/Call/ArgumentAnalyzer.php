@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ArgumentTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
@@ -1077,6 +1078,12 @@ final class ArgumentAnalyzer
         PhpParser\Node\Arg $arg,
         bool $allow_named_args,
     ): void {
+        if ($arg_value_type->isNever()) {
+            ExpressionAnalyzer::reportNoValue($statements_analyzer, $arg_value_type, $arg->value, 'argument');
+
+            return;
+        }
+
         $codebase = $statements_analyzer->codebase;
 
         $non_iterable = false;

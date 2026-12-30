@@ -1682,22 +1682,11 @@ final class CliUtils
         ];
         $issues = [];
 
-        $major_minor = PHP_VERSION_ID - (PHP_VERSION_ID % 100);
-        foreach ([
-            8_02_27 => '8.2.27',
-            8_03_16 => '8.3.16',
-            8_04_03 => '8.4.3',
-            8_05_00 => '8.5.0',
-            8_06_00 => '8.6.0',
-        ] as $version => $txt) {
-            $version_m = $version - ($version % 100);
-            if ($version_m === $major_minor) {
-                if (PHP_VERSION_ID < $version) {
-                    $issues[] = 'Psalm requires a PHP version ">= ' . $txt . '".'
-                        . ' You are running ' . PHP_VERSION . '.';
-                }
-                break;
-            }
+        // composer.json allows these releases, so that projects with an old config.platform.php can install Psalm
+        $fixed_php_version = self::getFixedPhpVersion();
+        if ($fixed_php_version !== null) {
+            $issues[] = 'Psalm does not run on PHP ' . PHP_VERSION . ', which has known bugs that affect it.'
+                . ' Update to PHP ' . $fixed_php_version . ' or later.';
         }
 
         $missing_extensions = array_filter(
@@ -1720,5 +1709,20 @@ final class CliUtils
             );
             exit(1);
         }
+    }
+
+    /**
+     * The first release Psalm runs on of the same minor version, if the given one is older
+     *
+     * @psalm-pure
+     */
+    public static function getFixedPhpVersion(int $php_version_id = PHP_VERSION_ID): ?string
+    {
+        return match (true) {
+            $php_version_id < 8_02_27 => '8.2.27',
+            $php_version_id >= 8_03_00 && $php_version_id < 8_03_16 => '8.3.16',
+            $php_version_id >= 8_04_00 && $php_version_id < 8_04_03 => '8.4.3',
+            default => null,
+        };
     }
 }

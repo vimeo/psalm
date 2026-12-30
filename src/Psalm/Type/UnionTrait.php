@@ -189,6 +189,10 @@ trait UnionTrait
             $properties['possibly_missing_offset'] = true;
         }
 
+        if ($this->offset_asserted_set) {
+            $properties['offset_asserted_set'] = true;
+        }
+
         if (!$this->initialized) {
             $properties['initialized'] = false;
         }
