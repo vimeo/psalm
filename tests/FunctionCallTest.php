@@ -7337,6 +7337,20 @@ final class FunctionCallTest extends TestCase
                     '$named===' => 'array{0: non-empty-string, 1: non-empty-string|null, x: non-empty-string|null}',
                 ],
             ],
+            'pregMatchGroupsAfterAnExitWhereItDoesNotReturnOne' => [
+                'code' => '<?php
+                    $s = (string) getenv("S");
+
+                    if (preg_match("/\\A0*([0-9]+)(?:\\.([0-9]{1,2})0{0,4})?\\z/", $s, $sum, PREG_UNMATCHED_AS_NULL) !== 1) {
+                        exit;
+                    }
+                    [, $rubles, $kopecks] = $sum;',
+                'assertions' => [
+                    '$sum===' => 'list{non-empty-string, non-empty-string, non-empty-string|null}',
+                    '$rubles===' => 'non-empty-string',
+                    '$kopecks===' => 'non-empty-string|null',
+                ],
+            ],
             'pregMatchOptionalGroupThatCanBeEmptyIsAlwaysThere' => [
                 'code' => '<?php
                     function more(string $post): string {

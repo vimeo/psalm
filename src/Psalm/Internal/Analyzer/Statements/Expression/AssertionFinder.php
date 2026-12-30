@@ -5580,6 +5580,27 @@ final class AssertionFinder
     }
 
     /**
+     * Whether the comparison is `preg_match(...) !== 1` or `1 !== preg_match(...)`, which holds where it didn't match
+     */
+    public static function isPatternMismatchComparison(BinaryOp $conditional, FileSource $source): bool
+    {
+        if (!$conditional instanceof BinaryOp\NotIdentical) {
+            return false;
+        }
+
+        foreach (self::getComparedOperands($conditional) as [$call, , $int]) {
+            if ($int instanceof PhpParser\Node\Scalar\Int_
+                && $int->value === 1
+                && self::isFunctionCallToOneOf(self::withoutErrorSuppress($call), $source, ['preg_match'], 2)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Whether preg_match() is given an offset the analysis can't tell is 0
      *
      * @psalm-capabilities read-props
