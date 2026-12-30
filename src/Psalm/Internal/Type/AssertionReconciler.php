@@ -2284,9 +2284,12 @@ final class AssertionReconciler extends Reconciler
 
                     $projection = $parent->getProjection($offset);
 
-                    if ($projection?->isUnknown()) {
+                    if ($projection !== null) {
                         $projections[count($type_params)] = $projection;
-                    } elseif ($check_bounds
+                    }
+
+                    if ($check_bounds
+                        && !$projection?->isUnknown()
                         && !UnionTypeComparator::isContainedBy($codebase, $inferred, reset($type_map))
                     ) {
                         // an argument outside the child's bound: no such child has it

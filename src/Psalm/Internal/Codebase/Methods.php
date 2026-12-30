@@ -104,7 +104,7 @@ final class Methods
      *
      * If you pass true in $is_used argument the method return is considered used
      *
-     * @param lowercase-string|null $calling_method_id
+     * @param lowercase-string&non-falsy-string|null $calling_method_id
      */
     public function methodExists(
         Codebase $codebase,

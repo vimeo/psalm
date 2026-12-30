@@ -746,6 +746,7 @@ final class ArrayFetchAnalyzer
      *
      * @param ?string $key_prefix_path_suffix how the paths encode the key, if only its start is known (see
      *                                        getKeyPrefixPathSuffix())
+     * @param non-falsy-string|null $keyed_array_var_id
      */
     public static function taintArrayFetch(
         StatementsAnalyzer $statements_analyzer,
@@ -995,7 +996,7 @@ final class ArrayFetchAnalyzer
      *
      * @psalm-capabilities read-props
      */
-    private static function getLiteralStart(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): ?string
+    public static function getLiteralStart(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): ?string
     {
         $type = $statements_analyzer->node_data->getType($expr);
 

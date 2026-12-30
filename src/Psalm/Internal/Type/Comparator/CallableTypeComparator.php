@@ -1322,6 +1322,7 @@ final class CallableTypeComparator
     }
 
     /**
+     * @param lowercase-string&non-falsy-string|null $calling_method_id
      * @return null|'not-callable'|MethodIdentifier
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */

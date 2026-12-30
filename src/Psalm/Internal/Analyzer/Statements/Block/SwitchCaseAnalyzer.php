@@ -92,6 +92,7 @@ final class SwitchCaseAnalyzer
 {
     /**
      * @param array<string> $case_actions
+     * @param non-falsy-string|null $switch_var_id
      * @return null|false
      */
     public static function analyze(
@@ -459,6 +460,7 @@ final class SwitchCaseAnalyzer
      * Sets the clauses known inside the case, and adds its negation to those of the cases after it
      *
      * @param list<Clause> $entry_formula
+     * @param non-falsy-string|null $switch_var_id
      */
     private static function addCaseClauses(
         StatementsAnalyzer $statements_analyzer,
@@ -788,6 +790,8 @@ final class SwitchCaseAnalyzer
 
     /**
      * Narrows the case context by what is known where its body runs
+     *
+     * @param non-falsy-string|null $switch_var_id
      */
     private static function reconcileCaseClauses(
         StatementsAnalyzer $statements_analyzer,
