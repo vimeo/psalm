@@ -55,6 +55,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
+use Psalm\Internal\TypeVisitor\RecursiveUnionFinder;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Expr\VirtualMethodCall;
@@ -1623,6 +1624,7 @@ final class FunctionCallReturnTypeFetcher
      * callable strings and arrays and invokable objects (closures and typed callables have theirs)
      *
      * @param array<string, true> $seen the types already read, by their hash
+     * @param bool|null $is_recursive whether the outermost type holds a recursive alias, null for that type
      * @return list<non-empty-lowercase-string>
      */
     private static function getCallableIds(
@@ -1630,6 +1632,7 @@ final class FunctionCallReturnTypeFetcher
         Atomic $atomic,
         ?Union $param_type,
         array &$seen = [],
+        ?bool $is_recursive = null,
     ): array {
         if ($atomic instanceof TArray || $atomic instanceof TKeyedArray) {
             $callable_method_id = $atomic instanceof TKeyedArray
@@ -1650,13 +1653,17 @@ final class FunctionCallReturnTypeFetcher
             $value_type = $atomic instanceof TArray ? $atomic->type_params[1] : $atomic->getGenericValueType();
 
             // a recursive type is not marked as one next to mixed, but its arrays hold it again without end
-            $hash = StructureHasher::hash($value_type) . ($param_value_type?->getId() ?? '');
+            $is_recursive ??= (new RecursiveUnionFinder())->isIn($atomic);
 
-            if (isset($seen[$hash])) {
-                return [];
+            if ($is_recursive) {
+                $hash = StructureHasher::hash($value_type) . ($param_value_type?->getId() ?? '');
+
+                if (isset($seen[$hash])) {
+                    return [];
+                }
+
+                $seen[$hash] = true;
             }
-
-            $seen[$hash] = true;
 
             $callable_ids = [];
             foreach ($value_type->getAtomicTypes() as $value_atomic) {
@@ -1667,7 +1674,7 @@ final class FunctionCallReturnTypeFetcher
                 } else {
                     $callable_ids = [
                         ...$callable_ids,
-                        ...self::getCallableIds($codebase, $value_atomic, $param_value_type, $seen),
+                        ...self::getCallableIds($codebase, $value_atomic, $param_value_type, $seen, $is_recursive),
                     ];
                 }
             }

@@ -12,6 +12,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
+use Psalm\Internal\TypeVisitor\RecursiveUnionFinder;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -960,6 +961,7 @@ final class TypeCombiner
             )
             && ($type_1->getRecursiveParts() !== null || $type_1->hasArray())
             && ($type_2->getRecursiveParts() !== null || $type_2->hasArray())
+            && (new RecursiveUnionFinder())->isInAny([$type_1, $type_2])
         ) {
             $pair = StructureHasher::hash($type_1) . StructureHasher::hash($type_2);
 
