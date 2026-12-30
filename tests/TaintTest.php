@@ -28871,6 +28871,19 @@ final class TaintTest extends TestCase
                     echo (new Cfg((string) $_GET["x"]))->name;',
                 'error_message' => 'TaintedHtml',
             ],
+            'methodOfASpecializedAnonymousClassReturnsWhatTheObjectHolds' => [
+                'code' => '<?php
+                    function show(): void {
+                        $a = new /** @psalm-taint-specialize */ class ((string) $_GET["a"]) {
+                            public function __construct(public string $value) {}
+
+                            /** @psalm-taint-specialize */
+                            public function get(): string { return $this->value; }
+                        };
+                        echo $a->get();
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'specializedObjectKeepsItsTaintAfterACallWithASelfOut' => [
                 'code' => '<?php
                     /** @psalm-taint-specialize */
