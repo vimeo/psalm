@@ -114,9 +114,9 @@ final class LooseEqualityAnalyzer
                 $right_kinds,
                 $codebase->analysis_php_version_id >= 8_00_00,
             )
-            && !(ProjectAnalyzer::getInstance()->only_replace_php_types_with_non_docblock_types
-                && (self::isGivenByDocblock($stmt->left, $left_type, $left_kinds)
-                    || self::isGivenByDocblock($stmt->right, $right_type, $right_kinds)));
+            && (ProjectAnalyzer::getInstance()->replace_loose_comparisons_of_docblock_types
+                || (!self::isGivenByDocblock($stmt->left, $left_type, $left_kinds)
+                    && !self::isGivenByDocblock($stmt->right, $right_type, $right_kinds)));
         $suppressed_issues = $statements_analyzer->getSuppressedIssues();
 
         // the parser doesn't tell `<>` from `!=`

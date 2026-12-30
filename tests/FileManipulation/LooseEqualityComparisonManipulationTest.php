@@ -29,6 +29,7 @@ final class LooseEqualityComparisonManipulationTest extends FileManipulationTest
             'configure' => $configure,
         ];
         $fix_trusting_docblocks = array_replace($fix, ['safe_types' => false]);
+        $fix_by_default = array_replace($fix, ['safe_types' => null]);
 
         return [
             'floatThatMayBeAnIntADocblockAccepts' => [
@@ -380,6 +381,26 @@ final class LooseEqualityComparisonManipulationTest extends FileManipulationTest
                     }',
                 'php_version' => '8.0',
                 ...$fix_trusting_docblocks,
+            ],
+            'byDefaultKeepAPropertyTypedByADocblock' => [
+                'input' => '<?php
+                    final class User {
+                        /** @var int */
+                        public $verified = 0;
+                        public function isVerified(): bool {
+                            return $this->verified == 1;
+                        }
+                    }',
+                'output' => '<?php
+                    final class User {
+                        /** @var int */
+                        public $verified = 0;
+                        public function isVerified(): bool {
+                            return $this->verified == 1;
+                        }
+                    }',
+                'php_version' => '8.0',
+                ...$fix_by_default,
             ],
             'safeTypesKeepTypesFromDocblocks' => [
                 'input' => '<?php
