@@ -695,10 +695,6 @@
     <InvalidOperand>
       <code><![CDATA[round($mean)]]></code>
     </InvalidOperand>
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$class_name]]></code>
-      <code><![CDATA[$property_name]]></code>
-    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$branch_point]]></code>
       <code><![CDATA[$ns = $this->getNamespace()]]></code>
@@ -733,9 +729,6 @@
   </file>
   <file src="src/Psalm/Internal/CliUtils.php">
     <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$config_file]]></code>
-      <code><![CDATA[!$end_psalm_open_tag]]></code>
-      <code><![CDATA[$config->error_baseline]]></code>
       <code><![CDATA[$path_to_config]]></code>
       <code><![CDATA[$version = $config->getPHPVersionFromComposerJson()]]></code>
       <code><![CDATA[$version = $config->getPhpVersionFromConfig()]]></code>

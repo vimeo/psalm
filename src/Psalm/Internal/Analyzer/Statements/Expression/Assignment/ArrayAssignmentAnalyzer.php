@@ -806,6 +806,11 @@ final class ArrayAssignmentAnalyzer
         $array_before_item_writes = self::getArrayBeforeItemWrites($context, $item_var_id, $root_type);
         $array_type = $array_before_item_writes ?? $root_type;
 
+        // the key a later write is under didn't exist in the array before the first one if a write added it
+        if ($array_before_item_writes !== null && $item_var_id !== null) {
+            $offset_already_existed = $offset_already_existed && !$context->arrays_before_item_writes[$item_var_id][4];
+        }
+
         // an append writes to an item of its own
         $fills_items = $array_before_item_writes === null && $is_nested_write && $current_dim !== null;
 
@@ -840,6 +845,7 @@ final class ArrayAssignmentAnalyzer
             ),
             $array_type,
             $new_child_type,
+            !$offset_already_existed,
         );
 
         return $new_child_type;
@@ -990,6 +996,7 @@ final class ArrayAssignmentAnalyzer
         ?string $array_var_id,
         Union $array_before_item_writes,
         Union $array_type,
+        bool $key_added,
     ): void {
         if ($item_var_id !== null && $array_var_id !== null) {
             $context->arrays_before_item_writes[$item_var_id] = [
@@ -997,6 +1004,7 @@ final class ArrayAssignmentAnalyzer
                 $array_type->getId(),
                 $array_var_id,
                 $context->parent_remove_vars,
+                $key_added,
             ];
         }
     }
@@ -3230,7 +3238,8 @@ final class ArrayAssignmentAnalyzer
             $extended_var_id = $root_var_id . implode('', $var_id_additions);
 
             $existing_offsets[spl_object_id($child_stmt)] = isset($context->vars_in_scope[$extended_var_id])
-                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined;
+                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined
+                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined_from_try;
 
             if ($parent_var_id && !$previous_dim_is_append && isset($context->vars_in_scope[$parent_var_id])) {
                 $array_type = $context->vars_in_scope[$parent_var_id];
@@ -3366,6 +3375,7 @@ final class ArrayAssignmentAnalyzer
 
             if (isset($context->vars_in_scope[$extended_var_id])
                 && !$context->vars_in_scope[$extended_var_id]->possibly_undefined
+                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined_from_try
             ) {
                 $offset_already_existed = true;
             }
@@ -3460,6 +3470,8 @@ final class ArrayAssignmentAnalyzer
         if (ExpressionAnalyzer::analyze($statements_analyzer, $root_array_expr->var, $context) === false) {
             return false;
         }
+
+        InstancePropertyAssignmentAnalyzer::markPossiblyInitialized($statements_analyzer, $root_array_expr, $context);
 
         $object_type = $statements_analyzer->node_data->getType($root_array_expr->var);
 
@@ -3837,6 +3849,10 @@ final class ArrayAssignmentAnalyzer
         $array_before_item_writes = self::getArrayBeforeItemWrites($context, $item_var_id, $child_stmt_type);
         $array_type = $array_before_item_writes ?? $child_stmt_type;
 
+        if ($array_before_item_writes !== null && $item_var_id !== null) {
+            $offset_existed = $offset_existed && !$context->arrays_before_item_writes[$item_var_id][4];
+        }
+
         // the deepest array holds the written value, as the root of a write that is not nested does, and an append
         // writes to an item of its own
         $fills_items = $array_before_item_writes === null && $is_nested && $current_dim !== null;
@@ -3912,7 +3928,14 @@ final class ArrayAssignmentAnalyzer
             $new_child_type = self::gatherItemNodes($statements_analyzer, $child_stmt, $new_child_type);
         }
 
-        self::rememberArrayBeforeItemWrites($context, $item_var_id, $array_var_id, $array_type, $new_child_type);
+        self::rememberArrayBeforeItemWrites(
+            $context,
+            $item_var_id,
+            $array_var_id,
+            $array_type,
+            $new_child_type,
+            !$offset_existed,
+        );
 
         return $new_child_type;
     }

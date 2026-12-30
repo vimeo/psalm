@@ -571,14 +571,13 @@ final class TypeParser
         }
 
         if ($parse_tree instanceof TemplateAsTree) {
-            $result = new TTemplateParam(
+            return new TTemplateParam(
                 $parse_tree->param_name,
                 new Union([new TNamedObject($parse_tree->as)]),
                 'class-string-map',
                 [],
                 $this->from_docblock,
             );
-            return $result;
         }
 
         if ($parse_tree instanceof ConditionalTree) {
@@ -1486,7 +1485,9 @@ final class TypeParser
                 throw new TypeParseTreeException(
                     'Invalid reference passed to int-mask-of',
                 );
-            } elseif ($param_type instanceof TClassConstant
+            }
+
+            if ($param_type instanceof TClassConstant
                 && !str_contains($param_type->const_name, '*')
             ) {
                 throw new TypeParseTreeException(

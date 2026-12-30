@@ -666,11 +666,12 @@ final class Context
 
     /**
      * The type an array had before the first write under a computed key, by the written item (`$a[$k]`), with the id
-     * of the type the last such write gave the array, the variable id of the array and $parent_remove_vars then. A
-     * later write under the key combines with it while isItemOfItsLastWrite() and the array keeps that type.
+     * of the type the last such write gave the array, the variable id of the array, $parent_remove_vars then and
+     * whether one of the writes added the key. A later write under the key combines with it while
+     * isItemOfItsLastWrite() and the array keeps that type.
      *
      * @internal
-     * @var array<string, array{Union, string, string, array<string, int>}>
+     * @var array<string, array{Union, string, string, array<string, int>, bool}>
      */
     public array $arrays_before_item_writes = [];
 
@@ -3032,9 +3033,11 @@ final class Context
             $class_storage = $codebase->classlike_storage_provider->get($class_name);
 
             foreach ([$class_name, ...array_values($class_storage->parent_classes)] as $candidate) {
-                if (isset($codebase->classlike_storage_provider->get($candidate)->used_traits[
-                    strtolower($declaring_class)
-                ])) {
+                if ($codebase->classlike_storage_provider->has($candidate)
+                    && isset($codebase->classlike_storage_provider->get($candidate)->used_traits[
+                        strtolower($declaring_class)
+                    ])
+                ) {
                     return strtolower($candidate);
                 }
             }

@@ -825,7 +825,9 @@ final class UnsetAnalyzer
                     $atomic_types[] = $shape;
                 }
                 continue;
-            } elseif ($atomic_type instanceof TKeyedArray) {
+            }
+
+            if ($atomic_type instanceof TKeyedArray) {
                 $changed = true;
                 $atomic_type = self::replaceItem($codebase, $atomic_type, $key_type, $key, $element_type, $path);
             } elseif ($atomic_type instanceof TArray && !$atomic_type->type_params[1]->isNever()) {

@@ -591,6 +591,31 @@ final class ArrayFunctionCallTest extends TestCase
                         ];
                     }',
             ],
+            'arrayMapOfAMixedOrAnArrayGivesAnyKeys' => [
+                'code' => '<?php
+                    /** @var array<string, mixed> $config */
+                    $config = [];
+
+                    /** @psalm-suppress MixedArgument */
+                    $types = array_map(fn(mixed $item): string => gettype($item), $config["items"] ?? ["a" => 1]);
+
+                    /** @var iterable<string, int>|null $iterable */
+                    $iterable = null;
+                    /** @psalm-suppress PossiblyInvalidArgument */
+                    $ofIterable = array_map(fn(int $i): string => gettype($i), $iterable ?? ["a" => 1]);
+
+                    /** @var callable|null $callable */
+                    $callable = null;
+                    /** @psalm-suppress PossiblyInvalidArgument */
+                    $ofCallable = array_map(fn(mixed $item): string => gettype($item), $callable ?? ["a" => 1]);',
+                'assertions' => [
+                    '$types===' => 'array<array-key, string>',
+                    '$ofIterable===' => 'array<array-key, string>',
+                    '$ofCallable===' => 'array<array-key, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'namedAndUnpackedArguments' => [
                 'code' => '<?php
                     /** @param list<int> $ints */
@@ -2014,6 +2039,19 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [
                     '$b===' => 'list{1, 2}',
                 ],
+            ],
+            'arrayPopAndShiftKeepTheIgnoredFalseOfAnInternalFunction' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        $parts = preg_split("/,/", $s);
+                        while (count($parts) > 0) {
+                            array_shift($parts);
+                        }
+
+                        $parts = preg_split("/,/", $s);
+                        array_pop($parts);
+                        array_pop($parts);
+                    }',
             ],
             'arrayPopOfAListWithAnOptionalLastItem' => [
                 'code' => <<<'PHP'
@@ -14020,6 +14058,20 @@ final class ArrayFunctionCallTest extends TestCase
                         });
                     }',
                 'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34',
+            ],
+            'arrayShiftKeepsTheFalseOfAUserFunction' => [
+                'code' => '<?php
+                    /** @return list<string>|false */
+                    function parts() {
+                        return false;
+                    }
+
+                    function f(): void {
+                        $parts = parts();
+                        array_shift($parts);
+                        array_shift($parts);
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
             ],
         ];
     }

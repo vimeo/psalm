@@ -860,6 +860,10 @@ abstract class Type
             $combined_type->possibly_missing_offset = true;
         }
 
+        if ($type_1->offset_asserted_set && $type_2->offset_asserted_set) {
+            $combined_type->offset_asserted_set = true;
+        }
+
         if ($type_1->had_template && $type_2->had_template) {
             $combined_type->had_template = true;
         }
@@ -1340,7 +1344,7 @@ abstract class Type
         Codebase $codebase,
         bool $allow_interface_equality,
         bool $allow_float_int_equality,
-    ): TTemplateKeyOf|TTemplateValueOf|null {
+    ): TTemplateKeyOf|TTemplateValueOf|TKeyOf|TValueOf|null {
         if ($type_1->isSingleAtomic() && !UnionTypeComparator::hasTemplateKeyOrValueOf($type_2)) {
             $template_of = $type_1->getSingleAtomic();
             $other_type = $type_2;
@@ -1349,6 +1353,27 @@ abstract class Type
             $other_type = $type_1;
         } else {
             return null;
+        }
+
+        // key-of<properties-of<T>> and value-of<properties-of<T>> keep standing for T, with a narrower bound
+        if (TemplateKeyOrValueOf::isOfPropertiesOfATemplate($template_of)) {
+            $bound = TemplateKeyOrValueOf::getBound($template_of, $codebase);
+
+            $narrowed_type = $bound === null ? null : self::intersectUnionTypes(
+                $bound,
+                $other_type,
+                $codebase,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+            );
+
+            if ($bound === null || $narrowed_type === null || $narrowed_type->isNever()) {
+                return null;
+            }
+
+            return $narrowed_type->getId() === $bound->getId()
+                ? $template_of
+                : TemplateKeyOrValueOf::withBound($template_of, $narrowed_type);
         }
 
         if (!$template_of instanceof TTemplateKeyOf && !$template_of instanceof TTemplateValueOf) {

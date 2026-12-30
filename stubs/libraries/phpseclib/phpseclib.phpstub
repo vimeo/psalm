@@ -1,5 +1,6 @@
 <?php
 
+// @psalm-package-version ^3 || ^4
 // The taints phpseclib 3 and 4 pass along: the random numbers BigInteger draws are secrets, such as the private
 // exponent of a Diffie-Hellman exchange, and what its arithmetic computes from a number, such as the shared secret
 // of the exchange, holds the taints of that number. Loaded when the analysed code uses the package, refining its

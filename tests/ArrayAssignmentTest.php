@@ -9887,6 +9887,209 @@ final class ArrayAssignmentTest extends TestCase
                     '$rows===' => 'non-empty-array<string, array{age: int, email: string, name: string}>',
                 ],
             ],
+            'nestedWritesUnderAComputedKeyOfAShapeKeepItsOtherKeys' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @var string $key
+                     * @var bool $flag
+                     */
+                    $rows = ["total" => ["n" => 0]];
+                    $rows[$key]["a"] = 1;
+                    $rows[$key]["b"] = 2;
+                    $x = isset($rows["x"]);
+
+                    $branches = ["total" => ["n" => 0]];
+                    if ($flag) {
+                        $branches[$key]["a"] = 1;
+                    } else {
+                        $branches[$key]["a"] = 3;
+                    }
+                    $branches[$key]["b"] = 2;
+
+                    /** @var array{total: array{n: int}} $known */
+                    $known = ["total" => ["n" => 0]];
+                    if (isset($known[$key])) {
+                        $known[$key]["a"] = 1;
+                        $known[$key]["b"] = 2;
+                    }
+
+                    $conditional = ["total" => ["n" => 0]];
+                    if ($flag) {
+                        $conditional[$key]["a"] = 1;
+                    }
+                    if (isset($conditional[$key])) {
+                        $conditional[$key]["b"] = 2;
+                        $y = isset($conditional["x"]);
+                    }
+                PHP,
+                'assertions' => [
+                    '$rows===' => 'array{total: array{a?: 1, b?: 2, n: 0}, ...<string, array{a: 1, b: 2, n: 0}>}',
+                    '$branches===' => 'array{total: array{a?: 1|3, b?: 2, n: 0}, ...<string, array{a: 1|3, b: 2, n: 0}>}',
+                    '$known===' => 'array{total: array{a?: 1, b?: 2, n: int}}',
+                    '$conditional===' => 'array{total: array{a?: 1, b?: 2, n: 0}, ...<string, array{a: 1, n: 0}|array{a?: 1, b: 2, n: 0}>}',
+                ],
+            ],
+            'writeUnderACheckedComputedKeyOfAListInATryAndInItsCatchKeepsTheList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<array{n: int}> $rows
+                     * @return non-empty-list<array{n: int}>
+                     */
+                    function f(array $rows, int $i, int $n, bool $flag): array {
+                        try {
+                            if ($flag) {
+                                throw new RuntimeException();
+                            }
+                            if (!isset($rows[$i])) {
+                                return $rows;
+                            }
+                            $rows[$i]["n"] = $n;
+                        } catch (RuntimeException $_) {
+                            if (isset($rows[$i])) {
+                                $rows[$i]["n"] = $n;
+                            }
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'nestedWriteInACatchUnderAKeyCheckedOnlyInTheTryAddsTheKey' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mayThrow(): void {
+                        if (random_int(0, 1) === 1) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    function f(string $key): bool {
+                        $rows = ["total" => ["n" => 0]];
+                        try {
+                            mayThrow();
+                            if (!isset($rows[$key])) {
+                                return false;
+                            }
+                            mayThrow();
+                        } catch (RuntimeException $_) {
+                            $rows[$key]["b"] = 2;
+                            /** @psalm-check-type-exact $rows = array{total: array{b?: 2, n: 0}, ...<string, array{b: 2, n: 0}>} */
+                            return isset($rows["x"]);
+                        }
+                        return true;
+                    }
+                PHP,
+            ],
+            'writeInACatchUnderAKeyOfAListCheckedOnlyInTheTryDoesNotKeepTheList' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mayThrow(): void {
+                        if (random_int(0, 1) === 1) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @param non-empty-list<int> $rows */
+                    function f(array $rows, int $key): void {
+                        try {
+                            mayThrow();
+                            if (!isset($rows[$key])) {
+                                return;
+                            }
+                            mayThrow();
+                        } catch (RuntimeException $_) {
+                            $rows[$key] = 2;
+                            /** @psalm-check-type-exact $rows = non-empty-array<int, int> */
+                        }
+                    }
+                PHP,
+            ],
+            'writeInACatchUnderAKeyOfAListCheckedAgainInItKeepsTheList' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mayThrow(): void {
+                        if (random_int(0, 1) === 1) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @param non-empty-list<int> $rows */
+                    function f(array $rows, int $key): void {
+                        try {
+                            mayThrow();
+                            if (!isset($rows[$key])) {
+                                return;
+                            }
+                            mayThrow();
+                        } catch (RuntimeException $_) {
+                            if (array_key_exists($key, $rows)) {
+                                $rows[$key] = 2;
+                                /** @psalm-check-type-exact $rows = non-empty-list<int> */
+                            }
+                        }
+                    }
+                PHP,
+            ],
+            'writeInACatchUnderAKeyKnownBeforeTheTryDoesNotAddTheKey' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mayThrow(): void {
+                        if (random_int(0, 1) === 1) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    function shape(string $key): void {
+                        $rows = ["total" => ["n" => 0]];
+                        if (!isset($rows[$key])) {
+                            return;
+                        }
+                        try {
+                            mayThrow();
+                            if (!isset($rows[$key]["n"])) {
+                                return;
+                            }
+                            mayThrow();
+                        } catch (RuntimeException $_) {
+                            $rows[$key]["b"] = 2;
+                            /** @psalm-check-type-exact $rows = array{total: array{b?: 2, n: 0}} */
+                        }
+                    }
+
+                    /** @param non-empty-list<int> $rows */
+                    function items(array $rows): void {
+                        foreach ($rows as $key => $row) {
+                            try {
+                                mayThrow();
+                                $rows[$key] = $row + 1;
+                                mayThrow();
+                            } catch (RuntimeException $_) {
+                                $rows[$key] = 2;
+                                /** @psalm-check-type-exact $rows = non-empty-list<int> */
+                            }
+                        }
+                    }
+                PHP,
+            ],
+            'writeUnderACheckedComputedKeyOfAListInALoopKeepsTheList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<string> $params
+                     * @param array<string, int> $names
+                     * @param array<string, string> $bounds
+                     * @return non-empty-list<string>
+                     */
+                    function bind(array $params, array $names, array $bounds): array {
+                        foreach (array_keys($names) as $i => $name) {
+                            $bound = $bounds[$name] ?? null;
+                            if ($bound !== null && isset($params[$i])) {
+                                $params[$i] = $bound;
+                            }
+                        }
+                        /** @psalm-check-type-exact $params = non-empty-list<string> */;
+                        return $params;
+                    }',
+            ],
             'writeAfterATryToTheItemWrittenInItKeepsTheWrittenKeyDefined' => [
                 'code' => <<<'PHP'
                     <?php
@@ -10199,7 +10402,7 @@ final class ArrayAssignmentTest extends TestCase
                     '$shape===' => 'array{a: 1}',
                     '$rows===' => 'array<string, array<string, int>>',
                 ],
-                'ignored_issues' => ['DocblockTypeContradiction', 'InvalidArrayOffset'],
+                'ignored_issues' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType'],
             ],
             'nestedWriteInALoopUnderAKeyTheArrayMayLackMakesTheOtherKeysOptional' => [
                 'code' => <<<'PHP'

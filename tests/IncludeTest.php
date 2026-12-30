@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\IncludedBodies;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Issue\InvalidArgument;
 use Psalm\IssueBuffer;
@@ -35,16 +36,21 @@ use function array_map;
 use function basename;
 use function define;
 use function dirname;
+use function file_put_contents;
 use function getcwd;
 use function implode;
 use function in_array;
 use function ksort;
+use function mkdir;
 use function preg_quote;
+use function realpath;
+use function rmdir;
 use function set_include_path;
 use function set_time_limit;
 use function sort;
 use function str_contains;
 use function str_replace;
+use function strtoupper;
 use function sys_get_temp_dir;
 use function tempnam;
 use function unlink;
@@ -2809,7 +2815,7 @@ final class IncludeTest extends TestCase
         $this->addFile($directory . 'other_untyped.php', '<?php ' . $include);
 
         // IncludedBodies::$check fails for what is not in the graph
-        $this->assertNotNull(IncludedBodies::$check);
+        $this->assertInstanceOf(Closure::class, IncludedBodies::$check);
         $this->analyzeFilesInOrder($file_names);
     }
 
@@ -3201,6 +3207,167 @@ final class IncludeTest extends TestCase
             ['second_caller.php: UndefinedDocblockClass@3'],
             $this->analyzeFilesInOrder($file_names),
         );
+    }
+
+    /**
+     * The autoloader loads the functions of a package: the guarded ones of the project are not declared
+     */
+    public function testGuardedFunctionThatTheAutoloaderDefined(): void
+    {
+        $name = 'psalm_test_function_of_a_package';
+        self::loadCodeOfAPackage(
+            '<?php
+                function ' . $name . '(): int { return 1; }
+                function ' . $name . '_2(): int { return 1; }
+                function ' . $name . '_3(): int { return 1; }',
+        );
+        $this->project_analyzer->getCodebase()->config->collectPredefinedFunctions();
+
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $this->addFile(
+            $directory . 'guarded.php',
+            '<?php
+                if (!function_exists("' . $name . '")) {
+                    function ' . $name . '(): string { return "a"; }
+                }
+                if (function_exists("\\\\' . strtoupper($name) . '_2")) {
+                } else {
+                    function ' . $name . '_2(): string { return "a"; }
+                }
+                if (!function_exists("' . $name . '_3") && PHP_VERSION_ID >= 70000) {
+                    function ' . $name . '_3(): string { return "a"; }
+                }',
+        );
+        $this->addFile($directory . 'unguarded.php', '<?php function ' . $name . '(): int { return 2; }');
+
+        $this->assertSame(
+            ['unguarded.php: DuplicateFunction@1'],
+            $this->analyzeFilesInOrder(['guarded.php', 'unguarded.php']),
+        );
+    }
+
+    /**
+     * The guarded function is the one the autoloader loaded
+     */
+    public function testGuardedFunctionOfTheFileThatTheAutoloaderLoaded(): void
+    {
+        $code = '<?php
+            if (!function_exists("psalm_test_guarded_function_of_the_project")) {
+                function psalm_test_guarded_function_of_the_project(): int { return "a"; }
+            }';
+        $path = self::loadCodeOfAPackage($code);
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->collectPredefinedFunctions();
+
+        $this->addFile($path, $code);
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('InvalidReturnStatement');
+        $this->analyzeFile($path, new Context());
+    }
+
+    /**
+     * Psalm runs with the function of a package that the project doesn't require (see
+     * Config::collectPredefinedFunctions()): the project declares its own
+     */
+    public function testGuardedFunctionThatOnlyPsalmHas(): void
+    {
+        $name = 'psalm_test_function_that_only_psalm_has';
+        self::loadCodeOfAPackage('<?php function ' . $name . '(): int { return 1; }');
+
+        $this->addFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'guarded.php',
+            '<?php
+                if (!function_exists("' . $name . '")) {
+                    function ' . $name . '(): string { return 1; }
+                }',
+        );
+
+        $this->assertSame(
+            ['guarded.php: InvalidReturnStatement@3', 'guarded.php: InvalidReturnType@3'],
+            $this->analyzeFilesInOrder(['guarded.php']),
+        );
+    }
+
+    /**
+     * An edit of the file that the function was loaded from may remove it (see Config::forgetPredefinedFunctions())
+     */
+    public function testGuardedFunctionThatAnotherFileOfTheProjectDefined(): void
+    {
+        $name = 'psalm_test_function_of_another_file_of_the_project';
+        self::loadCode((string) tempnam(sys_get_temp_dir(), 'psalm'), '<?php function ' . $name . '(): void {}');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->collectPredefinedFunctions();
+
+        $path = (string) getcwd() . DIRECTORY_SEPARATOR . 'guarded.php';
+        $this->addFile(
+            $path,
+            '<?php if (!function_exists("' . $name . '")) { function ' . $name . '(): void {} }',
+        );
+        $this->analyzeFilesInOrder(['guarded.php']);
+
+        $this->assertArrayHasKey($name, $codebase->file_storage_provider->get($path)->functions);
+    }
+
+    public function testGuardedFunctionOfAStubThatTheAutoloaderDefined(): void
+    {
+        $name = 'psalm_test_function_that_a_stub_describes';
+        self::loadCodeOfAPackage('<?php function ' . $name . '(): array { return []; }');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->collectPredefinedFunctions();
+
+        $path = (string) getcwd() . DIRECTORY_SEPARATOR . 'helpers.phpstub';
+        $this->addFile(
+            $path,
+            '<?php
+                if (!function_exists("' . $name . '")) {
+                    /** @return list<int> */
+                    function ' . $name . '(): array {}
+                }',
+        );
+        $codebase->register_stub_files = true;
+        $codebase->scanner->addFilesToDeepScan([$path => $path]);
+        $codebase->scanFiles();
+        $codebase->register_stub_files = false;
+
+        $this->assertSame(
+            'list<int>',
+            $codebase->file_storage_provider->get($path)->functions[$name]->return_type?->getId(),
+        );
+    }
+
+    /**
+     * @return string the path the code was loaded from
+     */
+    private static function loadCodeOfAPackage(string $code): string
+    {
+        $directory = (string) tempnam(sys_get_temp_dir(), 'psalm');
+        unlink($directory);
+        mkdir($directory . '/vendor', 0777, true);
+
+        try {
+            return self::loadCode($directory . '/vendor/functions.php', $code);
+        } finally {
+            rmdir($directory . '/vendor');
+            rmdir($directory);
+        }
+    }
+
+    /**
+     * @return string the path the code was loaded from
+     */
+    private static function loadCode(string $path, string $code): string
+    {
+        file_put_contents($path, $code);
+        $path = (string) realpath($path);
+
+        try {
+            /** @psalm-suppress UnresolvableInclude */
+            require_once $path;
+        } finally {
+            unlink($path);
+        }
+
+        return $path;
     }
 
     /**
@@ -4092,7 +4259,7 @@ final class IncludeTest extends TestCase
         $this->analyzeIncluder();
 
         $codebase = $this->project_analyzer->getCodebase();
-        $this->assertNotNull($codebase->taint_flow_graph);
+        $this->assertInstanceOf(TaintFlowGraph::class, $codebase->taint_flow_graph);
         $codebase->taint_flow_graph->connectSinksAndSources($codebase->progress);
 
         $this->assertContains(
@@ -4136,7 +4303,7 @@ final class IncludeTest extends TestCase
         $this->assertSame([], $this->analyzeIncluder());
 
         $codebase = $this->project_analyzer->getCodebase();
-        $this->assertNotNull($codebase->taint_flow_graph);
+        $this->assertInstanceOf(TaintFlowGraph::class, $codebase->taint_flow_graph);
         $codebase->taint_flow_graph->connectSinksAndSources($codebase->progress);
 
         // the key data_key() returns starts with "data_", so it is not the key the tainted value is stored under
