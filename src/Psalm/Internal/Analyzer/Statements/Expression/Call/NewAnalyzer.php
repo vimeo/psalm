@@ -24,6 +24,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
+use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CodeUseGraph;
@@ -338,6 +339,25 @@ final class NewAnalyzer extends CallAnalyzer
         Context $context,
         ?TemplateResult $template_result = null,
     ): bool {
+        $may_have_effect = true;
+
+        $result = self::analyzeNew($statements_analyzer, $stmt, $context, $template_result, $may_have_effect);
+
+        UnusedAssignmentRemover::markCall($statements_analyzer, $context, $stmt, $may_have_effect);
+
+        return $result;
+    }
+
+    /**
+     * @param bool $may_have_effect set to false once the constructor is known to change nothing but the new object
+     */
+    private static function analyzeNew(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\New_ $stmt,
+        Context $context,
+        ?TemplateResult $template_result,
+        bool &$may_have_effect,
+    ): bool {
         $fq_class_name = null;
 
         $codebase = $statements_analyzer->codebase;
@@ -521,6 +541,7 @@ final class NewAnalyzer extends CallAnalyzer
                     $from_static,
                     $can_extend,
                     $template_result,
+                    $may_have_effect,
                 );
 
                 self::checkUnusedThrowable($statements_analyzer, $codebase, $stmt, $context, $fq_class_name);
@@ -873,7 +894,8 @@ final class NewAnalyzer extends CallAnalyzer
         string $fq_class_name,
         bool $from_static,
         bool $can_extend,
-        ?TemplateResult $template_result = null,
+        ?TemplateResult $template_result,
+        bool &$may_have_effect,
     ): void {
         $storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
@@ -901,6 +923,7 @@ final class NewAnalyzer extends CallAnalyzer
 
         // whether the constructor, if any, can't keep a reference to the new object (see analyzeConstructorPurity())
         $keeps_no_reference = true;
+        $method_storage = null;
 
         if ($codebase->methodExists(
             $method_id,
@@ -973,7 +996,6 @@ final class NewAnalyzer extends CallAnalyzer
                 return;
             }
 
-            $method_storage = null;
             $keeps_no_reference = false;
 
             if ($declaring_method_id) {
@@ -1044,8 +1066,16 @@ final class NewAnalyzer extends CallAnalyzer
 
         $is_external_mutation_free = $storage->isExternalMutationFree();
 
-        if ($is_external_mutation_free) {
-            $stmt->setAttribute('external_mutation_free', true);
+        if ($is_external_mutation_free
+            && $codebase->alter_code
+            && ($method_storage === null || !UnusedAssignmentRemover::isCalledForAnEffect(
+                $codebase,
+                $method_storage,
+                $storage,
+                $stmt->getArgs(),
+            ))
+        ) {
+            $may_have_effect = false;
         }
 
         // Nothing else holds the new object when its class contract says so, or when the constructor run can't

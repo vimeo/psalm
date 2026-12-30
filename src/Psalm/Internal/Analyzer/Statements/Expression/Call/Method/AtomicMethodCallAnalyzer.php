@@ -1118,6 +1118,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $result->too_many_arguments = $intersection_result->too_many_arguments;
             $result->too_many_arguments_method_ids = $intersection_result->too_many_arguments_method_ids;
             $result->magic_call_classes += $intersection_result->magic_call_classes;
+            // the object has one method, which does no more than any part of its type allows
+            $result->target_may_have_effect = $intersection_result->target_may_have_effect;
             $intersects_with_missing_class = $intersects_with_missing_class
                 || $intersection_result->has_missing_class;
 
@@ -1248,6 +1250,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             case TNull::class:
             case TFalse::class:
                 // handled above
+                $result->target_may_have_effect = false;
+
                 return;
 
             case TTemplateParam::class:
@@ -1261,6 +1265,10 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $statements_analyzer->countMixed($context, true);
 
                 $result->has_mixed_method_call = true;
+
+                if ($lhs_type_part instanceof TNever) {
+                    $result->target_may_have_effect = false;
+                }
 
                 if ($lhs_type_part instanceof TObjectWithProperties
                     && $stmt->name instanceof PhpParser\Node\Identifier
@@ -1340,6 +1348,12 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
             default:
                 $result->invalid_method_call_types[] = (string)$lhs_type_part;
+
+                // an `iterable` may be a generator
+                if (!self::mayBeAnObject($lhs_type_part)) {
+                    $result->target_may_have_effect = false;
+                }
+
                 return;
         }
     }
