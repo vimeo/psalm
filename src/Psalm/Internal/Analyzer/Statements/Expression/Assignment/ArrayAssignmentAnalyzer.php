@@ -3109,16 +3109,21 @@ final class ArrayAssignmentAnalyzer
                         : $property;
                 }
 
+                $item_type = Type::combineUnionTypes(
+                    $atomic_root_type_array->fallback_params[1] ?? null,
+                    $value_type,
+                    $codebase,
+                );
+
+                // the list has its first item once one is appended
+                $properties[0] = isset($properties[0]) ? $properties[0]->setPossiblyUndefined(false) : $item_type;
+
                 $array_atomic_type = TKeyedArray::make(
                     $properties,
                     null,
                     [
                         Type::getListKey(),
-                        Type::combineUnionTypes(
-                            $atomic_root_type_array->fallback_params[1] ?? null,
-                            $value_type,
-                            $codebase,
-                        ),
+                        $item_type,
                     ],
                     true,
                 );

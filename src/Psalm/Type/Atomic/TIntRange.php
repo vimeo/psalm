@@ -150,6 +150,16 @@ final class TIntRange extends TInt
     }
 
     /**
+     * The range between other bounds, still bound to the list it is a key or the count of: a narrower one is too
+     *
+     * @psalm-mutation-free
+     */
+    public function setBounds(?int $min_bound, ?int $max_bound): self
+    {
+        return new self($min_bound, $max_bound, false, $this->dependent_list_key, $this->dependent_list_count);
+    }
+
+    /**
      * @psalm-pure
      */
     public static function intersectIntRanges(TIntRange $int_range1, TIntRange $int_range2): ?TIntRange

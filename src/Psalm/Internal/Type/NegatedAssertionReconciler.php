@@ -701,22 +701,12 @@ final class NegatedAssertionReconciler extends Reconciler
                 unset($types[$key]);
 
                 if ($type->min_bound !== $value && $value !== PHP_INT_MIN) {
-                    $below = new TIntRange(
-                        $type->min_bound,
-                        $value - 1,
-                        dependent_list_key: $type->dependent_list_key,
-                        dependent_list_count: $type->dependent_list_count,
-                    );
+                    $below = $type->setBounds($type->min_bound, $value - 1);
                     $types[$below->getKey()] = $below;
                 }
 
                 if ($type->max_bound !== $value && $value !== PHP_INT_MAX) {
-                    $above = new TIntRange(
-                        $value + 1,
-                        $type->max_bound,
-                        dependent_list_key: $type->dependent_list_key,
-                        dependent_list_count: $type->dependent_list_count,
-                    );
+                    $above = $type->setBounds($value + 1, $type->max_bound);
                     $types[$above->getKey()] = $above;
                 }
             }

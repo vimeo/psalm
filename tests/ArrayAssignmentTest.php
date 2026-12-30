@@ -1352,6 +1352,40 @@ final class ArrayAssignmentTest extends TestCase
                         }
                     }',
             ],
+            'writeAtTheCountOfAListInALoopKeepsItNonEmpty' => [
+                'code' => '<?php
+                    /** @param non-empty-array<int> $a */
+                    function takesNonEmpty(array $a): void {
+                        echo count($a);
+                    }
+
+                    /**
+                     * @param list<int> $l
+                     * @param list<int> $x
+                     */
+                    function f(array $l, array $x): void {
+                        foreach ($x as $v) {
+                            $l[count($l)] = $v;
+                            takesNonEmpty($l);
+                        }
+                    }
+
+                    /**
+                     * @param list<int> $l
+                     * @param list<int> $x
+                     * @return list{non-empty-list<int>, int<0, max>}
+                     */
+                    function g(array $l, array $x): array {
+                        $k = 0;
+                        foreach ($x as $v) {
+                            $n = count($l);
+                            $l[$n] = $v;
+                            $k = array_key_last($l);
+                            takesNonEmpty($l);
+                        }
+                        return [$l === [] ? [1] : $l, $k];
+                    }',
+            ],
             'writeAtTheCountOfAnotherArrayIsNoAppend' => [
                 'code' => '<?php
                     /** @return list<int> */
