@@ -33,6 +33,64 @@ final class ArrayAccessTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testOptionalOffsetReadAddsNullInsideLoops(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array{a?: 1} $row */
+                function straightLine(array $row): void {
+                    $value = $row["a"];
+                    /** @psalm-trace $value */;
+                    if ($value === null) {}
+                }
+
+                /** @param list<array{a?: 1}> $rows */
+                function foreachBody(array $rows): void {
+                    foreach ($rows as $row) {
+                        $fromForeach = $row["a"];
+                        /** @psalm-trace $fromForeach */;
+                        if ($fromForeach === null) {}
+                    }
+                }
+
+                /** @param list<array{a?: 1, b?: 2}> $rows */
+                function nestedBody(array $rows): void {
+                    foreach ($rows as $row) {
+                        while (random_int(0, 1)) {
+                            $fromNested = $row["a"];
+                            /** @psalm-trace $fromNested */;
+                            if ($fromNested === null) {}
+
+                            /** @psalm-suppress PossiblyUndefinedArrayOffset */
+                            $suppressed = $row["b"];
+                            /** @psalm-trace $suppressed */;
+                        }
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertEqualsCanonicalizing(
+            [
+                'PossiblyUndefinedArrayOffset',
+                'PossiblyUndefinedArrayOffset',
+                'PossiblyUndefinedArrayOffset',
+                '$value: 1|null',
+                '$fromForeach: 1|null',
+                '$fromNested: 1|null',
+                '$suppressed: 2',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type === 'Trace' ? $issue->message : $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testEmptyBranchOffsetMayBeUndefined(): void
     {
         $this->expectException(CodeException::class);
@@ -122,6 +180,25 @@ final class ArrayAccessTest extends TestCase
                         } else {
                             echo $arr[$key];
                         }
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testEnsureArrayOffsetsExistAfterIssetOfANestedOffsetOfAMixedItem(): void
+    {
+        Config::getInstance()->ensure_array_string_offsets_exist = true;
+        Config::getInstance()->setCustomErrorLevel('MixedArrayAccess', Config::REPORT_SUPPRESS);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array<array-key, mixed> $composer */
+                function f(array $composer): void {
+                    if (isset($composer["config"]["platform"]["php"])) {
+                        echo gettype($composer["config"]["platform"]["php"]);
                     }
                 }',
         );
@@ -290,6 +367,55 @@ final class ArrayAccessTest extends TestCase
                 /** @param array<string, string> $arr */
                 function takesArrayIteratorOfString(array $arr): void {
                     echo $arr["hello"];
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testLiteralKeyOnTemplateBoundedByShapeIsShaped(): void
+    {
+        $this->project_analyzer->getCodebase()->literal_array_key_check = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @template T of array{a?: bool, ...}
+                 * @param T $arr
+                 */
+                function f(array $arr): bool {
+                    return array_key_exists("a", $arr) && $arr["a"];
+                }
+
+                /** @template T of array{a: int, ...} */
+                final class C {
+                    /** @param T $arr */
+                    public function g(array $arr): int {
+                        return $arr["a"];
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testLiteralKeyOnTemplateBoundedByUnshapedArrayIsUnshaped(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('LiteralKeyUnshapedArray - somefile.php:7');
+
+        $this->project_analyzer->getCodebase()->literal_array_key_check = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @template T of array<string, int>
+                 * @param T $arr
+                 */
+                function f(array $arr): int {
+                    return $arr["a"];
                 }',
         );
 
