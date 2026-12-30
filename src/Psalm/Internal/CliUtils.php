@@ -1682,9 +1682,11 @@ final class CliUtils
         ];
         $issues = [];
 
-        if (PHP_VERSION_ID < 8_02_04) {
-            $issues[] = 'Psalm requires a PHP version ">= 8.2.4".'
-                . ' You are running ' . PHP_VERSION . '.';
+        // composer.json allows these releases, so that projects with an old config.platform.php can install Psalm
+        $fixed_php_version = self::getFixedPhpVersion();
+        if ($fixed_php_version !== null) {
+            $issues[] = 'Psalm does not run on PHP ' . PHP_VERSION . ', which has known bugs that affect it.'
+                . ' Update to PHP ' . $fixed_php_version . ' or later.';
         }
 
         $missing_extensions = array_filter(
@@ -1710,7 +1712,7 @@ final class CliUtils
     }
 
     /**
-     * The release of the same minor version that fixes the bugs of this one Psalm runs into, if it has them
+     * The first release Psalm runs on of the same minor version, if the given one is older
      *
      * @psalm-pure
      */

@@ -1,6 +1,6 @@
 # Installation
 
-The latest version of Psalm requires PHP >= 8.2.4 and [Composer](https://getcomposer.org/). On 8.2, 8.3 and 8.4 releases older than 8.2.27, 8.3.16 and 8.4.3, Psalm prints a warning and refuses `--force-jit`.
+The latest version of Psalm requires [Composer](https://getcomposer.org/) and PHP >= 8.2.27, >= 8.3.16, >= 8.4.3 or >= 8.5. Composer also installs it on older releases from 8.2.4, but Psalm refuses to run there because of bugs in PHP.
 
 ```bash
 composer require --dev vimeo/psalm
