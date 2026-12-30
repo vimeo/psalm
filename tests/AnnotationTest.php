@@ -2724,6 +2724,58 @@ final class AnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'variadicAnnotationWithAnArrayAndAnotherType' => [
+                'code' => '<?php
+                    final class Type {}
+
+                    /** @param Type|Type[] $types */
+                    function wrap(...$types): void {
+                        foreach ($types as $type) {
+                            /** @psalm-check-type-exact $type = Type|array<Type> */;
+                            echo is_array($type) ? "a" : "b";
+                        }
+                    }
+
+                    /** @param string|int[] $values */
+                    function untyped(...$values): int {
+                        return count($values);
+                    }
+
+                    /** @param string|int[] $values */
+                    function typed(string|int ...$values): int {
+                        return count($values);
+                    }
+
+                    /** @param Type|Type[] $types */
+                    function native_array(Type|array ...$types): int {
+                        /** @psalm-check-type-exact $types = array<array-key, Type|array<Type>> */;
+                        return count($types);
+                    }
+
+                    /** @param Type|Type[] $types */
+                    function native_iterable(Type|iterable ...$types): int {
+                        /** @psalm-check-type-exact $types = array<array-key, Type|array<Type>> */;
+                        return count($types);
+                    }
+
+                    /** @param Type|Type[] $types */
+                    function native_mixed(mixed ...$types): int {
+                        /** @psalm-check-type-exact $types = array<array-key, Type|array<Type>> */;
+                        return count($types);
+                    }
+
+                    /** @param Type[]|null $types */
+                    function nullable(...$types): int {
+                        /** @psalm-check-type-exact $types = array<array-key, Type> */;
+                        return count($types);
+                    }
+
+                    wrap(new Type, [new Type, new Type]);
+                    echo untyped("a", [1]) + typed("a", 1);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'variadicListAnnotationSuppressed' => [
                 'code' => '<?php
                     /**
