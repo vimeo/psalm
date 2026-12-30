@@ -8579,6 +8579,20 @@ final class ArrayAccessTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'offsetOfAShapeOrArrayAccessWhoseBoundMayBeAnObjectIsInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|stdClass
+                     * @param ArrayAccess<mixed, int>|array{a: 1} $values
+                     * @param T $key
+                     */
+                    function f(ArrayAccess|array $values, int|stdClass $key): bool {
+                        return isset($values[$key]);
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'possiblyInvalidArrayOffsetWithInt' => [
                 'code' => '<?php
                     $x = rand(0, 5) > 2 ? ["a" => 5] : "hello";

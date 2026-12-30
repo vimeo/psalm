@@ -1504,7 +1504,7 @@ final class ArrayFetchAnalyzer
                 // the object may have the item that the arrays before it lack
                 if (!$in_assignment
                     && self::canBeAnArrayKey($offset_type->getAtomicTypes(), $codebase)
-                    && self::getUncastableOffsetTypes($offset_type) === []
+                    && self::getUncastableOffsetTypes(self::replaceTemplatesWithBounds($offset_type)) === []
                 ) {
                     if ($expected_offset_types !== []
                         && !$has_valid_expected_offset
