@@ -421,6 +421,7 @@ final class NativeSymbolAvailabilityTest extends TestCase
                     $pdo->exec("PRAGMA foreign_keys = ON");
                     $copy = clone $pdo;
                     $copy::getAvailableDrivers();
+                    array_map([$pdo, "quote"], ["a"]);
 
                     return $copy;
                 }
@@ -1472,6 +1473,15 @@ final class NativeSymbolAvailabilityTest extends TestCase
                 . ' 8.4',
             'error_levels' => [],
             'php_version' => '8.3',
+        ];
+
+        yield 'callableOfAClassBelowItsVersion' => [
+            'code' => '<?php
+                array_map([\Pdo\Sqlite::class, "quote"], ["a"]);
+            ',
+            'error_message' => 'UndefinedClass',
+            'error_levels' => ['InvalidStaticInvocation', 'MissingExtensionRequirement'],
+            'php_version' => '8.1',
         ];
 
         yield 'docblockClassBelowItsVersion' => [
