@@ -35,6 +35,7 @@ use Psalm\Internal\PhpVisitor\TraitFinder;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Scanner\DocblockParser;
+use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
@@ -64,6 +65,7 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
@@ -3063,19 +3065,29 @@ final class ClassLikes
                     $possible_type = Type::combineUnionTypes($possible_type, $default_type);
                 }
 
-                // the calls seen only show one of the two values the param is meant to take
-                if ($possible_type->hasType('false') || $possible_type->hasType('true')) {
-                    $possible_type = Type::combineUnionTypes($possible_type, Type::getBool(), $codebase);
-                }
-
                 if ($has_variable_calls) {
                     $possible_type = $possible_type->setProperties(['from_docblock' => true]);
+                }
+
+                $param_type = TemplateInferredTypeReplacer::getWritableType($possible_type, $codebase);
+
+                if ($param_type === null) {
+                    continue;
+                }
+
+                $types = $param_type->getAtomicTypes();
+
+                // the other bool value must not be rejected, and a generated template may hold this one until here
+                if (isset($types['true']) || isset($types['false'])) {
+                    unset($types['true'], $types['false']);
+                    $types['bool'] = new TBool();
+                    $param_type = $param_type->setTypes($types);
                 }
 
                 $function_analyzer->addOrUpdateParamType(
                     $project_analyzer,
                     $param->name,
-                    $possible_type,
+                    $param_type,
                     $possible_type->from_docblock
                         && $project_analyzer->only_replace_php_types_with_non_docblock_types,
                 );

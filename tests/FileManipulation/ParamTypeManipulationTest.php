@@ -425,6 +425,35 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => false,
             ],
+            'boolParamTypeFromTheBoundOfAConditionalParam80' => [
+                'input' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    /**
+                     * @return ($x is false ? true : bool)
+                     */
+                    function pass(string|false $x): bool {
+                        (new C)->fooFoo($x);
+                        return $x === false;
+                    }',
+                'output' => '<?php
+                    class C {
+                        public function fooFoo(string|bool $a): void {}
+                    }
+
+                    /**
+                     * @return ($x is false ? true : bool)
+                     */
+                    function pass(string|false $x): bool {
+                        (new C)->fooFoo($x);
+                        return $x === false;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
             'addMissingParamTypeWithTheBoundOfTheUnderscorePurity' => [
                 'input' => '<?php
                     class C {
@@ -993,6 +1022,27 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
 
                     (new C)->foo("a");
                     (new C)->foo(false);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'noScalarParamTypeWhenStringIntFloatAndFalseArePassed80' => [
+                'input' => '<?php
+                    final class C {
+                        public function foo($a): void {}
+                    }
+
+                    function pass(string|int|float|false $x): void {
+                        (new C)->foo($x);
+                    }',
+                'output' => '<?php
+                    final class C {
+                        public function foo(float|int|string|bool $a): void {}
+                    }
+
+                    function pass(string|int|float|false $x): void {
+                        (new C)->foo($x);
+                    }',
                 'php_version' => '8.0',
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
