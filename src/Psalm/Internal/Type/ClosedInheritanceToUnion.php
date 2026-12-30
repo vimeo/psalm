@@ -50,7 +50,6 @@ final class ClosedInheritanceToUnion
                             $codebase,
                             $replaced_atomic_type,
                             $atomic_type,
-                            unknown_as_star: true,
                         );
                     }
 

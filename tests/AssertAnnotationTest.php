@@ -8385,7 +8385,32 @@ final class AssertAnnotationTest extends TestCase
                     /** @param Map<int, string>|Other $map */
                     function f(object $map): void {
                         if (!$map instanceof Other) {
-                            /** @psalm-check-type-exact $map = Fewer<string>|Fixed<*>|Indirect<string>|More<int, *, string>|None|Swapped<string, int>|Wrapped<int, *> */;
+                            /** @psalm-check-type-exact $map = Fewer<string>|Fixed|Indirect<string>|More|None|Swapped<string, int>|Wrapped */;
+                        }
+                    }',
+            ],
+            'negatedInstanceofClosedInheritanceKeepsAnInheritorWhoseTypeArgumentsAreNotAllKnown' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-inheritors ListHolder
+                     */
+                    interface Holder {}
+                    /**
+                     * @template U of object
+                     * @implements Holder<list<U>>
+                     */
+                    final class ListHolder implements Holder {}
+
+                    final class Other {}
+
+                    /** @param Holder<list<object>> $_holder */
+                    function takesHolder(Holder $_holder): void {}
+
+                    /** @param Holder<list<object>>|Other $value */
+                    function f(object $value): void {
+                        if (!$value instanceof Other) {
+                            takesHolder($value);
                         }
                     }',
             ],
