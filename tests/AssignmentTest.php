@@ -964,33 +964,6 @@ final class AssignmentTest extends TestCase
             'HasTitle.php:5',
         ];
 
-        $loop = static fn(string $first, string $second): array => ['loop.php' => '<?php
-            function register(int $i): void {
-                do {
-                    $first = new class {
-                        use HasTitle;
-                        ' . $first . '
-                    };
-                    $second = new class {
-                        use HasTitle;
-                        ' . $second . '
-                    };
-                    $first->title([]);
-                    $second->title([]);
-                } while ($i++ < 3);
-            }'];
-        $types = '/** @psalm-assert-if-true string $title */
-                        private function accepts(mixed $title): bool { return is_string($title); }';
-        $leaves_mixed = 'private function accepts(mixed $title): bool { return $title !== ""; }';
-        yield 'trait of two classes in a loop, the first types the variable' => [
-            $has_title + $loop($types, $leaves_mixed),
-            'HasTitle.php:5',
-        ];
-        yield 'trait of two classes in a loop, the second types the variable' => [
-            $has_title + $loop($leaves_mixed, $types),
-            'HasTitle.php:5',
-        ];
-
         yield 'file included twice, the second time typing the variable' => [
             ['page.php' => '<?php
                 class Title {

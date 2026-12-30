@@ -738,7 +738,6 @@ final class IssueBuffer
     }
 
     /**
-     * @param array<int, array<int, CodeIssue>> $kept_issues by recording level
      * @psalm-external-mutation-free
      */
     private static function removeRecordedIssue(
@@ -746,7 +745,6 @@ final class IssueBuffer
         string $issue_type,
         int $file_offset,
         bool $enclosing_levels,
-        array $kept_issues,
     ): void {
         // a loop around the one being analysed may have recorded the issue, as in the header of a nested foreach
         $lowest_level = $enclosing_levels ? 1 : self::$recording_level;
@@ -759,7 +757,6 @@ final class IssueBuffer
                 if ($issue::getIssueType() !== $issue_type
                     || $issue->getFilePath() !== $file_path
                     || $issue->code_location->getSelectionBounds()[0] !== $file_offset
-                    || in_array($issue, $kept_issues[$level] ?? [], true)
                 ) {
                     $filtered_issues[] = $issue;
                 }
@@ -775,10 +772,11 @@ final class IssueBuffer
     }
 
     /**
-     * This will try to remove an issue that has been added for emission
+     * This will try to remove an issue that has been added for emission. What is removed can be added again.
      *
      * @param bool $enclosing_levels whether to also remove the issue from what the enclosing recording levels hold,
      *                               up to the one of a trial analysis
+     * @param list<IssueData> $kept_issues the issues of the file when the analysis started, another one added them
      * @psalm-external-mutation-free
      */
     public static function remove(
@@ -786,48 +784,10 @@ final class IssueBuffer
         string $issue_type,
         int $file_offset,
         bool $enclosing_levels = true,
+        array $kept_issues = [],
     ): void {
-        self::removeSince([[], []], $file_path, $issue_type, $file_offset, $enclosing_levels);
-    }
-
-    /**
-     * The issues of the file, and those recorded by level, for removeSince()
-     *
-     * @internal
-     * @return array{list<IssueData>, array<int, array<int, CodeIssue>>}
-     * @psalm-capabilities read-globals
-     */
-    public static function getIssuesSoFar(string $file_path): array
-    {
-        return [self::$issues_data[$file_path] ?? [], self::$recorded_issues];
-    }
-
-    /**
-     * Like remove(), but keeps what getIssuesSoFar() returned when the analysis started: another analysis of the same
-     * code added it. A matching issue that an analysis run inside this one added is not kept
-     * (https://github.com/vimeo/psalm/issues/18870). What is removed can be added again.
-     *
-     * @internal
-     * @param array{list<IssueData>, array<int, array<int, CodeIssue>>} $issues_before
-     * @psalm-capabilities read-props|write-this-props|read-globals|write-globals
-     */
-    public static function removeSince(
-        array $issues_before,
-        string $file_path,
-        string $issue_type,
-        int $file_offset,
-        bool $enclosing_levels,
-    ): void {
-        [$kept_issues, $kept_recorded_issues] = $issues_before;
-
         if (self::$recording_level > 0) {
-            self::removeRecordedIssue(
-                $file_path,
-                $issue_type,
-                $file_offset,
-                $enclosing_levels,
-                $kept_recorded_issues,
-            );
+            self::removeRecordedIssue($file_path, $issue_type, $file_offset, $enclosing_levels);
         }
 
         $issues = [];

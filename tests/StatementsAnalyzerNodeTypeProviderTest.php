@@ -13,7 +13,7 @@ use Psalm\Type;
 final class StatementsAnalyzerNodeTypeProviderTest extends TestCase
 {
     /**
-     * @psalm-capabilities read-props|read-globals
+     * @psalm-capabilities read-props
      */
     private function makeStatementsAnalyzer(): StatementsAnalyzer
     {
