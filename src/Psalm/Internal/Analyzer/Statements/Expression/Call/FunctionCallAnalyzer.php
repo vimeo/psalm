@@ -887,15 +887,19 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         if ($function_call_info->function_storage) {
-            GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $function_call_info->function_storage);
+            GlobalAnalyzer::readGlobalsWrittenBy(
+                $statements_analyzer,
+                $context,
+                $function_call_info->function_storage,
+                $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
+            );
         }
 
-        if ($context->bound_globals !== []
-            && $function_call_info->function_id !== null
-            && in_array(strtolower($function_call_info->function_id), ['xml_parse', 'xml_parse_into_struct'], true)
+        if ($function_call_info->function_id !== null
+            && isset(GlobalAnalyzer::FUNCTIONS_RUNNING_HANDLERS[strtolower($function_call_info->function_id)])
         ) {
-            // they run the handlers set on the parser, by any other code
-            GlobalAnalyzer::forgetBoundGlobals($statements_analyzer, $context, $stmt->getArgs());
+            GlobalAnalyzer::forgetGlobals($statements_analyzer, $context, $stmt->getArgs());
+            MethodCallPurityAnalyzer::forgetWhatHandlersWrite($statements_analyzer, $context, $stmt->getArgs());
         }
 
         if ($is_assert && $other_callees_type === null && isset($stmt->getArgs()[0])) {
