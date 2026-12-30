@@ -4193,6 +4193,23 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'missingKeyOfAShapeOrArrayAccessHasTheValueOfTheObject' => [
+                'code' => '<?php
+                    /** @param ArrayObject<string, int>|array{a: 1} $values */
+                    function f(ArrayObject|array $values): int {
+                        return $values["b"];
+                    }
+
+                    /** @param ArrayObject<string, int>|null $values */
+                    function g(?ArrayObject $values): int {
+                        $values["a"] = 1;
+
+                        return $values["b"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset', 'PossiblyNullArrayAssignment'],
+                'php_version' => '8.0',
+            ],
             'itemOfAnObjectNotImplementingArrayAccessDoesNotLeakIntoTheItemOfAUnion' => [
                 'code' => '<?php
                     final class Markup {}
@@ -8506,6 +8523,16 @@ final class ArrayAccessTest extends TestCase
                     $a = [1 => "Hello"];
                     $s = $a[rand(0, 1) ? 1 : 0];',
                 'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'missingKeyOfAShapeOrArrayAccessIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /** @param ArrayObject<string, int>|array{a: 1} $values */
+                    function f(ArrayObject|array $values): int {
+                        return $values["b"];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'possiblyInvalidArrayOffsetWithInt' => [
                 'code' => '<?php
