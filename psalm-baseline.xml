@@ -652,11 +652,6 @@
       <code><![CDATA[infer]]></code>
     </ComplexMethod>
   </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Expression/TernaryAnalyzer.php">
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$context->branch_point]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/ThrowAnalyzer.php">
     <ImplicitToStringCast>
       <code><![CDATA[$throw_type_part]]></code>
