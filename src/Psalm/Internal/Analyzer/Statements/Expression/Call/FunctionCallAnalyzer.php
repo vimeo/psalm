@@ -3093,7 +3093,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         );
                         $has_valid_function_call_type = true;
                         continue;
-                    } elseif ($var_type_part instanceof TLiteralString) {
+                    }
+
+                    if ($var_type_part instanceof TLiteralString) {
                         if (!$var_type_part->value) {
                             $invalid_function_call_types[] = '\'\'';
                             continue;

@@ -2030,7 +2030,9 @@ final class ArgumentAnalyzer
                     }
 
                     continue;
-                } elseif ($input_type_part instanceof TLiteralString && !$fits_the_rest) {
+                }
+
+                if ($input_type_part instanceof TLiteralString && !$fits_the_rest) {
                     $potential_method_id = CallableStringResolver::getId($codebase, $input_type_part->value);
                     $is_relative = $potential_method_id instanceof MethodIdentifier
                         && in_array(
