@@ -425,7 +425,12 @@ final class ExistingAtomicStaticCallAnalyzer
         );
 
         if ($method_storage) {
-            GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
+            GlobalAnalyzer::readGlobalsWrittenBy(
+                $statements_analyzer,
+                $context,
+                $method_storage,
+                $stmt->getArgs(),
+            );
         }
 
         if ($method_storage?->has_yield || $method_storage?->returns_fresh) {

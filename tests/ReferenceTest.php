@@ -1544,6 +1544,189 @@ final class ReferenceTest extends TestCase
                 'ignored_issues' => ['MixedArrayAccess', 'MixedOperand'],
                 'php_version' => '8.0',
             ],
+            'globalOfTheFileScopeMayBeWrittenByTheHandlersOfAnXmlParser' => [
+                'code' => '<?php
+                    function startElement(XMLParser $parser, string $name, array $attributes): void {
+                        global $errors;
+                        $errors = 1;
+                    }
+
+                    $errors = 0;
+                    $parser = xml_parser_create();
+                    xml_set_element_handler($parser, "startElement", null);
+                    xml_parse($parser, "<a/>", true);
+                    if ($errors > 0) {
+                        echo "error";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidArgument', 'NullArgument'],
+                'php_version' => '8.0',
+            ],
+            'globalMayBeWrittenWhenAFunctionRunsTheHandlersOfAnXmlParser' => [
+                'code' => '<?php
+                    function run(XMLParser $parser): void {
+                        xml_parse($parser, "<a/>", true);
+                    }
+
+                    function runLater(XMLParser $parser): void {
+                        run($parser);
+                    }
+
+                    function parse(XMLParser $parser): string {
+                        global $errors;
+                        $errors = 0;
+                        run($parser);
+
+                        return $errors > 0 ? "error" : "";
+                    }
+
+                    function parseLater(): string {
+                        global $errors, $parser;
+                        $errors = 0;
+                        $parser = xml_parser_create();
+                        runLater($parser);
+                        echo xml_get_error_code($parser);
+
+                        return $errors > 0 ? "error" : "";
+                    }
+
+                    $errors = 0;
+                    run(xml_parser_create());
+                    if ($errors > 0) {
+                        echo "error";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'globalMayBeWrittenWhenAMethodRunsTheHandlersOfAnXmlParser' => [
+                'code' => '<?php
+                    final class Runner {
+                        public function __construct(XMLParser $parser) {
+                            xml_parse($parser, "<a>");
+                        }
+
+                        public function run(XMLParser $parser): void {
+                            xml_parse($parser, "</a>", true);
+                        }
+
+                        public static function runStatically(XMLParser $parser): void {
+                            xml_parse($parser, "<a/>", true);
+                        }
+                    }
+
+                    function parse(XMLParser $parser): void {
+                        global $errors;
+                        $errors = 0;
+                        $runner = new Runner($parser);
+                        if ($errors > 0) {
+                            echo "error";
+                        }
+                        $errors = 0;
+                        $runner->run($parser);
+                        if ($errors > 0) {
+                            echo "error";
+                        }
+                        $errors = 0;
+                        Runner::runStatically($parser);
+                        if ($errors > 0) {
+                            echo "error";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyMayBeWrittenByTheHandlersOfAnXmlParser' => [
+                'code' => '<?php
+                    abstract class Counter {
+                        protected int $count = 0;
+
+                        public function countText(XMLParser $parser, string $text): void {
+                            $this->count++;
+                        }
+                    }
+
+                    final class Reader extends Counter {
+                        private int $depth = 0;
+                        /** @var list<string> */
+                        private array $names = [];
+                        private static int $errors = 0;
+
+                        public function start(XMLParser $parser, string $name, array $attributes): void {
+                            $this->depth++;
+                            $this->names[] = $name;
+                        }
+
+                        public static function fail(XMLParser $parser, string $name): void {
+                            self::$errors++;
+                        }
+
+                        public function parse(XMLParser $parser, string $data): string {
+                            $this->count = 0;
+                            $this->depth = 0;
+                            $this->names = [];
+                            self::$errors = 0;
+                            xml_parse($parser, $data, true);
+
+                            if ($this->count > 0) {
+                                return "text";
+                            }
+                            if ($this->names !== []) {
+                                return $this->names[0];
+                            }
+                            if (self::$errors > 0) {
+                                return "error";
+                            }
+
+                            return $this->depth > 0 ? "depth" : "";
+                        }
+
+                        public function parseChunks(XMLParser $parser): void {
+                            $this->depth = 0;
+                            foreach (["<a>", "</a>"] as $chunk) {
+                                if ($this->depth > 0) {
+                                    echo "depth";
+                                }
+                                xml_parse_into_struct($parser, $chunk, $values);
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertiesGivenToAnXmlParserAreNotWrittenByItsHandlers' => [
+                'code' => '<?php
+                    final class Reader {
+                        private ?XMLParser $parser = null;
+                        private ?ArrayObject $result = null;
+
+                        public function end(XMLParser $parser, string $name): void {
+                            $this->parser = null;
+                        }
+
+                        public function reset(): void {
+                            $this->result = null;
+                        }
+
+                        public function parse(string $data): int {
+                            $this->parser = xml_parser_create();
+                            $this->result = new ArrayObject();
+                            xml_parse($this->parser, $data, true);
+                            echo xml_get_error_code($this->parser);
+
+                            return $this->result->count();
+                        }
+
+                        public function parseFile(string $path, bool $twice): int {
+                            return $this->parse($path) + ($twice ? $this->parse($path) : 0);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTypeArguments'],
+                'php_version' => '8.0',
+            ],
             'globalsGivenToAnXmlParserAreNotWrittenByItsHandlers' => [
                 'code' => '<?php
                     function parse(string $data): int {
@@ -4903,6 +5086,46 @@ final class ReferenceTest extends TestCase
                         xml_get_error_code($parser);
 
                         return $result["errors"] > 0 ? "error" : "";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variableThatNoFunctionBindsIsNotWrittenByTheHandlersOfAnXmlParser' => [
+                'code' => '<?php
+                    function startElement(XMLParser $parser, string $name, array $attributes): void {
+                        global $depth;
+                        $depth = 1;
+                    }
+
+                    $errors = 0;
+                    xml_parse(xml_parser_create(), "<a/>", true);
+                    if ($errors > 0) {
+                        echo "error";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyThatNoHandlerWritesIsNotWrittenByAnXmlParser' => [
+                'code' => '<?php
+                    final class Reader {
+                        private int $depth;
+
+                        public function __construct() {
+                            $this->depth = 1;
+                        }
+
+                        public function reset(): void {
+                            $this->depth = 2;
+                        }
+
+                        public function parse(XMLParser $parser, string $data): string {
+                            $this->depth = 0;
+                            xml_parse($parser, $data, true);
+
+                            return $this->depth > 0 ? "depth" : "";
+                        }
                     }',
                 'error_message' => 'TypeDoesNotContainType',
                 'error_levels' => [],
