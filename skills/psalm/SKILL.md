@@ -94,6 +94,8 @@ inferred type with `psalm_inspect` or `@psalm-check-type` first: [references/deb
 - **SECURITY**: fix the data flow: bound parameters for SQL, `htmlspecialchars()` for HTML, `escapeshellarg()` for
   shell, else as `--explain` says. Declare a check Psalm can't follow with `@psalm-taint-escape`, for exactly the taint
   kinds it removes: [references/taint.md](references/taint.md).
+- **`XmlExternalEntity`**: remove `LIBXML_NOENT` and `LIBXML_DTDLOAD` from XML parser calls.
+  With `XMLReader`, also leave `XMLReader::SUBST_ENTITIES` and `XMLReader::LOADDTD` disabled.
 - **Mechanical issues** (`MissingReturnType`, `UnusedVariable`, …): `psalm_fix` or Psalter, after reading the diff:
   [references/fixing.md](references/fixing.md), also for suppressions and baselines.
 
