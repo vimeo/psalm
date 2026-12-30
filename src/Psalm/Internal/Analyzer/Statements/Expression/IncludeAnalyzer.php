@@ -475,7 +475,10 @@ final class IncludeAnalyzer
         if (Path::isRelative($path_to_file)) {
             $found_file = self::resolveIncludePath($path_to_file, dirname($includer_path));
 
-            if ($found_file === null && $file_analyzer !== null) {
+            if ($found_file === null
+                && $file_analyzer !== null
+                && !file_exists($config->base_dir . DIRECTORY_SEPARATOR . $path_to_file)
+            ) {
                 // a web server runs the entry script in its own directory
                 $found_file = self::resolveIncludePath($path_to_file, IncludedBodies::ask(
                     'directory of the entry script',

@@ -535,7 +535,6 @@ final class NamedFunctionCallHandler
             $statements_analyzer->node_data,
             $statements_analyzer->getFilePath(),
             $codebase->config,
-            $statements_analyzer->getFileAnalyzer(),
         );
 
         foreach (IncludeAnalyzer::getPhantomFileIds($first_arg->value, $path_to_file) as $phantom_file_id) {
