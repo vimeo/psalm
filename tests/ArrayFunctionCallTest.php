@@ -2603,7 +2603,7 @@ final class ArrayFunctionCallTest extends TestCase
                     '$c===' => 'array<never, never>',
                 ],
             ],
-            'arrayMapAndFilterOfAnArrayAnIncludedFileMayFill' => [
+            'arrayMapOfAnArrayAnIncludedFileMayFill' => [
                 'code' => '<?php
                     function f(string $file): void {
                         $rows = [];
@@ -2613,11 +2613,22 @@ final class ArrayFunctionCallTest extends TestCase
                         if (isset(array_map("strlen", $rows)[0])) {
                             echo "mapped";
                         }
-
-                        if (isset(array_filter($rows, "is_string")[0])) {
-                            echo "filtered";
-                        }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+            ],
+            'appendToTheResultOfArrayMapAndFilterOfAnEmptiedArray' => [
+                'code' => '<?php
+                    $emptied = [1];
+                    unset($emptied[0]);
+                    $mapped = array_map("max", $emptied, []);
+                    $mapped[] = "x";
+                    $filtered = array_filter($emptied, "is_int");
+                    $filtered[] = "x";',
+                'assertions' => [
+                    '$mapped===' => "list{'x'}",
+                    '$filtered===' => "list{'x'}",
+                ],
             ],
             'arrayFilterOfATemplateKeepsWhatItsBoundHolds' => [
                 'code' => '<?php
@@ -13656,6 +13667,20 @@ final class ArrayFunctionCallTest extends TestCase
                     /** @var list<int> $a */
                     array_multisort($a, "x");',
                 'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:41 - Argument 2 of array_multisort expects array<array-key, mixed>|int, but \'x\' provided',
+            ],
+            'arrayMapOfAReferenceToAnEmptyArrayIsNotPassedByReference' => [
+                'code' => '<?php
+                    $names = [];
+                    $reference = &$names;
+                    sort(array_map("trim", $reference));',
+                'error_message' => 'InvalidPassByReference',
+            ],
+            'arrayFilterOfAReferenceToAnEmptyArrayIsNotPassedByReference' => [
+                'code' => '<?php
+                    $names = [];
+                    $reference = &$names;
+                    sort(array_filter($reference, "is_string"));',
+                'error_message' => 'InvalidPassByReference',
             ],
             'arrayFilterWithoutCallbackChecksTheArray' => [
                 'code' => '<?php

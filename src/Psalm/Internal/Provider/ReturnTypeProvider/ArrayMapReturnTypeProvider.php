@@ -128,15 +128,15 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             return Type::getArray();
         }
 
-        $first_array_type = $statements_source->node_data->getType($array_arg->value);
-
         // the callback is not called without elements
-        if ($first_array_type !== null && array_all(
+        if (array_all(
             array_slice($call_args, 1),
             static fn(PhpParser\Node\Arg $arg): bool => !$arg->unpack
-                && $statements_source->node_data->getType($arg->value)?->isEmptyArray() === true,
+                && ($array_type = $statements_source->node_data->getType($arg->value)) !== null
+                && $array_type->isEmptyArray()
+                && !$array_type->possibly_filled_by_include,
         )) {
-            return $first_array_type;
+            return Type::getEmptyArray();
         }
 
         [$array_arg_atomic_type, $array_arg_type, $kept_key_type] = self::getArrayArgType(
