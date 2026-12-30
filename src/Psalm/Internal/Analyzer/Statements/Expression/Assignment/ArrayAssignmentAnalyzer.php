@@ -3238,7 +3238,8 @@ final class ArrayAssignmentAnalyzer
             $extended_var_id = $root_var_id . implode('', $var_id_additions);
 
             $existing_offsets[spl_object_id($child_stmt)] = isset($context->vars_in_scope[$extended_var_id])
-                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined;
+                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined
+                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined_from_try;
 
             if ($parent_var_id && !$previous_dim_is_append && isset($context->vars_in_scope[$parent_var_id])) {
                 $array_type = $context->vars_in_scope[$parent_var_id];
@@ -3374,6 +3375,7 @@ final class ArrayAssignmentAnalyzer
 
             if (isset($context->vars_in_scope[$extended_var_id])
                 && !$context->vars_in_scope[$extended_var_id]->possibly_undefined
+                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined_from_try
             ) {
                 $offset_already_existed = true;
             }

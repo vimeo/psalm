@@ -203,12 +203,14 @@ final class CoalesceAnalyzer
                 $statements_analyzer,
             );
 
-            if ($item_id !== null
+            $is_of_asserted_item = $item_id !== null
                 && !isset($context->assigned_var_ids[$item_id])
                 && ($context->vars_in_scope[$item_id] ?? null)?->isMixed()
-                && !self::isKeyOfItsArray($operand->var, $statements_analyzer, $context)
-            ) {
-                $operand->setAttribute(self::COALESCED_OFFSET_ATTRIBUTE, true);
+                && !self::isKeyOfItsArray($operand->var, $statements_analyzer, $context);
+
+            // an earlier analysis of the node, as for another class using the trait, may have found otherwise
+            if ($operand->getAttribute(self::COALESCED_OFFSET_ATTRIBUTE, false) !== $is_of_asserted_item) {
+                $operand->setAttribute(self::COALESCED_OFFSET_ATTRIBUTE, $is_of_asserted_item);
             }
 
             $operand = $operand->var;
@@ -307,6 +309,10 @@ final class CoalesceAnalyzer
         $type = $statements_analyzer->node_data->getType($operand) ?? Type::getMixed();
 
         $context->vars_in_scope[$var_id] = match (true) {
+            // A synthetic isset on a known-null temporary would report a redundant condition. `??=` keeps the null,
+            // as it reports the offset as never set.
+            $has_fetch_chain && $type->isNull() && $operand->getAttribute('coalesceAssignmentTarget') !== true
+                => Type::getMixed()->setPossiblyUndefined(true),
             $has_fetch_chain => $type->setPossiblyUndefined(true),
             // what a void function gives is null
             $type->isVoid() => Type::getNull(),
@@ -401,12 +407,14 @@ final class CoalesceAnalyzer
 
         $is_left_always_set = self::isAlwaysSet($statements_analyzer, $left_expr, $context);
 
+        // Keep the isset fetch type separate from the narrowed true-branch expression.
+        $if_expr = clone $left_expr;
         $ternary = new VirtualTernary(
             new VirtualIsset(
                 [$left_expr],
                 $stmt->left->getAttributes(),
             ),
-            $left_expr,
+            $if_expr,
             $stmt->right,
             $stmt->getAttributes(),
         );
@@ -419,10 +427,15 @@ final class CoalesceAnalyzer
 
         $context->inside_isset = $was_inside_isset;
 
-        $left_type = $statements_analyzer->node_data->getType($left_expr);
         $right_type = $statements_analyzer->node_data->getType($stmt->right);
+        // a fetch that isset() finds null (a missing key of a sealed shape) is never set: the right side is the result
+        $is_null_fetch = self::getFetchRoot($stmt->left) !== $stmt->left
+            && ($statements_analyzer->node_data->getType($stmt->left)?->isNull() ?? false);
+        $left_type = $statements_analyzer->node_data->getType($if_expr);
 
-        if ($left_type && $is_left_always_set) {
+        if ($is_null_fetch && $right_type) {
+            $type = $right_type;
+        } elseif ($left_type && $is_left_always_set) {
             // the right side is never evaluated
             $type = $left_type;
         } elseif ($left_type && $right_type && $left_type->isNullable() && !$left_type->isNull()) {
@@ -432,6 +445,11 @@ final class CoalesceAnalyzer
             $type = Type::combineUnionTypes($left_not_null->freeze(), $right_type);
         } else {
             $type = $statements_analyzer->node_data->getType($ternary) ?? Type::getMixed();
+        }
+
+        // AssertionFinder reads the type the ternary narrowed the operand to from the operand itself
+        if ($left_type !== null) {
+            $statements_analyzer->node_data->setType($left_expr, $left_type);
         }
 
         $statements_analyzer->node_data->setType($stmt, $type);

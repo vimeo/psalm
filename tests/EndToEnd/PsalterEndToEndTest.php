@@ -6,6 +6,7 @@ namespace Psalm\Tests\EndToEnd;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Tests\Config\Plugin\FixableIssuePlugin;
 use Symfony\Component\Process\Process;
 
 use function file_get_contents;
@@ -903,7 +904,7 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
             ['<psalm', '</psalm>'],
             [
                 '<psalm runTaintAnalysis="false"',
-                '<plugins><pluginClass class="Psalm\Tests\Config\Plugin\FixableIssuePlugin" /></plugins></psalm>',
+                '<plugins><pluginClass class="' . FixableIssuePlugin::class . '" /></plugins></psalm>',
             ],
             $psalm_xml,
         ));

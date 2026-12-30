@@ -644,7 +644,6 @@ final class MethodCallPurityAnalyzer
             $context,
             $method_storage,
             $stmt->isFirstClassCallable(),
-            $class_storage,
         )) {
             IssueBuffer::maybeAdd(
                 new UnusedMethodCall(
