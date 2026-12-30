@@ -9,9 +9,12 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Perf\Collector;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\Event\PropertyTypeProviderEvent;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+use Psalm\Type;
+use Psalm\Type\Union;
 
 use function array_column;
 use function array_map;
@@ -23,6 +26,38 @@ final class TypeAlgebraTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    public function testInstanceofOnAUnionOfClassesKeepsAPropertyAProviderOfTheClassDoesNotType(): void
+    {
+        $this->project_analyzer->getCodebase()->properties->property_type_provider->registerClosure(
+            'ManyToMany',
+            static fn(PropertyTypeProviderEvent $event): ?Union => $event->getPropertyName() === 'mappedBy'
+                ? Type::getString()
+                : null,
+        );
+
+        $this->testValidCode(
+            '<?php
+                abstract class Owning {
+                    public ?string $inversedBy = null;
+                    public ?string $mappedBy = null;
+                }
+                final class OneToOne extends Owning {}
+                final class ManyToMany extends Owning {}
+
+                function narrowed(OneToOne|ManyToMany $assoc): string {
+                    if ($assoc->inversedBy !== null) {
+                        if ($assoc instanceof OneToOne) {
+                            return $assoc->inversedBy;
+                        }
+                    }
+                    return "";
+                }',
+            [],
+            [],
+            '8.0',
+        );
+    }
 
     public function testOffsetOfAPropertyAssignedInTheIfIsKnownAfterIt(): void
     {
@@ -664,6 +699,104 @@ final class TypeAlgebraTest extends TestCase
                             return $n->next;
                         }
                         return $before instanceof First ? $before : null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofOnASingleClassKeepsWhatIsKnownOfAStaticProperty' => [
+                'code' => '<?php
+                    abstract class Node {
+                        /** @var ?static */
+                        public ?Node $next = null;
+
+                        public function name(): string {
+                            return "n";
+                        }
+                    }
+                    final class First extends Node {}
+
+                    function f(Node $n): string {
+                        if ($n->next !== null) {
+                            if ($n instanceof First) {
+                                return $n->next->name();
+                            }
+                        }
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofOnASingleClassKeepsWhatIsKnownOfAPropertyItDocuments' => [
+                'code' => '<?php
+                    /** @property ?string $p */
+                    class Holder {
+                        public ?string $p = null;
+                    }
+
+                    function h(Holder $o): int {
+                        if ($o->p !== null) {
+                            if ($o instanceof Countable) {
+                                return strlen($o->p);
+                            }
+                        }
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal'],
+                'php_version' => '8.0',
+            ],
+            'instanceofOnAUnionOfClassesReadsASelfPropertyOfASharedTraitForTheNarrowedClass' => [
+                'code' => '<?php
+                    trait Linked {
+                        /** @var ?self */
+                        public $link = null;
+                    }
+                    final class TA {
+                        use Linked;
+                    }
+                    final class TB {
+                        use Linked;
+                    }
+
+                    function f(TA|TB $x): ?TA {
+                        $before = $x->link;
+                        if ($x instanceof TA) {
+                            return $x->link;
+                        }
+                        return $before instanceof TA ? $before : null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPropertyType'],
+                'php_version' => '8.0',
+            ],
+            'instanceofOnAUnionOfClassesReadsAKeyOfAStaticConstantForTheNarrowedClass' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /** @var array<string, int> */
+                        public const MAP = ["a" => 1, "b" => 2];
+
+                        /** @var key-of<static::MAP>|null */
+                        public ?string $k = null;
+                    }
+                    final class CA extends Base {
+                        /** @var array{a: int} */
+                        public const MAP = ["a" => 1];
+                    }
+                    final class CB extends Base {
+                        /** @var array{b: int} */
+                        public const MAP = ["b" => 1];
+                    }
+
+                    /** @return "a"|null */
+                    function g(CA|CB $x): ?string {
+                        if ($x->k !== null) {
+                            if ($x instanceof CA) {
+                                return $x->k;
+                            }
+                        }
+                        return null;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],

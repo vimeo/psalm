@@ -2257,24 +2257,44 @@ class Reconciler
             return false;
         }
 
+        // narrowed to one of several classes, the object may be of another class than the one the property was read on
+        $every_member_contains_after = array_all(
+            $before->getAtomicTypes(),
+            static fn(Atomic $before_part): bool => UnionTypeComparator::isContainedBy(
+                $codebase,
+                $after,
+                new Union([$before_part]),
+            ),
+        );
+
         $declaring_class = null;
+        $appearing_class = null;
 
         foreach ([...array_values($before->getAtomicTypes()), ...array_values($after->getAtomicTypes())] as $atomic) {
             if (!$atomic instanceof TNamedObject || !$codebase->classlike_storage_provider->has($atomic->value)) {
                 return false;
             }
 
-            $declaring = $codebase->properties->getDeclaringClassForProperty(
-                $atomic->value . '::$' . $match[1],
-                true,
-            );
+            $property_id = $atomic->value . '::$' . $match[1];
+            $declaring = $codebase->properties->getDeclaringClassForProperty($property_id, true);
 
             if ($declaring === null || ($declaring_class !== null && $declaring !== $declaring_class)) {
                 return false;
             }
 
-            // what is read then depends on the class of the object
-            if ($codebase->properties->property_type_provider->has($atomic->value)
+            $declaring_class = $declaring;
+
+            if ($every_member_contains_after) {
+                continue;
+            }
+
+            // what is read then depends on the class of the object: `self` in a trait is the class using it
+            $appearing = $codebase->properties->getAppearingClassForProperty($property_id);
+
+            if ($appearing === null
+                || ($appearing_class !== null && $appearing !== $appearing_class)
+                || $codebase->properties->property_type_provider->getPropertyType($atomic->value, $match[1], true)
+                    !== null
                 || $codebase->properties->getPseudoTypeOfProperty(
                     $codebase->classlike_storage_provider->get($atomic->value),
                     $match[1],
@@ -2284,10 +2304,11 @@ class Reconciler
                 return false;
             }
 
-            $declaring_class = $declaring;
+            $appearing_class = $appearing;
         }
 
-        // narrowing a template of the class, or the class `static` is, gives its property a more precise type
+        // narrowing a template of the class gives its property a more precise type, and so does narrowing the class
+        // `static` is, when the object may be of another class
         $property_type = $codebase->classlike_storage_provider->get($declaring_class)->properties[$match[1]]->type
             ?? null;
 
@@ -2295,12 +2316,15 @@ class Reconciler
             $template_collector = new TemplateTypeCollector(true);
             $template_collector->traverse($property_type);
 
-            if ($template_collector->getTemplateTypes() !== [] || (new ContainsStaticVisitor())->isIn($property_type)) {
+            if ($template_collector->getTemplateTypes() !== []
+                || (!$every_member_contains_after
+                    && (new ContainsStaticVisitor(with_class_constants: true))->isIn($property_type))
+            ) {
                 return false;
             }
         }
 
-        return UnionTypeComparator::isContainedBy($codebase, $after, $before);
+        return $every_member_contains_after || UnionTypeComparator::isContainedBy($codebase, $after, $before);
     }
 
     /**
