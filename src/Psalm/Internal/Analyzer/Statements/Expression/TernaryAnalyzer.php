@@ -231,8 +231,8 @@ final class TernaryAnalyzer
         if ($if_scope->negated_types) {
             $active_else_types = $reports_redundancy ? $if_scope->active_negated_types : [];
             if ($pre_condition_context !== null) {
-                // what the condition assigns was derived for the else with its isset() checks already applied
-                $active_else_types = AndAnalyzer::removeIssetOfAssignedItems(
+                // the else derives the assigned types by replaying the operands on the falsy path
+                $active_else_types = AndAnalyzer::removeAssignedVarIds(
                     $active_else_types,
                     $else_rederived_var_ids,
                 );
