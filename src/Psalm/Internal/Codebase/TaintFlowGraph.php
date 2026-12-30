@@ -3012,8 +3012,10 @@ final class TaintFlowGraph extends DataFlowGraph
         return array_reverse($trace);
     }
 
-    public function connectSinksAndSources(Progress $progress): void
-    {
+    public function connectSinksAndSources(
+        Progress $progress,
+        int $max_filter_states = TaintFlowResolution::MAX_FILTER_STATES,
+    ): void {
         $progress->startPhase(Phase::TAINT_GRAPH_RESOLUTION);
 
         // The sinks of the parameters stack traces print (see addStackTraceSink()) are on every parameter and take only
@@ -3149,6 +3151,7 @@ final class TaintFlowGraph extends DataFlowGraph
             Config::getInstance(),
             $project_analyzer,
             $codebase,
+            $max_filter_states,
         );
 
         unset($specialization_links);

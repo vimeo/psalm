@@ -11,8 +11,10 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Codebase\TaintFlowResolution;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\DataFlow\Path;
+use Psalm\Internal\Perf;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Type\TaintKind;
@@ -22,19 +24,24 @@ use ReflectionMethod;
 use ReflectionNamedType;
 use ReflectionProperty;
 
+use function array_column;
 use function array_diff;
+use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_reverse;
+use function explode;
 use function hrtime;
 use function implode;
 use function in_array;
+use function json_decode;
 use function json_encode;
 use function ksort;
 use function memory_get_usage;
 use function range;
 use function serialize;
 use function sort;
+use function str_contains;
 use function str_repeat;
 use function str_starts_with;
 use function substr_count;
@@ -75,6 +82,7 @@ final class TaintFlowGraphTest extends TestCase
         array $files,
         bool $reverse_merge_order,
         bool $serialize = false,
+        int $max_filter_states = TaintFlowResolution::MAX_FILTER_STATES,
     ): array {
         IssueBuffer::clear();
 
@@ -125,7 +133,7 @@ final class TaintFlowGraphTest extends TestCase
             $merged->addGraph($partial);
         }
         $codebase->taint_flow_graph = $merged;
-        $merged->connectSinksAndSources($codebase->progress);
+        $merged->connectSinksAndSources($codebase->progress, $max_filter_states);
 
         $issues = [];
         foreach (IssueBuffer::getIssuesData() as $file_issues) {
@@ -1692,5 +1700,621 @@ final class TaintFlowGraphTest extends TestCase
         $this->assertSame([$sink_line, $sink_line], $html_lines);
         $this->assertSame(2 * 21, $taint_issues);
         $this->assertLessThan(2_000_000_000, $nanoseconds);
+    }
+
+    /**
+     * Each key fetched from the parameter of a specialized function is followed on its own (see
+     * TaintFlowResolution::getFilter()). Past MAX_FILTER_STATES, what they reach is walked once for all of them, and
+     * still reported with the sources of each call.
+     */
+    public function testManyKeysFetchedFromAParameterKeepTheSourcesOfEachCall(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 60; $i++) {
+            $body .= "        if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+        }
+
+        $steps = '';
+        for ($i = 1; $i <= 300; $i++) {
+            // two ways to go on, or the walk would skip the nodes
+            $steps .= "        \$s = rand(0, 1) ? \$s . 'a' : \$s . 'b';\n";
+        }
+
+        Perf\Collector::start(null, []);
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            class Page {
+                public int $shown = 0;
+                public function show(string $s): void {
+                    $this->shown++;
+' . $steps . '
+                    echo $s;
+                }
+            }
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function render(Page $page, array $a): void {
+                $html = "";
+' . $body . '
+                $page->show($html);
+            }
+            render(new Page(), ["k1" => (string) $_GET["a"]]);
+            render(new Page(), ["k60" => (string) $_POST["b"]]);
+            render(new Page(), ["k30" => (string) $_COOKIE["c"]]);
+            render(new Page(), ["other" => (string) $_REQUEST["d"]]);'], false, max_filter_states: 5_000);
+        $caps = array_column(Perf\Collector::finish(0, 0)['caps'] ?? [], 'count', 'name');
+        Perf\Collector::reset();
+
+        $sources = [];
+
+        foreach ($issues as $issue) {
+            foreach (['$_GET', '$_POST', '$_COOKIE', '$_REQUEST'] as $source) {
+                if (str_starts_with($issue, '["TaintedHtml"') && str_contains($issue, $source)) {
+                    $sources[$source] = true;
+                }
+            }
+        }
+
+        ksort($sources);
+        $this->assertSame(['$_COOKIE', '$_GET', '$_POST'], array_keys($sources));
+        $this->assertArrayHasKey('taint.filter_states', $caps);
+    }
+
+    /**
+     * A fetch of a key set before the flows converged asks which key they were set under: each call keeps its sources
+     * past that fetch too.
+     */
+    public function testManyKeysFetchedFromAParameterKeepTheSourcesPastAnotherFetch(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 60; $i++) {
+            $body .= "        if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+        }
+
+        $steps = '';
+        for ($i = 1; $i <= 300; $i++) {
+            $steps .= "        \$s = rand(0, 1) ? \$s . 'a' : \$s . 'b';\n";
+        }
+
+        $array_steps = '';
+        for ($i = 1; $i <= 13; $i++) {
+            $array_steps .= "        if (rand(0, 1)) { \$row = ['outer' => ['n$i' => \$s]]; }\n";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            class Page {
+                public int $shown = 0;
+                public function show(string $s): void {
+                    $this->shown++;
+' . $steps . '
+                    $row = ["outer" => ["title" => "t"]];
+' . $array_steps . '
+                    $row = rand(0, 1) ? $row : $row;
+                    $row = rand(0, 1) ? $row : $row;
+                    echo $row["outer"]["n3"];
+                    echo $row["outer"]["title"];
+                }
+            }
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function render(Page $page, array $a): void {
+                $html = "";
+' . $body . '
+                $page->show($html);
+            }
+            render(new Page(), ["k1" => (string) $_GET["a"]]);
+            render(new Page(), ["k60" => (string) $_POST["b"]]);
+            render(new Page(), ["k30" => (string) $_COOKIE["c"]]);
+            render(new Page(), ["other" => (string) $_REQUEST["d"]]);'], false, max_filter_states: 5_000);
+
+        $sources = [];
+
+        foreach ($issues as $issue) {
+            foreach (['$_GET', '$_POST', '$_COOKIE', '$_REQUEST'] as $source) {
+                if (str_starts_with($issue, '["TaintedHtml"') && str_contains($issue, $source)) {
+                    $sources[$source] = ($sources[$source] ?? 0) + 1;
+                }
+            }
+        }
+
+        ksort($sources);
+        $this->assertSame(['$_COOKIE' => 1, '$_GET' => 1, '$_POST' => 1], $sources);
+    }
+
+    /**
+     * What a call gives a function changing global state, called in a specialized one, leaves through that call only.
+     */
+    public function testManyKeysFetchedInAnImpureFunctionLeaveThroughTheirCall(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 60; $i++) {
+            $body .= "        if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+        }
+
+        $steps = '';
+        for ($i = 1; $i <= 100; $i++) {
+            $steps .= "        \$html = rand(0, 1) ? \$html . 'a' : \$html . 'b';\n";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            /** @param array<string, string> $a */
+            function build(array $a): string {
+                global $n;
+                $n = 1;
+                $html = "";
+' . $body . $steps . '
+                return $html;
+            }
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function render(array $a): string {
+                return build($a);
+            }
+            echo render(["k1" => (string) $_GET["a"]]);
+            echo render(["k2" => "safe"]);'], false, max_filter_states: 1_000);
+
+        $this->assertCount(
+            1,
+            array_filter($issues, static fn(string $issue): bool => str_starts_with($issue, '["TaintedHtml"')),
+        );
+    }
+
+    /**
+     * However many keys a specialized function sets, a fetch of one doesn't take the values of the others.
+     */
+    public function testManyKeysFetchedFromAParameterKeepTheManyKeysTheFunctionSets(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 20; $i++) {
+            $body .= "        if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+        }
+
+        $keys = '';
+        for ($i = 1; $i <= 9; $i++) {
+            $keys .= "'r$i' => \$html, ";
+        }
+
+        $steps = '';
+        for ($i = 1; $i <= 100; $i++) {
+            $steps .= "        \$row = rand(0, 1) ? \$row + ['p' => 'a'] : \$row + ['q' => 'b'];\n";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function render(array $a): void {
+                $html = "";
+' . $body . '
+                $row = [' . $keys . '"safe" => str_repeat("a", rand(1, 2))];
+' . $steps . '
+                echo $row["safe"];
+            }
+            render(["k1" => (string) $_GET["a"]]);'], false, max_filter_states: 1_000);
+
+        $this->assertSame([], $issues);
+    }
+
+    /**
+     * What a place in a string removed stays removed: only the path of the URL is tainted.
+     */
+    public function testManyKeysFetchedFromAParameterKeepWhatAPlaceInAStringRemoves(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 60; $i++) {
+            $body .= "        if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+        }
+
+        $steps = '';
+        for ($i = 1; $i <= 100; $i++) {
+            $steps .= "        \$url = rand(0, 1) ? \$url . 'a' : \$url . 'b';\n";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function render(array $a): void {
+                $html = "";
+' . $body . '
+                $url = "https://example.com/" . $html;
+' . $steps . '
+                file_get_contents($url);
+            }
+            render(["k1" => (string) $_GET["a"]]);'], false, max_filter_states: 1_000);
+
+        $this->assertSame(
+            ['TaintedUrlComponent'],
+            array_map(static fn(string $issue): string => explode('"', $issue)[1], $issues),
+        );
+    }
+
+    /**
+     * A function called past the limit of another one keeps its own calls apart.
+     */
+    public function testManyKeysFetchedFromAParameterKeepTheCallsOfOtherFunctions(): void
+    {
+        $fetches =
+            /** @psalm-pure */
+            static function (int $count): string {
+                $body = '';
+                for ($i = 1; $i <= $count; $i++) {
+                    $body .= "        if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+                }
+
+                return $body;
+            };
+
+        $steps = static fn(string $var, int $count): string
+            => str_repeat("        \$$var = rand(0, 1) ? \$$var . 'a' : \$$var . 'b';\n", $count);
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            function wrap(string $s): string {
+                global $n;
+                $n = 1;
+                return $s;
+            }
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function big(array $a): void {
+                $html = "";
+' . $fetches(60) . $steps('html', 100) . '
+                echo wrap(htmlspecialchars($html, ENT_QUOTES));
+            }
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function small(array $a): string {
+                $html = wrap("x");
+' . $fetches(14) . $steps('html', 30) . '
+                return $html;
+            }
+            big(["k1" => (string) $_GET["a"]]);
+            $q = (string) $_POST["b"];
+' . $steps('q', 200) . '
+            echo small(["k1" => $q]);
+            echo small(["k2" => "safe"]);'], false, max_filter_states: 1_000);
+
+        $last_issues = array_filter(
+            $issues,
+            static fn(string $issue): bool => str_contains($issue, 'echo small([\"k2\" => \"safe\"]);'),
+        );
+
+        $this->assertNotSame([], $last_issues);
+        $this->assertSame([], array_filter($last_issues, static fn(string $issue): bool => str_contains($issue, '$_POST')));
+    }
+
+    /**
+     * The flows a filter gets from a walk that went on before they converged do converge.
+     */
+    public function testManyCallsKeepTheSinksOfEachKeyFetched(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 20; $i++) {
+            $body .= "\necho \$a['k$i'];";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             * @return array<string, string>
+             * @psalm-flow ($a) -> return
+             */
+            function h(array $a): array {' . $body . '
+                return $a;
+            }
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function r(array $a): void {
+                ' . str_repeat("h(\$a);\n", 100) . '
+                $b = h($a);
+                echo $b["k13"];
+            }
+            r(["k13" => (string) $_GET["a"]]);
+            r(["k1" => "x"]);'], false, max_filter_states: 500);
+
+        $lines = [];
+
+        foreach ($issues as $issue) {
+            if (str_starts_with($issue, '["TaintedHtml"')) {
+                /** @var array{string, string, int} $decoded */
+                $decoded = json_decode($issue, true, 512, JSON_THROW_ON_ERROR);
+                $lines[$decoded[2]] = true;
+            }
+        }
+
+        $this->assertCount(21, $lines);
+    }
+
+    /**
+     * Past nodes where flows from outside of the calls converged before those of the calls came, each call keeps its
+     * sources too.
+     */
+    public function testManyKeysFetchedFromAParameterKeepTheSourcesPastEarlierFlows(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 60; $i++) {
+            $body .= "        if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+        }
+
+        $steps = '';
+        for ($i = 1; $i <= 300; $i++) {
+            $steps .= "        \$html = rand(0, 1) ? \$html . 'a' : \$html . 'b';\n";
+        }
+
+        $array_steps = '';
+        for ($i = 1; $i <= 5; $i++) {
+            $array_steps .= "        \$row = rand(0, 1) ? \$row : \$row;\n";
+        }
+
+        $earlier = '';
+        for ($i = 1; $i <= 14; $i++) {
+            $earlier .= "        \$page->show(['outer' => ['n$i' => (string) \$_POST['s']]]);\n";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            class Page {
+                public int $shown = 0;
+                /** @param array<string, array<string, string>> $row */
+                public function show(array $row): void {
+                    $this->shown++;
+' . $array_steps . '
+                    echo $row["outer"]["n1"];
+                }
+            }
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function render(Page $page, array $a): void {
+                $html = "";
+' . $body . $steps . '
+                $page->show(["outer" => ["n1" => $html]]);
+            }
+            $page = new Page();
+' . $earlier . '
+            render($page, ["k1" => (string) $_GET["a"]]);
+            render($page, ["k60" => (string) $_REQUEST["b"]]);
+            render($page, ["k30" => (string) $_COOKIE["c"]]);'], false, max_filter_states: 5_000);
+
+        $sources = [];
+
+        foreach ($issues as $issue) {
+            foreach (['$_GET', '$_POST', '$_COOKIE', '$_REQUEST'] as $source) {
+                if (str_starts_with($issue, '["TaintedHtml"') && str_contains($issue, $source)) {
+                    $sources[$source] = true;
+                }
+            }
+        }
+
+        ksort($sources);
+        $this->assertSame(['$_COOKIE', '$_GET', '$_POST', '$_REQUEST'], array_keys($sources));
+    }
+
+    /**
+     * Past MAX_FILTER_STATES too, what a call of a specialized function gives it leaves through that call only.
+     */
+    public function testManyKeysFetchedFromAParameterLeaveThroughTheirCall(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 60; $i++) {
+            $body .= "        if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+        }
+
+        $steps = '';
+        for ($i = 1; $i <= 300; $i++) {
+            $steps .= "        \$html = rand(0, 1) ? \$html . 'a' : \$html . 'b';\n";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function render(array $a): string {
+                $html = "";
+' . $body . $steps . '
+                return $html;
+            }
+            echo render(["k1" => (string) $_GET["a"]]);
+            echo render(["k2" => "safe"]);'], false, max_filter_states: 5_000);
+
+        $lines = [];
+
+        foreach ($issues as $issue) {
+            /** @var array{string, string, int} $data */
+            $data = json_decode($issue, true, 512, JSON_THROW_ON_ERROR);
+            [$type, , $line] = $data;
+
+            if ($type === 'TaintedHtml') {
+                $lines[$line] = true;
+            }
+        }
+
+        // the line of the first call
+        $this->assertSame([371 => true], $lines);
+    }
+
+    /**
+     * Past MAX_FILTER_STATES too, a fetch of a key the specialized function sets, in it or from what it returns, doesn't
+     * take the values of the others.
+     */
+    public function testManyKeysFetchedFromAParameterKeepTheKeysTheFunctionSets(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 60; $i++) {
+            $body .= "                if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+        }
+
+        $step = "                \$b = rand(0, 1) ? \$b + ['p' => 'a'] : \$b + ['q' => 'b'];\n";
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             * @return array<string, string>
+             */
+            function render(array $a): array {
+                $html = "";
+' . $body . '
+                $b = ["tainted" => $html, "safe" => str_repeat("a", rand(1, 2))];
+' . str_repeat($step, 300) . '
+                echo $b["safe"];
+                echo $b["tainted"];
+
+                return $b;
+            }
+            echo render(["k1" => (string) $_GET["a"]])["safe"];
+            echo render(["k1" => (string) $_GET["a"]])["tainted"];'], false, max_filter_states: 5_000);
+
+        $lines = [];
+
+        foreach ($issues as $issue) {
+            /** @var array{string, string, int} $data */
+            $data = json_decode($issue, true, 512, JSON_THROW_ON_ERROR);
+            [$type, , $line] = $data;
+
+            if ($type === 'TaintedHtml') {
+                $lines[$line] = true;
+            }
+        }
+
+        ksort($lines);
+        // the lines of the two "tainted" keys
+        $this->assertSame([373 => true, 378 => true], $lines);
+    }
+
+    /**
+     * Past MAX_FILTER_STATES too, a call made in a specialized function gets the taint of the key it is given under, and
+     * its fetches of the other keys don't take it.
+     */
+    public function testManyCallsFetchingKeysOfAParameterTakeTheTaintOfItsKey(): void
+    {
+        $fetches = '';
+        for ($i = 1; $i <= 13; $i++) {
+            $fetches .= "                echo \$a['k$i'];\n";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             * @return array<string, string>
+             * @psalm-flow ($a) -> return
+             */
+            function show(array $a): array {
+' . $fetches . '
+                return $a;
+            }
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function render(array $a): void {
+' . str_repeat("                show(\$a);\n", 400) . '
+            }
+            render(["k13" => (string) $_GET["a"]]);
+            render(["k1" => "safe"]);'], false, max_filter_states: 5_000);
+
+        $lines = [];
+
+        foreach ($issues as $issue) {
+            /** @var array{string, string, int} $data */
+            $data = json_decode($issue, true, 512, JSON_THROW_ON_ERROR);
+            [$type, , $line] = $data;
+
+            if ($type === 'TaintedHtml') {
+                $lines[$line] = true;
+            }
+        }
+
+        // the line fetching the last key
+        $this->assertSame([21 => true], $lines);
+    }
+
+    /**
+     * Past MAX_FILTER_STATES too, what the calls of a specialized function leave in a static property is reported once
+     */
+    public function testManyKeysFetchedFromAParameterLeaveTheCallsInSharedState(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 60; $i++) {
+            $body .= "                if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            final class Page {
+                public static string $html = "";
+            }
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function fill(array $a): void {
+                $html = "";
+' . $body . str_repeat("                \$html = rand(0, 1) ? \$html . 'a' : \$html . 'b';\n", 200) . '
+                Page::$html = $html;
+            }
+            fill(["k1" => (string) $_GET["a"]]);
+            fill(["k2" => (string) $_POST["b"]]);
+            fill(["k3" => (string) $_COOKIE["c"]]);
+            echo Page::$html;'], false, max_filter_states: 5_000);
+
+        $this->assertCount(
+            1,
+            array_filter($issues, static fn(string $issue): bool => str_starts_with($issue, '["TaintedHtml"')),
+        );
+    }
+
+    /**
+     * MAX_FILTER_STATES only bounds the walks of calls: a property many arrays are set in is a convergence already, and
+     * reports the first flow giving it each taint
+     */
+    public function testManyKeysFetchedFromAPropertyKeepTheSourcesTheyHad(): void
+    {
+        $sets = '';
+        foreach (range(1, 14) as $i) {
+            $sets .= "                if (rand(0, 1)) { Store::\$a['x'] = ['k$i' => (string) \$_GET['a']]; }\n";
+        }
+
+        $fetches = '';
+        foreach (range(1, 60) as $i) {
+            $fetches .= "                if (rand(0, 1)) { \$html = \$html . \$a['x']['k$i']; }\n";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            final class Store {
+                /** @var array<string, array<string, string>> */
+                public static array $a = [];
+            }
+            function fill(): void {
+' . $sets . '
+            }
+            function show(): void {
+                $a = Store::$a;
+                $html = "";
+' . $fetches . str_repeat("                \$html = rand(0, 1) ? \$html . 'a' : \$html . 'b';\n", 300) . '
+                echo $html;
+            }
+            fill();
+            show();'], false, max_filter_states: 5_000);
+
+        $this->assertCount(
+            12,
+            array_filter($issues, static fn(string $issue): bool => str_starts_with($issue, '["TaintedHtml"')),
+        );
     }
 }
