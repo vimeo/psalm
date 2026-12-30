@@ -19,9 +19,6 @@ use Psalm\Type\Union;
 use function in_array;
 use function strtolower;
 
-/**
- * @psalm-suppress UnusedClass registered as a plugin via test config, instantiated by reflection
- */
 final class FooMethodProvider implements
     MethodExistenceProviderInterface,
     MethodParamsProviderInterface,
@@ -90,13 +87,13 @@ final class FooMethodProvider implements
     }
 
     #[Override]
-    public static function getMethodReturnType(MethodReturnTypeProviderEvent $event): ?Union
+    public static function getMethodReturnType(MethodReturnTypeProviderEvent $event): Union
     {
         $method_name_lowercase = $event->getMethodNameLowercase();
         if ($method_name_lowercase === 'magicmethod') {
             return Type::getString();
-        } else {
-            return new Union([new TNamedObject('NS\\Foo2')]);
         }
+
+        return new Union([new TNamedObject('NS\\Foo2')]);
     }
 }

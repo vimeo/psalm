@@ -63,6 +63,68 @@ final class ThrowsAnnotationTest extends TestCase
         $this->assertSame(0, IssueBuffer::getErrorCount());
     }
 
+    public function testThrowNewUnknownClass(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @template T of object
+                 * @template U of T
+                 * @param class-string $class
+                 * @param class-string<T> $parent_class
+                 * @param class-string<U> $child_class
+                 * @param array<string, mixed> $config
+                 */
+                function f(string $class, string $parent_class, string $child_class, array $config): void {
+                    if (rand(0, 1)) {
+                        throw new $class("message");
+                    }
+                    if (rand(0, 1)) {
+                        throw new $parent_class("message");
+                    }
+                    if (rand(0, 1)) {
+                        throw new $child_class("message");
+                    }
+                    throw new $config["exception"]("message");
+                }',
+        );
+
+        $this->testConfig->setCustomErrorLevel('MixedMethodCall', Config::REPORT_SUPPRESS);
+        $this->analyzeFile('somefile.php', new Context());
+        $this->assertSame(0, IssueBuffer::getErrorCount());
+    }
+
+    public function testThrowNewIntersectionWithAClassThatIsNotThrowable(): void
+    {
+        $this->expectExceptionMessage('InvalidThrow');
+        $this->expectException(CodeException::class);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @template T of object
+                 * @param T&stdClass $object
+                 * @psalm-suppress MixedMethodCall
+                 */
+                function f(object $object): void {
+                    throw new $object();
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testThrowAnObject(): void
+    {
+        $this->expectExceptionMessage('InvalidThrow');
+        $this->expectException(CodeException::class);
+
+        $this->addFile('somefile.php', '<?php function f(object $o): void { throw $o; }');
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testNonThrowableClassAsThrows(): void
     {
         $this->expectExceptionMessage('InvalidThrow');
@@ -790,6 +852,35 @@ final class ThrowsAnnotationTest extends TestCase
                     switch ($i) {
                         case 1:
                             throw new LogicException();
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testThrowOfAConditionInAGroupOfSwitchTrueCases(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('MissingThrowsDocblock');
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @throws RuntimeException */
+                function a(int $i): bool {
+                    return $i > 1 ? true : throw new RuntimeException();
+                }
+
+                function f(int $i): int {
+                    switch (true) {
+                        case $i === 3:
+                        case a($i):
+                        case $i === 4:
+                            return 1;
+                        default:
+                            return 2;
                     }
                 }',
         );
@@ -2851,6 +2942,8 @@ final class ThrowsAnnotationTest extends TestCase
      */
     public function testPseudoMethodThrowsNotPropagatedForFirstClassCallable(): void
     {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
         Config::getInstance()->check_for_throws_docblock = true;
 
         $this->addFile(
@@ -2881,6 +2974,8 @@ final class ThrowsAnnotationTest extends TestCase
      */
     public function testPseudoMethodThrowsNotPropagatedForFirstClassCallableWithoutMagicCall(): void
     {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
         Config::getInstance()->check_for_throws_docblock = true;
         Config::getInstance()->use_phpdoc_method_without_magic_or_parent = true;
 
@@ -3004,6 +3099,8 @@ final class ThrowsAnnotationTest extends TestCase
      */
     public function testPseudoStaticMethodThrowsNotPropagatedForFirstClassCallable(): void
     {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
         Config::getInstance()->check_for_throws_docblock = true;
 
         $this->addFile(

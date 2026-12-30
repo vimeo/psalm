@@ -6,6 +6,7 @@ namespace Psalm\Internal\Codebase;
 
 use Psalm\Internal\Composer;
 
+use function array_any;
 use function array_filter;
 use function array_keys;
 use function array_shift;
@@ -221,13 +222,7 @@ final readonly class UnshippedCode
             }
         }
 
-        foreach ($paths as $path) {
-            if (self::isWithin($relative_path, $path)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($paths, static fn(string $path): bool => self::isWithin($relative_path, $path));
     }
 
     /**

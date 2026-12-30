@@ -284,15 +284,15 @@ final class ClassTest extends TestCase
             ],
             'constantOfAClass' => [
                 'code' => '<?php
-                    class A extends B { const int X = 1; }
-                    class B extends A { const int Y = self::X; }
+                    class A extends B { const X = 1; }
+                    class B extends A { const Y = self::X; }
                     echo A::X, B::X, B::Y;',
                 'expected_issues' => ['2 CircularReference'],
             ],
             'constantOfAnInterface' => [
                 'code' => '<?php
-                    interface A extends B { const int X = 1; }
-                    interface B extends A { const int Y = self::X; }
+                    interface A extends B { const X = 1; }
+                    interface B extends A { const Y = self::X; }
                     final class C implements A {}
                     echo A::X, B::X, B::Y, C::X;',
                 'expected_issues' => ['2 CircularReference'],
@@ -5943,6 +5943,70 @@ final class ClassTest extends TestCase
                     $ghost = $reflector->newLazyGhost(function (Example $object) use ($other): void {
                         $other->__construct(2);
                     });',
+                'error_message' => 'DirectConstructorCall',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'directConstructorCallInATraitWhereOneClassCreatesALazyGhost' => [
+                'code' => '<?php
+                    final class Example {
+                        public function __construct(public int $prop) {}
+                    }
+
+                    final class Runner {
+                        /** @param Closure(Example): void $initializer */
+                        public function newLazyGhost(Closure $initializer): void {
+                            $initializer(new Example(1));
+                        }
+                    }
+
+                    trait T {
+                        public function run(): void {
+                            $this->maker()->newLazyGhost(function (Example $object): void {
+                                $object->__construct(2);
+                            });
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        /** @return ReflectionClass<Example> */
+                        private function maker(): ReflectionClass {
+                            return new ReflectionClass(Example::class);
+                        }
+                    }
+
+                    final class B {
+                        use T;
+
+                        private function maker(): Runner {
+                            return new Runner();
+                        }
+                    }',
+                'error_message' => 'DirectConstructorCall',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'directConstructorCallInAClosureGivenToALazyGhostOrToAnotherMethod' => [
+                'code' => '<?php
+                    final class Example {
+                        public function __construct(public int $prop) {}
+                    }
+
+                    final class Runner {
+                        /** @param Closure(Example): void $initializer */
+                        public function newLazyGhost(Closure $initializer): void {
+                            $initializer(new Example(1));
+                        }
+                    }
+
+                    /** @param ReflectionClass<Example> $class */
+                    function f(ReflectionClass $class, Runner $runner, bool $b): void {
+                        ($b ? $class : $runner)->newLazyGhost(function (Example $object): void {
+                            $object->__construct(2);
+                        });
+                    }',
                 'error_message' => 'DirectConstructorCall',
                 'error_levels' => [],
                 'php_version' => '8.4',

@@ -24,6 +24,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\VariableOrigins;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -95,6 +96,7 @@ use function array_unique;
 use function array_values;
 use function count;
 use function implode;
+use function is_string;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
@@ -149,6 +151,18 @@ final class InstancePropertyAssignmentAnalyzer
         if ($assigned_var_id !== null) {
             $context->forgetNarrowedShapeProperty($assigned_var_id);
             $context->forgetPropertiesAliasedBy($assigned_var_id);
+
+            // an object shape of the object records the property as written
+            $lhs_var_id = ExpressionIdentifier::getExtendedVarId($stmt->var, $context->self, $statements_analyzer);
+
+            if ($lhs_var_id !== null && isset($context->vars_in_scope[$lhs_var_id])) {
+                $context->vars_in_scope[$lhs_var_id] = CallAnalyzer::replacePropertyInCreationShape(
+                    $codebase,
+                    $context->vars_in_scope[$lhs_var_id],
+                    $prop_name,
+                    $context->vars_in_scope[$assigned_var_id] ?? $assignment_value_type,
+                );
+            }
 
             self::addAssignedTypeToPossibleAliases(
                 $statements_analyzer,
@@ -369,7 +383,10 @@ final class InstancePropertyAssignmentAnalyzer
         $name_for_message = null;
 
         if (count($prop_names) > 1) {
-            $name_for_message = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer)
+            $name_for_message = NullsafeAnalyzer::getDisplayName(
+                ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer),
+                $statements_analyzer->getFilePath(),
+            )
                 ?? implode('|', array_unique(array_map(
                     static fn(AssignedProperty $property): string => $property->id,
                     $assigned_properties,
@@ -439,6 +456,49 @@ final class InstancePropertyAssignmentAnalyzer
     }
 
     private const MAX_POSSIBLE_PROPERTY_NAMES = 8;
+
+    /**
+     * Records in the initialization pass of a constructor that a write to `$this->{$name}` may have initialized any of
+     * the properties `$name` can name
+     */
+    public static function markPossiblyInitialized(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+        Context $context,
+    ): void {
+        if (!$context->collect_initializations
+            || $stmt->name instanceof PhpParser\Node\Identifier
+            || !$stmt->var instanceof PhpParser\Node\Expr\Variable
+            || $stmt->var->name !== 'this'
+        ) {
+            return;
+        }
+
+        $name_type = $statements_analyzer->node_data->getType($stmt->name) ?? Type::getMixed();
+
+        foreach ($name_type->getAtomicTypes() as $atomic_type) {
+            // an int names no declared property
+            if ($atomic_type instanceof TInt) {
+                continue;
+            }
+
+            $name = $atomic_type instanceof TLiteralString ? $atomic_type->value : '';
+            $context->vars_possibly_in_scope['$this->{' . $name . '}'] = true;
+            $context->vars_possibly_in_scope['$this->{' . $name . '}@' . $context->self] = true;
+        }
+    }
+
+    /**
+     * @param bool $is_private a private property is only written by the code of its class, the one that reads it
+     * @psalm-capabilities read-props
+     */
+    public static function isPossiblyInitialized(Context $context, string $prop_name, bool $is_private): bool
+    {
+        $writer = $is_private ? '@' . $context->self : '';
+
+        return isset($context->vars_possibly_in_scope['$this->{}' . $writer])
+            || isset($context->vars_possibly_in_scope['$this->{' . $prop_name . '}' . $writer]);
+    }
 
     /**
      * Reports `$object->$name = ...` if `$name` can be any string: the value isn't checked against the type of the
@@ -1842,6 +1902,12 @@ final class InstancePropertyAssignmentAnalyzer
             return [];
         }
 
+        if ($lhs_type->isNever()) {
+            ExpressionAnalyzer::reportNoValue($statements_analyzer, $lhs_type, $stmt->var, 'property assignment');
+
+            return [];
+        }
+
         if ($lhs_type->isNullable() && !$lhs_type->ignore_nullable_issues) {
             IssueBuffer::maybeAdd(
                 new PossiblyNullPropertyAssignment(
@@ -2264,8 +2330,10 @@ final class InstancePropertyAssignmentAnalyzer
                         $lhs_type_part,
                         $possible_name_arg ?? new VirtualString($prop_name, $stmt->name->getAttributes()),
                         // a foreach assigns an item of the expression, not its value, and the value of a write under
-                        // several names is analysed once
+                        // several names is analysed once; the value is already analysed, so only an expression safe
+                        // to analyse again is passed through, so that `__set()` can narrow it without repeating effects
                         $possible_name_arg === null
+                            && self::canReanalyzeAssignmentValue($assignment_value)
                             && $statements_analyzer->node_data->getType($assignment_value) === $assignment_value_type
                             ? $assignment_value
                             : new VirtualPipeValue($assignment_value_type, $assignment_value->getAttributes()),
@@ -2743,15 +2811,6 @@ final class InstancePropertyAssignmentAnalyzer
             } else {
                 $context->vars_in_scope[$var_id] = Type::getMixed();
             }
-
-            if ($lhs_var_id !== null && isset($context->vars_in_scope[$lhs_var_id])) {
-                $context->vars_in_scope[$lhs_var_id] = CallAnalyzer::replacePropertyInCreationShape(
-                    $codebase,
-                    $context->vars_in_scope[$lhs_var_id],
-                    $prop_name,
-                    $context->vars_in_scope[$var_id],
-                );
-            }
         }
 
         // the object holds the value under the name of the property, as an array does under a key
@@ -3068,6 +3127,88 @@ final class InstancePropertyAssignmentAnalyzer
         return isset($class_storage->pseudo_property_set_types['$' . $prop_name])
             && ($codebase->config->use_phpdoc_property_without_magic_or_parent
                 || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase));
+    }
+
+    /** @psalm-capabilities read-props */
+    private static function canReanalyzeAssignmentValue(Expr $expr): bool
+    {
+        if ($expr instanceof Expr\Closure) {
+            foreach ($expr->uses as $use) {
+                if ($use->byRef) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return $expr instanceof Expr\ArrowFunction
+            || self::isSideEffectFreePath($expr)
+            || self::isSideEffectFreeLiteral($expr);
+    }
+
+    /**
+     * A variable, a static property with a plain class and property name, or a chain of properties with identifier
+     * names and array items on it, whose keys are literals or such paths themselves
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isSideEffectFreePath(Expr $expr): bool
+    {
+        if ($expr instanceof Expr\Variable) {
+            return is_string($expr->name);
+        }
+
+        if ($expr instanceof Expr\PropertyFetch) {
+            return $expr->name instanceof PhpParser\Node\Identifier && self::isSideEffectFreePath($expr->var);
+        }
+
+        if ($expr instanceof Expr\ArrayDimFetch) {
+            return ($expr->dim instanceof PhpParser\Node\Scalar\String_
+                    || $expr->dim instanceof PhpParser\Node\Scalar\Int_
+                    || ($expr->dim !== null && self::isSideEffectFreePath($expr->dim)))
+                && self::isSideEffectFreePath($expr->var);
+        }
+
+        if ($expr instanceof Expr\StaticPropertyFetch) {
+            return $expr->class instanceof PhpParser\Node\Name
+                && $expr->name instanceof PhpParser\Node\VarLikeIdentifier;
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether analysing the expression again cannot change anything: a string, a number, a constant, or an array
+     * or a concatenation made of those only. The values of an array may also be closures that do not capture by
+     * reference, and arrow functions
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isSideEffectFreeLiteral(Expr $expr): bool
+    {
+        if ($expr instanceof Expr\BinaryOp\Concat) {
+            return self::isSideEffectFreeLiteral($expr->left) && self::isSideEffectFreeLiteral($expr->right);
+        }
+
+        if ($expr instanceof Expr\Array_) {
+            foreach ($expr->items as $item) {
+                if ($item->unpack
+                    || $item->byRef
+                    || ($item->key !== null && !self::isSideEffectFreeLiteral($item->key))
+                    || !self::canReanalyzeAssignmentValue($item->value)
+                ) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return $expr instanceof PhpParser\Node\Scalar\String_
+            || $expr instanceof PhpParser\Node\Scalar\Int_
+            || $expr instanceof PhpParser\Node\Scalar\Float_
+            || $expr instanceof Expr\ConstFetch;
     }
 
     private static function analyzeSetCall(

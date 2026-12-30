@@ -19,7 +19,7 @@ final class Empty_ extends Assertion
      * @psalm-pure
      */
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): NonEmpty
     {
         return new NonEmpty();
     }

@@ -2963,9 +2963,7 @@ final class ForeachAnalyzer
 
         $statements_analyzer->removeSuppressedIssues($added_suppressions);
 
-        $iterator_class_type = $statements_analyzer->node_data->getType($fake_method_call) ?? null;
-
-        return $iterator_class_type;
+        return $statements_analyzer->node_data->getType($fake_method_call) ?? null;
     }
 
     /**

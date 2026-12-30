@@ -231,7 +231,7 @@ foreach ($customDiffs as $version => $customDiff) {
         $customMap[$func] = $sub['old'];
     }
 
-    $prevVersion = array_search($version, $versions)-1;
+    $prevVersion = array_search($version, $versions, true)-1;
     if ($prevVersion < 0) {
         throw new AssertionError("No prevVersion for $version");
     }
@@ -261,7 +261,9 @@ foreach ($customMaps as $version => &$data) {
             if ($version < 80) {
                 $params = $customMaps[80][$func];
                 continue;
-            } elseif (!str_ends_with($func, "'1")) {
+            }
+
+            if (!str_ends_with($func, "'1")) {
                 unset($params['...rest=']);
                 unset($params['...rest']);
                 if (str_starts_with($func, 'array_diff_u')

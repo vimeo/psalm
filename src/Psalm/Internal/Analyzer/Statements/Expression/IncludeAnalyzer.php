@@ -13,6 +13,7 @@ use Psalm\Context;
 use Psalm\Exception\FileIncludeException;
 use Psalm\Exception\UnpreparedAnalysisException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
+use Psalm\Internal\Analyzer\IncludedBodies;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -151,7 +152,19 @@ final class IncludeAnalyzer
         $is_include_once = $stmt->type === PhpParser\Node\Expr\Include_::TYPE_INCLUDE_ONCE
             || $stmt->type === PhpParser\Node\Expr\Include_::TYPE_REQUIRE_ONCE;
 
-        if ($statements_analyzer->hasParentFilePath($path_to_file)) {
+        $file_analyzer = $statements_analyzer->getFileAnalyzer();
+
+        [$is_including, $is_included, $is_included_by_cli_only_code] = IncludedBodies::ask(
+            'include ' . $path_to_file,
+            $file_analyzer,
+            static fn(FileAnalyzer $includer): array => [
+                $includer->hasParentFilePath($path_to_file),
+                $includer->hasAlreadyRequiredFilePath($path_to_file),
+                $includer->isRequiredOnlyFromCliOnlyCode($path_to_file),
+            ],
+        );
+
+        if ($is_including) {
             // a file including itself, as a recursive template does, runs again with the variables it has here
             if (!$is_include_once) {
                 self::markScopeSeenByUnanalyzedFile($statements_analyzer, $stmt, $context);
@@ -160,14 +173,12 @@ final class IncludeAnalyzer
             return;
         }
 
-        $file_analyzer = $statements_analyzer->getFileAnalyzer();
-
         // the included code runs in the process of the code including it
         $cli_only = CliOutput::isInCliOnlyCode($statements_analyzer, $context);
 
         $included_file_storage = $codebase->file_storage_provider->get($path_to_file);
 
-        if ($statements_analyzer->hasAlreadyRequiredFilePath($path_to_file)
+        if ($is_included
             && (!$included_file_storage->has_extra_statements
                 // the variables the files it includes set are still in this scope
                 || ($included_file_storage->only_includes !== null
@@ -177,7 +188,7 @@ final class IncludeAnalyzer
                 || ($config->respect_include_once
                     && $is_include_once
                     // its top-level code analyzed as command-line code may run outside of it from here
-                    && ($cli_only || !$file_analyzer->isRequiredOnlyFromCliOnlyCode($path_to_file))))
+                    && ($cli_only || !$is_included_by_cli_only_code)))
         ) {
             return;
         }
@@ -288,6 +299,8 @@ final class IncludeAnalyzer
                 // the code that isn't analysed may define any variable
                 $context->check_variables = false;
                 self::markScopeSeenByUnanalyzedFile($statements_analyzer, $stmt, $context);
+            } elseif ($include_file_analyzer->included_unanalyzed_file) {
+                $statements_analyzer->included_unanalyzed_file = true;
             }
 
             // the included code can't make `$this` another object: what it checks about it narrows the type
@@ -380,7 +393,8 @@ final class IncludeAnalyzer
     /**
      * A file that is not analyzed may read every variable of the scope including it, and fill the arrays it has empty:
      * reading their items gives values Psalm doesn't know, while appending to them still builds on the empty array. A
-     * superglobal can only be put back to its usual type.
+     * superglobal can only be put back to its usual type. The file may also define any variable, which `isset()` then
+     * checks.
      */
     private static function markScopeSeenByUnanalyzedFile(
         StatementsAnalyzer $statements_analyzer,
@@ -388,6 +402,7 @@ final class IncludeAnalyzer
         Context $context,
     ): void {
         $statements_analyzer->markVariablesInScopeUsed($context);
+        $statements_analyzer->included_unanalyzed_file = true;
 
         foreach ($context->vars_in_scope as $var_id => $type) {
             if (!$type->isEmptyArray()) {

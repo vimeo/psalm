@@ -14,7 +14,6 @@ use Symfony\Component\Process\Process;
 use function array_map;
 use function basename;
 use function dirname;
-use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
 use function glob;
@@ -24,7 +23,6 @@ use function preg_match;
 use function preg_match_all;
 use function preg_replace;
 use function rtrim;
-use function str_contains;
 use function str_ends_with;
 use function sys_get_temp_dir;
 use function tempnam;
@@ -93,7 +91,7 @@ final class AgentSkillTest extends BaseTestCase
 
         preg_match_all('~`(?:vendor/vimeo/psalm/)?((?:docs|stubs)/[\w/.-]+|config\.xsd)`~', $contents, $matches);
         foreach ($matches[1] as $path) {
-            $this->assertTrue(file_exists($repo . '/' . rtrim($path, '/')), "Missing $path");
+            $this->assertFileExists($repo . '/' . rtrim($path, '/'), "Missing $path");
         }
 
         preg_match_all('~\]\(((?:references/|scripts/)?[\w-]+\.(?:md|php))(?:#[\w-]+)?\)~', $contents, $matches);
@@ -128,7 +126,7 @@ final class AgentSkillTest extends BaseTestCase
     public function testSkillShipsWithThePackage(): void
     {
         $gitattributes = (string) file_get_contents(__DIR__ . '/../.gitattributes');
-        $this->assertFalse(str_contains($gitattributes, '/skills '), 'skills/ must not be export-ignored');
+        $this->assertStringNotContainsString('/skills ', $gitattributes, 'skills/ must not be export-ignored');
         $composer = (string) file_get_contents(__DIR__ . '/../composer.json');
         $this->assertStringContainsString('"source": "skills"', $composer);
         $this->assertStringContainsString('"llm/skills": "', $composer);

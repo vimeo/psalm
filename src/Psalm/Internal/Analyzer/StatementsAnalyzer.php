@@ -231,6 +231,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /** Whether the analysis stopped at a statement: the ones after it, in the blocks around it too, aren't analysed */
     public bool $analysis_stopped = false;
 
+    /** Whether a file that is not analysed was included in the scope so far, which may have defined any variable */
+    public bool $included_unanalyzed_file = false;
+
     /** @var array<int, PhpParser\Node> the statements and the parts of a loop the analysis stopped at, by object id */
     private array $stopping_nodes = [];
 
@@ -330,7 +333,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             : null;
 
         // a closure counts like the method around it
-        $this->counts_mixed = $this->file_path === $source->getRootFilePath()
+        $this->counts_mixed = $this->file_analyzer->counts_mixed
             && ($function_source instanceof self
                 ? $function_source->counts_mixed
                 : !$function_source instanceof TraitAnalyzer);
@@ -353,14 +356,16 @@ final class StatementsAnalyzer extends SourceAnalyzer
             && $root_scope
             && $this->codebase->config->trackTaintsInPath($this->getFilePath())
         ) {
-            $this->data_flow_graph = $this->taint_flow_graph = $this->codebase->taint_flow_graph;
+            $this->data_flow_graph = $this->codebase->taint_flow_graph;
+            $this->taint_flow_graph = $this->codebase->taint_flow_graph;
         }
         if ($this->codebase->find_unused_variables) {
-            $this->data_flow_graph = $this->variable_use_graph = (
+            $this->data_flow_graph = (
                 $source instanceof FileAnalyzer || $source instanceof NamespaceAnalyzer
                     ? $this->file_analyzer->includer_variable_use_graph
                     : null
             ) ?? new VariableUseGraph($this->taint_flow_graph);
+            $this->variable_use_graph = $this->data_flow_graph;
         }
         if ($this->taint_flow_graph && $this->variable_use_graph) {
             $this->data_flow_graph = new CombinedFlowGraph($this->variable_use_graph, $this->taint_flow_graph);
@@ -2542,7 +2547,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $template_types = $this->getTemplateTypeMap() ?? [];
 
         $source = $this->source;
-        while ($source instanceof FunctionLikeAnalyzer) {
+        while ($source instanceof FunctionLikeAnalyzer || $source instanceof self) {
             $source = $source->getSource();
         }
 

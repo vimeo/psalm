@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Crash\CrashContext;
 use Psalm\Internal\Deadline;
@@ -742,7 +743,7 @@ final class Analyzer
      */
     private function throwUnlessFileChanged(Codebase $codebase, TaskCrashedException $crash): never
     {
-        if (!$codebase->scanner->changedSinceScan($crash->path)) {
+        if ($crash->path === null || !$codebase->scanner->changedSinceScan($crash->path)) {
             throw $crash;
         }
 
@@ -1455,7 +1456,7 @@ final class Analyzer
 
     /**
      * @return array{int, int}
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
      */
     public function getTotalTypeCoverage(Codebase $codebase): array
     {
@@ -1479,7 +1480,7 @@ final class Analyzer
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
      */
     public function getTypeInferenceSummary(Codebase $codebase): string
     {
@@ -2010,6 +2011,7 @@ final class Analyzer
         unset($file_analyzer);
         CoalesceAnalyzer::clearOperands();
         NullsafeAnalyzer::clearReceivers();
+        ExpressionIdentifier::clearMethodNames();
 
         // the statements and contents of the file are only needed again by the few analyses of other files that look
         // into it, and by the issues raised later in the file, which fetch them again. A diff run compares the next

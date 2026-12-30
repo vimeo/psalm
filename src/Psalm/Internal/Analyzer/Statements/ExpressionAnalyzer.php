@@ -46,6 +46,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\MagicConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\MatchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\PrintAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\SyntaxVersionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\TernaryAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\UnaryPlusMinusAnalyzer;
@@ -56,10 +57,13 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Issue\DeprecatedSyntax;
+use Psalm\Issue\NoValue;
+use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\RiskyTruthyFalsyComparison;
 use Psalm\Issue\UnrecognizedExpression;
 use Psalm\Issue\UnsupportedReferenceUsage;
@@ -176,7 +180,13 @@ final class ExpressionAnalyzer
             $context->inside_isset = false;
         }
 
+        // whether this expression stops the analysis, even if another part of the statement did before
         $analysis_was_stopped = $statements_analyzer->analysis_stopped;
+        $statements_analyzer->analysis_stopped = false;
+
+        if ($stmt instanceof PhpParser\Node\Expr\CallLike) {
+            GlobalStateAnalyzer::resetCall($stmt);
+        }
 
         $handled = self::handleExpression(
             $statements_analyzer,
@@ -203,12 +213,14 @@ final class ExpressionAnalyzer
         }
 
         // a part of the expression may have stopped it, whether or not what analyses the expression looks at that
-        if ($handled === false || ($statements_analyzer->analysis_stopped && !$analysis_was_stopped)) {
+        if ($handled === false || $statements_analyzer->analysis_stopped) {
             $statements_analyzer->analysis_stopped = true;
             $statements_analyzer->addStoppingExpr($stmt);
 
             return false;
         }
+
+        $statements_analyzer->analysis_stopped = $analysis_was_stopped;
 
         GlobalStateAnalyzer::propagate($statements_analyzer, $stmt, $context);
 
@@ -531,7 +543,9 @@ final class ExpressionAnalyzer
             return AssignmentAnalyzer::analyzeAssignmentOperation($statements_analyzer, $stmt, $context);
         }
 
-        if ($statements_analyzer->codebase->analysis_php_version_id >= 8_00_00
+        SyntaxVersionAnalyzer::analyzeExpression($statements_analyzer, $stmt, $context);
+
+        if (self::canUsePhp8Syntax($statements_analyzer)
             && ($short_circuited = NullsafeAnalyzer::analyzeShortCircuitedLink($statements_analyzer, $stmt, $context))
                 !== null
         ) {
@@ -815,9 +829,8 @@ final class ExpressionAnalyzer
         }
 
         $codebase = $statements_analyzer->codebase;
-        $analysis_php_version_id = $codebase->analysis_php_version_id;
 
-        if ($stmt instanceof PhpParser\Node\Expr\Match_ && $analysis_php_version_id >= 8_00_00) {
+        if ($stmt instanceof PhpParser\Node\Expr\Match_ && self::canUsePhp8Syntax($statements_analyzer)) {
             return MatchAnalyzer::analyze($statements_analyzer, $stmt, $context);
         }
 
@@ -827,7 +840,7 @@ final class ExpressionAnalyzer
 
         if (($stmt instanceof PhpParser\Node\Expr\NullsafePropertyFetch
                 || $stmt instanceof PhpParser\Node\Expr\NullsafeMethodCall)
-            && $analysis_php_version_id >= 8_00_00
+            && self::canUsePhp8Syntax($statements_analyzer)
         ) {
             return NullsafeAnalyzer::analyze($statements_analyzer, $stmt, $context);
         }
@@ -853,6 +866,30 @@ final class ExpressionAnalyzer
         );
 
         return false;
+    }
+
+    /**
+     * Reports the use of a value whose type is never: nothing is known to be wrong with what is done with it
+     *
+     * @param string $use what the value is given to
+     */
+    public static function reportNoValue(
+        StatementsAnalyzer $statements_analyzer,
+        Union $type,
+        PhpParser\Node $stmt,
+        string $use,
+    ): void {
+        $location = new CodeLocation($statements_analyzer, $stmt);
+
+        IssueBuffer::maybeAdd(
+            $type->kind_from_docblock
+                ? new NoValueGivenDocblockType('The docblock types leave no possible value for this ' . $use, $location)
+                : new NoValue(
+                    'All possible types for this ' . $use . ' were invalidated - This may be dead code',
+                    $location,
+                ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
     }
 
     /**
@@ -986,5 +1023,17 @@ final class ExpressionAnalyzer
         FileManipulationBuffer::add($statements_analyzer->getFilePath(), $event->getFileReplacements());
 
         return $result;
+    }
+
+    /**
+     * The body of a trait of a library, analysed with the classes that use it, may need a newer version than the
+     * analysed one
+     */
+    private static function canUsePhp8Syntax(StatementsAnalyzer $statements_analyzer): bool
+    {
+        $codebase = $statements_analyzer->codebase;
+
+        return $codebase->analysis_php_version_id >= 8_00_00
+            || StatementsProvider::getPhpVersionIdOfFile($codebase, $statements_analyzer->getFilePath()) >= 8_00_00;
     }
 }
