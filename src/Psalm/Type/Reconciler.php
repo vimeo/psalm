@@ -4465,7 +4465,7 @@ class Reconciler
         }
 
         if (!$may_be_unset) {
-            foreach (self::getTypesWithoutOffset($base_type, $result_type) as $type_key) {
+            foreach (self::getTypesWithoutOffset($codebase, $base_type, $offset, $result_type) as $type_key) {
                 $new_base_type->removeType($type_key);
             }
         }
@@ -4777,7 +4777,13 @@ class Reconciler
                         }
 
                         if (count($array_key_offsets) === 1) {
-                            foreach (self::getTypesWithoutOffset($new_base_type, $result_type) as $type_key) {
+                            $types_without_offset = self::getTypesWithoutOffset(
+                                $codebase,
+                                $new_base_type,
+                                $array_key_offset,
+                                $result_type,
+                            );
+                            foreach ($types_without_offset as $type_key) {
                                 $new_base_type_builder->removeType($type_key);
                             }
                         }
@@ -4999,13 +5005,17 @@ class Reconciler
     /**
      * The keys of the types whose offset cannot be of type $offset_type: the offset of null is null, and the one of a
      * string is a string. The offset of an int, a float or a bool is null too, but the type of the offset leaves that
-     * null out, so it does not tell whether the condition holds for them.
+     * null out, so it does not tell whether the condition holds for them. DOM collections have a declared item type,
+     * including when checked as part of a union with an array.
      *
      * @return list<string>
-     * @psalm-pure
      */
-    private static function getTypesWithoutOffset(Union $type, Union $offset_type): array
-    {
+    private static function getTypesWithoutOffset(
+        Codebase $codebase,
+        Union $type,
+        int|string $offset,
+        Union $offset_type,
+    ): array {
         if (!self::isSetAndNotNull($offset_type)) {
             return [];
         }
@@ -5015,6 +5025,18 @@ class Reconciler
 
         foreach ($type->getAtomicTypes() as $key => $atomic_type) {
             if ($atomic_type instanceof TNull || ($atomic_type instanceof TString && !$offset_may_be_string)) {
+                $type_keys[] = $key;
+                continue;
+            }
+
+            if ($atomic_type instanceof TNamedObject
+                && ($declared_type = ArrayFetchAnalyzer::getDeclaredDomCollectionOffsetType(
+                    $codebase,
+                    $atomic_type,
+                    $offset,
+                )) !== null
+                && !UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $declared_type, $offset_type)
+            ) {
                 $type_keys[] = $key;
             }
         }

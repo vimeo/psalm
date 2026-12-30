@@ -3178,6 +3178,73 @@ final class ArrayAccessTest extends TestCase
                         /** @psalm-check-type-exact $with_empty = string */;
                     }',
             ],
+            'stringOffsetEliminatesDomNamedNodeMapFromArrayUnion' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap|array<string, int|string> $a */
+                    function keysOfStringOffset(DOMNamedNodeMap|array $a): void {
+                        if (isset($a["x"]) && is_string($a["x"])) {
+                            array_keys($a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'stringOffsetEliminatesDomNamedNodeMapFromDisjointShapes' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap|array{x: string, s: int}|array{x: int, n: int} $a */
+                    function valueFromStringOffsetShape(DOMNamedNodeMap|array $a): int {
+                        if (isset($a["x"]) && is_string($a["x"])) {
+                            array_keys($a);
+                            return $a["s"];
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'stringOffsetEliminatesModernDomNodeListFromArrayUnion' => [
+                'code' => '<?php
+                    /** @param Dom\NodeList|list<int|string> $a */
+                    function keysOfStringItem(Dom\NodeList|array $a): void {
+                        if (isset($a[0]) && is_string($a[0])) {
+                            array_keys($a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'objectOffsetKeepsDomNamedNodeMapInArrayUnion' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap|array<string, DOMNode|string> $a */
+                    function countItemsWithObjectOffset(DOMNamedNodeMap|array $a): int {
+                        if (isset($a["x"]) && is_object($a["x"])) {
+                            return $a instanceof DOMNamedNodeMap ? $a->length : count($a);
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unsetOffsetKeepsDomNamedNodeMapInArrayUnion' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap|array<string, int|string> $a */
+                    function countItemsWithoutOffset(DOMNamedNodeMap|array $a): int {
+                        if (!isset($a["x"])) {
+                            return $a instanceof DOMNamedNodeMap ? $a->length : count($a);
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'offsetOfADomNamedNodeMapOfEitherKindIsRead' => [
                 'code' => '<?php
                     function either(DOMNamedNodeMap $attributes, int|string $key): ?DOMNode {
@@ -7618,6 +7685,18 @@ final class ArrayAccessTest extends TestCase
                 'error_message' => 'InvalidArrayAssignment',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'issetAloneKeepsDomNamedNodeMapInArrayUnion' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap|array<string, int|string> $a */
+                    function keysOfSetOffset(DOMNamedNodeMap|array $a): void {
+                        if (isset($a["x"])) {
+                            array_keys($a);
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'appendToADomNodeListIsInvalid' => [
                 'code' => '<?php
