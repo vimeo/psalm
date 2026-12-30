@@ -558,10 +558,25 @@ final class FunctionCallTest extends TestCase
                 'code' => '<?php
                     $accented = strtolower("ÄRGER");',
                 'assertions' => [
-                    '$accented===' => 'non-empty-lowercase-string',
+                    '$accented===' => 'lowercase-string&non-falsy-string',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'strtolowerOfANonFalsyStringIsNonFalsy' => [
+                'code' => '<?php
+                    /**
+                     * @param non-falsy-string $non_falsy
+                     * @param non-empty-string $non_empty
+                     */
+                    function f(string $non_falsy, string $non_empty, string $any): void {
+                        $from_non_falsy = strtolower($non_falsy);
+                        /** @psalm-check-type-exact $from_non_falsy = lowercase-string&non-falsy-string */
+                        $from_non_empty = strtolower($non_empty);
+                        /** @psalm-check-type-exact $from_non_empty = non-empty-lowercase-string */
+                        $from_any = strtolower($any);
+                        /** @psalm-check-type-exact $from_any = lowercase-string */
+                    }',
             ],
             'negatedArrayIsListKeepsAnArrayThatMayBeAList' => [
                 'code' => '<?php

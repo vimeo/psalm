@@ -1366,6 +1366,7 @@ final class AssignmentAnalyzer
 
     /**
      * @param list<VarDocblockComment> $var_comments
+     * @param non-falsy-string|null $var_id
      * @return null|false
      */
     private static function analyzeAssignment(
@@ -4269,6 +4270,9 @@ final class AssignmentAnalyzer
         }
     }
 
+    /**
+     * @param non-falsy-string|null $var_id
+     */
     private static function analyzePropertyAssignment(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -4413,6 +4417,9 @@ final class AssignmentAnalyzer
         );
     }
 
+    /**
+     * @param non-falsy-string|null $var_id
+     */
     private static function analyzeAssignmentToVariable(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -4769,6 +4776,7 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * @param non-falsy-string|null $extended_var_id
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private static function analyzeVariableUse(

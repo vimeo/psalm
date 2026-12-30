@@ -2303,6 +2303,7 @@ final class ArrayAssignmentAnalyzer
      * @param ?Context $assignment_context the context of the assignment if $child_stmt_type is the type of
      *                                     the value it assigns, $assign_value: not of an operand of it
      * @param bool $keeps_item whether the array may still hold its old value under the key assigned
+     * @param non-falsy-string|null $var_var_id
      */
     private static function taintArrayAssignment(
         StatementsAnalyzer $statements_analyzer,
@@ -3173,6 +3174,7 @@ final class ArrayAssignmentAnalyzer
      * @param-out (Closure(Union): ?Union)|null $write_below the write below the outermost key, for the item of one key
      * @param list<array{string, Union}|null> $written_offsets empty
      * @param-out list<array{string, Union}|null> $written_offsets see removeAliasedOffsets()
+     * @param non-falsy-string|null $root_var_id
      */
     private static function analyzeNestedArrayAssignment(
         StatementsAnalyzer $statements_analyzer,
@@ -3599,6 +3601,7 @@ final class ArrayAssignmentAnalyzer
      * @param list<string> $var_id_additions
      * @param (Closure(Union): ?Union)|null $write_below
      * @param-out (Closure(Union): ?Union)|null $write_below
+     * @param non-falsy-string|null $root_var_id
      */
     private static function updateParentTypes(
         StatementsAnalyzer $statements_analyzer,
