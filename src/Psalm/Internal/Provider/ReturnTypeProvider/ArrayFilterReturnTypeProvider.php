@@ -102,7 +102,9 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
         if ($array_arg_type?->isEmptyArray()
             && (!$callback_arg || !self::isVoidClosure($statements_source, $callback_arg->value))
         ) {
-            return Type::getEmptyArray();
+            return Type::getEmptyArray()->setProperties([
+                'possibly_filled_by_include' => $array_arg_type->possibly_filled_by_include,
+            ]);
         }
 
         if (!$callback_arg || $statements_source->node_data->getType($callback_arg->value)?->isNull()) {
