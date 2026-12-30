@@ -1113,6 +1113,11 @@ final class SwitchCaseAnalyzer
         /** @var PhpParser\Node\Expr */
         $switch_condition = $traverser->traverse([$switch_condition])[0];
 
+        // the switch condition itself already reports a redundant `??`
+        if ($switch_condition instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
+            $switch_condition->setAttribute('switchCaseCondition', true);
+        }
+
         if ($switch_condition instanceof PhpParser\Node\Expr\Variable
             && is_string($switch_condition->name)
             && isset($context->vars_in_scope['$' . $switch_condition->name])
