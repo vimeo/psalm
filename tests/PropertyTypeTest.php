@@ -12529,6 +12529,23 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'destructorMayAssignAnyValue' => [
+                'code' => '<?php
+                    class A {
+                        public int $count = 0;
+
+                        public function __destruct() {
+                            $this->count = "none";
+                        }
+                    }
+                    class B {
+                        public int $count = 0;
+
+                        public function __Destruct() {
+                            $this->count = "none";
+                        }
+                    }',
+            ],
             'dynamicPropertyFetch' => [
                 'code' => '<?php
                     class Foo {
@@ -14361,6 +14378,17 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:49',
                 'error_levels' => [],
+            ],
+            'methodWhoseNameStartsLikeTheDestructor' => [
+                'code' => '<?php
+                    class A {
+                        public int $count = 0;
+
+                        public function __destructAll(): void {
+                            $this->count = "none";
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
             ],
             'nullOfAValueDoesNotMakeItPossiblyValidForANullableTemplateProperty' => [
                 'code' => '<?php
