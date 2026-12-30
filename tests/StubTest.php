@@ -4778,7 +4778,7 @@ final class StubTest extends DeferredAnalyzerTestCase
         self::assertSame('string', $context->vars_in_scope['$reformatted']->getId());
     }
 
-    public function testPreloadedStubWithASyntaxErrorOverridesTheClassItDeclares(): void
+    public function testPreloadedStubWithASyntaxErrorReportsItAndOverridesTheClassItDeclares(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             TestConfig::loadFromXML(
@@ -4794,8 +4794,17 @@ final class StubTest extends DeferredAnalyzerTestCase
                 </psalm>',
             ),
         );
+        $this->project_analyzer->getConfig()->throw_exception = false;
         $codebase = $this->project_analyzer->getCodebase();
         $codebase->config->visitPreloadedStubFiles($codebase);
+
+        $stub_path = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'fixtures'
+            . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR
+            . 'preloaded_library_class_override_with_a_syntax_error.phpstub';
+        self::assertSame(
+            ['ParseError'],
+            array_column(IssueBuffer::getIssuesDataForFile($stub_path), 'type'),
+        );
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -4810,6 +4819,68 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, $context);
 
         self::assertSame('non-empty-string', $context->vars_in_scope['$text']->getId());
+    }
+
+    public function testStubWithASyntaxErrorReportsIt(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm errorLevel="1">
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <stubs>
+                        <file name="tests/fixtures/stubs/stub_with_a_syntax_error.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile($file_path, '<?php echo 1;');
+        $this->analyzeFile($file_path, new Context());
+
+        $stub_path = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'fixtures'
+            . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'stub_with_a_syntax_error.phpstub';
+        self::assertSame(
+            ['ParseError'],
+            array_column(IssueBuffer::getIssuesDataForFile($stub_path), 'type'),
+        );
+    }
+
+    public function testPluginStubWithASyntaxErrorReportsIt(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm errorLevel="1">
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $stub_path = dirname(__DIR__) . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'fixtures'
+            . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'stub_with_a_syntax_error.phpstub';
+        (new PluginRegistrationSocket(
+            $this->project_analyzer->getConfig(),
+            $this->project_analyzer->getCodebase(),
+        ))->addStubFile($stub_path);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile($file_path, '<?php echo 1;');
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['ParseError'],
+            array_column(IssueBuffer::getIssuesDataForFile($stub_path), 'type'),
+        );
     }
 
     public function testPreloadedStubWithAnUnknownPsalmAnnotationReportsIt(): void
