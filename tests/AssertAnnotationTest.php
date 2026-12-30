@@ -539,6 +539,20 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'negatedUnionAssertionIsOfEachTypeAsWrittenNotOfTheirCombination' => [
+                'code' => '<?php
+                    /** @psalm-assert !list<int>|list<string> $x */
+                    function notUniform(mixed $x): void {}
+
+                    /** @param list<int|string>|null $x */
+                    function f(?array $x): void {
+                        notUniform($x);
+                        /** @psalm-check-type-exact $x = list<int|string>|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'negatedEqualityAssertionOfNullOrABoolNarrowsMixed' => [
                 'code' => '<?php
                     /** @psalm-assert-if-true !=null $value */

@@ -1243,14 +1243,28 @@ final class FunctionLikeDocblockScanner
         }
 
         try {
-            $namespaced_type = self::parseType(
-                $assertion_type,
-                $aliases,
-                $template_types,
-                $type_aliases,
-                $classlike_storage,
-                allow_assertions: true,
-            );
+            // a negation is of each type as written, not of what combining them gives
+            $namespaced_types = $is_negation
+                ? TypeParser::parseUnionMembers(
+                    self::getTypeTokens(
+                        $assertion_type,
+                        $aliases,
+                        $template_types,
+                        $type_aliases,
+                        $classlike_storage,
+                        allow_assertions: true,
+                    ),
+                    $template_types,
+                    $type_aliases,
+                )
+                : [self::parseType(
+                    $assertion_type,
+                    $aliases,
+                    $template_types,
+                    $type_aliases,
+                    $classlike_storage,
+                    allow_assertions: true,
+                )];
         } catch (TypeParseTreeException $e) {
             $storage->docblock_issues[] = new InvalidDocblock(
                 'Invalid @psalm-assert union type: ' . $e->getMessage(),
@@ -1263,7 +1277,7 @@ final class FunctionLikeDocblockScanner
         // `!A|B` is neither A nor B, but `=A|B` is not one assertion of equality
         if (!$is_negation
             && ($is_loose_equality || $is_strict_equality)
-            && count($namespaced_type->getAtomicTypes()) > 1
+            && count($namespaced_types[0]->getAtomicTypes()) > 1
         ) {
             $storage->docblock_issues[] = new InvalidDocblock(
                 'Docblock assertions cannot contain | characters together with a prefix',
@@ -1273,14 +1287,20 @@ final class FunctionLikeDocblockScanner
             return null;
         }
 
-        /** @psalm-suppress UnusedMethodCall */
-        $namespaced_type->queueClassLikesForScanning($codebase, $file_storage, $template_types);
+        $namespaced_type_parts = [];
+
+        foreach ($namespaced_types as $namespaced_type) {
+            /** @psalm-suppress UnusedMethodCall */
+            $namespaced_type->queueClassLikesForScanning($codebase, $file_storage, $template_types);
+
+            $namespaced_type_parts = [...$namespaced_type_parts, ...array_values($namespaced_type->getAtomicTypes())];
+        }
 
         $assertion_type_parts = [];
 
         // an equality assertion holds one way: `=5` where the call returns true doesn't make it something else than 5
         // where it returns false
-        foreach ($namespaced_type->getAtomicTypes() as $namespaced_type_part) {
+        foreach ($namespaced_type_parts as $namespaced_type_part) {
             if ($is_negation) {
                 if ($is_strict_equality) {
                     $assertion_type_parts[] = new IsNotIdentical($namespaced_type_part, is_negatable: false);
