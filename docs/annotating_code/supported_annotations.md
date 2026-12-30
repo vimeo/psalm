@@ -636,23 +636,6 @@ $anonymous = new /** @psalm-immutable */ class extends Foo
 };
 ```
 
-Psalm also reads the `@immutable` and `@phpstan-immutable` spellings. A `@psalm-` purity tag on the same class wins over them:
-
-```php
-<?php
-/**
- * @immutable
- * @psalm-mutable
- */
-final class Counter
-{
-    public int $n = 0;
-}
-
-$counter = new Counter();
-$counter->n = 5; // no issue
-```
-
 ### `@psalm-mutable`
 
 Used to annotate a class where at least one property is mutable: this is the default behavior, but it can be explicitly marked for clarity.

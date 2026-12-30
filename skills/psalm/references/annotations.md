@@ -6,14 +6,14 @@ Full reference: `docs/annotating_code/supported_annotations.md` and `docs/annota
 
 Write the plain tag wherever Psalm reads it with the same meaning: `@param`, `@return`, `@var`,
 `@template`, `@template-covariant`, `@extends`, `@implements`, `@use`, `@param-out`, `@property`,
-`@method`, `@mixin`, `@readonly`, `@api`, `@pure` (on functions), `@immutable`, `@inheritors`, `@seal-properties`,
+`@method`, `@mixin`, `@readonly`, `@api`, `@pure` (on functions), `@inheritors`, `@seal-properties`,
 `@seal-methods`.
 Other tools (IDEs, PHPStan, phpDocumentor) read them too.
 
 The `@psalm-` prefix is for:
 
 - tags with no plain form: `@psalm-assert`, `@psalm-assert-if-true`, `@psalm-assert-if-false`,
-  `@psalm-type`, `@psalm-import-type`, `@psalm-capabilities`, `@psalm-suppress`,
+  `@psalm-type`, `@psalm-import-type`, `@psalm-immutable`, `@psalm-capabilities`, `@psalm-suppress`,
   `@psalm-trace`, `@psalm-check-type`, `@psalm-taint-*`;
 - `@psalm-internal Vendor\Package`, which is stricter than the plain `@internal` (see below);
 - a type another tool misreads: keep `@return array` for it and add `@psalm-return array{id: int}`. Psalm
@@ -93,7 +93,7 @@ function make(string $class): object { … } // a check `$service instanceof $cl
 
 ## Other tags
 
-- `@immutable`, `@pure`, `@psalm-capabilities`: `docs/annotating_code/purity_model.md`. Default values of the
+- `@psalm-immutable`, `@pure`, `@psalm-capabilities`: `docs/annotating_code/purity_model.md`. Default values of the
   parameters of an immutable class's constructor must be pure: `new Options()` is `ImpureMethodCall` if that
   constructor has side effects.
 - `@api` on a class: used from outside the analysed code, so its public members are not reported as unused.

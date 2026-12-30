@@ -176,9 +176,6 @@ final class ClassLikeDocblockParser
                     $info->capabilities_expressions[] = trim($capabilities_line);
                 }
             }
-        } elseif (isset($parsed_docblock->tags['phpstan-immutable']) || isset($parsed_docblock->tags['immutable'])) {
-            $info->capabilities = Capabilities::MUTATION_FREE;
-            $info->has_mutations_annotation = true;
         }
 
         $info->taint_specialize = isset($tags['psalm-taint-specialize']);
