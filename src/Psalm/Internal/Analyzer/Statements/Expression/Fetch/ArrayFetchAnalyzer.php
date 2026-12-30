@@ -1503,7 +1503,10 @@ final class ArrayFetchAnalyzer
 
                 // the object checks the offset itself, and may have the item that the arrays before it lack
                 if (!$in_assignment) {
-                    if ($expected_offset_types !== [] && $array_access_type?->isMixed()) {
+                    if ($expected_offset_types !== []
+                        && !$has_valid_expected_offset
+                        && $array_access_type?->isMixed()
+                    ) {
                         $array_access_type = null;
                     }
 
