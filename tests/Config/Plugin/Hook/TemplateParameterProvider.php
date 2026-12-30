@@ -19,8 +19,6 @@ use function array_values;
 /**
  * Types Box::get() as the receiver's type parameter, as given to the plugin, and Box::all() as a list of it;
  * Relation::related() as the first type parameter of the type of the receiver expression
- *
- * @psalm-suppress UnusedClass registered as a plugin via test config, instantiated by reflection
  */
 final class TemplateParameterProvider implements MethodReturnTypeProviderInterface
 {
