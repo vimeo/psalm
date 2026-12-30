@@ -306,7 +306,7 @@ final class ExpressionIdentifier
             // skips the literal keys and arguments, not the apostrophe of `string(it's)`
             '/(?<=[\[(]|, )\'(?:[^\'\\\\]|\\\\.)*\'(*SKIP)(*FAIL)|(?<=->)[\w\x80-\xff]++(?=\()/s',
             static function (array $match) use ($method_names, $text): string {
-                [$method_name, $offset] = $match[0] ?? ['', 0];
+                [$method_name, $offset] = $match[0];
                 $receiver = substr($text, 0, max(0, $offset - strlen('->')));
 
                 $written_name = null;
