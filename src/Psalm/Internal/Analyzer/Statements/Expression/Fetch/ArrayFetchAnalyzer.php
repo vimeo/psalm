@@ -3220,7 +3220,7 @@ final class ArrayFetchAnalyzer
      *
      * @psalm-pure
      */
-    private static function mayBeAnUnlistedIntKey(TKeyedArray $type, Union $offset_type): bool
+    public static function mayBeAnUnlistedIntKey(TKeyedArray $type, Union $offset_type): bool
     {
         foreach ($offset_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TInt) {
