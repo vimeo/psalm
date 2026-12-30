@@ -890,7 +890,18 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         if ($function_call_info->function_storage) {
-            GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $function_call_info->function_storage);
+            GlobalAnalyzer::readGlobalsWrittenBy(
+                $statements_analyzer,
+                $context,
+                $function_call_info->function_storage,
+                $stmt->getArgs(),
+            );
+        }
+
+        if ($function_call_info->function_id !== null
+            && isset(GlobalAnalyzer::FUNCTIONS_RUNNING_HANDLERS[strtolower($function_call_info->function_id)])
+        ) {
+            GlobalAnalyzer::forgetGlobals($statements_analyzer, $context, $stmt->getArgs());
         }
 
         if ($is_assert && $other_callees_type === null && isset($stmt->getArgs()[0])) {
