@@ -37,7 +37,7 @@ final class MagicFunctionProvider implements
      * @psalm-mutation-free
      */
     #[Override]
-    public static function doesFunctionExist(FunctionExistenceProviderEvent $event): ?bool
+    public static function doesFunctionExist(FunctionExistenceProviderEvent $event): bool
     {
         $function_id = $event->getFunctionId();
         return $function_id === 'magicfunction';
@@ -53,7 +53,7 @@ final class MagicFunctionProvider implements
     }
 
     #[Override]
-    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
+    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
     {
         return Type::getString();
     }
