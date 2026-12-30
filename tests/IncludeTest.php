@@ -331,6 +331,43 @@ final class IncludeTest extends TestCase
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php',
                 ],
             ],
+            'relativePathFromTheDirectoryOfTheEntryScript' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'entry.php' => '<?php
+                        define("ROOT_DIR", "../");
+                        require __DIR__ . "/../lib/sub/inner.php";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'lib' . DIRECTORY_SEPARATOR . 'sub' . DIRECTORY_SEPARATOR . 'inner.php' => '<?php
+                        require_once ROOT_DIR . "examples/TemplateChecker.php";
+                        require_once "./TemplateChecker.php";
+                        require_once "TemplateChecker.php";',
+                    // found on the disk, analysed with this code
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'TemplateChecker.php' => '<?php
+                        $checker = 1;',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'entry.php',
+                ],
+            ],
+            'relativePathInTheProjectDirectoryAndInTheOneOfTheEntryScript' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'plugins' . DIRECTORY_SEPARATOR
+                        . 'composer-based' . DIRECTORY_SEPARATOR . 'echo-checker' . DIRECTORY_SEPARATOR . 'entry.php' => '<?php
+                        require __DIR__ . "/../../../../lib/inner.php";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'lib' . DIRECTORY_SEPARATOR . 'inner.php' => '<?php
+                        require_once "composer.json";
+                        echo $name;',
+                    // both are on the disk, analysed with this code
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'composer.json' => '<?php
+                        $name = "project";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'plugins' . DIRECTORY_SEPARATOR
+                        . 'composer-based' . DIRECTORY_SEPARATOR . 'echo-checker' . DIRECTORY_SEPARATOR . 'composer.json' => '<?php
+                        $other = 1;',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'plugins' . DIRECTORY_SEPARATOR
+                        . 'composer-based' . DIRECTORY_SEPARATOR . 'echo-checker' . DIRECTORY_SEPARATOR . 'entry.php',
+                ],
+            ],
             'requireOfAPathCheckedThroughAVariable' => [
                 'files' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php' => '<?php
@@ -1736,6 +1773,25 @@ final class IncludeTest extends TestCase
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
                 ],
                 'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'relativePathMissingFromTheDirectoryOfOneOfTheEntryScripts' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'entry.php' => '<?php
+                        define("DIR", "./");
+                        require __DIR__ . "/../lib/sub/inner.php";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'other.php' => '<?php
+                        define("DIR", "./");
+                        require __DIR__ . "/lib/sub/inner.php";',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'lib' . DIRECTORY_SEPARATOR . 'sub' . DIRECTORY_SEPARATOR . 'inner.php' => '<?php
+                        function load(): void {
+                            require_once DIR . "TemplateChecker.php";
+                        }',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'examples' . DIRECTORY_SEPARATOR . 'entry.php',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'other.php',
+                ],
+                'error_message' => 'MissingFile',
             ],
             'requireGuardedByFileExistsOfAnotherFile' => [
                 'files' => [
