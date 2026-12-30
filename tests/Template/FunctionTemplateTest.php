@@ -8102,6 +8102,34 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => ['MixedAssignment', 'MixedReturnStatement'],
                 'php_version' => '8.0',
             ],
+            'closureWithoutSignatureForATemplateOrACallableTakingAndReturningItStaysInTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|callable(T): T $value
+                     * @return T
+                     */
+                    function transform(mixed $value): mixed { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @param T|callable(int=): T $value
+                     * @return T
+                     */
+                    function valueOrOptional(mixed $value): mixed { throw new Exception(); }
+
+                    function getClosure(): Closure { throw new Exception(); }
+
+                    $v = getClosure();
+                    $transformed = transform($v);
+                    $given = valueOrOptional($v);',
+                'assertions' => [
+                    '$transformed===' => 'Closure[impure]',
+                    '$given===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'closureWithoutSignatureForATemplateOrACallableReturningItGivenToAFunction' => [
                 'code' => '<?php
                     /**

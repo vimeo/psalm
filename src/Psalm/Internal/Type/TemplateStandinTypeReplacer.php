@@ -1175,13 +1175,19 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
-     * Whether the atom is a callable returning the template itself, as `callable(): T`
+     * Whether the atom is a callable returning the template itself that can be called without arguments, as
+     * `callable(): T`: one that takes the template (`callable(T): T`) transforms a value rather than giving one
      *
      * @psalm-pure
      */
     private static function returnsTheTemplate(Atomic $atomic_type, TTemplateParam $template): bool
     {
-        if (!$atomic_type instanceof TClosure && !$atomic_type instanceof TCallable) {
+        if ((!$atomic_type instanceof TClosure && !$atomic_type instanceof TCallable)
+            || !array_all(
+                $atomic_type->params ?? [],
+                static fn(FunctionLikeParameter $param): bool => $param->is_optional || $param->is_variadic,
+            )
+        ) {
             return false;
         }
 
