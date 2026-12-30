@@ -4033,6 +4033,52 @@ final class ClassTest extends TestCase
                     '$o2===' => 'stdClass',
                 ],
             ],
+            'newOnClassIntersectedWithObjectShapeKeepsMethods' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class A {
+                        public ?int $a = null;
+                    }
+
+                    /** @param A&object{a: int} $o */
+                    function f(object $o): void {
+                        if (method_exists($o, "extra")) {
+                            $n = new $o();
+                            $a = $n->a;
+                            /** @psalm-check-type-exact $a = int|null */
+                            $n->extra();
+                        }
+                    }',
+            ],
+            'newOnObjectShapeIntersectedWithTemplate' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /**
+                     * @template T of A
+                     * @param object{a: int}&T $o
+                     */
+                    function f(object $o): void {
+                        $n = new $o();
+                        /** @psalm-check-type-exact $n = T */;
+                    }',
+            ],
+            'newOnObjectShapeIntersectedWithGenericClassAndInterface' => [
+                'code' => '<?php
+                    interface I {}
+
+                    /**
+                     * @template T
+                     * @psalm-consistent-constructor
+                     */
+                    class Box {}
+
+                    /** @param object{a: int}&Box<int>&I $o */
+                    function f(object $o): void {
+                        $n = new $o();
+                        /** @psalm-check-type-exact $n = Box<int>&I */;
+                    }',
+            ],
             'newOnObjectOfAnonymousClass' => [
                 'code' => '<?php
                     function f(): object {
@@ -5914,6 +5960,31 @@ final class ClassTest extends TestCase
                     }
                 ',
                 'error_message' => 'MixedMethodCall',
+            ],
+            'newOnObjectShapeIntersectedWithClassIsUnsafe' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct(int $value) {}
+                    }
+
+                    /** @param object{a: int}&A $o */
+                    function f(object $o): void {
+                        new $o(1);
+                    }',
+                'error_message' => 'Cannot safely instantiate class A with "new $object" as',
+            ],
+            'newOnObjectShapeIntersectedWithClass' => [
+                'code' => '<?php
+                    final class A {
+                        public ?int $a = null;
+                    }
+
+                    /** @param object{a: int}&A $o */
+                    function f(object $o): int {
+                        $n = new $o();
+                        return $n->a;
+                    }',
+                'error_message' => 'NullableReturnStatement',
             ],
             'forbiddenThrowableImplementation' => [
                 'code' => '<?php
