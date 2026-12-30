@@ -111,16 +111,10 @@ trait UnionTrait
             }
         }
 
-        $only_type = null;
         $keyed_types = [];
-        $holds_only_type = self::HOLDS_ONLY_TYPE && count($types) === 1;
 
         foreach ($types as $type) {
-            if ($holds_only_type) {
-                $only_type = $type;
-            } else {
-                $keyed_types[$type->getKey()] = $type;
-            }
+            $keyed_types[$type->getKey()] = $type;
 
             if ($type->from_docblock) {
                 $flags |= Union::FROM_DOCBLOCK;
@@ -133,7 +127,7 @@ trait UnionTrait
 
         // a new union is always unchecked, whatever $properties say
         $this->flags = $flags & ~Union::CHECKED;
-        $this->types = $only_type ?? $keyed_types;
+        $this->types = $keyed_types;
     }
 
     /**
@@ -176,22 +170,7 @@ trait UnionTrait
      */
     public function getAtomicTypes(): array
     {
-        $types = $this->types;
-
-        if ($types instanceof Atomic) {
-            /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
-            $this->types = $types = [$types->getKey() => $types];
-        }
-
-        return $types;
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    private function countAtomicTypes(): int
-    {
-        return $this->types instanceof Atomic ? 1 : count($this->types);
+        return $this->types;
     }
 
     /**
@@ -217,7 +196,7 @@ trait UnionTrait
         $printed_float = false;
         $printed_string = false;
 
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if ($type instanceof TLiteralFloat) {
                 if ($printed_float) {
                     continue;
@@ -264,11 +243,11 @@ trait UnionTrait
             return $this->id;
         }
 
-        if ($this->countAtomicTypes() === 1) {
-            $id = $this->getSingleAtomic()->getId($exact);
+        if (count($this->types) === 1) {
+            $id = $this->types[array_key_first($this->types)]->getId($exact);
         } else {
             $types = [];
-            foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+            foreach ($this->types as $type) {
                 $types[] = $type->getId($exact);
             }
             $types = array_unique($types);
@@ -292,7 +271,7 @@ trait UnionTrait
                 $this->exact_id = $id;
             }
         } else {
-            if (!(new ContainsTypeVariableVisitor())->isInAny($this->types instanceof Atomic ? [$this->types] : $this->types)) {
+            if (!(new ContainsTypeVariableVisitor())->isInAny($this->types)) {
                 /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
                 $this->id = $id;
             }
@@ -315,7 +294,7 @@ trait UnionTrait
     ): string {
         $types = [];
 
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             $types[] = $type->toNamespacedString($namespace, $aliased_classes, $this_class, $use_phpdoc_format);
         }
 
@@ -336,8 +315,8 @@ trait UnionTrait
         int     $analysis_php_version_id,
     ): ?string {
         // mixed contains the other types, and can't be combined with them natively
-        if (($this->types instanceof Atomic ? $this->types->getKey() === 'mixed' : isset($this->types['mixed']))) {
-            return $this->getAtomicTypes()['mixed']->toPhpString(
+        if (isset($this->types['mixed'])) {
+            return $this->types['mixed']->toPhpString(
                 $namespace,
                 $aliased_classes,
                 $this_class,
@@ -349,7 +328,7 @@ trait UnionTrait
             return null;
         }
 
-        $types = $this->getAtomicTypes();
+        $types = $this->types;
 
         $nullable = false;
 
@@ -464,7 +443,7 @@ trait UnionTrait
             return $analysis_php_version_id >= 8_00_00;
         }
 
-        return $analysis_php_version_id >= (($this->types instanceof Atomic ? $this->types->getKey() === 'null' : isset($this->types['null'])) ? 7_01_00 : 7_00_00);
+        return $analysis_php_version_id >= (isset($this->types['null']) ? 7_01_00 : 7_00_00);
     }
 
     /**
@@ -472,15 +451,15 @@ trait UnionTrait
      */
     public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
     {
-        if (($this->types instanceof Atomic ? $this->types->getKey() === 'mixed' : isset($this->types['mixed']))) {
-            return $this->getAtomicTypes()['mixed']->canBeFullyExpressedInPhp($analysis_php_version_id);
+        if (isset($this->types['mixed'])) {
+            return $this->types['mixed']->canBeFullyExpressedInPhp($analysis_php_version_id);
         }
 
         if (!$this->canPhpDeclareAsManyTypes($analysis_php_version_id)) {
             return false;
         }
 
-        $types = $this->getAtomicTypes();
+        $types = $this->types;
 
         if (isset($types['null']) && count($types) > 1) {
             unset($types['null']);
@@ -495,7 +474,7 @@ trait UnionTrait
                 return false;
             }
 
-            if ($this->countAtomicTypes() > 1
+            if (count($this->types) > 1
                 && $analysis_php_version_id < 8_02_00
                 && $t instanceof TNamedObject
                 && $t->extra_types
@@ -512,7 +491,7 @@ trait UnionTrait
      */
     public function hasType(string $type_string): bool
     {
-        return isset($this->getAtomicTypes()[$type_string]);
+        return isset($this->types[$type_string]);
     }
 
     /**
@@ -522,9 +501,9 @@ trait UnionTrait
      */
     public function hasDisjointShapes(): bool
     {
-        return isset($this->getAtomicTypes()['array'])
-            && $this->getAtomicTypes()['array'] instanceof TKeyedArray
-            && $this->getAtomicTypes()['array']->hasDisjointMembers();
+        return isset($this->types['array'])
+            && $this->types['array'] instanceof TKeyedArray
+            && $this->types['array']->hasDisjointMembers();
     }
 
     /**
@@ -532,7 +511,7 @@ trait UnionTrait
      */
     public function hasArray(): bool
     {
-        return isset($this->getAtomicTypes()['array']);
+        return isset($this->types['array']);
     }
 
     /**
@@ -540,7 +519,7 @@ trait UnionTrait
      */
     public function getArray(): Atomic
     {
-        return $this->getAtomicTypes()['array'];
+        return $this->types['array'];
     }
 
     /**
@@ -548,7 +527,7 @@ trait UnionTrait
      */
     public function hasIterable(): bool
     {
-        return isset($this->getAtomicTypes()['iterable']);
+        return isset($this->types['iterable']);
     }
 
     /**
@@ -557,10 +536,10 @@ trait UnionTrait
      */
     public function hasIterableType(Codebase $codebase): bool
     {
-        if (isset($this->getAtomicTypes()['iterable'])) {
+        if (isset($this->types['iterable'])) {
             return true;
         }
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $t) {
+        foreach ($this->types as $t) {
             if ($t->isIterable($codebase)) {
                 return true;
             }
@@ -573,9 +552,9 @@ trait UnionTrait
      */
     public function hasList(): bool
     {
-        return isset($this->getAtomicTypes()['array'])
-            && $this->getAtomicTypes()['array'] instanceof TKeyedArray
-            && $this->getAtomicTypes()['array']->is_list;
+        return isset($this->types['array'])
+            && $this->types['array'] instanceof TKeyedArray
+            && $this->types['array']->is_list;
     }
 
     /**
@@ -583,7 +562,7 @@ trait UnionTrait
      */
     public function hasClassStringMap(): bool
     {
-        return isset($this->getAtomicTypes()['array']) && $this->getAtomicTypes()['array'] instanceof TClassStringMap;
+        return isset($this->types['array']) && $this->types['array'] instanceof TClassStringMap;
     }
 
     /**
@@ -599,7 +578,7 @@ trait UnionTrait
      */
     public function hasArrayAccessInterface(Codebase $codebase): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $t) {
+        foreach ($this->types as $t) {
             if ($t->hasArrayAccessInterface($codebase)) {
                 return true;
             }
@@ -614,7 +593,7 @@ trait UnionTrait
      */
     public function hasTypeAlias(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $t) {
+        foreach ($this->types as $t) {
             if ($t instanceof TTypeAlias) {
                 return true;
             }
@@ -627,7 +606,7 @@ trait UnionTrait
      */
     public function hasCallableType(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $t) {
+        foreach ($this->types as $t) {
             if ($t instanceof TCallable || $t instanceof TClosure) {
                 return true;
             }
@@ -642,7 +621,7 @@ trait UnionTrait
     public function getCallableTypes(): array
     {
         return array_filter(
-            $this->getAtomicTypes(),
+            $this->types,
             static fn($type): bool => $type instanceof TCallable,
         );
     }
@@ -654,7 +633,7 @@ trait UnionTrait
     public function getClosureTypes(): array
     {
         return array_filter(
-            $this->getAtomicTypes(),
+            $this->types,
             static fn($type): bool => $type instanceof TClosure,
         );
     }
@@ -664,7 +643,7 @@ trait UnionTrait
      */
     public function hasObject(): bool
     {
-        return isset($this->getAtomicTypes()['object']);
+        return isset($this->types['object']);
     }
 
     /**
@@ -696,7 +675,7 @@ trait UnionTrait
      */
     public function layerHoldsNoObject(bool $is_layer): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if ($type instanceof TArray) {
                 if (!$type->type_params[1]->layerHoldsNoObject($is_layer)) {
                     return false;
@@ -731,7 +710,7 @@ trait UnionTrait
      */
     public function hasObjectType(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if ($type->isObjectType()) {
                 return true;
             }
@@ -745,7 +724,7 @@ trait UnionTrait
      */
     public function canContainObjectType(Codebase $codebase): bool
     {
-        return (new CanContainObjectTypeVisitor($codebase))->isInAny($this->types instanceof Atomic ? [$this->types] : $this->types);
+        return (new CanContainObjectTypeVisitor($codebase))->isInAny($this->types);
     }
 
     /**
@@ -753,7 +732,7 @@ trait UnionTrait
      */
     public function isObjectType(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if (!$type->isObjectType()) {
                 return false;
             }
@@ -767,7 +746,7 @@ trait UnionTrait
      */
     public function hasNamedObjectType(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if ($type->isNamedObjectType()) {
                 return true;
             }
@@ -781,7 +760,7 @@ trait UnionTrait
      */
     public function isStaticObject(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if (!$type instanceof TNamedObject
                 || !$type->is_static
             ) {
@@ -797,7 +776,7 @@ trait UnionTrait
      */
     public function hasStaticObject(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if ($type instanceof TNamedObject
                 && $type->is_static
             ) {
@@ -813,11 +792,11 @@ trait UnionTrait
      */
     public function isNullable(): bool
     {
-        if (($this->types instanceof Atomic ? $this->types->getKey() === 'null' : isset($this->types['null']))) {
+        if (isset($this->types['null'])) {
             return true;
         }
 
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if ($type instanceof TTemplateParam && $type->canBeNull()) {
                 return true;
             }
@@ -831,11 +810,11 @@ trait UnionTrait
      */
     public function isFalsable(): bool
     {
-        if (($this->types instanceof Atomic ? $this->types->getKey() === 'false' : isset($this->types['false']))) {
+        if (isset($this->types['false'])) {
             return true;
         }
 
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if ($type instanceof TTemplateParam && $type->canBeFalse()) {
                 return true;
             }
@@ -849,7 +828,7 @@ trait UnionTrait
      */
     public function hasBool(): bool
     {
-        return isset($this->getAtomicTypes()['bool']) || ($this->types instanceof Atomic ? $this->types->getKey() === 'false' : isset($this->types['false'])) || ($this->types instanceof Atomic ? $this->types->getKey() === 'true' : isset($this->types['true']));
+        return isset($this->types['bool']) || isset($this->types['false']) || isset($this->types['true']);
     }
 
     /**
@@ -857,7 +836,7 @@ trait UnionTrait
      */
     public function hasNull(): bool
     {
-        return $this->types instanceof Atomic ? $this->types->getKey() === 'null' : isset($this->types['null']);
+        return isset($this->types['null']);
     }
 
     /**
@@ -865,7 +844,7 @@ trait UnionTrait
      */
     public function hasString(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if ($type instanceof TString || $type instanceof TArrayKey) {
                 return true;
             }
@@ -879,13 +858,13 @@ trait UnionTrait
      */
     public function hasLowercaseString(): bool
     {
-        return (isset($this->getAtomicTypes()['string'])
-                && ($this->getAtomicTypes()['string'] instanceof TLowercaseString
-                    || $this->getAtomicTypes()['string'] instanceof TNonEmptyLowercaseString
-                    || $this->getAtomicTypes()['string'] instanceof TNonFalsyLowercaseString))
-            || (isset($this->getAtomicTypes()['numeric-string'])
-                && ($this->getAtomicTypes()['numeric-string'] instanceof TLowercaseNumericString
-                    || $this->getAtomicTypes()['numeric-string'] instanceof TNonFalsyLowercaseNumericString));
+        return (isset($this->types['string'])
+                && ($this->types['string'] instanceof TLowercaseString
+                    || $this->types['string'] instanceof TNonEmptyLowercaseString
+                    || $this->types['string'] instanceof TNonFalsyLowercaseString))
+            || (isset($this->types['numeric-string'])
+                && ($this->types['numeric-string'] instanceof TLowercaseNumericString
+                    || $this->types['numeric-string'] instanceof TNonFalsyLowercaseNumericString));
     }
 
     /**
@@ -893,7 +872,7 @@ trait UnionTrait
      */
     public function hasLiteralClassString(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if ($type instanceof TClassString && ($type->as_type || $type instanceof TTemplateParamClass)) {
                 return true;
             }
@@ -907,10 +886,10 @@ trait UnionTrait
      */
     public function hasInt(): bool
     {
-        if (isset($this->getAtomicTypes()['int']) || isset($this->getAtomicTypes()['array-key'])) {
+        if (isset($this->types['int']) || isset($this->types['array-key'])) {
             return true;
         }
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $t) {
+        foreach ($this->types as $t) {
             if ($t instanceof TLiteralInt || $t instanceof TIntRange) {
                 return true;
             }
@@ -923,7 +902,7 @@ trait UnionTrait
      */
     public function hasArrayKey(): bool
     {
-        return isset($this->getAtomicTypes()['array-key']);
+        return isset($this->types['array-key']);
     }
 
     /**
@@ -931,7 +910,7 @@ trait UnionTrait
      */
     public function hasFloat(): bool
     {
-        return isset($this->getAtomicTypes()['float']) || $this->hasLiteralFloat();
+        return isset($this->types['float']) || $this->hasLiteralFloat();
     }
 
     /**
@@ -939,7 +918,7 @@ trait UnionTrait
      */
     public function hasScalar(): bool
     {
-        return isset($this->getAtomicTypes()['scalar']);
+        return isset($this->types['scalar']);
     }
 
     /**
@@ -947,7 +926,7 @@ trait UnionTrait
      */
     public function hasNumeric(): bool
     {
-        return isset($this->getAtomicTypes()['numeric']);
+        return isset($this->types['numeric']);
     }
 
     /**
@@ -955,16 +934,16 @@ trait UnionTrait
      */
     public function hasScalarType(): bool
     {
-        return isset($this->getAtomicTypes()['int'])
-            || isset($this->getAtomicTypes()['float'])
-            || isset($this->getAtomicTypes()['string'])
-            || isset($this->getAtomicTypes()['class-string'])
-            || isset($this->getAtomicTypes()['trait-string'])
-            || isset($this->getAtomicTypes()['bool'])
-            || ($this->types instanceof Atomic ? $this->types->getKey() === 'false' : isset($this->types['false']))
-            || ($this->types instanceof Atomic ? $this->types->getKey() === 'true' : isset($this->types['true']))
-            || isset($this->getAtomicTypes()['numeric'])
-            || isset($this->getAtomicTypes()['numeric-string'])
+        return isset($this->types['int'])
+            || isset($this->types['float'])
+            || isset($this->types['string'])
+            || isset($this->types['class-string'])
+            || isset($this->types['trait-string'])
+            || isset($this->types['bool'])
+            || isset($this->types['false'])
+            || isset($this->types['true'])
+            || isset($this->types['numeric'])
+            || isset($this->types['numeric-string'])
             || $this->hasLiteral()
             || $this->hasLiteralClassString();
     }
@@ -974,7 +953,7 @@ trait UnionTrait
      */
     public function hasTemplate(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $t) {
+        foreach ($this->types as $t) {
             if ($t instanceof TTemplateParam) {
                 return true;
             }
@@ -1003,7 +982,7 @@ trait UnionTrait
      */
     public function hasUnconstrainedMixedTemplate(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             $bounds = $type instanceof TTemplateParam ? $type->getIntersectedBounds() : null;
 
             if ($bounds !== null
@@ -1025,7 +1004,7 @@ trait UnionTrait
      */
     public function hasConditional(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $t) {
+        foreach ($this->types as $t) {
             if ($t instanceof TConditional) {
                 return true;
             }
@@ -1038,7 +1017,7 @@ trait UnionTrait
      */
     public function hasTemplateOrStatic(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $t) {
+        foreach ($this->types as $t) {
             if ($t instanceof TTemplateParam) {
                 return true;
             }
@@ -1068,7 +1047,7 @@ trait UnionTrait
      */
     public function hasUnconstrainedMixed(): bool
     {
-        $mixed = $this->getAtomicTypes()['mixed'] ?? null;
+        $mixed = $this->types['mixed'] ?? null;
 
         return $mixed !== null && !$mixed instanceof TNonEmptyMixed && !$mixed instanceof TEmptyMixed;
     }
@@ -1078,7 +1057,7 @@ trait UnionTrait
      */
     public function hasMixed(): bool
     {
-        return $this->types instanceof Atomic ? $this->types->getKey() === 'mixed' : isset($this->types['mixed']);
+        return isset($this->types['mixed']);
     }
 
     /**
@@ -1086,11 +1065,7 @@ trait UnionTrait
      */
     public function isMixed(bool $check_templates = false): bool
     {
-        if (!$check_templates && $this->types instanceof Atomic) {
-            return $this->types instanceof TMixed || $this->types->getKey() === 'mixed';
-        }
-
-        foreach ($this->getAtomicTypes() as $key => $t) {
+        foreach ($this->types as $key => $t) {
             if ($key === 'mixed' || $t instanceof TMixed) {
                 continue;
             }
@@ -1110,9 +1085,9 @@ trait UnionTrait
      */
     public function isEmptyMixed(): bool
     {
-        return ($this->types instanceof Atomic ? $this->types->getKey() === 'mixed' : isset($this->types['mixed']))
-            && $this->getAtomicTypes()['mixed'] instanceof TEmptyMixed
-            && $this->countAtomicTypes() === 1;
+        return isset($this->types['mixed'])
+            && $this->types['mixed'] instanceof TEmptyMixed
+            && count($this->types) === 1;
     }
 
     /**
@@ -1120,10 +1095,10 @@ trait UnionTrait
      */
     public function isVanillaMixed(): bool
     {
-        return ($this->types instanceof Atomic ? $this->types->getKey() === 'mixed' : isset($this->types['mixed']))
-            && $this->getAtomicTypes()['mixed']::class === TMixed::class
-            && !$this->getAtomicTypes()['mixed']->from_loop_isset
-            && $this->countAtomicTypes() === 1;
+        return isset($this->types['mixed'])
+            && $this->types['mixed']::class === TMixed::class
+            && !$this->types['mixed']->from_loop_isset
+            && count($this->types) === 1;
     }
 
     /**
@@ -1134,10 +1109,10 @@ trait UnionTrait
      */
     public function isMixedNumber(): bool
     {
-        return ($this->types instanceof Atomic ? $this->types->getKey() === 'mixed' : isset($this->types['mixed']))
-            && $this->getAtomicTypes()['mixed'] instanceof TMixed
-            && $this->getAtomicTypes()['mixed']->is_number
-            && $this->countAtomicTypes() === 1;
+        return isset($this->types['mixed'])
+            && $this->types['mixed'] instanceof TMixed
+            && $this->types['mixed']->is_number
+            && count($this->types) === 1;
     }
 
     /**
@@ -1145,7 +1120,7 @@ trait UnionTrait
      */
     public function isArrayKey(): bool
     {
-        return isset($this->getAtomicTypes()['array-key']) && $this->countAtomicTypes() === 1;
+        return isset($this->types['array-key']) && count($this->types) === 1;
     }
 
     /**
@@ -1153,7 +1128,7 @@ trait UnionTrait
      */
     public function isNull(): bool
     {
-        return $this->countAtomicTypes() === 1 && ($this->types instanceof Atomic ? $this->types->getKey() === 'null' : isset($this->types['null']));
+        return count($this->types) === 1 && isset($this->types['null']);
     }
 
     /**
@@ -1161,7 +1136,7 @@ trait UnionTrait
      */
     public function isFalse(): bool
     {
-        return $this->countAtomicTypes() === 1 && ($this->types instanceof Atomic ? $this->types->getKey() === 'false' : isset($this->types['false']));
+        return count($this->types) === 1 && isset($this->types['false']);
     }
 
     /**
@@ -1183,7 +1158,7 @@ trait UnionTrait
      */
     public function isTrue(): bool
     {
-        return $this->countAtomicTypes() === 1 && ($this->types instanceof Atomic ? $this->types->getKey() === 'true' : isset($this->types['true']));
+        return count($this->types) === 1 && isset($this->types['true']);
     }
 
     /**
@@ -1209,7 +1184,7 @@ trait UnionTrait
      */
     public function isVoid(): bool
     {
-        return ($this->types instanceof Atomic ? $this->types->getKey() === 'void' : isset($this->types['void'])) && $this->countAtomicTypes() === 1;
+        return isset($this->types['void']) && count($this->types) === 1;
     }
 
     /**
@@ -1217,7 +1192,7 @@ trait UnionTrait
      */
     public function isNever(): bool
     {
-        return ($this->types instanceof Atomic ? $this->types->getKey() === 'never' : isset($this->types['never'])) && $this->countAtomicTypes() === 1;
+        return isset($this->types['never']) && count($this->types) === 1;
     }
 
     /**
@@ -1225,8 +1200,8 @@ trait UnionTrait
      */
     public function isGenerator(): bool
     {
-        return $this->countAtomicTypes() === 1
-            && (($single_type = $this->getSingleAtomic()) instanceof TNamedObject)
+        return count($this->types) === 1
+            && (($single_type = $this->types[array_key_first($this->types)]) instanceof TNamedObject)
             && ($single_type->value === 'Generator');
     }
 
@@ -1237,7 +1212,7 @@ trait UnionTrait
      */
     public function isSingleAtomic(): bool
     {
-        return $this->countAtomicTypes() === 1;
+        return count($this->types) === 1;
     }
 
     /**
@@ -1260,7 +1235,7 @@ trait UnionTrait
      */
     public function isSingleAndMaybeNullable(): bool
     {
-        return $this->countTypesWithLiteralsGroupedByKind() - (int) ($this->types instanceof Atomic ? $this->types->getKey() === 'null' : isset($this->types['null'])) === 1;
+        return $this->countTypesWithLiteralsGroupedByKind() - (int) isset($this->types['null']) === 1;
     }
 
     /**
@@ -1271,7 +1246,7 @@ trait UnionTrait
         $type_count = 0;
         $has_literal_int = $has_literal_string = $has_literal_float = 0;
 
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if ($type instanceof TLiteralInt) {
                 $has_literal_int = 1;
             } elseif ($type instanceof TLiteralString) {
@@ -1292,7 +1267,7 @@ trait UnionTrait
      */
     public function isInt(bool $check_templates = false): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if (!($type instanceof TInt
                 || ($check_templates
                     && $type instanceof TTemplateParam
@@ -1315,7 +1290,7 @@ trait UnionTrait
             return false;
         }
 
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if (!$type instanceof TFloat) {
                 return false;
             }
@@ -1330,7 +1305,7 @@ trait UnionTrait
      */
     public function isString(bool $check_templates = false): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if (!($type instanceof TString
                 || ($check_templates
                     && $type instanceof TTemplateParam
@@ -1349,7 +1324,7 @@ trait UnionTrait
      */
     public function isNonEmptyString(bool $check_templates = false): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if (!($type instanceof TNonEmptyString
                     || $type instanceof TNonEmptyNonspecificLiteralString
                     || $type instanceof TClassString
@@ -1372,7 +1347,7 @@ trait UnionTrait
      */
     public function isBool(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if (!$type instanceof TBool) {
                 return false;
             }
@@ -1386,7 +1361,7 @@ trait UnionTrait
      */
     public function isArray(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if (!($type instanceof TArray || $type instanceof TKeyedArray || $type instanceof TClassStringMap)) {
                 return false;
             }
@@ -1400,7 +1375,7 @@ trait UnionTrait
      */
     public function isSingleStringLiteral(): bool
     {
-        return $this->countAtomicTypes() === 1 && $this->getSingleAtomic() instanceof TLiteralString;
+        return count($this->types) === 1 && $this->types[array_key_first($this->types)] instanceof TLiteralString;
     }
 
     /**
@@ -1409,7 +1384,7 @@ trait UnionTrait
      */
     public function isConcatSafe(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if (!($type instanceof TInt)
             && !($type instanceof TString)
             && !($type instanceof TArrayKey)) {
@@ -1426,9 +1401,9 @@ trait UnionTrait
      */
     public function getSingleStringLiteral(): TLiteralString
     {
-        $type = $this->getSingleAtomic();
+        $type = $this->types[array_key_first($this->types)];
 
-        if ($this->countAtomicTypes() !== 1 || !$type instanceof TLiteralString) {
+        if (count($this->types) !== 1 || !$type instanceof TLiteralString) {
             throw new InvalidArgumentException('Not a string literal');
         }
 
@@ -1440,7 +1415,7 @@ trait UnionTrait
      */
     public function allStringLiterals(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $atomic_key_type) {
+        foreach ($this->types as $atomic_key_type) {
             if (!$atomic_key_type instanceof TLiteralString) {
                 return false;
             }
@@ -1454,7 +1429,7 @@ trait UnionTrait
      */
     public function allIntLiterals(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $atomic_key_type) {
+        foreach ($this->types as $atomic_key_type) {
             if (!$atomic_key_type instanceof TLiteralInt) {
                 return false;
             }
@@ -1468,7 +1443,7 @@ trait UnionTrait
      */
     public function allFloatLiterals(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $atomic_key_type) {
+        foreach ($this->types as $atomic_key_type) {
             if (!$atomic_key_type instanceof TLiteralFloat) {
                 return false;
             }
@@ -1486,7 +1461,7 @@ trait UnionTrait
      */
     public function allSpecificLiterals(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $atomic_key_type) {
+        foreach ($this->types as $atomic_key_type) {
             if (!$atomic_key_type instanceof TLiteralString
                 && !$atomic_key_type instanceof TLiteralInt
                 && !$atomic_key_type instanceof TLiteralFloat
@@ -1509,7 +1484,7 @@ trait UnionTrait
      */
     public function allLiterals(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $atomic_key_type) {
+        foreach ($this->types as $atomic_key_type) {
             if (!$atomic_key_type instanceof TLiteralString
                 && !$atomic_key_type instanceof TLiteralInt
                 && !$atomic_key_type instanceof TLiteralFloat
@@ -1530,8 +1505,8 @@ trait UnionTrait
      */
     public function hasLiteralValue(): bool
     {
-        return ($this->types instanceof Atomic ? $this->types->getKey() === 'false' : isset($this->types['false']))
-            || ($this->types instanceof Atomic ? $this->types->getKey() === 'true' : isset($this->types['true']))
+        return isset($this->types['false'])
+            || isset($this->types['true'])
             || $this->hasLiteral();
     }
 
@@ -1540,7 +1515,7 @@ trait UnionTrait
      */
     private function hasLiteral(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if ($type instanceof TLiteralInt || $type instanceof TLiteralString || $type instanceof TLiteralFloat) {
                 return true;
             }
@@ -1557,7 +1532,7 @@ trait UnionTrait
     {
         $class_strings = [];
 
-        foreach ($this->getAtomicTypes() as $key => $type) {
+        foreach ($this->types as $key => $type) {
             if ($type instanceof TClassString && ($type->as_type || $type instanceof TTemplateParamClass)) {
                 $class_strings[$key] = $type;
             }
@@ -1571,7 +1546,7 @@ trait UnionTrait
      */
     public function isSingleLiteral(): bool
     {
-        return $this->countAtomicTypes() === 1 && $this->hasLiteral();
+        return count($this->types) === 1 && $this->hasLiteral();
     }
 
     /**
@@ -1595,7 +1570,7 @@ trait UnionTrait
      */
     public function hasLiteralString(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if ($type instanceof TLiteralString) {
                 return true;
             }
@@ -1609,7 +1584,7 @@ trait UnionTrait
      */
     public function hasLiteralInt(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if ($type instanceof TLiteralInt) {
                 return true;
             }
@@ -1624,7 +1599,7 @@ trait UnionTrait
      */
     public function isSingleIntLiteral(): bool
     {
-        return $this->countAtomicTypes() === 1 && $this->getSingleAtomic() instanceof TLiteralInt;
+        return count($this->types) === 1 && $this->types[array_key_first($this->types)] instanceof TLiteralInt;
     }
 
     /**
@@ -1634,9 +1609,9 @@ trait UnionTrait
      */
     public function getSingleIntLiteral(): TLiteralInt
     {
-        $type = $this->getSingleAtomic();
+        $type = $this->types[array_key_first($this->types)];
 
-        if ($this->countAtomicTypes() !== 1 || !$type instanceof TLiteralInt) {
+        if (count($this->types) !== 1 || !$type instanceof TLiteralInt) {
             throw new InvalidArgumentException('Not an int literal');
         }
 
@@ -1689,7 +1664,7 @@ trait UnionTrait
             $phantom_classes,
         );
 
-        $scanner_visitor->traverseArray($this->types instanceof Atomic ? [$this->types] : $this->types);
+        $scanner_visitor->traverseArray($this->types);
     }
 
     /**
@@ -1698,7 +1673,7 @@ trait UnionTrait
      */
     public function containsClassLike(string $fq_class_like_name): bool
     {
-        return (new ContainsClassLikeVisitor($fq_class_like_name))->isInAny($this->types instanceof Atomic ? [$this->types] : $this->types);
+        return (new ContainsClassLikeVisitor($fq_class_like_name))->isInAny($this->types);
     }
 
     /**
@@ -1717,7 +1692,7 @@ trait UnionTrait
     /** @psalm-mutation-free */
     public function containsAnyLiteral(): bool
     {
-        return (new ContainsLiteralVisitor())->isInAny($this->types instanceof Atomic ? [$this->types] : $this->types);
+        return (new ContainsLiteralVisitor())->isInAny($this->types);
     }
 
     /**
@@ -1732,7 +1707,7 @@ trait UnionTrait
 
         $template_type_collector = new TemplateTypeCollector();
 
-        $template_type_collector->traverseArray($this->types instanceof Atomic ? [$this->types] : $this->types);
+        $template_type_collector->traverseArray($this->types);
 
         return $template_type_collector->getTemplateTypes();
     }
@@ -1810,7 +1785,7 @@ trait UnionTrait
 
         $recursive = $this->getRecursiveParts() !== null || $other_type->getRecursiveParts() !== null;
 
-        if ($recursive ? $this->getId() !== $other_type->getId() : $this->countAtomicTypes() !== $other_type->countAtomicTypes()) {
+        if ($recursive ? $this->getId() !== $other_type->getId() : count($this->types) !== count($other_type->types)) {
             return false;
         }
 
@@ -1836,18 +1811,9 @@ trait UnionTrait
             return true;
         }
 
-        $atomic_type = $this->types;
-        $other_atomic_type = $other_type->types;
+        $other_atomic_types = $other_type->types;
 
-        if ($atomic_type instanceof Atomic && $other_atomic_type instanceof Atomic) {
-            return $atomic_type->getKey() === $other_atomic_type->getKey()
-                && $atomic_type->equals($other_atomic_type, $ensure_source_equality)
-                && $atomic_type->from_type_variable === $other_atomic_type->from_type_variable;
-        }
-
-        $other_atomic_types = $other_type->getAtomicTypes();
-
-        foreach ($this->getAtomicTypes() as $key => $atomic_type) {
+        foreach ($this->types as $key => $atomic_type) {
             if (!isset($other_atomic_types[$key])) {
                 return false;
             }
@@ -1898,12 +1864,12 @@ trait UnionTrait
             return true;
         }
 
-        if ($this->countAtomicTypes() !== $other->countAtomicTypes()) {
+        if (count($this->types) !== count($other->types)) {
             return false;
         }
 
-        foreach ($this->getAtomicTypes() as $key => $type) {
-            $other_type = $other->getAtomicTypes()[$key] ?? null;
+        foreach ($this->types as $key => $type) {
+            $other_type = $other->types[$key] ?? null;
 
             if ($other_type === null
                 || !$type->isSameAs($other_type)
@@ -1927,7 +1893,7 @@ trait UnionTrait
     private function hasTypeCombiningWith(TGenericObject $object): bool
     {
         return array_any(
-            $this->getAtomicTypes(),
+            $this->types,
             static fn(Atomic $type): bool => $type !== $object
                 && ($type instanceof TNamedObject || $type->from_docblock !== $object->from_docblock),
         );
@@ -1941,7 +1907,7 @@ trait UnionTrait
     {
         $literals = [];
 
-        foreach ($this->getAtomicTypes() as $key => $type) {
+        foreach ($this->types as $key => $type) {
             if ($type instanceof TLiteralString) {
                 $literals[$key] = $type;
             }
@@ -1958,7 +1924,7 @@ trait UnionTrait
     {
         $literals = [];
 
-        foreach ($this->getAtomicTypes() as $key => $type) {
+        foreach ($this->types as $key => $type) {
             if ($type instanceof TLiteralInt) {
                 $literals[$key] = $type;
             }
@@ -1974,7 +1940,7 @@ trait UnionTrait
     public function getRangeInts(): array
     {
         return array_filter(
-            $this->getAtomicTypes(),
+            $this->types,
             static fn($type): bool => $type instanceof TIntRange,
         );
     }
@@ -1987,7 +1953,7 @@ trait UnionTrait
     {
         $literals = [];
 
-        foreach ($this->getAtomicTypes() as $key => $type) {
+        foreach ($this->types as $key => $type) {
             if ($type instanceof TLiteralFloat) {
                 $literals[$key] = $type;
             }
@@ -2002,7 +1968,7 @@ trait UnionTrait
      */
     public function isSingleFloatLiteral(): bool
     {
-        return $this->countAtomicTypes() === 1 && $this->getSingleAtomic() instanceof TLiteralFloat;
+        return count($this->types) === 1 && $this->types[array_key_first($this->types)] instanceof TLiteralFloat;
     }
 
     /**
@@ -2012,9 +1978,9 @@ trait UnionTrait
      */
     public function getSingleFloatLiteral(): TLiteralFloat
     {
-        $type = $this->getSingleAtomic();
+        $type = $this->types[array_key_first($this->types)];
 
-        if ($this->countAtomicTypes() !== 1 || !$type instanceof TLiteralFloat) {
+        if (count($this->types) !== 1 || !$type instanceof TLiteralFloat) {
             throw new InvalidArgumentException('Not a float literal');
         }
 
@@ -2026,7 +1992,7 @@ trait UnionTrait
      */
     public function hasLiteralFloat(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if ($type instanceof TLiteralFloat) {
                 return true;
             }
@@ -2040,9 +2006,7 @@ trait UnionTrait
      */
     public function getSingleAtomic(): Atomic
     {
-        $types = $this->types;
-
-        return $types instanceof Atomic ? $types : $types[array_key_first($types)];
+        return $this->types[array_key_first($this->types)];
     }
 
     /**
@@ -2051,10 +2015,10 @@ trait UnionTrait
      */
     public function isEmptyArray(): bool
     {
-        return $this->countAtomicTypes() === 1
-            && isset($this->getAtomicTypes()['array'])
-            && $this->getAtomicTypes()['array'] instanceof TArray
-            && $this->getAtomicTypes()['array']->isEmptyArray();
+        return count($this->types) === 1
+            && isset($this->types['array'])
+            && $this->types['array'] instanceof TArray
+            && $this->types['array']->isEmptyArray();
     }
 
     /**
@@ -2073,7 +2037,7 @@ trait UnionTrait
      */
     public function isFromTypeVariable(): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $atomic) {
+        foreach ($this->types as $atomic) {
             if ($atomic->isFromTypeVariable()) {
                 return true;
             }
@@ -2090,7 +2054,7 @@ trait UnionTrait
      */
     public function containsFromTypeVariable(): bool
     {
-        return (new ContainsFromTypeVariableVisitor())->isInAny($this->types instanceof Atomic ? [$this->types] : $this->types);
+        return (new ContainsFromTypeVariableVisitor())->isInAny($this->types);
     }
 
     /**
@@ -2111,7 +2075,7 @@ trait UnionTrait
     {
         // a value has a taint only if every type it can have holds it
         $taints_to_remove = $input_taints;
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $atomic) {
+        foreach ($this->types as $atomic) {
             $taints_to_remove &= self::getAtomicTaintsToRemove($atomic, $input_taints, $is_layer);
             if ($taints_to_remove === 0) {
                 break;
@@ -2243,7 +2207,7 @@ trait UnionTrait
     #[Override]
     public function visit(TypeVisitor $visitor): bool
     {
-        foreach ($this->types instanceof Atomic ? [$this->types] : $this->types as $type) {
+        foreach ($this->types as $type) {
             if ($visitor->traverse($type) === false) {
                 return false;
             }

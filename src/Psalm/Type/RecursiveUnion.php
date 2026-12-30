@@ -95,7 +95,7 @@ final class RecursiveUnion extends Union
         }
 
         /** @psalm-suppress ImpureMethodCall Cache */
-        return TypeExpander::unfoldRecursive($this)->getAtomicTypes();
+        return self::readProperty(TypeExpander::unfoldRecursive($this), $name);
     }
 
     /**
