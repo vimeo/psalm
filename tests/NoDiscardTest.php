@@ -12,6 +12,8 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_filter;
 
+use const DIRECTORY_SEPARATOR;
+
 final class NoDiscardTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
@@ -200,17 +202,17 @@ final class NoDiscardTest extends TestCase
             'php_version' => '8.5',
         ];
 
-        yield 'noDiscardOnInterfaceMethodNotInherited' => [
+        yield 'noDiscardInterfaceMethodReturnValueUsed' => [
             'code' => '<?php
                 interface I {
                     #[\NoDiscard]
                     public function bar(): int;
                 }
 
-                // PHP does not inherit #[\NoDiscard] onto implementations, so a call resolved
-                // to the interface declaration must not report.
-                function takesI(I $i): void {
-                    $i->bar();
+                function takesI(I $i): int {
+                    (void) $i->bar();
+
+                    return $i->bar();
                 }
             ',
             'assertions' => [],
@@ -233,24 +235,6 @@ final class NoDiscardTest extends TestCase
 
                 // the implementation does not carry the attribute, so PHP does not warn here
                 (new Impl())->bar();
-            ',
-            'assertions' => [],
-            'ignored_issues' => [],
-            // #[\NoDiscard] is only defined in PHP 8.5+; enforcement is version-independent but
-            // the attribute must exist to be applied, so these cases analyse as 8.5.
-            'php_version' => '8.5',
-        ];
-
-        yield 'noDiscardOnAbstractMethodNotInherited' => [
-            'code' => '<?php
-                abstract class A {
-                    #[\NoDiscard]
-                    abstract public function bar(): int;
-                }
-
-                function takesA(A $a): void {
-                    $a->bar();
-                }
             ',
             'assertions' => [],
             'ignored_issues' => [],
@@ -458,6 +442,104 @@ final class NoDiscardTest extends TestCase
                 (new C())->foo();
             ',
             'error_message' => 'UnusedMethodCall',
+            'error_levels' => [],
+            // #[\NoDiscard] is only defined in PHP 8.5+; enforcement is version-independent but
+            // the attribute must exist to be applied, so these cases analyse as 8.5.
+            'php_version' => '8.5',
+        ];
+
+        yield 'noDiscardInterfaceMethodReturnValueDiscarded' => [
+            'code' => '<?php
+                interface I {
+                    #[\NoDiscard]
+                    public function bar(): int;
+                }
+
+                final class Impl implements I {
+                    public function bar(): int { return 1; }
+                }
+
+                function takesI(I $i): void {
+                    $i->bar();
+                }
+            ',
+            'error_message' => 'UnusedMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25',
+            'error_levels' => [],
+            // #[\NoDiscard] is only defined in PHP 8.5+; enforcement is version-independent but
+            // the attribute must exist to be applied, so these cases analyse as 8.5.
+            'php_version' => '8.5',
+        ];
+
+        yield 'noDiscardParentInterfaceMethodReturnValueDiscarded' => [
+            'code' => '<?php
+                interface I {
+                    #[\NoDiscard]
+                    public function bar(): int;
+                }
+
+                interface J extends I {}
+
+                function takesJ(J $j): void {
+                    $j->bar();
+                }
+            ',
+            'error_message' => 'UnusedMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25',
+            'error_levels' => [],
+            // #[\NoDiscard] is only defined in PHP 8.5+; enforcement is version-independent but
+            // the attribute must exist to be applied, so these cases analyse as 8.5.
+            'php_version' => '8.5',
+        ];
+
+        yield 'noDiscardInterfaceMethodOfAbstractClassReturnValueDiscarded' => [
+            'code' => '<?php
+                interface I {
+                    #[\NoDiscard]
+                    public function bar(): int;
+                }
+
+                abstract class A implements I {
+                    public function foo(): void {
+                        $this->bar();
+                    }
+                }
+            ',
+            'error_message' => 'UnusedMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32',
+            'error_levels' => [],
+            // #[\NoDiscard] is only defined in PHP 8.5+; enforcement is version-independent but
+            // the attribute must exist to be applied, so these cases analyse as 8.5.
+            'php_version' => '8.5',
+        ];
+
+        yield 'noDiscardAbstractMethodReturnValueDiscarded' => [
+            'code' => '<?php
+                abstract class A {
+                    #[\NoDiscard]
+                    abstract public function bar(): int;
+                }
+
+                function takesA(A $a): void {
+                    $a->bar();
+                }
+            ',
+            'error_message' => 'UnusedMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
+            'error_levels' => [],
+            // #[\NoDiscard] is only defined in PHP 8.5+; enforcement is version-independent but
+            // the attribute must exist to be applied, so these cases analyse as 8.5.
+            'php_version' => '8.5',
+        ];
+
+        yield 'noDiscardAbstractStaticMethodReturnValueDiscarded' => [
+            'code' => '<?php
+                abstract class A {
+                    #[\NoDiscard]
+                    abstract public static function bar(): int;
+
+                    public static function foo(): void {
+                        static::bar();
+                    }
+                }
+            ',
+            'error_message' => 'UnusedMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33',
             'error_levels' => [],
             // #[\NoDiscard] is only defined in PHP 8.5+; enforcement is version-independent but
             // the attribute must exist to be applied, so these cases analyse as 8.5.

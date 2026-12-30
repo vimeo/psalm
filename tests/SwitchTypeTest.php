@@ -4597,6 +4597,26 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'groupOfACoalescedValueHoldingItsDefaultWrittenAsAClassString' => [
+                'code' => '<?php
+                    function classStringLabel(?string $s): void {
+                        switch ($s ?? "stdClass") {
+                            case stdClass::class:
+                            case "other":
+                                /** @psalm-check-type-exact $s = "other"|stdClass::class|null */
+                                echo 1;
+                        }
+                    }
+
+                    function classStringDefault(?string $s): void {
+                        switch ($s ?? stdClass::class) {
+                            case ArrayObject::class:
+                            case "other":
+                                /** @psalm-check-type-exact $s = "other"|ArrayObject::class */
+                                echo 1;
+                        }
+                    }',
+            ],
             'variableAssignedInALaterLabelOfACoalescedValue' => [
                 'code' => '<?php
                     function g(): string {
@@ -4630,6 +4650,46 @@ final class SwitchTypeTest extends TestCase
                             case "b":
                                 return "x";
                             case "":
+                                return "y";
+                        }
+
+                        return "z";
+                    }',
+            ],
+            'groupOfACoalescedOffsetFallingIntoDefault' => [
+                'code' => '<?php
+                    /** @param array{k?: "a"|"b"|"c"} $a */
+                    function f(array $a): string {
+                        $r = "";
+                        switch ($a["k"] ?? "") {
+                            case "a":
+                                $r .= "1";
+                            case "b":
+                                $r .= "2";
+                            default:
+                                $r .= "3";
+                        }
+
+                        return $r;
+                    }',
+            ],
+            'groupOfACoalescedOffsetWithAVariableLabelOrDefault' => [
+                'code' => '<?php
+                    /**
+                     * @param array{k?: "a"|"b"|"c"} $a
+                     * @param "b" $label
+                     * @param "z" $default
+                     */
+                    function f(array $a, string $label, string $default): string {
+                        switch ($a["k"] ?? "") {
+                            case "a":
+                            case $label:
+                                return "x";
+                        }
+
+                        switch ($a["k"] ?? $default) {
+                            case "a":
+                            case "b":
                                 return "y";
                         }
 
@@ -5876,6 +5936,20 @@ final class SwitchTypeTest extends TestCase
                         return "";
                     }',
                 'error_message' => 'NullableReturnStatement',
+            ],
+            'coalesceOfAnOffsetThatIsAlwaysSetInASwitch' => [
+                'code' => '<?php
+                    /** @param array{k: "a"|"b"|"c"} $a */
+                    function f(array $a): string {
+                        switch ($a["k"] ?? "") {
+                            case "a":
+                            case "b":
+                                return "x";
+                        }
+
+                        return "z";
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33',
             ],
             'impossibleGroupOfACoalescedValue' => [
                 'code' => '<?php

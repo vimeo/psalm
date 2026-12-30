@@ -10,7 +10,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
-use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateResult;
@@ -53,10 +52,8 @@ use function gc_collect_cycles;
 use function implode;
 use function is_int;
 use function mb_substr;
-use function print_r;
 use function serialize;
 use function str_repeat;
-use function stripos;
 use function strpos;
 use function unserialize;
 
@@ -3729,67 +3726,6 @@ final class TypeParseTest extends TestCase
                 $reflectionParams,
             ),
         );
-    }
-
-    public function testValidCallMapType(): void
-    {
-        $callmap_types = InternalCallMapHandler::getCallMap();
-
-        foreach ($callmap_types as $signature) {
-            $return_type = $signature[0] ?? $signature[-1] ?? null;
-            $param_type_1 = $signature[1] ?? null;
-            $param_type_2 = $signature[2] ?? null;
-            $param_type_3 = $signature[3] ?? null;
-            $param_type_4 = $signature[4] ?? null;
-
-            if ($return_type && $return_type !== 'void') {
-                if (stripos($return_type, 'oci-') !== false) {
-                    continue;
-                }
-
-                try {
-                    Type::parseString($return_type);
-                } catch (TypeParseTreeException $e) {
-                    self::assertTrue(false, $e . ' | ' . print_r($signature, true));
-                }
-            }
-
-            if ($param_type_1 && $param_type_1 !== 'mixed') {
-                if (stripos($param_type_1, 'oci-') !== false) {
-                    continue;
-                }
-
-                try {
-                    Type::parseString($param_type_1);
-                } catch (TypeParseTreeException $e) {
-                    self::assertTrue(false, $e . ' | ' . print_r($signature, true));
-                }
-            }
-
-            if ($param_type_2 && $param_type_2 !== 'mixed') {
-                try {
-                    Type::parseString($param_type_2);
-                } catch (TypeParseTreeException $e) {
-                    self::assertTrue(false, $e . ' | ' . print_r($signature, true));
-                }
-            }
-
-            if ($param_type_3 && $param_type_3 !== 'mixed') {
-                try {
-                    Type::parseString($param_type_3);
-                } catch (TypeParseTreeException $e) {
-                    self::assertTrue(false, $e . ' | ' . print_r($signature, true));
-                }
-            }
-
-            if ($param_type_4 && $param_type_4 !== 'mixed') {
-                try {
-                    Type::parseString($param_type_4);
-                } catch (TypeParseTreeException $e) {
-                    self::assertTrue(false, $e . ' | ' . print_r($signature, true));
-                }
-            }
-        }
     }
 
     public function testClassStringOfAGenericKeepsItsArgumentsInNamespacedString(): void

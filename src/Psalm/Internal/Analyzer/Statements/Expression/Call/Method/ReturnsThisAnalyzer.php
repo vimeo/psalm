@@ -515,4 +515,19 @@ final class ReturnsThisAnalyzer
                 && ReturnAnalyzer::findThisMemberStorage($codebase, $method_storage, $method_id) !== null,
         );
     }
+
+    /**
+     * Whether the call is on the caller's own `$this`, and gives it back for the types of the receiver analysed so far
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function mayReturnThis(Expr\MethodCall $stmt): bool
+    {
+        return $stmt->getAttribute(self::RETURNS_THIS, true) === true && self::isReceiverThis($stmt->var);
+    }
+
+    public static function markReturningThis(Expr\MethodCall $stmt): void
+    {
+        $stmt->setAttribute(self::RETURNS_THIS, true);
+    }
 }

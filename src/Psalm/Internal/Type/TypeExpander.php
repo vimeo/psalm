@@ -647,8 +647,9 @@ final class TypeExpander
     }
 
     /**
-     * The type with key-of<T> and value-of<T> replaced by their bound, the keys or values of T's `as`, also in the
-     * `as` of a template param, for the operations that read a template param through its `as`
+     * The type with key-of<T> and value-of<T> replaced by their bound, the keys or values of T's `as` (or what
+     * key-of or value-of properties-of<T> stands for), also in the `as` of a template param, for the operations that
+     * read a template param through its `as`
      */
     public static function expandTemplateKeyOfAndValueOf(Codebase $codebase, Union $type): Union
     {
@@ -672,13 +673,7 @@ final class TypeExpander
                 $atomic = $atomic->getValueOf() ?? $atomic;
             }
 
-            if (!$atomic instanceof TTemplateKeyOf && !$atomic instanceof TTemplateValueOf) {
-                continue;
-            }
-
-            $bound = $atomic instanceof TTemplateKeyOf
-                ? TKeyOf::getArrayKeyType($atomic->as)
-                : TValueOf::getValueType($atomic->as, $codebase);
+            $bound = TemplateKeyOrValueOf::getBound($atomic, $codebase);
 
             if ($bound === null) {
                 continue;
@@ -954,6 +949,14 @@ final class TypeExpander
         // its id follows bounds that keep growing, so the types holding it are rebuilt to drop their cached ids
         if ($return_type instanceof TTypeVariable) {
             return [new TTypeVariable($return_type->name, $return_type->bounds, $return_type->from_docblock)];
+        }
+
+        if ($return_type instanceof TNamedObject) {
+            $scalar = self::getScalarOfDocblockName($this->codebase, $return_type);
+
+            if ($scalar !== null) {
+                return [$scalar];
+            }
         }
 
         if ($this->evaluate_class_constants && $return_type instanceof TNamedObject) {
@@ -1481,6 +1484,24 @@ final class TypeExpander
         }
 
         return [$return_type];
+    }
+
+    /**
+     * The scalar a name like `Boolean` written in a docblock is, if no class has the name
+     */
+    public static function getScalarOfDocblockName(Codebase $codebase, TNamedObject $type): ?Atomic
+    {
+        if ($type->scalar === null
+            || $type::class !== TNamedObject::class
+            || $type->is_static
+            || $type->extra_types
+            || $codebase->classOrInterfaceOrEnumExists($type->value)
+            || ConstFetchAnalyzer::getDocblockConstant($codebase, $type) !== null
+        ) {
+            return null;
+        }
+
+        return Atomic::create($type->scalar, from_docblock: $type->from_docblock);
     }
 
     /**
@@ -2767,6 +2788,12 @@ final class TypeExpander
             );
         }
         $type = new Union(TypeCombiner::combineSharingKey($type_atomics, $this->codebase));
+
+        // the properties of a template are known once it is
+        if (TemplateKeyOrValueOf::holdsPropertiesOfATemplate($type)) {
+            return [$return_type];
+        }
+
         if ($return_type instanceof TKeyOf) {
             $new_return_types = TKeyOf::getArrayKeyType($type);
         } else {

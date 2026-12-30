@@ -223,7 +223,9 @@ final class TypeCombination
         foreach ($this->objectlike_key_type->getAtomicTypes() as $t) {
             if ($t instanceof TArrayKey) {
                 return true;
-            } elseif ($t instanceof TLiteralInt || $t instanceof TLiteralString) {
+            }
+
+            if ($t instanceof TLiteralInt || $t instanceof TLiteralString) {
                 if ($t->value === $k) {
                     return true;
                 }
@@ -254,7 +256,9 @@ final class TypeCombination
         foreach ($this->objectlike_key_type->getAtomicTypes() as $t) {
             if ($t::class === TArrayKey::class) {
                 return true;
-            } elseif ($t instanceof TLiteralInt || $t instanceof TLiteralString) {
+            }
+
+            if ($t instanceof TLiteralInt || $t instanceof TLiteralString) {
                 if ($t->value === $k) {
                     return true;
                 }
