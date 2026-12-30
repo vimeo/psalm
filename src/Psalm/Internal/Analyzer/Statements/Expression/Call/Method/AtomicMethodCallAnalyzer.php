@@ -589,7 +589,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 ? Type::combineUnionTypes($result->return_type, Type::getClosure())
                 : Type::getMixed();
 
-            self::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
+            if (!$is_intersection) {
+                self::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
+            }
 
             return;
         }
@@ -933,6 +935,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $result,
                 $lhs_type_part,
                 $pseudo_method_static_type,
+                $is_intersection,
             );
 
             // the body of a `@method` or of the method of another member of the intersection is not known to return the
@@ -1340,7 +1343,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 if ($stmt->isFirstClassCallable()) {
                     $result->return_type = Type::getClosure();
                 } else {
-                    if (!self::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result)) {
+                    if (!$is_intersection
+                        && !self::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result)
+                    ) {
                         return;
                     }
 

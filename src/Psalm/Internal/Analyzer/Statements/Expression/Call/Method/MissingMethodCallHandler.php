@@ -885,6 +885,7 @@ final class MissingMethodCallHandler
         AtomicMethodCallAnalysisResult $result,
         TNamedObject $lhs_type_part,
         Atomic $static_type,
+        bool $is_intersection = false,
     ): void {
         $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
 
@@ -985,10 +986,6 @@ final class MissingMethodCallHandler
             return;
         }
 
-        if (!AtomicMethodCallAnalyzer::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result)) {
-            return;
-        }
-
         // a part may know the method exists without knowing what it returns, like __invoke() of a callable-object
         if ($all_intersection_existent_method_ids !== []) {
             $result->existent_method_ids = array_merge(
@@ -1001,6 +998,13 @@ final class MissingMethodCallHandler
                 $result->return_type,
             );
 
+            return;
+        }
+
+        // another member of an intersection receiver may declare the method and type the arguments
+        if (!$is_intersection
+            && !AtomicMethodCallAnalyzer::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result)
+        ) {
             return;
         }
 
