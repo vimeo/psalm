@@ -556,6 +556,7 @@ final class NamedFunctionCallHandler
         }
     }
 
+    /** @psalm-capabilities read-props */
     private static function mayNameAnHttpUrl(StatementsAnalyzer $statements_analyzer, ?PhpParser\Node\Arg $arg): bool
     {
         $type = $arg ? $statements_analyzer->node_data->getType($arg->value) : null;
