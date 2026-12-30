@@ -113,15 +113,16 @@ final class TypeCombiner
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    public static function combineRecursive(Union $type_1, Union $type_2, ?Codebase $codebase): ?Union
-    {
+    public static function combineRecursive(
+        Union $type_1,
+        Union $type_2,
+        ?Codebase $codebase,
+        bool $allow_mixed_union,
+    ): ?Union {
         $parts_1 = $type_1->getRecursiveParts();
         $parts_2 = $type_2->getRecursiveParts();
 
-        if (($parts_1 === null && $parts_2 === null)
-            || $type_1->isMixed()
-            || $type_2->isMixed()
-        ) {
+        if ($parts_1 === null && $parts_2 === null) {
             return null;
         }
 
@@ -146,7 +147,7 @@ final class TypeCombiner
         $parts = [...$aliases, ...$others];
         assert($parts !== []);
 
-        return Union::makeRecursive($parts);
+        return Union::makeRecursive($parts, mixed_absorbs: !$allow_mixed_union);
     }
 
     /**
