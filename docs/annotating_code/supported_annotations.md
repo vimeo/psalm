@@ -636,6 +636,23 @@ $anonymous = new /** @psalm-immutable */ class extends Foo
 };
 ```
 
+Psalm also reads the `@immutable` and `@phpstan-immutable` spellings. A `@psalm-` purity tag on the same class wins over them:
+
+```php
+<?php
+/**
+ * @immutable
+ * @psalm-mutable
+ */
+final class Counter
+{
+    public int $n = 0;
+}
+
+$counter = new Counter();
+$counter->n = 5; // no issue
+```
+
 ### `@psalm-mutable`
 
 Used to annotate a class where at least one property is mutable: this is the default behavior, but it can be explicitly marked for clarity.
@@ -1123,7 +1140,7 @@ class BarClass extends BaseClass {}
 class BazClass extends BaseClass {} // this is an error
 ```
 
-Psalm also reads the `@phpstan-sealed` spelling. When a docblock has both, only the `@psalm-inheritors` tags are used.
+Psalm also reads the `@inheritors` and `@phpstan-sealed` spellings. When a docblock has several, `@psalm-inheritors` wins over `@phpstan-sealed`, which wins over `@inheritors`.
 
 ## Type Syntax
 
