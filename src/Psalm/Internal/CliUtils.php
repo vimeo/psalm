@@ -729,6 +729,19 @@ final class CliUtils
     }
 
     /**
+     * The position in $args of the first operand, or null if there is none before "--"
+     *
+     * @param list<string> $args the arguments, without the script name
+     * @param list<string> $short_options in the format of getopt(), one option per item, e.g. "c:"
+     * @param list<string> $long_options in the format of getopt()
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function getFirstOperandPosition(array $args, array $short_options, array $long_options): ?int
+    {
+        return self::parseOptions($args, $short_options, $long_options)[5];
+    }
+
+    /**
      * The options given as --name= that don't require a value, like "--test=", which getOptions() leaves out
      *
      * @param list<string> $args the arguments, without the script name
@@ -815,10 +828,11 @@ final class CliUtils
      *     list<string>,
      *     list<string>,
      *     list<string>,
+     *     ?int,
      * } the options like getopt() returns them, the options that aren't in $short_options and $long_options, like
      *      "-z", the options that require a value but were given an empty one or none, like "--threads=" or a
-     *      trailing "--threads", the arguments that are neither options nor their values, and the other options that
-     *      were given an empty value
+     *      trailing "--threads", the arguments that are neither options nor their values, the other options that
+     *      were given an empty value, and the position of the first argument that is neither, before "--"
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function parseOptions(array $args, array $short_options, array $long_options): array
@@ -828,6 +842,7 @@ final class CliUtils
         $empty = [];
         $operands = [];
         $dropped = [];
+        $first_operand = null;
 
         for ($i = 0, $count = count($args); $i < $count; ++$i) {
             $arg = $args[$i];
@@ -839,6 +854,7 @@ final class CliUtils
 
             if ($arg === '' || $arg === '-' || $arg[0] !== '-') {
                 $operands[] = $arg;
+                $first_operand ??= $i;
                 continue;
             }
 
@@ -909,7 +925,7 @@ final class CliUtils
             }
         }
 
-        return [$options, $unrecognised, $empty, $operands, $dropped];
+        return [$options, $unrecognised, $empty, $operands, $dropped, $first_operand];
     }
 
     /**

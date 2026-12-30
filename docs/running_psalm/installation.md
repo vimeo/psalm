@@ -12,6 +12,8 @@ Generate a config file:
 ./vendor/bin/psalm --init
 ```
 
+`psalm init` does the same, unless a file or directory named `init` exists, which it then checks.
+
 Psalm will scan your project and figure out an appropriate [error level](error_levels.md) for your codebase. Other ways to create the config file:
 
 ```bash

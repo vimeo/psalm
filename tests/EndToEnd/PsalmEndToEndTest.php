@@ -37,6 +37,7 @@ use function proc_get_status;
 use function proc_open;
 use function proc_terminate;
 use function realpath;
+use function rmdir;
 use function scandir;
 use function str_contains;
 use function str_repeat;
@@ -634,6 +635,84 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         yield 'a value after a space' => [['-r', '.', 'src', '3']];
         yield 'the level as an option' => [['--error-level=3']];
         yield 'the level as an option, with a source directory' => [['src', '--error-level', '3']];
+    }
+
+    /**
+     * @param list<string> $args
+     * @param list<string> $in_config
+     */
+    #[DataProvider('provideInitWithoutDashes')]
+    public function testInitNeedsNoDashes(array $args, string $project, array $in_config): void
+    {
+        if ($project !== '') {
+            self::createNestedProject('return $loader;');
+        }
+
+        $process = self::newProcess([PHP_BINARY, $this->psalm, ...$args], self::$tmpDir, self::agentEnvVarsToUnset());
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertStringContainsString('Created psalm.xml with errorLevel ', $process->getOutput());
+        $config = (string) file_get_contents(self::$tmpDir . $project . '/psalm.xml');
+        foreach ($in_config as $expected) {
+            $this->assertStringContainsString($expected, $config);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideInitWithoutDashes(): iterable
+    {
+        yield 'level picked from the issues' => [['init'], '', ['<directory name="src" />']];
+        yield 'after an option, with a source directory and a level' => [
+            ['-r', '.', 'init', 'src', '3'],
+            '',
+            ['<directory name="src" />', 'errorLevel="3"'],
+        ];
+        yield 'in the project of --root' => [
+            ['--root=src/project', 'init'],
+            '/src/project',
+            ['<directory name="src" />'],
+        ];
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideInitAsAPath')]
+    public function testInitIsAPathToCheck(array $args, ?string $directory): void
+    {
+        if ($directory !== null) {
+            mkdir(self::$tmpDir . '/' . $directory);
+        }
+
+        try {
+            $process = self::newProcess(
+                [PHP_BINARY, $this->psalm, '--output-format=console', ...$args],
+                self::$tmpDir,
+                self::agentEnvVarsToUnset(),
+            );
+            $process->run();
+        } finally {
+            if ($directory !== null) {
+                rmdir(self::$tmpDir . '/' . $directory);
+            }
+        }
+
+        $this->assertStringContainsString('Could not locate a config XML file', $process->getErrorOutput());
+        $this->assertFileDoesNotExist(self::$tmpDir . '/psalm.xml');
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, ?string}>
+     * @psalm-pure
+     */
+    public static function provideInitAsAPath(): iterable
+    {
+        yield 'a directory of that name' => [['init'], 'init'];
+        yield 'after "--"' => [['--', 'init'], null];
     }
 
     /**

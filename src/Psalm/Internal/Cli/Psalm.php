@@ -227,7 +227,7 @@ final class Psalm
         // overlay paths are relative to where psalm was started, before it changes to the project root
         $overlay_cwd = (string) getcwd();
 
-        $args = array_slice($argv, 1);
+        $args = self::readInitCommand(array_slice($argv, 1));
 
         // get options from command line
         $options = CliUtils::getOptions($args, self::SHORT_OPTIONS, self::LONG_OPTIONS);
@@ -662,6 +662,40 @@ final class Psalm
                 isset($options['force']),
             );
         }
+    }
+
+    /**
+     * `psalm init` is `psalm --init`, unless it names a file or directory to check
+     *
+     * @param list<string> $args
+     * @return list<string>
+     */
+    private static function readInitCommand(array $args): array
+    {
+        global $argv;
+
+        $position = CliUtils::getFirstOperandPosition($args, self::SHORT_OPTIONS, self::LONG_OPTIONS);
+
+        if ($position === null || $args[$position] !== 'init' || file_exists('init')
+            || OverlayExitGuard::isInstalled()
+        ) {
+            return $args;
+        }
+
+        $options = CliUtils::getOptions($args, self::SHORT_OPTIONS, self::LONG_OPTIONS);
+
+        // the source directory of `--init init`, or a path to check for a command that psalm forwards to
+        foreach (['i', 'init', 'alter', 'review', 'language-server', 'mcp', 'refactor'] as $option) {
+            if (isset($options[$option])) {
+                return $args;
+            }
+        }
+
+        $args[$position] = '--init';
+        // the paths to check are read from there
+        $argv[$position + 1] = '--init';
+
+        return $args;
     }
 
     /**
@@ -2030,10 +2064,12 @@ final class Psalm
                 Display the Psalm version
 
             -i, --init [source_dir] [level]
+            init [source_dir] [level]
                 Create a psalm config file in the current directory that points to [source_dir], by default
                 src or the autoload directories of composer.json, at the required level, from 1, most strict,
                 to 8, most permissive. --error-level=LEVEL sets the level without a [source_dir].
                 Without a level, Psalm analyses the project and picks one from the issues it finds.
+                If a file or directory named init exists, `psalm init` checks it instead.
 
             --force
                 With --init, replace the config file of the current directory.

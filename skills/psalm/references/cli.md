@@ -30,7 +30,8 @@ Run Psalm on the PHP version CI uses: a Psalm installed in a tool directory (`to
 - Every run checks all files: `--diff` has no effect. Threads: always one on Windows and without the `pcntl` and
   `posix` extensions.
 - `--init --error-level=N` creates `psalm.xml` with that level; without a level Psalm analyses the project to pick
-  one. `--force` replaces an existing config, and what was configured in it is lost.
+  one. `--force` replaces an existing config, and what was configured in it is lost. `psalm init` is the same as
+  `psalm --init`, unless a file or directory named `init` exists, which it then checks.
 - `--timeout=SECONDS` stops the run at the limit and exits `124`, with the issues of the files it analysed
   and no unused-code or taint issues. Only a file a worker analyses is interrupted: a hang is not with one
   thread, on Windows, without `pcntl` or `posix`, or with no more files than threads. Can't be combined with
