@@ -4033,24 +4033,26 @@ final class ClassTest extends TestCase
                     '$o2===' => 'stdClass',
                 ],
             ],
-            'newOnObjectShapeIntersectedWithClass' => [
+            'newOnClassIntersectedWithObjectShapeKeepsMethods' => [
                 'code' => '<?php
-                    final class A {
-                        public function foo(): void {}
+                    /** @psalm-consistent-constructor */
+                    class A {
+                        public ?int $a = null;
                     }
 
-                    /** @param object{a: int}&A $o */
+                    /** @param A&object{a: int} $o */
                     function f(object $o): void {
-                        $n = new $o();
-                        /** @psalm-check-type-exact $n = A&object{a: int} */
-                        $n->foo();
+                        if (method_exists($o, "extra")) {
+                            $n = new $o();
+                            $a = $n->a;
+                            /** @psalm-check-type-exact $a = int|null */
+                            $n->extra();
+                        }
                     }',
             ],
             'newOnObjectShapeIntersectedWithTemplate' => [
                 'code' => '<?php
-                    final class A {
-                        public function foo(): void {}
-                    }
+                    final class A {}
 
                     /**
                      * @template T of A
@@ -4058,31 +4060,23 @@ final class ClassTest extends TestCase
                      */
                     function f(object $o): void {
                         $n = new $o();
-                        /** @psalm-check-type-exact $n = T&object{a: int} */
-                        $n->foo();
+                        /** @psalm-check-type-exact $n = T */;
                     }',
             ],
-            'newOnObjectShapeAliasIntersectedWithGenericClassAndInterface' => [
+            'newOnObjectShapeIntersectedWithGenericClassAndInterface' => [
                 'code' => '<?php
-                    /**
-                     * @psalm-type Shape = object{a: int}
-                     * @psalm-type Shaped = Shape&Box<int>&I
-                     */
                     interface I {}
 
                     /**
                      * @template T
                      * @psalm-consistent-constructor
                      */
-                    class Box {
-                        /** @param T $value */
-                        public function set($value): void {}
-                    }
+                    class Box {}
 
-                    /** @param Shaped|\stdClass $o */
+                    /** @param object{a: int}&Box<int>&I $o */
                     function f(object $o): void {
                         $n = new $o();
-                        /** @psalm-check-type-exact $n = (Box<int>&object{a: int}&I)|\stdClass */;
+                        /** @psalm-check-type-exact $n = Box<int>&I */;
                     }',
             ],
             'newOnObjectOfAnonymousClass' => [
@@ -5978,6 +5972,19 @@ final class ClassTest extends TestCase
                         new $o(1);
                     }',
                 'error_message' => 'Cannot safely instantiate class A with "new $object" as',
+            ],
+            'newOnObjectShapeIntersectedWithClass' => [
+                'code' => '<?php
+                    final class A {
+                        public ?int $a = null;
+                    }
+
+                    /** @param object{a: int}&A $o */
+                    function f(object $o): int {
+                        $n = new $o();
+                        return $n->a;
+                    }',
+                'error_message' => 'NullableReturnStatement',
             ],
             'forbiddenThrowableImplementation' => [
                 'code' => '<?php
