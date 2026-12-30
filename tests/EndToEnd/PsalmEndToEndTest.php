@@ -15,10 +15,12 @@ use function array_map;
 use function assert;
 use function basename;
 use function dirname;
+use function escapeshellarg;
 use function fclose;
 use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
+use function function_exists;
 use function fwrite;
 use function getenv;
 use function getmypid;
@@ -790,6 +792,136 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame(1, $process->getExitCode());
         $this->assertSame('new', file_get_contents($project_dir . '/psalm.xml.dist'));
         $this->assertFileDoesNotExist($project_dir . '/psalm.xml');
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideAnalysesOfInitThatDie')]
+    public function testInitWhoseAnalysisDiesSaysHowToWriteAConfig(
+        string $code,
+        array $args,
+        int $exit_code,
+        string $cause,
+    ): void {
+        if ($args[0] !== '--threads=1' && !function_exists('pcntl_fork')) {
+            $this->markTestSkipped('Needs pcntl');
+        }
+
+        // the class loader is asked for the class while Psalm scans the file that uses it
+        $project_dir = self::createNestedProject(<<<'PHP'
+            spl_autoload_register(static function (string $class): void {
+                if ($class === 'ExitingClass') {
+                    die();
+                }
+            });
+            return new class extends Composer\Autoload\ClassLoader {
+                public function findFile($class)
+                {
+                    if ($class === 'ThrowingClass') {
+                        throw new LogicException('boom');
+                    }
+                    return parent::findFile($class);
+                }
+            };
+            PHP);
+        file_put_contents($project_dir . '/src/a.php', '<?php ' . $code);
+        // Scanner::MAX_FILES_WITHOUT_FORKING is 512
+        for ($i = 0; $i < 513; $i++) {
+            file_put_contents($project_dir . '/src/b' . $i . '.php', '<?php');
+        }
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--init', '--no-cache', '--no-progress', ...$args],
+            $project_dir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+        $error_output = $process->getErrorOutput();
+
+        $this->assertSame($exit_code, $process->getExitCode(), $error_output);
+        $this->assertStringContainsString($cause, $error_output);
+        $this->assertSame(1, substr_count($error_output, 'No config was written'), $error_output);
+        $this->assertStringEndsWith('run: psalm --init --error-level=4' . PHP_EOL, $error_output);
+        $this->assertFileDoesNotExist($project_dir . '/psalm.xml');
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>, int, string}>
+     * @psalm-pure
+     */
+    public static function provideAnalysesOfInitThatDie(): iterable
+    {
+        $large_file = '$a = [' . str_repeat('1, ', 400_000) . '];';
+        $exhausted = 'Allowed memory size of ';
+
+        yield 'an exception' => ['new ThrowingClass();', ['--threads=1'], 1, 'boom'];
+        yield 'an exit' => ['new ExitingClass();', ['--threads=1'], 1, 'called exit() or die()'];
+        yield 'no memory left' => [$large_file, ['--threads=1', '--memory-limit=200M'], 255, $exhausted];
+        yield 'no memory left in a worker' => [$large_file, ['--threads=2', '--memory-limit=200M'], 1, $exhausted];
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideSourceDirectoriesOfInit')]
+    public function testInitWhoseAnalysisDiesSuggestsItsOwnArguments(
+        string $source_dir,
+        array $args,
+        string $suggested_arguments,
+    ): void {
+        $project_dir = self::createNestedProject(<<<'PHP'
+            spl_autoload_register(static function (string $class): void {
+                if ($class === 'ExitingClass') {
+                    die();
+                }
+            });
+            return $loader;
+            PHP);
+        mkdir($project_dir . '/' . $source_dir);
+        file_put_contents($project_dir . '/' . $source_dir . '/a.php', '<?php new ExitingClass();');
+        file_put_contents($project_dir . '/psalm.xml', 'old');
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--threads=1', '--init', ...$args],
+            $project_dir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(1, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame('old', file_get_contents($project_dir . '/psalm.xml'));
+        $this->assertStringEndsWith('run: psalm ' . $suggested_arguments . PHP_EOL, $process->getErrorOutput());
+
+        $init = Process::fromShellCommandline(
+            escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($this->psalm) . ' ' . $suggested_arguments,
+            $project_dir,
+            self::agentEnvVarsToUnset(),
+        );
+        $init->mustRun();
+
+        $contents = (string) file_get_contents($project_dir . '/psalm.xml');
+        $this->assertStringContainsString('errorLevel="4"', $contents);
+        $this->assertStringContainsString('<directory name="' . $source_dir . '" />', $contents);
+        $this->assertStringNotContainsString('<directory name="src" />', $contents);
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>, string}>
+     * @psalm-pure
+     */
+    public static function provideSourceDirectoriesOfInit(): iterable
+    {
+        yield 'a name with a space' => [
+            'old code',
+            ['old code', '--force', '-r', '.'],
+            '--init ' . escapeshellarg('old code') . ' --error-level=4 --force --root=.',
+        ];
+        yield 'a name like an option' => [
+            '-legacy',
+            ['--force', '--', '-legacy'],
+            '--init --error-level=4 --force -- -legacy',
+        ];
     }
 
     public function testInitReplacesAConfigAtOnce(): void

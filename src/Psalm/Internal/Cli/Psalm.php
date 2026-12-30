@@ -60,6 +60,7 @@ use function chdir;
 use function count;
 use function defined;
 use function dirname;
+use function escapeshellarg;
 use function extension_loaded;
 use function file_exists;
 use function file_get_contents;
@@ -613,11 +614,21 @@ final class Psalm
         // Prime cache
         InternalCallMapHandler::getCallMap();
 
+        if (isset($options['i'])) {
+            ErrorHandler::setNoteOfUnfinishedRun(
+                'No config was written: the analysis that picks the errorLevel did not finish.' . PHP_EOL
+                    . 'To write one without analyzing the project, run: '
+                    . self::getInitCommandWithLevel($options, $init_source_dir),
+            );
+        }
+
         if ($paths_to_check === null || $files_to_test !== null) {
             $project_analyzer->check($current_dir, $is_diff, $files_to_test);
         } else {
             $project_analyzer->checkPaths($paths_to_check);
         }
+
+        ErrorHandler::setNoteOfUnfinishedRun(null);
 
         Perf\Collector::stage('post');
 
@@ -1329,6 +1340,28 @@ final class Psalm
             $type_map_location,
             $type_map_string,
         );
+    }
+
+    /**
+     * The --init of this run, for a POSIX shell or cmd.exe, with a level: it needs no analysis
+     *
+     * @psalm-pure
+     */
+    private static function getInitCommandWithLevel(array $options, ?string $source_dir): string
+    {
+        $is_like_an_option = $source_dir !== null && str_starts_with($source_dir, '-');
+        $args = [
+            ...($source_dir === null || $is_like_an_option ? [] : [$source_dir]),
+            '--error-level=4',
+            ...(isset($options['force']) ? ['--force'] : []),
+            ...(is_string($options['r'] ?? null) ? ['--root=' . $options['r']] : []),
+            ...($is_like_an_option ? ['--', $source_dir] : []),
+        ];
+
+        return 'psalm --init ' . implode(' ', array_map(
+            static fn(string $arg): string => preg_match('~^[\w=:,./-]+\z~', $arg) ? $arg : escapeshellarg($arg),
+            $args,
+        ));
     }
 
     private static function autoGenerateConfig(
