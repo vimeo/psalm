@@ -3190,6 +3190,20 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'stringOffsetEliminatesIntersectedDomNamedNodeMapFromArrayUnion' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    /** @param (Marker&DOMNamedNodeMap<DOMAttr>)|array<string, int|string> $a */
+                    function keysOfStringOffset(DOMNamedNodeMap|array $a): void {
+                        if (isset($a["x"]) && is_string($a["x"])) {
+                            array_keys($a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'dynamicStringOffsetEliminatesDomNamedNodeMapFromArrayUnion' => [
                 'code' => '<?php
                     /** @param DOMNamedNodeMap|array<string, int|string> $a */
@@ -3446,6 +3460,23 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'issetOfADynamicDomNodeListOffsetMakesTheItemNotNull' => [
+                'code' => '<?php
+                    /** @return DOMNodeList<DOMNode>|array<int, DOMNode> */
+                    function nodes(): DOMNodeList|array {
+                        return [];
+                    }
+
+                    $nodes = nodes();
+                    $key = random_int(0, 10);
+                    if (!isset($nodes[$key])) {
+                        exit;
+                    }
+                    $node = $nodes[$key];',
+                'assertions' => ['$node===' => 'DOMNode'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'issetOfANamedDomNodeMapOffsetKeepsTheCollection' => [
                 'code' => '<?php
                     function countWhenNamedAttributeIsPresent(DOMNamedNodeMap $attributes): int {
@@ -3455,6 +3486,27 @@ final class ArrayAccessTest extends TestCase
 
                         return 0;
                     }',
+            ],
+            'issetOfANamedDomNodeMapOffsetMakesTheItemNotNull' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap<DOMAttr> $attributes */
+                    function readAttributeName(DOMNamedNodeMap $attributes): void {
+                        if (isset($attributes["href"])) {
+                            echo $attributes["href"]->name;
+                        }
+                    }',
+            ],
+            'issetOfANamedDomNodeMapOffsetInAnArrayUnionMakesTheItemNotNull' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap<DOMAttr>|array<string, DOMAttr> $attributes */
+                    function readAttributeName(DOMNamedNodeMap|array $attributes): void {
+                        if (isset($attributes["href"])) {
+                            echo $attributes["href"]->name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'issetOfAPositionalDomNodeMapOffsetKeepsTheCollection' => [
                 'code' => '<?php
@@ -3490,6 +3542,18 @@ final class ArrayAccessTest extends TestCase
                         }
 
                         return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'issetOfAModernDomNodeListOffsetMakesTheItemNotNull' => [
+                'code' => '<?php
+                    /** @param Dom\NodeList<Dom\Node>|array<int, Dom\Node> $nodes */
+                    function readNodeName(Dom\NodeList|array $nodes): void {
+                        if (isset($nodes[0])) {
+                            echo $nodes[0]->nodeName;
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],

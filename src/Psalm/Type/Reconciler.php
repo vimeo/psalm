@@ -2707,6 +2707,7 @@ class Reconciler
                     $new_base_type = null;
                     $has_object_part = false;
                     $has_array_part = false;
+                    $has_array_access_part = false;
                     $has_unknown_object_part = false;
                     $object_value_type = null;
 
@@ -2825,8 +2826,6 @@ class Reconciler
                                 ? ArrayFetchAnalyzer::getDeclaredDomCollectionOffsetType(
                                     $codebase,
                                     $existing_key_type_part,
-                                    $existing_keys[$array_key]
-                                        ?? ArrayAssignmentAnalyzer::getLiteralKeyOfOffset($array_key),
                                 )
                                 : null;
 
@@ -2837,6 +2836,16 @@ class Reconciler
                                 $has_object_array_access = true;
 
                                 return null;
+                            }
+
+                            if ($dom_offset_type === null) {
+                                $has_array_access_part = true;
+                            } elseif ($dom_offset_type->isNullable()) {
+                                // A missing DOM item makes isset() false.
+                                $non_null_types = self::withoutNull($dom_offset_type);
+                                $dom_offset_type = $non_null_types === []
+                                    ? Type::getNever()
+                                    : $dom_offset_type->setTypes($non_null_types);
                             }
 
                             // only the array alternatives are narrowed here; for a nested offset, the value the
@@ -2997,7 +3006,9 @@ class Reconciler
                             || $new_base_type->isMixed()
                             || $has_unknown_object_part)
                     ) {
-                        return null;
+                        return !$has_array_part && !$has_array_access_part
+                            ? $object_offset_type?->setPossiblyUndefined(true)
+                            : null;
                     }
 
                     if ($object_value_type !== null) {
@@ -4472,7 +4483,7 @@ class Reconciler
         }
 
         $new_base_type = (!$may_be_unset && $result_includes_object_offsets
-            ? self::narrowDomCollectionsByOffset($codebase, $base_type, $offset, $result_type)
+            ? self::narrowDomCollectionsByOffset($codebase, $base_type, $result_type)
             : $base_type)->getBuilder();
         $new_base_type->removeType('array');
 
@@ -4611,32 +4622,50 @@ class Reconciler
 
         $base_key = implode('', $key_parts);
 
-        if ($result_includes_object_offsets && !$value_may_stand_for_a_missing_offset) {
-            self::adjustDomCollectionOffsetType(
-                $key_parts,
-                $base_key,
-                $array_key,
-                $existing_types,
-                $changed_var_ids,
-                $result_type,
-                $codebase,
-            );
+        self::adjustDomCollectionOffsetType(
+            $key_parts,
+            $base_key,
+            $array_key,
+            $existing_types,
+            $changed_var_ids,
+            $result_type,
+            $codebase,
+            $result_includes_object_offsets,
+            $value_may_stand_for_a_missing_offset,
+        );
+
+        $array_key_offsets = [];
+        if (str_starts_with($array_key, '$')) {
+            if (!isset($existing_types[$array_key])) {
+                return;
+            }
+            $t = $existing_types[$array_key];
+            foreach ($t->getAtomicTypes() as $lit) {
+                if ($lit instanceof TLiteralInt || $lit instanceof TLiteralString) {
+                    $array_key_offsets []= $lit->value;
+                    continue;
+                }
+                return;
+            }
+        } else {
+            $literal_offset = ArrayAssignmentAnalyzer::getLiteralKeyOfOffset($array_key);
+
+            // the value of a constant such as `static::class` isn't known
+            if ($literal_offset === null) {
+                return;
+            }
+
+            $array_key_offsets []= $literal_offset;
         }
 
-        $array_key_offsets = self::getLiteralOffsetValues($array_key, $existing_types[$array_key] ?? null);
-        if ($array_key_offsets === []) {
-            return;
-        }
-
-        $is_single_offset = count($array_key_offsets) === 1;
         $key_is_set = !$result_type->possibly_undefined && !$result_type->isNever();
         $last_list_offset_set = $value_may_stand_for_a_missing_offset
-            || ($is_single_offset ? $result_type->isNever() : !$key_is_set)
+            || (count($array_key_offsets) === 1 ? $result_type->isNever() : !$key_is_set)
             ? null
             : self::getLastListOffsetSet($array_key_offsets);
 
         $result_type = $result_type->setPossiblyUndefined(
-            $result_type->possibly_undefined || !$is_single_offset,
+            $result_type->possibly_undefined || count($array_key_offsets) > 1,
         );
 
         foreach ($array_key_offsets as $array_key_offset) {
@@ -4653,7 +4682,6 @@ class Reconciler
                             $value_may_stand_for_a_missing_offset,
                             $codebase,
                             $narrow_item,
-                            $result_includes_object_offsets,
                         );
 
                         if ($new_base_type === null) {
@@ -4685,7 +4713,7 @@ class Reconciler
                         // a list has no negative key, so the offset is one of the others
                         if ($base_atomic_type instanceof TKeyedArray
                             && $base_atomic_type->is_list
-                            && !$is_single_offset
+                            && count($array_key_offsets) > 1
                             && ($int_array_key_offset = ArrayAnalyzer::getLiteralArrayKeyInt($array_key_offset))
                                 !== false
                             && $int_array_key_offset < 0
@@ -4698,7 +4726,7 @@ class Reconciler
                         $offset_type = self::getOffsetTypeOfArray(
                             $base_atomic_type,
                             $array_key_offset,
-                            $is_single_offset,
+                            count($array_key_offsets) === 1,
                             $result_type,
                         );
 
@@ -4715,7 +4743,7 @@ class Reconciler
 
                         if ($item_type !== null && !$offset_type->isNever()) {
                             // which of several keys the offset is isn't known: the item keeps its type
-                            $common_type = !$is_single_offset
+                            $common_type = count($array_key_offsets) > 1
                                 ? $item_type
                                 : self::getItemTypeAmong($codebase, $item_type, $offset_type, $narrow_item);
 
@@ -4743,7 +4771,7 @@ class Reconciler
                         // a key the array always has cannot be left without a value: no array of that shape can be
                         $shape_is_impossible = $offset_is_never_set
                             || ($base_atomic_type instanceof TKeyedArray
-                                && $is_single_offset
+                                && count($array_key_offsets) === 1
                                 && $offset_type->isNever()
                                 && isset($base_atomic_type->properties[$array_key_offset])
                                 && !$base_atomic_type->properties[$array_key_offset]->possibly_undefined);
@@ -4772,7 +4800,7 @@ class Reconciler
                                 $base_atomic_type,
                                 $array_key_offset,
                                 $offset_type,
-                                !$is_single_offset,
+                                count($array_key_offsets) > 1,
                                 $offset_is_set,
                                 $last_list_offset_set,
                             );
@@ -4790,7 +4818,7 @@ class Reconciler
                             $new_base_type_builder->addType($base_atomic_type);
                         }
 
-                        if ($is_single_offset) {
+                        if (count($array_key_offsets) === 1) {
                             $types_without_offset = self::getTypesWithoutOffset($new_base_type, $result_type);
                             foreach ($types_without_offset as $type_key) {
                                 $new_base_type_builder->removeType($type_key);
@@ -4819,33 +4847,6 @@ class Reconciler
     }
 
     /**
-     * @return list<int|string>
-     * @psalm-pure
-     */
-    private static function getLiteralOffsetValues(string $key, ?Union $key_type): array
-    {
-        if (!str_starts_with($key, '$')) {
-            $offset = ArrayAssignmentAnalyzer::getLiteralKeyOfOffset($key);
-            return $offset === null ? [] : [$offset];
-        }
-
-        if ($key_type === null) {
-            return [];
-        }
-
-        $offsets = [];
-        foreach ($key_type->getAtomicTypes() as $literal) {
-            if (!$literal instanceof TLiteralInt && !$literal instanceof TLiteralString) {
-                return [];
-            }
-
-            $offsets[] = $literal->value;
-        }
-
-        return $offsets;
-    }
-
-    /**
      * A value assertion can narrow a DOM collection even when it says nothing about any one array key.
      *
      * @param string[] $key_parts
@@ -4860,19 +4861,18 @@ class Reconciler
         array &$changed_var_ids,
         Union $result_type,
         Codebase $codebase,
+        bool $result_includes_object_offsets,
+        bool $value_may_stand_for_a_missing_offset,
     ): void {
-        $base_type = $existing_types[$base_key] ?? null;
-
-        if ($base_type === null) {
+        if (!$result_includes_object_offsets
+            || $value_may_stand_for_a_missing_offset
+            || !isset($existing_types[$base_key])
+        ) {
             return;
         }
 
-        $narrowed_base_type = self::narrowDomCollectionsByOffset(
-            $codebase,
-            $base_type,
-            $existing_types[$array_key] ?? ArrayAssignmentAnalyzer::getLiteralKeyOfOffset($array_key),
-            $result_type,
-        );
+        $base_type = $existing_types[$base_key];
+        $narrowed_base_type = self::narrowDomCollectionsByOffset($codebase, $base_type, $result_type);
 
         if ($narrowed_base_type !== $base_type) {
             self::setTypeOfAdjustedArray(
@@ -4964,7 +4964,6 @@ class Reconciler
         bool $value_may_stand_for_a_missing_offset,
         Codebase $codebase,
         ?Closure $narrow_item,
-        bool $result_includes_object_offsets,
     ): ?Union {
         $bound_types = [$base_key => $template_type->as];
         $bound_changed_var_ids = [];
@@ -4977,7 +4976,7 @@ class Reconciler
             $value_may_stand_for_a_missing_offset,
             $codebase,
             $narrow_item,
-            $result_includes_object_offsets,
+            result_includes_object_offsets: false,
         );
 
         if ($bound_changed_var_ids === []) {
@@ -5084,7 +5083,9 @@ class Reconciler
     }
 
     /**
-     * An offset of null is null, and an offset of a string is a string.
+     * The keys of the types whose offset cannot be of type $offset_type: the offset of null is null, and the one of a
+     * string is a string. The offset of an int, a float or a bool is null too, but the type of the offset leaves that
+     * null out, so it does not tell whether the condition holds for them.
      *
      * @return list<string>
      * @psalm-pure
@@ -5113,7 +5114,6 @@ class Reconciler
     private static function narrowDomCollectionsByOffset(
         Codebase $codebase,
         Union $type,
-        int|string|Union|null $offset,
         Union $offset_type,
     ): Union {
         if (!self::isSetAndNotNull($offset_type)) {
@@ -5124,7 +5124,7 @@ class Reconciler
 
         foreach ($type->getAtomicTypes() as $key => $atomic_type) {
             if ($atomic_type instanceof TTemplateParam) {
-                $bound = self::narrowDomCollectionsByOffset($codebase, $atomic_type->as, $offset, $offset_type);
+                $bound = self::narrowDomCollectionsByOffset($codebase, $atomic_type->as, $offset_type);
                 if ($bound !== $atomic_type->as) {
                     $narrowed_type ??= $type->getBuilder();
                     $narrowed_type->removeType($key);
@@ -5136,7 +5136,6 @@ class Reconciler
                 && ($declared_type = ArrayFetchAnalyzer::getDeclaredDomCollectionOffsetType(
                     $codebase,
                     $atomic_type,
-                    $offset,
                 )) !== null
                 && !UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $declared_type, $offset_type)
             ) {

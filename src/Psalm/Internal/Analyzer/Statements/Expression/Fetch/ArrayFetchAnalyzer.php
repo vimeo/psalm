@@ -3352,40 +3352,13 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * The declared result of reading a DOM collection by position, by name, or either.
+     * DOM collections declare the same item type for positional and named reads.
      */
-    public static function getDeclaredDomCollectionOffsetType(
-        Codebase $codebase,
-        TNamedObject $type,
-        int|string|Union|null $offset,
-    ): ?Union {
-        $class_name = strtolower($type->value);
-        $positional_method = self::getDomCollectionOffsetMethod($class_name, false);
+    public static function getDeclaredDomCollectionOffsetType(Codebase $codebase, TNamedObject $type): ?Union
+    {
+        $accessor = $type->getDomCollectionOffsetAccessor();
 
-        if ($positional_method === null) {
-            return null;
-        }
-
-        $named_method = self::getDomCollectionOffsetMethod($class_name, true);
-
-        if ($named_method !== null && (is_string($offset) || ($offset instanceof Union && $offset->isString(true)))) {
-            return self::getDeclaredOffsetMethodType($codebase, $type, strtolower($named_method));
-        }
-
-        $positional_result = self::getDeclaredOffsetMethodType($codebase, $type, strtolower($positional_method));
-
-        if ($positional_result === null
-            || $named_method === null
-            || $named_method === $positional_method
-            || is_int($offset)
-            || ($offset instanceof Union && $offset->isInt(true))
-        ) {
-            return $positional_result;
-        }
-
-        $named_result = self::getDeclaredOffsetMethodType($codebase, $type, strtolower($named_method));
-
-        return $named_result === null ? null : Type::combineUnionTypes($positional_result, $named_result, $codebase);
+        return $accessor === null ? null : self::getDeclaredOffsetMethodType($codebase, $accessor['type'], 'item');
     }
 
     /** @param lowercase-string $method */
@@ -3450,33 +3423,15 @@ final class ArrayFetchAnalyzer
      */
     public static function isIndexableObject(Codebase $codebase, TNamedObject $type, bool $is_read): bool
     {
-        return array_any(
+        return ($is_read && $type->getDomCollectionOffsetAccessor() !== null) || array_any(
             [$type, ...$type->extra_types],
             static fn(Atomic $part): bool => !$part instanceof TNamedObject
                 || !$codebase->classOrInterfaceOrEnumExists($part->value)
                 || in_array(strtolower($part->value), ['arrayaccess', 'simplexmlelement'], true)
-                || ($is_read && self::getDomCollectionOffsetMethod(strtolower($part->value), false) !== null)
                 || $codebase->classExtendsOrImplements($part->value, 'ArrayAccess')
                 || $codebase->classExtendsOrImplements($part->value, 'SimpleXMLElement')
                 || $codebase->interfaceExtends($part->value, 'ArrayAccess'),
         );
-    }
-
-    /**
-     * The method that reads an offset of a DOM collection: these classes don't implement ArrayAccess, but PHP reads
-     * their offsets, by position or, for a map, by name
-     *
-     * @param lowercase-string $class_name_lc
-     * @psalm-pure
-     */
-    private static function getDomCollectionOffsetMethod(string $class_name_lc, bool $by_name): ?string
-    {
-        return match ($class_name_lc) {
-            'domnodelist', 'dom\\nodelist' => 'item',
-            'domnamednodemap', 'dom\\namednodemap', 'dom\\dtdnamednodemap' => $by_name ? 'getNamedItem' : 'item',
-            'dom\\htmlcollection' => $by_name ? 'namedItem' : 'item',
-            default => null,
-        };
     }
 
     /**
@@ -3569,7 +3524,7 @@ final class ArrayFetchAnalyzer
         }
 
         $dim_type = $stmt->dim ? $statements_analyzer->node_data->getType($stmt->dim) : null;
-        $dom_method = self::getDomCollectionOffsetMethod(strtolower($type->value), $dim_type?->isString() ?? false);
+        $dom_method = $type->getDomCollectionOffsetAccessor($dim_type?->isString() ?? false)['method'] ?? null;
 
         $suppressions = [
             'PossiblyInvalidMethodCall' => 'PossiblyInvalidMethodCall',
