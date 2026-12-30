@@ -38,10 +38,14 @@ use function array_combine;
 use function array_fill_keys;
 use function array_slice;
 use function basename;
+use function file_put_contents;
 use function microtime;
 use function sprintf;
 use function str_contains;
 use function strtolower;
+use function sys_get_temp_dir;
+use function uniqid;
+use function unlink;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -293,6 +297,52 @@ final class ScanFromCacheTest extends TestCase
 
         self::assertSame([], $this->analyze($config, $providers, 'polyfill.php'), 'cold');
         self::assertSame([], $this->analyze($config, $providers, 'polyfill.php'), 'warm');
+    }
+
+    /**
+     * A file the autoloader ran gives an old name with class_alias() in a loop, which a scan can't follow, and declares
+     * it under `if (false)` to deprecate it: the alias wins over the declaration, also when the file comes from the cache
+     */
+    public function testCachedFileGivingANameInALoopKeepsTheAliasOverItsDeclarationThatNeverRuns(): void
+    {
+        $aliases_path = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-cached-loop-alias-', true) . '.php';
+        file_put_contents($aliases_path, '<?php
+            namespace PsalmTestCachedLoopAliasLib;
+            class Client {}
+            foreach ([Client::class => "PsalmTestCachedLoopAliasLib\\OldClient"] as $class => $alias) {
+                class_alias($class, $alias);
+            }
+            if (false) {
+                /** @deprecated */
+                class OldClient extends Client {}
+            }');
+
+        try {
+            /** @psalm-suppress UnresolvableInclude */
+            require_once $aliases_path;
+
+            [$config, $file_provider, $providers] = $this->createProviders();
+            $file_provider->registerFile(
+                $this->srcPath('usage.php'),
+                '<?php
+                function old(PsalmTestCachedLoopAliasLib\Client $c): PsalmTestCachedLoopAliasLib\OldClient {
+                    return $c;
+                }',
+            );
+
+            self::assertSame(
+                ['usage.php:DeprecatedClass'],
+                $this->analyze($config, $providers, autoloaded_file_path: $aliases_path),
+                'cold',
+            );
+            self::assertSame(
+                ['usage.php:DeprecatedClass'],
+                $this->analyze($config, $providers, autoloaded_file_path: $aliases_path),
+                'warm',
+            );
+        } finally {
+            unlink($aliases_path);
+        }
     }
 
     /**
@@ -549,16 +599,21 @@ final class ScanFromCacheTest extends TestCase
 
     /**
      * @param ?string $autoloaded_file the name in `src` of a file Composer loads
+     * @param ?string $autoloaded_file_path the path of a file Composer loads, elsewhere
      * @return list<string> `file:type` of the issues
      */
-    private function analyze(Config $config, Providers $providers, ?string $autoloaded_file = null): array
-    {
+    private function analyze(
+        Config $config,
+        Providers $providers,
+        ?string $autoloaded_file = null,
+        ?string $autoloaded_file_path = null,
+    ): array {
         RuntimeCaches::clearAll();
         IssueBuffer::clear();
 
         $project_analyzer = new ProjectAnalyzer($config, $providers);
-        if ($autoloaded_file !== null) {
-            $file_path = $this->srcPath($autoloaded_file);
+        $file_path = $autoloaded_file !== null ? $this->srcPath($autoloaded_file) : $autoloaded_file_path;
+        if ($file_path !== null) {
             $project_analyzer->getCodebase()->scanAutoloadedFiles([$file_path => $file_path]);
         }
         $project_analyzer->check($config->base_dir);

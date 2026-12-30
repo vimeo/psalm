@@ -2080,6 +2080,27 @@ final class ClassLikeStringTest extends TestCase
                         }
                     }',
             ],
+            'arrayKeyOrScalarUsedAsAClassIsReadAsAString' => [
+                'code' => '<?php
+                    /**
+                     * @param array<list<int>> $classes
+                     * @param scalar $scalar
+                     */
+                    function f(array $classes, $scalar): void {
+                        foreach ($classes as $class => $_) {
+                            $object = new $class();
+                            /** @psalm-check-type-exact $object = object */
+                            $class::run();
+                            $class::$property;
+                        }
+
+                        new $scalar();
+                        $scalar::run();
+                        $scalar::$property;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidStringClass'],
+            ],
             'failedIsAOfAUnionOfClassStringsKeepsTheOthers' => [
                 'code' => '<?php
                     interface HasName {
@@ -3547,6 +3568,34 @@ final class ClassLikeStringTest extends TestCase
                     test(C::class);',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:26 - Argument 1 of test expects class-string<A>|class-string<B>, but C::class provided',
             ],
+            'argumentsOfNewWithEmptyString' => [
+                'code' => '<?php
+                    $class = "";
+                    new $class(undefinedFunction());',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => ['InvalidStringClass'],
+            ],
+            'argumentsOfNewWithBackslashString' => [
+                'code' => '<?php
+                    $class = "\\\\";
+                    new $class(undefinedFunction());',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => ['InvalidStringClass'],
+            ],
+            'argumentsOfNewWithZeroString' => [
+                'code' => '<?php
+                    $class = "0";
+                    new $class(undefinedFunction());',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => ['InvalidStringClass', 'UndefinedClass'],
+            ],
+            'newWithZeroString' => [
+                'code' => '<?php
+                    $class = "0";
+                    new $class();',
+                'error_message' => 'UndefinedClass',
+                'error_levels' => ['InvalidStringClass'],
+            ],
             'numericStringIsNeverAClassString' => [
                 'code' => '<?php
                     /** @param class-string $x */
@@ -4222,6 +4271,56 @@ final class ClassLikeStringTest extends TestCase
                         return $s;
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'keyOfAnUnknownKindInstantiated' => [
+                'code' => '<?php
+                    /** @param array<list<int>> $classes */
+                    function f(array $classes): void {
+                        foreach ($classes as $class => $_) {
+                            new $class();
+                        }
+                    }',
+                'error_message' => 'InvalidStringClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
+            'staticCallOnAKeyOfAnUnknownKind' => [
+                'code' => '<?php
+                    /** @param array<list<int>> $classes */
+                    function f(array $classes): void {
+                        foreach ($classes as $class => $_) {
+                            $class::run();
+                        }
+                    }',
+                'error_message' => 'InvalidStringClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
+            'staticPropertyOfAKeyOfAnUnknownKind' => [
+                'code' => '<?php
+                    /** @param array<list<int>> $classes */
+                    function f(array $classes): void {
+                        foreach ($classes as $class => $_) {
+                            $class::$property;
+                        }
+                    }',
+                'error_message' => 'InvalidStringClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
+            'constantOfAKeyOfAnUnknownKind' => [
+                'code' => '<?php
+                    /** @param array<list<int>> $classes */
+                    function f(array $classes): void {
+                        foreach ($classes as $class => $_) {
+                            print_r($class::NAME);
+                        }
+                    }',
+                'error_message' => 'InvalidStringClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:37',
+            ],
+            'emptyScalarInstantiatedNamesNoClass' => [
+                'code' => '<?php
+                    /** @param scalar $scalar */
+                    function f($scalar): void {
+                        if (!$scalar) {
+                            new $scalar();
+                        }
+                    }',
+                'error_message' => 'UndefinedClass',
             ],
             'genericTypeWithoutAnyValidType' => [
                 'code' => '<?php

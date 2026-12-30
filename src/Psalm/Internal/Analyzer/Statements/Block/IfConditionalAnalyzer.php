@@ -16,6 +16,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ConditionIssueFactory;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -142,7 +143,8 @@ final class IfConditionalAnalyzer
         $pre_negated_and_context = self::isNegatedAnd($cond) ? clone $outer_context : null;
 
         if ($pre_negated_and_context !== null) {
-            $externally_applied_if_cond_expr = $internally_applied_if_cond_expr = $cond;
+            $externally_applied_if_cond_expr = $cond;
+            $internally_applied_if_cond_expr = $cond;
         }
 
         $pre_condition_vars_in_scope = $outer_context->vars_in_scope;
@@ -976,16 +978,13 @@ final class IfConditionalAnalyzer
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
         ) {
-            if ($stmt->left instanceof PhpParser\Node\Expr\ConstFetch
-                && $stmt->left->name->getParts() === ['true']
-            ) {
-                return self::getDefinitelyEvaluatedExpression($stmt->right, $after_if);
-            }
+            foreach ([[$stmt->left, $stmt->right], [$stmt->right, $stmt->left]] as [$operand, $compared]) {
+                if ($operand instanceof PhpParser\Node\Expr\ConstFetch && $operand->name->getParts() === ['true']) {
+                    $inner_stmt = self::getDefinitelyEvaluatedExpression($compared, $after_if);
 
-            if ($stmt->right instanceof PhpParser\Node\Expr\ConstFetch
-                && $stmt->right->name->getParts() === ['true']
-            ) {
-                return self::getDefinitelyEvaluatedExpression($stmt->left, $after_if);
+                    // without the comparison, the same operand would be analysed twice
+                    return $inner_stmt === $compared ? $stmt : $inner_stmt;
+                }
             }
         }
 
@@ -1069,7 +1068,11 @@ final class IfConditionalAnalyzer
             )) !== null
         ) {
             $message = ($type->from_docblock ? 'Docblock-defined type ' : 'Type ') . $operand_type->getId()
-                . ' for ' . $operand_id
+                . ' for '
+                . CoalesceAnalyzer::getDisplayName(
+                    $operand_id,
+                    new CodeLocation($statements_analyzer, $compared_stmt),
+                )
                 . ' is ' . ($operand_type->isAlwaysFalsy() ? 'always' : 'never') . ' falsy';
             $dupe_key = $operand_type->getId() . ' falsy';
 

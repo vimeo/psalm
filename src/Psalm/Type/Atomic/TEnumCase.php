@@ -47,7 +47,7 @@ final class TEnumCase extends TNamedObject
         array $aliased_classes,
         ?string $this_class,
         int $analysis_php_version_id,
-    ): ?string {
+    ): string {
         return Type::getStringFromFQCLN($this->value, $namespace, $aliased_classes, $this_class, true);
     }
 

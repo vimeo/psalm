@@ -21,12 +21,14 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
 
     /**
      * @param array<string, string> $migrations
+     * @param array<string, string> $other_files
      */
     #[DataProvider('providerValidCodeParse')]
     public function testValidCode(
         string $input,
         string $output,
         array $migrations,
+        array $other_files = [],
     ): void {
         $test_name = $this->getTestName();
         if (str_contains($test_name, 'SKIPPED-')) {
@@ -51,6 +53,10 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
             $file_path,
             $input,
         );
+
+        foreach ($other_files as $other_file_name => $other_file_contents) {
+            $this->addFile(self::$src_dir_path . $other_file_name, $other_file_contents);
+        }
 
         $codebase = $this->project_analyzer->getCodebase();
 
@@ -405,7 +411,12 @@ final class MethodMoveTest extends DeferredAnalyzerTestCase
     }
 
     /**
-     * @return array<string,array{input:string,output:string,migrations:array<string, string>}>
+     * @return array<string,array{
+     *     input:string,
+     *     output:string,
+     *     migrations:array<string, string>,
+     *     other_files?:array<string, string>
+     * }>
      * @psalm-pure
      */
     public static function providerValidCodeParse(): array
@@ -1207,6 +1218,175 @@ public static function bar() : int { return 1; }
                     }',
                 'migrations' => [
                     'Ns1\A::make' => 'Ns2\B::make',
+                ],
+            ],
+            'moveStaticMethodWithAnAnonymousClassTraitAndPropertyAcrossNamespaces' => [
+                'input' => '<?php
+                    namespace Ns1 {
+                        trait T {
+                            public function foo(): void {}
+                        }
+                        trait U {
+                            public function foo(): void {}
+                        }
+                        class D {}
+
+                        class A {
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @property D $magic
+                                     * @property-read ?D $other
+                                     * @psalm-property-write list<D> $items
+                                     * @property D $twice
+                                     * @property ?D $twice
+                                     */
+                                    class extends D {
+                                        use T, U {
+                                            T::foo insteadof U;
+                                        }
+                                    };
+                            }
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns1 {
+                        trait T {
+                            public function foo(): void {}
+                        }
+                        trait U {
+                            public function foo(): void {}
+                        }
+                        class D {}
+
+                        class A {
+
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @property \Ns1\D $magic
+                                     * @property-read \Ns1\D|null $other
+                                     * @psalm-property-write list<\Ns1\D> $items
+                                     * @property \Ns1\D $twice
+                                     * @property \Ns1\D|null $twice
+                                     */
+                                    class extends \Ns1\D {
+                                        use \Ns1\T, \Ns1\U {
+                                            \Ns1\T::foo insteadof \Ns1\U;
+                                        }
+                                    };
+                            }
+                        }
+                    }',
+                'migrations' => [
+                    'Ns1\A::make' => 'Ns2\B::make',
+                ],
+            ],
+            'moveStaticMethodWithAnAnonymousClassAndAnEmptyTemplateAcrossNamespaces' => [
+                'input' => '<?php
+                    namespace Ns1 {
+                        class D {}
+                        class A {
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @template
+                                     * @property D $magic
+                                     */
+                                    class extends D {};
+                            }
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns1 {
+                        class D {}
+                        class A {
+
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+
+                            public static function make(): object {
+                                return new
+                                    /**
+                                     * @template
+                                     * @property \Ns1\D $magic
+                                     */
+                                    class extends \Ns1\D {};
+                            }
+                        }
+                    }',
+                'migrations' => [
+                    'Ns1\A::make' => 'Ns2\B::make',
+                ],
+            ],
+            'moveStaticMethodWithAnonymousClassUsingTraitFromAnotherFile' => [
+                'input' => '<?php
+                    namespace Ns1 {
+                        class A {
+                            public static function make(): object {
+                                return new class {
+                                    use T;
+                                };
+                            }
+                            public static function keep(): string { return ""; }
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Ns1 {
+                        class A {
+
+                            public static function keep(): string { return ""; }
+                        }
+                    }
+
+                    namespace Ns2 {
+                        class B {
+                            const X = 1;
+
+                            public static function make(): object {
+                                return new class {
+                                    use \Ns1\T;
+                                };
+                            }
+                        }
+                    }',
+                'migrations' => [
+                    'Ns1\A::make' => 'Ns2\B::make',
+                ],
+                'other_files' => [
+                    'T.php' => '<?php
+                        namespace Ns1;
+                        trait V {}
+                        trait T { use V; }',
                 ],
             ],
             'moveStaticMethodAndReferencesAcrossNamespacesWithExistingUse' => [

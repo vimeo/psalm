@@ -1281,7 +1281,8 @@ final class TaintFlowGraph extends DataFlowGraph
     private function separateObjectArguments(): void
     {
         $narrowings = $this->object_narrowings;
-        $this->object_parameters = $this->object_narrowings = [];
+        $this->object_parameters = [];
+        $this->object_narrowings = [];
 
         $this->non_object_arguments = self::withoutObjects($this->non_object_arguments);
         $this->non_object_returns = self::withoutObjects($this->non_object_returns);
@@ -1303,7 +1304,8 @@ final class TaintFlowGraph extends DataFlowGraph
             }
         }
 
-        $this->non_object_arguments = $this->non_object_returns = [];
+        $this->non_object_arguments = [];
+        $this->non_object_returns = [];
     }
 
     /**
@@ -1349,7 +1351,8 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         $predecessors = [];
-        $variables = $added = array_fill_keys($ids, true);
+        $variables = array_fill_keys($ids, true);
+        $added = $variables;
         $origins = self::getOrigins($this->forward_edges);
 
         while ($added !== []) {
@@ -1914,7 +1917,8 @@ final class TaintFlowGraph extends DataFlowGraph
             }
         }
 
-        $this->closure_calls = $this->closure_params = [];
+        $this->closure_calls = [];
+        $this->closure_params = [];
         ksort($links);
 
         foreach ($links as $argument_id => $params) {
@@ -2714,7 +2718,8 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->sinks = $other->sinks;
             $this->nodes = $other->nodes;
             $this->stack_trace_sinks = $other->stack_trace_sinks;
-            $strings = $files = null;
+            $strings = null;
+            $files = null;
         } else {
             [$strings, $files] = $this->table->importTables($other->table);
 
@@ -3007,8 +3012,10 @@ final class TaintFlowGraph extends DataFlowGraph
         return array_reverse($trace);
     }
 
-    public function connectSinksAndSources(Progress $progress): void
-    {
+    public function connectSinksAndSources(
+        Progress $progress,
+        int $max_filter_states = TaintFlowResolution::MAX_FILTER_STATES,
+    ): void {
         $progress->startPhase(Phase::TAINT_GRAPH_RESOLUTION);
 
         // The sinks of the parameters stack traces print (see addStackTraceSink()) are on every parameter and take only
@@ -3144,6 +3151,7 @@ final class TaintFlowGraph extends DataFlowGraph
             Config::getInstance(),
             $project_analyzer,
             $codebase,
+            $max_filter_states,
         );
 
         unset($specialization_links);
@@ -3443,7 +3451,8 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         $this->timing_sinks = $timing_sinks;
-        $this->comparison_paths = $this->hashes = [];
+        $this->comparison_paths = [];
+        $this->hashes = [];
     }
 
     /**
@@ -4719,9 +4728,14 @@ final class TaintFlowGraph extends DataFlowGraph
 
         $this->reportKeyedMacs();
 
-        $this->timing_flows = $this->timing_sinks = $this->compared_secrets = [];
-        $this->comparison_operands = $this->compared_operands = [];
-        $this->constant_time_operands = $this->equality_operands = $this->mac_keys = [];
+        $this->timing_flows = [];
+        $this->timing_sinks = [];
+        $this->compared_secrets = [];
+        $this->comparison_operands = [];
+        $this->compared_operands = [];
+        $this->constant_time_operands = [];
+        $this->equality_operands = [];
+        $this->mac_keys = [];
     }
 
     /**

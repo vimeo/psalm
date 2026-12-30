@@ -378,6 +378,40 @@ final class ListTest extends TestCase
                     '$v===' => '5',
                 ],
             ],
+            'keyedDestructuringWithAnIntKeyReadsTheIntKeysAFallbackOfStringKeysMayHide' => [
+                'code' => '<?php
+                    /** @param array{0: string, ...<string, int>} $s */
+                    function isIntValue(array $s, int $i): bool {
+                        [$i => $v] = $s;
+                        /** @psalm-check-type-exact $v = int|string */;
+                        return is_int($v);
+                    }
+
+                    /**
+                     * @template I of int
+                     * @param array{0: string, ...<string, int>} $s
+                     * @param I $i
+                     */
+                    function templateOffset(array $s, int $i): void {
+                        [$i => $v] = $s;
+                        /** @psalm-check-type-exact $v = int|string */;
+                    }
+
+                    /** @param array{0: string, ...<non-decimal-int-string, int>} $s */
+                    function neverAnIntKey(array $s, int $i): void {
+                        [$i => $v] = $s;
+                        /** @psalm-check-type-exact $v = string */;
+                    }
+
+                    /**
+                     * @param array{0: string, 1: string, ...<string, int>} $s
+                     * @param int<0, 1> $i
+                     */
+                    function rangeOfListedKeys(array $s, int $i): void {
+                        [$i => $v] = $s;
+                        /** @psalm-check-type-exact $v = string */;
+                    }',
+            ],
             'foreachKeyedDestructuringWithAVariableKey' => [
                 'code' => '<?php
                     /** @param list<array{id: int, name: string}> $rows */
