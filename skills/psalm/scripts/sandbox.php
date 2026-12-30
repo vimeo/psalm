@@ -34,7 +34,9 @@ foreach (array_slice($argv, 1) as $arg) {
     if ($arg === '-h' || $arg === '--help') {
         fwrite(STDOUT, USAGE);
         exit(0);
-    } elseif (preg_match('/^--php=(\d+\.\d+)$/', $arg, $m)) {
+    }
+
+    if (preg_match('/^--php=(\d+\.\d+)$/', $arg, $m)) {
         $php = $m[1];
     } elseif ($arg === '--types') {
         $types = true;
@@ -89,7 +91,9 @@ foreach ($results as $issue) {
     }
     printf(
         "%s %d:%d %s: %s\n",
-        ($issue['is_security'] ?? false) === true ? 'SECURITY' : strtoupper((string) ($issue['severity'] ?? '')),
+        ($issue['is_security'] ?? false) === true && ($issue['severity'] ?? '') !== 'info'
+            ? 'SECURITY'
+            : strtoupper((string) ($issue['severity'] ?? '')),
         (int) ($issue['line_from'] ?? 0),
         (int) ($issue['column_from'] ?? 0),
         (string) ($issue['type'] ?? ''),

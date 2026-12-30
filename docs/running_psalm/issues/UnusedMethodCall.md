@@ -34,3 +34,26 @@ function check(int $i): void {
 ```
 
 It is also emitted, regardless of `--find-dead-code`, when the return value of a method annotated with PHP 8.5's `#[\NoDiscard]` attribute is discarded. Casting the call to `(void)` intentionally discards the value without triggering the issue.
+
+PHP reads the attribute of the method that runs. Psalm reads the attribute of the method it resolves the call to, which may be an interface or abstract method:
+
+```php
+<?php
+
+interface Lock {
+    #[\NoDiscard]
+    public function acquire(): bool;
+}
+
+final class FileLock implements Lock {
+    public function acquire(): bool {
+        return true;
+    }
+}
+
+function run(Lock $lock, FileLock $file_lock): void {
+    $lock->acquire(); // UnusedMethodCall
+    (void) $lock->acquire(); // no issue
+    $file_lock->acquire(); // no issue, FileLock::acquire() does not have the attribute
+}
+```

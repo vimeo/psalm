@@ -98,6 +98,15 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
             return self::getArrayType($key_type, $inner_type);
         }
 
+        // the callback is not called without elements, but one that returns nothing is still reported
+        if ($array_arg_type?->isEmptyArray()
+            && (!$callback_arg || !self::isVoidClosure($statements_source, $callback_arg->value))
+        ) {
+            return Type::getEmptyArray()->setProperties([
+                'possibly_filled_by_include' => $array_arg_type->possibly_filled_by_include,
+            ]);
+        }
+
         if (!$callback_arg || $statements_source->node_data->getType($callback_arg->value)?->isNull()) {
             return self::getTypeWithoutFalsyValues($statements_source, $context, $array_atomic);
         }
@@ -128,7 +137,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                     }
                 }
 
-                $inner_type = $kept_value_types
+                $inner_type = $kept_value_types !== []
                     ? Type::combineUnionTypeArray($kept_value_types, $statements_source->getCodebase())
                     : Type::getNever();
             }
@@ -272,47 +281,19 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
      */
     private static function getPredicateFunctionIds(
         StatementsAnalyzer $statements_source,
-        Context $context,
         PhpParser\Node\Arg $function_call_arg,
     ): array {
-        $callable_extended_var_id = ExpressionIdentifier::getExtendedVarId(
-            $function_call_arg->value,
-            null,
-            $statements_source,
-        );
+        $callback = $function_call_arg->value;
 
-        $mapping_function_ids = [];
-        if ($callable_extended_var_id) {
-            $possibly_function_ids = $context->vars_in_scope[$callable_extended_var_id] ?? null;
-            // @todo for array callables
-            if ($possibly_function_ids && $possibly_function_ids->allStringLiterals()) {
-                foreach ($possibly_function_ids->getLiteralStrings() as $atomic) {
-                    $mapping_function_ids[] = $atomic->value;
-                }
-            }
+        if ($callback instanceof PhpParser\Node\Expr\CallLike && $callback->isFirstClassCallable()) {
+            return CallAnalyzer::getFunctionIdsFromFirstClassCallable($statements_source, $callback);
         }
 
-        if ($function_call_arg->value instanceof PhpParser\Node\Expr\CallLike
-            && $function_call_arg->value->isFirstClassCallable()
-        ) {
-            $mapping_function_ids = CallAnalyzer::getFunctionIdsFromFirstClassCallable(
-                $statements_source,
-                $function_call_arg->value,
-            );
-        }
+        $callback_type = $statements_source->node_data->getType($callback);
 
-        if ($mapping_function_ids === []
-            && ($function_call_arg->value instanceof PhpParser\Node\Scalar\String_
-                || $function_call_arg->value instanceof PhpParser\Node\Expr\Array_
-                || $function_call_arg->value instanceof PhpParser\Node\Expr\BinaryOp\Concat)
-        ) {
-            $mapping_function_ids = CallAnalyzer::getFunctionIdsFromCallableArg(
-                $statements_source,
-                $function_call_arg->value,
-            );
-        }
-
-        return $mapping_function_ids;
+        return $callback_type
+            ? CallAnalyzer::getFunctionIdsFromCallable($statements_source, $callback, $callback_type)
+            : [];
     }
 
     /**
@@ -477,7 +458,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
         $location = new CodeLocation($statements_source, $function_call_arg->value);
 
         $mapping_function_ids = $allow_function_ids
-            ? self::getPredicateFunctionIds($statements_source, $context, $function_call_arg)
+            ? self::getPredicateFunctionIds($statements_source, $function_call_arg)
             : [];
 
         if ($mapping_function_ids !== []) {

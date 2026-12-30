@@ -65,6 +65,8 @@ final class ReturnsThisAnalyzer
      * returning its receiver, as in the fluent chain `$this->a()->b()`, a call giving back its argument
      * that is one of those, as `tap($this, $callback)` does, or a ternary or `match` whose every branch
      * is one of those or throws.
+     *
+     * @psalm-capabilities read-props
      */
     public static function isReceiverThis(Expr $var): bool
     {
@@ -88,6 +90,9 @@ final class ReturnsThisAnalyzer
                 && $var->getAttribute(self::RETURNS_THIS, false) === true);
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function isReceiverThisOrThrow(Expr $var): bool
     {
         return $var instanceof Expr\Throw_ || self::isReceiverThis($var);
@@ -509,5 +514,20 @@ final class ReturnsThisAnalyzer
                 && $is_on_this
                 && ReturnAnalyzer::findThisMemberStorage($codebase, $method_storage, $method_id) !== null,
         );
+    }
+
+    /**
+     * Whether the call is on the caller's own `$this`, and gives it back for the types of the receiver analysed so far
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function mayReturnThis(Expr\MethodCall $stmt): bool
+    {
+        return $stmt->getAttribute(self::RETURNS_THIS, true) === true && self::isReceiverThis($stmt->var);
+    }
+
+    public static function markReturningThis(Expr\MethodCall $stmt): void
+    {
+        $stmt->setAttribute(self::RETURNS_THIS, true);
     }
 }

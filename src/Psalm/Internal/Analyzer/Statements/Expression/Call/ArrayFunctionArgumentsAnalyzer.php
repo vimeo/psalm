@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -840,7 +841,7 @@ final class ArrayFunctionArgumentsAnalyzer
         $spliced_type = match (true) {
             $array_type !== null => new Union([$array_type]),
             // the array of a loop's first pass is not known yet: what it becomes is not an array of unknown items
-            $array_arg_type?->isNever() => Type::getNever(),
+            $array_arg_type?->isNever() === true => CastAnalyzer::getNeverFrom($array_arg_type),
             default => Type::getArray(),
         };
 
@@ -1180,7 +1181,7 @@ final class ArrayFunctionArgumentsAnalyzer
 
                     array_shift($array_properties);
 
-                    if (!$array_properties) {
+                    if ($array_properties === []) {
                         $array_atomic_types []= $array_atomic_type->fallback_params
                             ? Type::getListAtomic($array_atomic_type->fallback_params[1])
                             : Type::getEmptyArrayAtomic();
@@ -1189,7 +1190,9 @@ final class ArrayFunctionArgumentsAnalyzer
                         $array_atomic_types []= $array_atomic_type->setNextKey(null)->setProperties($array_properties);
                     }
                     continue;
-                } elseif (!$is_array_shift && $array_atomic_type->is_list
+                }
+
+                if (!$is_array_shift && $array_atomic_type->is_list
                     && !$array_atomic_type->fallback_params
                     && !$context->inside_loop
                 ) {
@@ -1197,7 +1200,7 @@ final class ArrayFunctionArgumentsAnalyzer
 
                     array_pop($array_properties);
 
-                    if (!$array_properties) {
+                    if ($array_properties === []) {
                         $array_atomic_types []= Type::getEmptyArrayAtomic()->setNextKey($array_atomic_type->next_key);
                     } else {
                         // if the popped element was optional, an earlier one may have been removed instead
@@ -1231,7 +1234,7 @@ final class ArrayFunctionArgumentsAnalyzer
             $array_atomic_types[] = $array_atomic_type;
         }
 
-        if (!$array_atomic_types) {
+        if ($array_atomic_types === []) {
             throw new AssertionError("We must have some types here!");
         }
 
@@ -1243,8 +1246,12 @@ final class ArrayFunctionArgumentsAnalyzer
                 );
             }
         }
-        // several atomics may be arrays, which a Union would index by the same key
-        return TypeCombiner::combine($array_atomic_types, $codebase);
+        // several atomics may be arrays, which a Union would index by the same key. The null or false of a function
+        // whose null or false return is ignored are still ignored
+        return TypeCombiner::combine($array_atomic_types, $codebase)->setProperties([
+            'ignore_nullable_issues' => $array_type->ignore_nullable_issues,
+            'ignore_falsable_issues' => $array_type->ignore_falsable_issues,
+        ]);
     }
 
     /**
@@ -1376,21 +1383,14 @@ final class ArrayFunctionArgumentsAnalyzer
                 foreach ($function_id_parts as $function_id_part) {
                     [$callable_fq_class_name, $method_name] = explode('::', $function_id_part);
 
-                    switch ($callable_fq_class_name) {
-                        case 'self':
-                        case 'static':
-                        case 'parent':
-                            $container_class = $statements_analyzer->getFQCLN();
+                    $callable_fq_class_name = CallableStringResolver::getClassInScope(
+                        $codebase,
+                        $callable_fq_class_name,
+                        $context->self,
+                    );
 
-                            if ($callable_fq_class_name === 'parent') {
-                                $container_class = $statements_analyzer->getParentFQCLN();
-                            }
-
-                            if (!$container_class) {
-                                continue 2;
-                            }
-
-                            $callable_fq_class_name = $container_class;
+                    if ($callable_fq_class_name === null) {
+                        continue;
                     }
 
                     if (!$codebase->classOrInterfaceExists($callable_fq_class_name, null, $context)) {
@@ -1841,7 +1841,8 @@ final class ArrayFunctionArgumentsAnalyzer
             || $other_type === null
             || $other_type->isNever()
         ) {
-            $first_type = $other_type = $any_type;
+            $first_type = $any_type;
+            $other_type = $any_type;
         }
 
         return new TCallable([
@@ -1981,7 +1982,12 @@ final class ArrayFunctionArgumentsAnalyzer
             ]);
         }
 
-        return CallableTypeComparator::getCallableFromAtomic(
+        return CallableTypeComparator::getRelativeCallable(
+            $statements_analyzer->codebase,
+            $callback_atomic,
+            null,
+            $context->self,
+        ) ?? CallableTypeComparator::getCallableFromAtomic(
             $statements_analyzer->codebase,
             $callback_atomic,
             null,

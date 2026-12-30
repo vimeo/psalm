@@ -26,6 +26,7 @@ use function ksort;
  * @psalm-immutable
  * @psalm-type TProperties=array{
  *      from_docblock?: bool,
+ *      kind_from_docblock?: bool,
  *      from_calculation?: bool,
  *      from_array_key?: bool,
  *      int_mask_bits?: ?int,
@@ -34,6 +35,7 @@ use function ksort;
  *      from_global_state?: bool,
  *      possibly_filled_by_include?: bool,
  *      possibly_missing_offset?: bool,
+ *      offset_asserted_set?: bool,
  *      initialized?: bool,
  *      initialized_class?: ?string,
  *      checked?: bool,
@@ -98,7 +100,8 @@ class Union implements TypeNode
         ksort($parts_by_id);
 
         $union = new RecursiveUnion(array_values($parts_by_id), $properties);
-        $union->id = $union->exact_id = implode('|', array_keys($parts_by_id));
+        $union->id = implode('|', array_keys($parts_by_id));
+        $union->exact_id = $union->id;
         // RecursiveUnion::__get() gives them
         unset(
             $union->types,
@@ -135,7 +138,7 @@ class Union implements TypeNode
      */
     protected static function readProperty(self $union, string $name): mixed
     {
-        return $union->$name;
+        return $union->{$name};
     }
 
     /**
@@ -148,6 +151,16 @@ class Union implements TypeNode
      * Whether the type originated in a docblock
      */
     public bool $from_docblock = false;
+
+    /**
+     * Whether a condition that says nothing of the kind of the value (`if ($s)`, `isset($a[$k])`) narrowed a type
+     * that originated in a docblock: the value is not empty, but only the docblock says that it is a string or an array
+     *
+     * Also whether it is the result of an operation whose kind depends on such types (`$a | $b`, `max(1, $a)`)
+     *
+     * On never, whether only a docblock says that the conditions leave no value
+     */
+    public bool $kind_from_docblock = false;
 
     /**
      * Whether the type originated from integer calculation
@@ -200,6 +213,12 @@ class Union implements TypeNode
      * read of the item gives, which isn't reported possibly undefined, but the array may not have it
      */
     public bool $possibly_missing_offset = false;
+
+    /**
+     * Whether this item of an array was asserted to be in the array (`isset($a[$k])`, `array_key_exists($k, $a)`): the
+     * array has it under the key its id names, even where the type of the array doesn't tell which keys it has
+     */
+    public bool $offset_asserted_set = false;
 
     /**
      * Whether the property that this type has been derived from has been initialized in a constructor
@@ -328,9 +347,7 @@ class Union implements TypeNode
         $obj = null;
         foreach ($properties as $key => $value) {
             if ($this->{$key} !== $value) {
-                if ($obj === null) {
-                    $obj = clone $this;
-                }
+                $obj ??= clone $this;
                 $obj->{$key} = $value;
             }
         }
@@ -386,7 +403,7 @@ class Union implements TypeNode
      */
     public function addParentNodes(array $parent_nodes): self
     {
-        if (!$parent_nodes) {
+        if ($parent_nodes === []) {
             return $this;
         }
         $parent_nodes = DataFlowNode::combineParentNodes($this->parent_nodes, self::keyParentNodes($parent_nodes));
@@ -437,7 +454,6 @@ class Union implements TypeNode
         return $cloned;
     }
 
-    /** @return static */
     public function setByRef(bool $by_ref): static
     {
         if ($by_ref === $this->by_ref) {
@@ -497,6 +513,7 @@ class Union implements TypeNode
     public function setFromDocblock(bool $fromDocblock = true): self
     {
         $cloned = clone $this;
+        $cloned->kind_from_docblock = false;
         /** @psalm-suppress ImpureMethodCall Acting on clone */
         (new FromDocblockSetter($fromDocblock))->traverse($cloned);
         return $cloned;

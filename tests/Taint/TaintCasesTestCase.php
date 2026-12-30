@@ -13,8 +13,8 @@ use Psalm\Tests\TaintTest;
 use Psalm\Tests\TestCase;
 
 use function preg_quote;
+use function str_contains;
 use function str_starts_with;
-use function strpos;
 
 /**
  * Runs the cases of TaintTest::providerValidCodeParse() and TaintTest::providerInvalidCodeParse().
@@ -62,7 +62,7 @@ abstract class TaintCasesTestCase extends TestCase
     public function testValidCode(string $code, string $php_version = '8.0'): void
     {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
@@ -88,7 +88,7 @@ abstract class TaintCasesTestCase extends TestCase
     #[DataProvider('invalidCases')]
     public function testInvalidCode(string $code, string $error_message, string $php_version = '8.0'): void
     {
-        if (strpos($this->getTestName(), 'SKIPPED-') !== false) {
+        if (str_contains($this->getTestName(), 'SKIPPED-')) {
             $this->markTestSkipped();
         }
 

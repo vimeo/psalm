@@ -39,6 +39,7 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\IndexedAccessOffsetExpander;
+use Psalm\Issue\AbstractInstantiation;
 use Psalm\Issue\AbstractMethodCall;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\UnusedMethodCall;
@@ -145,7 +146,7 @@ final class ExistingAtomicStaticCallAnalyzer
         $template_result = new TemplateResult($class_template_types, $class_lower_bounds);
         $template_result->receiver_bindings = $found_generic_params ?? [];
 
-        if ($class_template_types) {
+        if ($class_template_types !== []) {
             $template_result->constructed_class = $class_storage->name;
         }
 
@@ -302,8 +303,27 @@ final class ExistingAtomicStaticCallAnalyzer
             );
         }
 
+        // `$object::cases()`
+        if ($return_type_candidate
+            && $stmt->class instanceof PhpParser\Node\Expr
+            && ($lhs_type_part instanceof TNamedObject || $lhs_type_part instanceof TTemplateParam)
+        ) {
+            $return_type_candidate = MethodCallReturnTypeFetcher::getCasesOfAnInstance(
+                $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id,
+                $return_type_candidate,
+            );
+        }
+
         if ($method_storage) {
             self::checkAbstractCall($statements_analyzer, $stmt, $method_id, $code_location);
+            self::checkStaticInstantiation(
+                $statements_analyzer,
+                $stmt,
+                $method_id,
+                $method_storage,
+                $class_storage,
+                $code_location,
+            );
 
             ReturnsThisAnalyzer::markCallReturningThis(
                 $codebase,
@@ -405,7 +425,12 @@ final class ExistingAtomicStaticCallAnalyzer
         );
 
         if ($method_storage) {
-            GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
+            GlobalAnalyzer::readGlobalsWrittenBy(
+                $statements_analyzer,
+                $context,
+                $method_storage,
+                $stmt->getArgs(),
+            );
         }
 
         if ($method_storage?->has_yield || $method_storage?->returns_fresh) {
@@ -700,7 +725,7 @@ final class ExistingAtomicStaticCallAnalyzer
         ClassLikeStorage $class_storage,
         int $call_capabilities,
     ): void {
-        if (!NoDiscardAnalyzer::isDiscardReported($context, $method_storage, false, $class_storage)
+        if (!NoDiscardAnalyzer::isDiscardReported($context, $method_storage, false)
             && !self::isUnusedPureCall(
                 $statements_analyzer->codebase,
                 $context,
@@ -952,6 +977,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 $method_id,
                 $overload,
                 $class_storage,
+                $static_type instanceof TNamedObject ? $static_type->value : null,
             );
 
             $return_type_candidate = TypeExpander::expandUnion(
@@ -1002,6 +1028,34 @@ final class ExistingAtomicStaticCallAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
         }
+    }
+
+    /**
+     * Reports a call naming an abstract class of a static method using `new static`: `static` is that class there
+     *
+     * @param ClassLikeStorage $class_storage the class the call names, which $method_id may not when the method is
+     *                                        private to the calling class
+     */
+    private static function checkStaticInstantiation(
+        StatementsAnalyzer $statements_analyzer,
+        StaticCall $stmt,
+        MethodIdentifier $method_id,
+        MethodStorage $method_storage,
+        ClassLikeStorage $class_storage,
+        CodeLocation $code_location,
+    ): void {
+        if (!self::namesTheClass($stmt) || !$method_storage->instantiates_static || !$class_storage->abstract) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new AbstractInstantiation(
+                'Unable to instantiate an abstract class ' . $class_storage->name . ': '
+                    . $statements_analyzer->codebase->methods->getCasedMethodId($method_id) . '() uses new static',
+                $code_location,
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
     }
 
     /**
@@ -1222,23 +1276,13 @@ final class ExistingAtomicStaticCallAnalyzer
         ) {
             foreach ($self_class_storage->template_extended_params as $template_fq_class_name => $extended_types) {
                 foreach ($extended_types as $type_key => $extended_type) {
-                    if (isset($found_generic_params[$type_key][$template_fq_class_name])) {
-                        $found_generic_params[$type_key][$template_fq_class_name] = $extended_type;
-                        continue;
-                    }
-
-                    foreach ($extended_type->getAtomicTypes() as $t) {
-                        if ($t instanceof TTemplateParam
-                            && isset($found_generic_params[$t->param_name][$t->defining_class])
-                        ) {
-                            $found_generic_params[$type_key][$template_fq_class_name]
-                                = $found_generic_params[$t->param_name][$t->defining_class];
-                        } else {
-                            $found_generic_params[$type_key][$template_fq_class_name]
-                                = $extended_type;
-                            break;
-                        }
-                    }
+                    // through the classes and traits in between, whose templates are not those of the calling class
+                    $found_generic_params[$type_key][$template_fq_class_name]
+                        = ClassTemplateParamCollector::getExtendedType(
+                            $self_class_storage,
+                            $template_fq_class_name,
+                            $type_key,
+                        ) ?? $extended_type;
                 }
             }
 

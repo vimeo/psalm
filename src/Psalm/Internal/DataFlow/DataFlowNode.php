@@ -456,6 +456,22 @@ final class DataFlowNode implements Stringable
     }
 
     /**
+     * Whether the node of the unspecialized id $id is one of what a call gives the body of a function-like: an argument
+     * (see getForMethodArgument()), or what a callable passed returns (see getForCallableParamReturn())
+     *
+     * @psalm-pure
+     */
+    public static function isGivenToBody(string $id): bool
+    {
+        // not what the body gives a callable: `f#1 call#1`
+        return preg_match(
+            '/(?<! call)#\d+(?: call|(?: for [^ ]+)?(?:' . self::VARIADIC_ARGUMENTS . ')?(?:'
+                . self::OBJECT_ARGUMENTS . ')?)$/D',
+            $id,
+        ) === 1;
+    }
+
+    /**
      * The id of the function-like $function_id, without the suffix of a body analyzed for an inheriting class (see
      * $method_suffixes): `a::m for B` => `a::m`
      *
@@ -902,10 +918,19 @@ final class DataFlowNode implements Stringable
 
         $parent_nodes += $other_parent_nodes;
 
-        if (count($parent_nodes) === 1) {
-            return $parent_nodes;
-        }
+        return count($parent_nodes) === 1 ? $parent_nodes : self::withoutNodesOfOthers($parent_nodes);
+    }
 
+    /**
+     * $parent_nodes without the nodes combineParentNodes() leaves out. Combining many arrays of nodes one at a time
+     * goes through all the nodes held each time; leaving nodes out of all of them at the end gives the same nodes.
+     *
+     * @param array<string, self> $parent_nodes
+     * @return array<string, self>
+     * @psalm-pure
+     */
+    public static function withoutNodesOfOthers(array $parent_nodes): array
+    {
         foreach ($parent_nodes as $parent_node_id => $_) {
             $base_id = $parent_node_id;
 
@@ -1124,11 +1149,9 @@ final class DataFlowNode implements Stringable
      */
     private static function getReturnLocation(FunctionLikeStorage $storage): ?CodeLocation
     {
-        $loc = $storage->return_type_location
+        return $storage->return_type_location
             ?: $storage->signature_return_type_location
             ?: $storage->location;
-
-        return $loc;
     }
 
     /**

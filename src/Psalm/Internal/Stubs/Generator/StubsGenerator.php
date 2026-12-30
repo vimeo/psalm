@@ -8,6 +8,7 @@ use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
@@ -58,6 +59,7 @@ use function array_values;
 use function count;
 use function dirname;
 use function explode;
+use function in_array;
 use function is_int;
 use function reset;
 use function rtrim;
@@ -215,7 +217,7 @@ final class StubsGenerator
         FunctionLikeStorage $function_storage,
         string $function_name,
         string $namespace_name
-    ) : PhpParser\Node\Stmt\Function_ {
+    ) : VirtualFunction {
         return new VirtualFunction(
             $function_name,
             [
@@ -231,10 +233,30 @@ final class StubsGenerator
     }
 
     /**
+     * What follows the `@template` tag of a template: its name, its bounds and its default
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getTemplateDeclaration(
+        ClassLikeStorage|FunctionLikeStorage $storage,
+        string $template_name,
+        Union $bound,
+        string $namespace_name,
+    ): string {
+        $declaration = $template_name . ' as ' . $bound->toNamespacedString($namespace_name, [], null, false);
+        $lower_bound = $storage->type_template_lower_bounds[$template_name] ?? null;
+        $default = $storage->template_defaults[$template_name] ?? null;
+
+        return $declaration
+            . ($lower_bound ? ' super ' . $lower_bound->toNamespacedString($namespace_name, [], null, false) : '')
+            . ($default ? ' = ' . $default->toNamespacedString($namespace_name, [], null, false) : '');
+    }
+
+    /**
      * The docblock of a function or method stub: its templates, and the types its signature doesn't express
      *
      * @return list<PhpParser\Comment\Doc>
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|read-globals
      */
     public static function getDocblockComments(FunctionLikeStorage $function_storage, string $namespace_name): array
     {
@@ -243,12 +265,8 @@ final class StubsGenerator
         foreach ($function_storage->template_types ?: [] as $template_name => $map) {
             $type = array_values($map)[0];
 
-            $docblock->tags['template'][] = $template_name . ' as ' . $type->toNamespacedString(
-                $namespace_name,
-                [],
-                null,
-                false
-            );
+            $docblock->tags['template'][]
+                = self::getTemplateDeclaration($function_storage, $template_name, $type, $namespace_name);
         }
 
         foreach ($function_storage->params as $param) {
@@ -411,7 +429,7 @@ final class StubsGenerator
             return null;
         }
 
-        if (!$nodes) {
+        if ($nodes === []) {
             return null;
         }
 
@@ -443,7 +461,7 @@ final class StubsGenerator
 
         $name_lc = strtolower($atomic_type->value);
 
-        if ($name_lc === 'static' || $name_lc === 'self' || $name_lc === 'parent') {
+        if (in_array($name_lc, ['static', 'self', 'parent'], true)) {
             return new VirtualName($name_lc);
         }
 
