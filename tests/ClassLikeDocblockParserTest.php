@@ -57,17 +57,7 @@ final class ClassLikeDocblockParserTest extends TestCase
         $this->assertSame(['A<T>'], $class_docblock->template_extends);
         $this->assertSame(['B<T>'], $class_docblock->template_implements);
         $this->assertSame(['C'], $class_docblock->mixins);
-        $this->assertSame(
-            [['name' => '$p', 'type' => 'int', 'tag' => 'property']],
-            array_map(
-                static fn(array $property): array => [
-                    'name' => $property['name'],
-                    'type' => $property['type'],
-                    'tag' => $property['tag'],
-                ],
-                $class_docblock->properties,
-            ),
-        );
+        $this->assertSame([['name' => '$p', 'type' => 'int', 'tag' => 'property']], $class_docblock->properties);
         $this->assertSame(['int m()'], array_column($class_docblock->methods, 'entry'));
         $this->assertSame([['Row', 'from', 'D']], array_column($class_docblock->imported_types, 'parts'));
         $this->assertSame(Capabilities::MUTATION_FREE, $class_docblock->capabilities);

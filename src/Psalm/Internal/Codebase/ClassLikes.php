@@ -2325,6 +2325,53 @@ final class ClassLikes
     }
 
     /**
+     * Migrates the types of the properties a docblock declares, as `Foo` and `Bar` in
+     * `@property Foo $foo` and `@property-read Bar $bar`
+     *
+     * @param lowercase-string|null $calling_method_id
+     */
+    public function handlePropertiesInMigration(
+        Codebase $codebase,
+        StatementsSource $source,
+        ?PhpParser\Comment\Doc $docblock,
+        ?string $calling_method_id,
+    ): void {
+        if ($docblock === null) {
+            return;
+        }
+
+        $tags = DocComment::parsePreservingLength($docblock, true)->tags;
+
+        foreach (['', 'psalm-'] as $prefix) {
+            foreach (['property', 'property-read', 'property-write'] as $tag) {
+                foreach ($tags[$prefix . $tag] ?? [] as $offset => $line) {
+                    try {
+                        $property = CommentAnalyzer::parseVariableDocLine($line, false);
+                        if ($property === null || $property === false) {
+                            continue;
+                        }
+
+                        $this->handleDocblockTypeInMigration(
+                            $codebase,
+                            $source,
+                            self::getWrittenType($codebase, $source, $property['type']),
+                            new DocblockTypeLocation(
+                                $source,
+                                $offset,
+                                $offset + $property['type_length'],
+                                DocblockParser::getTagLineNumber($docblock, $offset),
+                            ),
+                            $calling_method_id,
+                        );
+                    } catch (DocblockParseException | TypeParseTreeException) {
+                        // the scanner reports an invalid type
+                    }
+                }
+            }
+        }
+    }
+
+    /**
      * @throws TypeParseTreeException
      */
     private static function getWrittenType(Codebase $codebase, StatementsSource $source, string $type): Union

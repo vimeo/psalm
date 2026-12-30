@@ -13,7 +13,6 @@ use PhpParser\Node\Stmt\Class_;
 use PhpParser\NodeFinder;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
-use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
@@ -30,7 +29,6 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
-use Psalm\Internal\PhpVisitor\Reflector\ClassLikeDocblockParser;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
@@ -304,70 +302,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
     }
 
-    private function migrateClassDocblockPropertyTypes(
-        Codebase $codebase,
-        PhpParser\Node\Stmt\ClassLike $class,
-    ): void {
-        $calling_method_id = $codebase->classlikes->getCodeAroundAnonymousClasses($this, null)[1];
-        if ($calling_method_id === null || !isset($codebase->methods_to_move[$calling_method_id])) {
-            return;
-        }
-
-        $doc_comment = $class->getDocComment();
-        if ($doc_comment === null) {
-            return;
-        }
-
-        $docblock = ClassLikeDocblockParser::parse($doc_comment);
-        if ($docblock->properties === []) {
-            return;
-        }
-
-        $last_get = [];
-        $last_set = [];
-        foreach ($docblock->properties as $i => $property) {
-            if ($property['tag'] !== 'property-write') {
-                $last_get[$property['name']] = $i;
-            }
-            if ($property['tag'] !== 'property-read') {
-                $last_set[$property['name']] = $i;
-            }
-        }
-
-        foreach ($docblock->properties as $i => $property) {
-            $name = $property['name'];
-            $is_get = ($last_get[$name] ?? null) === $i;
-            $is_set = ($last_set[$name] ?? null) === $i;
-            if (!$is_get && !$is_set) {
-                continue;
-            }
-
-            $type = null;
-            if ($is_get) {
-                $type = $this->storage->pseudo_property_get_types[$name] ?? null;
-            }
-            if ($type === null && $is_set) {
-                $type = $this->storage->pseudo_property_set_types[$name] ?? null;
-            }
-            if ($type === null) {
-                continue;
-            }
-
-            $codebase->classlikes->handleDocblockTypeInMigration(
-                $codebase,
-                $this,
-                $type,
-                new DocblockTypeLocation(
-                    $this,
-                    $property['type_start'],
-                    $property['type_end'],
-                    $property['line_number'],
-                ),
-                null,
-            );
-        }
-    }
-
     private function analyzeClass(
         Context $class_context,
         ?Context $global_context,
@@ -404,6 +338,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         $project_analyzer = $this->file_analyzer->project_analyzer;
         $codebase = $this->getCodebase();
 
+        $in_moved_method = false;
+        if ($codebase->alter_code && $codebase->methods_to_move) {
+            $calling_method_id = $codebase->classlikes->getCodeAroundAnonymousClasses($this, null)[1];
+            $in_moved_method = $calling_method_id !== null
+                && isset($codebase->methods_to_move[$calling_method_id]);
+        }
+
         self::registerDocblockSuppressions($storage, $this->getFilePath(), $codebase);
 
         if ($codebase->alter_code) {
@@ -414,8 +355,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 null,
             );
 
-            if ($codebase->methods_to_move) {
-                $this->migrateClassDocblockPropertyTypes($codebase, $class);
+            if ($in_moved_method) {
+                $codebase->classlikes->handlePropertiesInMigration(
+                    $codebase,
+                    $this,
+                    $class->getDocComment(),
+                    null,
+                );
             }
         }
 
@@ -535,6 +481,18 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $constructor_analyzer = $method_analyzer;
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\TraitUse) {
+                if ($in_moved_method) {
+                    foreach ((new NodeFinder())->findInstanceOf($stmt, PhpParser\Node\Name::class) as $name) {
+                        $codebase->classlikes->handleClassLikeReferenceInMigration(
+                            $codebase,
+                            $this,
+                            $name,
+                            self::getFQCLNFromNameObject($name, $this->source->getAliases()),
+                            null,
+                        );
+                    }
+                }
+
                 $this->analyzeTraitUse(
                     $this->source->getAliases(),
                     $stmt,
@@ -2926,12 +2884,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         array $using_traits = [],
     ): void {
         $codebase = $this->getCodebase();
-        $in_moved_method = false;
-        if ($codebase->alter_code && $codebase->methods_to_move) {
-            $calling_method_id = $codebase->classlikes->getCodeAroundAnonymousClasses($this, null)[1];
-            $in_moved_method = $calling_method_id !== null
-                && isset($codebase->methods_to_move[$calling_method_id]);
-        }
 
         $statement_suppressed_issues = self::getSuppressedIssuesOfTraitUse($stmt);
         IssueBuffer::addUnusedDocblockSuppressions(
@@ -2957,34 +2909,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $is_same_file,
             )
             : $suppressed_issues;
-
-        if ($in_moved_method) {
-            foreach ($stmt->adaptations as $adaptation) {
-                if ($adaptation->trait === null) {
-                    continue;
-                }
-
-                $codebase->classlikes->handleClassLikeReferenceInMigration(
-                    $codebase,
-                    $this,
-                    $adaptation->trait,
-                    self::getFQCLNFromNameObject($adaptation->trait, $aliases),
-                    $class_context,
-                );
-
-                if ($adaptation instanceof PhpParser\Node\Stmt\TraitUseAdaptation\Precedence) {
-                    foreach ($adaptation->insteadof as $insteadof) {
-                        $codebase->classlikes->handleClassLikeReferenceInMigration(
-                            $codebase,
-                            $this,
-                            $insteadof,
-                            self::getFQCLNFromNameObject($insteadof, $aliases),
-                            $class_context,
-                        );
-                    }
-                }
-            }
-        }
 
         $this->checkTraitAdaptations($aliases, $stmt, $previous_trait_analyzer, $suppressed_issues);
 
@@ -3015,16 +2939,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $this->uses_missing_trait = true;
 
                 continue;
-            }
-
-            if ($in_moved_method) {
-                $codebase->classlikes->handleClassLikeReferenceInMigration(
-                    $codebase,
-                    $this,
-                    $trait_name,
-                    $fq_trait_name,
-                    $class_context,
-                );
             }
 
             if (!$codebase->traitHasCorrectCasing($fq_trait_name)) {
