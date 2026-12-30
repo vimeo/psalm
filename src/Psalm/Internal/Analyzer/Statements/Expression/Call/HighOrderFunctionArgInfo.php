@@ -46,6 +46,7 @@ final readonly class HighOrderFunctionArgInfo
      *
      * @param ?non-empty-lowercase-string $callable_id
      * @param CapabilitySet|null $capabilities those of the function, if its storage doesn't tell them
+     * @param ?Union $return_type the one of the function, if a first-class callable has another than its storage
      * @psalm-mutation-free
      */
     public static function fromCall(
@@ -53,6 +54,7 @@ final readonly class HighOrderFunctionArgInfo
         FunctionLikeStorage $storage,
         ?string $callable_id = null,
         ?int $capabilities = null,
+        ?Union $return_type = null,
     ): self {
         return $call->isFirstClassCallable()
             ? new self(
@@ -60,7 +62,7 @@ final readonly class HighOrderFunctionArgInfo
                 new Union([
                     new TClosure(
                         $storage->params,
-                        $storage->return_type,
+                        $return_type ?? $storage->return_type,
                         $capabilities ?? $storage->getWorstCaseCapabilities(),
                         callable_id: $callable_id,
                     ),
