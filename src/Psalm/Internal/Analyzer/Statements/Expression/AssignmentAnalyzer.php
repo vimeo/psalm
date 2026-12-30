@@ -3587,7 +3587,11 @@ final class AssignmentAnalyzer
                     $codebase,
                     new Union([$atomic]),
                     $array->fallback_params[0],
-                ),
+                )
+                    // a string key of the fallback may be an int in the array
+                    || ((new Union([$atomic]))->isInt(true)
+                        && ArrayAnalyzer::mayHideIntKey($array->fallback_params[0])
+                        && ArrayFetchAnalyzer::mayBeAnUnlistedIntKey($array, new Union([$atomic]))),
             );
 
         $fallback_key_type = $fallback_key_types !== [] ? new Union($fallback_key_types) : null;
