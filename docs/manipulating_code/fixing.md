@@ -225,6 +225,30 @@ class C {
 C::foo("hello");
 ```
 
+A `true` or `false` argument gives the type `bool`, so running the same command on
+
+```php
+<?php
+class C {
+  public static function foo($s) : void {
+    var_dump($s);
+  }
+}
+C::foo(false);
+```
+
+gives
+
+```php
+<?php
+class C {
+  public static function foo(bool $s) : void {
+    var_dump($s);
+  }
+}
+C::foo(false);
+```
+
 ### MissingPropertyType
 
 Running `vendor/bin/psalter --issues=MissingPropertyType` on

@@ -238,6 +238,21 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MismatchingDocblockParamType'],
                 'safe_types' => true,
             ],
+            'keepDeclaredFalseWhenFixingMismatchingDocblockParamType82' => [
+                'input' => '<?php
+                    /**
+                     * @param int $a
+                     */
+                    function foo(false $a): void {}',
+                'output' => '<?php
+                    /**
+                     * @param false $a
+                     */
+                    function foo(false $a): void {}',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MismatchingDocblockParamType'],
+                'safe_types' => true,
+            ],
             'fixNamespacedMismatchingDocblockParamsType70' => [
                 'input' => '<?php
                     namespace Foo\Bar {
@@ -910,11 +925,95 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                     (new C)->fooFoo(true);',
                 'output' => '<?php
                     class C {
-                        public function fooFoo(true|null $a = null): void {}
+                        public function fooFoo(bool|null $a = null): void {}
                     }
 
                     (new C)->fooFoo(true);',
                 'php_version' => '8.2',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'boolParamTypeWithFalseDefault82' => [
+                'input' => '<?php
+                    final class Config {
+                        public function get(string $key, $default = false): mixed {
+                            return $default;
+                        }
+                    }
+
+                    (new Config())->get("a", false);',
+                'output' => '<?php
+                    final class Config {
+                        public function get(string $key, bool $default = false): mixed {
+                            return $default;
+                        }
+                    }
+
+                    (new Config())->get("a", false);',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'boolParamTypeWhenOnlyTrueOrOnlyFalseIsPassed81' => [
+                'input' => '<?php
+                    final class C {
+                        public function foo($a): void {}
+                        public function bar($b): void {}
+                    }
+
+                    (new C)->foo(true);
+                    (new C)->bar(false);',
+                'output' => '<?php
+                    final class C {
+                        public function foo(bool $a): void {}
+                        public function bar(bool $b): void {}
+                    }
+
+                    (new C)->foo(true);
+                    (new C)->bar(false);',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'boolParamTypeInAUnionWhenFalseIsPassed80' => [
+                'input' => '<?php
+                    final class C {
+                        public function foo($a): void {}
+                    }
+
+                    (new C)->foo("a");
+                    (new C)->foo(false);',
+                'output' => '<?php
+                    final class C {
+                        /**
+                         * @psalm-param \'a\'|bool $a
+                         */
+                        public function foo(string|bool $a): void {}
+                    }
+
+                    (new C)->foo("a");
+                    (new C)->foo(false);',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'boolDocblockParamTypeWhenFalseIsPassed56' => [
+                'input' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    (new C)->fooFoo(false);',
+                'output' => '<?php
+                    class C {
+                        /**
+                         * @param bool $a
+                         */
+                        public function fooFoo($a): void {}
+                    }
+
+                    (new C)->fooFoo(false);',
+                'php_version' => '5.6',
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
@@ -1659,6 +1758,29 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
             ],
+            'boolTypeOfVariadicAndByRefParamsPassedFalse82' => [
+                'input' => '<?php
+                    final class C {
+                        public function foo(&$a): void {}
+                        public function bar(...$a): void {}
+                    }
+
+                    $b = false;
+                    (new C)->foo($b);
+                    (new C)->bar(false);',
+                'output' => '<?php
+                    final class C {
+                        public function foo(bool &$a): void {}
+                        public function bar(bool ...$a): void {}
+                    }
+
+                    $b = false;
+                    (new C)->foo($b);
+                    (new C)->bar(false);',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
             'addMissingParamTypeAfterTheAttributes' => [
                 'input' => '<?php
                     class C {
@@ -1743,6 +1865,28 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                     }
 
                     (new C)->foo(["hello"]);',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'keepFalseNestedInAListParamType82' => [
+                'input' => '<?php
+                    final class C {
+                        public function foo($a): void {}
+                    }
+
+                    (new C)->foo([false]);',
+                'output' => '<?php
+                    final class C {
+                        /**
+                         * @param false[] $a
+                         *
+                         * @psalm-param list{false} $a
+                         */
+                        public function foo(array $a): void {}
+                    }
+
+                    (new C)->foo([false]);',
                 'php_version' => '8.2',
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,

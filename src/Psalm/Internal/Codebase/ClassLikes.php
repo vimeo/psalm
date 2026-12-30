@@ -3063,6 +3063,11 @@ final class ClassLikes
                     $possible_type = Type::combineUnionTypes($possible_type, $default_type);
                 }
 
+                // the calls seen only show one of the two values the param is meant to take
+                if ($possible_type->hasType('false') || $possible_type->hasType('true')) {
+                    $possible_type = Type::combineUnionTypes($possible_type, Type::getBool(), $codebase);
+                }
+
                 if ($has_variable_calls) {
                     $possible_type = $possible_type->setProperties(['from_docblock' => true]);
                 }
