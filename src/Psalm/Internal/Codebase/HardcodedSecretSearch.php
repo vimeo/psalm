@@ -381,8 +381,13 @@ final class HardcodedSecretSearch
      */
     private function reset(): void
     {
-        $this->states = $this->known_states = $this->known_contexts = $this->found = $this->outer_keys = [];
-        $this->defaults = $this->dispatched_defaults = [];
+        $this->states = [];
+        $this->known_states = [];
+        $this->known_contexts = [];
+        $this->found = [];
+        $this->outer_keys = [];
+        $this->defaults = [];
+        $this->dispatched_defaults = [];
         $this->contexts = [[[], [], []]];
     }
 
@@ -1678,7 +1683,7 @@ final class HardcodedSecretSearch
         $value = (string) preg_replace_callback(
             '/' . self::FIELD_LABEL . '(?=' . self::FORMAT_SPECIFIER . ($is_followed ? '|\z' : '') . ')/u',
             static function (array $matches): string {
-                $label = $matches[0] ?? '';
+                $label = $matches[0];
 
                 return preg_match(self::BASE64_KEY_END, $label) === 1 ? $label : '';
             },

@@ -186,7 +186,7 @@ final class TClosure extends TNamedObject
         if (!$replaced && $intersection === null) {
             return $this;
         }
-        return new static(
+        return new self(
             $replaced[0] ?? $this->params,
             $replaced[1] ?? $this->return_type,
             $replaced[2] ?? $this->purity,
@@ -242,7 +242,7 @@ final class TClosure extends TNamedObject
         if (!$replaced && !$intersection) {
             return $this;
         }
-        return new static(
+        return new self(
             $replaced[0] ?? $this->params,
             $replaced[1] ?? $this->return_type,
             $replaced[2] ?? $this->purity,

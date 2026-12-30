@@ -279,6 +279,27 @@ final class PhpDeprecationTest extends TestCase
                 'code' => '<?php
                     $a = chr(65) . ord("a") . pow(2, -1) . 0 ** 2;',
             ],
+            'mbstringEncodingOfAnyEnumCase' => [
+                'code' => '<?php
+                    enum Encoding: string {
+                        case Utf8 = "UTF-8";
+                        case Base64 = "BASE64";
+                    }
+
+                    function length(string $s, Encoding $encoding): int {
+                        return mb_strlen($s, $encoding->value);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'mbstringEncodingThatCanBeAnother' => [
+                'code' => '<?php
+                    /** @param "UTF-8"|"BASE64" $encoding */
+                    function length(string $s, string $encoding): int {
+                        return mb_strlen($s, $encoding);
+                    }',
+            ],
             'argumentCountsThatAreNotDeprecated' => [
                 'code' => '<?php
                     $a = mb_check_encoding("a");
@@ -953,6 +974,35 @@ final class PhpDeprecationTest extends TestCase
                         return mb_convert_encoding($s, "HTML-ENTITIES", "UTF-8");
                     }',
                 'error_message' => 'The mbstring encoding HTML-ENTITIES is deprecated since PHP 8.2',
+            ],
+            'deprecatedMbstringEncodingInAList' => [
+                'code' => '<?php
+                    function f(string $s): string {
+                        return (string) mb_convert_encoding($s, "UTF-8", "UTF-8,BASE64");
+                    }',
+                'error_message' => 'The mbstring encoding BASE64 is deprecated since PHP 8.2',
+            ],
+            'deprecatedMbstringEncodingOfOneEnumCase' => [
+                'code' => '<?php
+                    enum Encoding: string {
+                        case Utf8 = "UTF-8";
+                        case Base64 = "BASE64";
+                    }
+
+                    function length(string $s): int {
+                        return mb_strlen($s, Encoding::Base64->value);
+                    }',
+                'error_message' => 'The mbstring encoding BASE64 is deprecated since PHP 8.2',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'onlyDeprecatedMbstringEncodings' => [
+                'code' => '<?php
+                    /** @param "BASE64"|"UUENCODE" $encoding */
+                    function length(string $s, string $encoding): int {
+                        return mb_strlen($s, $encoding);
+                    }',
+                'error_message' => 'The mbstring encoding BASE64 is deprecated since PHP 8.2',
             ],
             'useAliasedToAReservedName' => [
                 'code' => '<?php

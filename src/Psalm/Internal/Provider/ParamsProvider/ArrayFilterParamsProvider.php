@@ -80,7 +80,9 @@ final class ArrayFilterParamsProvider implements FunctionParamsProviderInterface
                 }
 
                 return null;
-            } elseif ($callback_arg->value instanceof ConstFetch
+            }
+
+            if ($callback_arg->value instanceof ConstFetch
                 && strtolower($callback_arg->value->name->toString()) === 'null'
             ) {
                 if ($code_location) {

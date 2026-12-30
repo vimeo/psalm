@@ -18,6 +18,7 @@ use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\RuntimeCaches;
 use Psalm\IssueBuffer;
+use Psalm\Storage\FileStorage;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\TestCase;
 use Psalm\Type\Union;
@@ -123,7 +124,7 @@ final class StarProjectionCacheTest extends TestCase
         self::assertSame($cold, $this->analyze($config, $providers));
 
         $cached = $providers->file_storage_provider->cache?->getLatestFromCache($file_path, $code);
-        self::assertNotNull($cached);
+        self::assertInstanceOf(FileStorage::class, $cached);
 
         $type = $cached->functions['f']->params[0]->type;
         self::assertInstanceOf(Union::class, $type);

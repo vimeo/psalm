@@ -197,7 +197,9 @@ final class PluginFileReadSet
         $root = preg_quote(array_shift($names), '~');
         $start = (string) preg_replace("~/[^/]*[\1\2].*~s", '', $path);
 
-        $reachable = $expression = $below = '(?:/.*)?';
+        $reachable = '(?:/.*)?';
+        $expression = '(?:/.*)?';
+        $below = '(?:/.*)?';
         foreach (array_reverse($names) as $name) {
             if ($name === "\1\1") {
                 $reachable = $below;

@@ -28,6 +28,7 @@ use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\DeprecatedConstant;
 use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\ReservedWord;
@@ -911,13 +912,16 @@ final class ConstFetchAnalyzer
     }
 
     /**
-     * Whether a type is a constant, which TypeExpander replaces by the type of its value
+     * Whether a type is a constant, or a name like `Integer` that no class has, which TypeExpander replaces by the
+     * type of its value
      */
     public static function isConstantType(Codebase $codebase, Atomic $type): bool
     {
         return $type instanceof TClassConstant
             || $type instanceof TGlobalConstant
-            || ($type instanceof TNamedObject && self::getDocblockConstant($codebase, $type) !== null);
+            || ($type instanceof TNamedObject
+                && (self::getDocblockConstant($codebase, $type) !== null
+                    || TypeExpander::getScalarOfDocblockName($codebase, $type) !== null));
     }
 
     /**
@@ -1158,6 +1162,8 @@ final class ConstFetchAnalyzer
     /**
      * The id under which `defined()` records a constant without a declaration, so that a check of it
      * (`defined('X') && is_string(X)`) narrows it; declared constants have their own type and no id
+     *
+     * @return non-falsy-string|null
      */
     public static function getUndeclaredConstVarId(
         PhpParser\Node\Expr\ConstFetch $stmt,
@@ -1167,6 +1173,7 @@ final class ConstFetchAnalyzer
             return null;
         }
 
+        /** @var non-falsy-string $const_name PHP has no name '0' */
         $const_name = $stmt->name->toString();
 
         if (in_array(strtolower($const_name), ['true', 'false', 'null'], true)

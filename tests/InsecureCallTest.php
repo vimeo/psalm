@@ -12,12 +12,50 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_map;
+use function class_exists;
 use function sort;
+
+use const DIRECTORY_SEPARATOR;
 
 final class InsecureCallTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    #[Override]
+    public function setUp(): void
+    {
+        parent::setUp();
+
+        // Psalm reads a builtin class without a stub from the running PHP, which can lack the xmlreader extension
+        if (!class_exists('XMLReader', false)) {
+            $this->addStubFile(
+                'xmlreader.phpstub',
+                '<?php
+                    class XMLReader {
+                        const LOADDTD = 1;
+                        const DEFAULTATTRS = 2;
+                        const VALIDATE = 3;
+                        const SUBST_ENTITIES = 4;
+
+                        /** @return bool|static */
+                        public static function XML(string $source, ?string $encoding = null, int $options = 0) {}
+
+                        /** @return bool|static */
+                        public static function open(string $uri, ?string $encoding = null, int $flags = 0) {}
+
+                        public static function fromString(string $source, ?string $encoding = null, int $flags = 0): static {}
+
+                        public static function fromUri(string $uri, ?string $encoding = null, int $flags = 0): static {}
+
+                        /** @param resource $stream */
+                        public static function fromStream($stream, ?string $encoding = null, int $flags = 0): static {}
+
+                        public function setParserProperty(int $property, bool $value): bool {}
+                    }',
+            );
+        }
+    }
 
     /**
      * @psalm-pure
@@ -38,11 +76,57 @@ final class InsecureCallTest extends TestCase
                         return (string) hash($algorithm, $data);
                     }',
             ],
+            'hashAlgorithmOfAnyEnumCase' => [
+                'code' => '<?php
+                    enum Algorithm: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+
+                        public function digest(string $data): string {
+                            return hash($this->value, $data);
+                        }
+                    }
+
+                    function digest(string $data, Algorithm $algorithm): string {
+                        return hash($algorithm->value, $data);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'hashAlgorithmNamedLikeAnyEnumCase' => [
+                'code' => '<?php
+                    enum Algorithm {
+                        case md5;
+                        case sha256;
+                    }
+
+                    function digest(string $data, Algorithm $algorithm): string {
+                        return hash($algorithm->name, $data);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'authenticatedCipher' => [
                 'code' => '<?php
                     function encrypt(string $data, string $key, string $iv): string {
                         return (string) openssl_encrypt($data, "aes-256-gcm", $key, 0, $iv, $tag);
                     }',
+            ],
+            'cipherOfAnyEnumCase' => [
+                'code' => '<?php
+                    enum Cipher: string {
+                        case Des = "des-ede3-cbc";
+                        case Aes = "aes-256-cbc";
+                    }
+
+                    function encrypt(string $data, string $key, string $iv, Cipher $cipher): string {
+                        return (string) openssl_encrypt($data, $cipher->value, $key, 0, $iv);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'unseededRandomNumbers' => [
                 'code' => '<?php
@@ -118,6 +202,62 @@ final class InsecureCallTest extends TestCase
                 'code' => '<?php
                     function digest(string $data, bool $legacy): string {
                         return hash($legacy ? "md5" : "sha256", $data);
+                    }',
+                'error_message' => 'WeakHash',
+            ],
+            'weakAlgorithmOfOneEnumCase' => [
+                'code' => '<?php
+                    enum Algorithm: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                    }
+
+                    function digest(string $data): string {
+                        return hash(Algorithm::Md5->value, $data);
+                    }',
+                'error_message' => 'WeakHash',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'weakAlgorithmOfOneOfTwoEnumCases' => [
+                'code' => '<?php
+                    enum Algorithm: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    function digest(string $data, bool $legacy): string {
+                        $algorithm = $legacy ? Algorithm::Md5 : Algorithm::Sha256;
+                        return hash($algorithm->value, $data);
+                    }',
+                'error_message' => 'WeakHash',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'weakAlgorithmOfEveryEnumCase' => [
+                'code' => '<?php
+                    enum Algorithm: string {
+                        case Md5 = "md5";
+                        case Sha1 = "sha1";
+                    }
+
+                    function digest(string $data, Algorithm $algorithm): string {
+                        return hash($algorithm->value, $data);
+                    }',
+                'error_message' => 'WeakHash',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'weakAlgorithmOfAPropertyNamedValue' => [
+                'code' => '<?php
+                    final class Algorithm {
+                        /** @var "md5"|"sha256" */
+                        public string $value = "sha256";
+                    }
+
+                    function digest(string $data, Algorithm $algorithm): string {
+                        return hash($algorithm->value, $data);
                     }',
                 'error_message' => 'WeakHash',
             ],
@@ -203,6 +343,104 @@ final class InsecureCallTest extends TestCase
                         (new Document())->loadXML($xml, LIBXML_NOENT);
                     }',
                 'error_message' => 'XmlExternalEntity',
+            ],
+            'xmlReaderXmlSubstitutingEntities' => [
+                'code' => '<?php
+                    XMLReader::XML("<root/>", null, LIBXML_NOENT | LIBXML_DTDLOAD);',
+                'error_message' => 'XmlExternalEntity',
+            ],
+            'xmlReaderOpenLoadingTheDtd' => [
+                'code' => '<?php
+                    function parse(XMLReader $reader, string $uri): void {
+                        $reader->open($uri, null, LIBXML_DTDLOAD);
+                    }',
+                'error_message' => 'XmlExternalEntity',
+            ],
+            'xmlReaderFromStringSubstitutingEntities' => [
+                'code' => '<?php
+                    XMLReader::fromString("<root/>", flags: LIBXML_NOENT);',
+                'error_message' => 'XmlExternalEntity',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'xmlReaderFromUriLoadingTheDtd' => [
+                'code' => '<?php
+                    function parse(string $uri): void {
+                        XMLReader::fromUri($uri, null, LIBXML_DTDLOAD);
+                    }',
+                'error_message' => 'XmlExternalEntity',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'xmlReaderFromStreamSubstitutingEntities' => [
+                'code' => '<?php
+                    /** @param resource $stream */
+                    function parse($stream): void {
+                        XMLReader::fromStream($stream, flags: LIBXML_NOENT);
+                    }',
+                'error_message' => 'XmlExternalEntity',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'xmlReaderEnablingEntitySubstitution' => [
+                'code' => '<?php
+                    function configure(XMLReader $reader): void {
+                        $reader->setParserProperty(XMLReader::SUBST_ENTITIES, true);
+                    }',
+                'error_message' => 'XmlExternalEntity',
+            ],
+            'xmlReaderEnablingDtdLoading' => [
+                'code' => '<?php
+                    function configure(XMLReader $reader): void {
+                        $reader->setParserProperty(XMLReader::LOADDTD, true);
+                    }',
+                'error_message' => 'XmlExternalEntity',
+            ],
+            'xmlReaderEnablingDefaultAttributes' => [
+                'code' => '<?php
+                    function configure(XMLReader $reader): void {
+                        $reader->setParserProperty(XMLReader::DEFAULTATTRS, true);
+                    }',
+                'error_message' => 'XMLReader::DEFAULTATTRS makes the parser load the external DTD',
+            ],
+            'xmlReaderEnablingValidation' => [
+                'code' => '<?php
+                    function configure(XMLReader $reader): void {
+                        $reader->setParserProperty(XMLReader::VALIDATE, true);
+                    }',
+                'error_message' => 'XMLReader::VALIDATE makes the parser load the external DTD',
+            ],
+            'xmlReaderEnablingOneOfSeveralParserProperties' => [
+                'code' => '<?php
+                    function configure(XMLReader $reader, bool $enabled, int $property): void {
+                        $reader->setParserProperty(XMLReader::SUBST_ENTITIES, false);
+                        $reader->setParserProperty(XMLReader::SUBST_ENTITIES, $enabled);
+                        $reader->setParserProperty($property, true);
+                        $reader->setParserProperty($enabled ? XMLReader::LOADDTD : XMLReader::SUBST_ENTITIES, true);
+                    }',
+                'error_message' => 'XmlExternalEntity - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:',
+            ],
+            'xmlReaderSubclassWithNamedFlags' => [
+                'code' => '<?php
+                    final class Reader extends XMLReader {}
+
+                    function parse(string $uri): void {
+                        Reader::open($uri, flags: LIBXML_NOENT);
+                    }',
+                'error_message' => 'XmlExternalEntity',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'xmlReaderSubclassEnablingEntitySubstitution' => [
+                'code' => '<?php
+                    final class Reader extends XMLReader {}
+
+                    function configure(Reader $reader): void {
+                        $reader->setParserProperty(value: true, property: 4);
+                    }',
+                'error_message' => 'XmlExternalEntity',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
         ];
     }
