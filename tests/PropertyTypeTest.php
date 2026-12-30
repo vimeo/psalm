@@ -6034,20 +6034,6 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedPropertyFetch', 'MixedArgument', 'MixedAssignment', 'MixedPropertyAssignment'],
             ],
-            'propertyOfAMixedValueAssignedAfterAConditionOnItIsNoLongerWhatTheConditionSaid' => [
-                'code' => '<?php
-                    /** @param mixed $response */
-                    function f($response, bool $b): void {
-                        if ($response->error === false && $b) {
-                            $response->error = "text";
-                            if ($response->error === "text") {
-                                echo "set";
-                            }
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['MixedPropertyFetch', 'MixedPropertyAssignment'],
-            ],
             'propertyOfACapturedVariablePassedByReferenceByAClosureIsForgottenAfterTheCall' => [
                 'code' => '<?php
                     final class Queue {
@@ -18602,6 +18588,16 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41',
                 'error_levels' => ['MixedPropertyFetch', 'MixedPropertyAssignment'],
+            ],
+            'propertyOfAMixedValueReadAfterItIsAssignedIsAFetchOnTheMixedValue' => [
+                'code' => '<?php
+                    /** @param mixed $response */
+                    function f($response): void {
+                        $response->error = "text";
+                        echo $response->error;
+                    }',
+                'error_message' => 'MixedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30',
+                'error_levels' => ['MixedPropertyAssignment'],
             ],
             'arrayOffsetObjectOfPropertyAssignmentIsNamed' => [
                 'code' => '<?php
