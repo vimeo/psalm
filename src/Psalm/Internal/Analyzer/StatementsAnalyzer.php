@@ -1620,13 +1620,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
         if (!$is_unevaluated) {
             $analysis_result = $this->analyzeStatementOfItsKind($stmt, $context, $global_context);
         } elseif ($this->codebase->reportsUselessCode()) {
-            $issue = new UnevaluatedCode(
-                'Expressions after return/throw/continue',
-                new CodeLocation($this->source, $stmt),
+            IssueBuffer::maybeAdd(
+                new UnevaluatedCode(
+                    'Expressions after return/throw/continue',
+                    new CodeLocation($this->source, $stmt),
+                ),
+                $this->getSuppressedIssues(),
             );
-            $issue->only_unused_code = true;
-
-            IssueBuffer::maybeAdd($issue, $this->getSuppressedIssues());
         }
 
         if ($new_issues !== []) {

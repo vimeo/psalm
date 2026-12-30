@@ -12,7 +12,7 @@ Generate a config file:
 ./vendor/bin/psalm --init
 ```
 
-Psalm will scan your project and figure out an appropriate [error level](error_levels.md) for your codebase. It turns off `findUnusedCode` if unused code detection reports anything, and `ensureOverrideAttribute` if a `#[Override]` attribute is missing, so that you can start with the other issues. It then prints how many issues each of them has, and what the next run reports.
+Psalm will scan your project and figure out an appropriate [error level](error_levels.md) for your codebase. It then prints what the next run reports, and the commands to continue with.
 
 Other ways to create the config file:
 

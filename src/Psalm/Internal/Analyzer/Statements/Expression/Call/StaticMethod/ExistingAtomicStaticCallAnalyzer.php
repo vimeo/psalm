@@ -725,9 +725,7 @@ final class ExistingAtomicStaticCallAnalyzer
         ClassLikeStorage $class_storage,
         int $call_capabilities,
     ): void {
-        $is_discard_reported = NoDiscardAnalyzer::isDiscardReported($context, $method_storage, false);
-
-        if (!$is_discard_reported
+        if (!NoDiscardAnalyzer::isDiscardReported($context, $method_storage, false)
             && !self::isUnusedPureCall(
                 $statements_analyzer->codebase,
                 $context,
@@ -739,14 +737,14 @@ final class ExistingAtomicStaticCallAnalyzer
             return;
         }
 
-        $issue = new UnusedMethodCall(
-            'The call to ' . $cased_method_id . ' is not used',
-            new CodeLocation($statements_analyzer, $stmt_name),
-            (string) $method_id,
+        IssueBuffer::maybeAdd(
+            new UnusedMethodCall(
+                'The call to ' . $cased_method_id . ' is not used',
+                new CodeLocation($statements_analyzer, $stmt_name),
+                (string) $method_id,
+            ),
+            $statements_analyzer->getSuppressedIssues(),
         );
-        $issue->only_unused_code = !$is_discard_reported;
-
-        IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
     }
 
     /**

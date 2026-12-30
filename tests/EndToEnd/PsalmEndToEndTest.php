@@ -17,6 +17,7 @@ use function array_sum;
 use function assert;
 use function basename;
 use function dirname;
+use function escapeshellarg;
 use function fclose;
 use function file_exists;
 use function file_get_contents;
@@ -577,7 +578,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
      * @param list<string> $options
      */
     #[DataProvider('provideOptionsOfTheNextRun')]
-    public function testInitReportsWhatTheNextRunFinds(array $options): void
+    public function testInitReportsWhatTheNextRunFinds(array $options, string $options_of_alter): void
     {
         $project_dir = self::createNestedProject('return $loader;');
         file_put_contents($project_dir . '/src/a.php', <<<'PHP'
@@ -615,27 +616,34 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         }
         preg_match_all('/^    (\d+) (\w+)\R/m', $init->getOutput(), $matches);
 
-        $this->assertNotSame([], $errors, $init->getOutput());
+        // the checks that find most in a new project stay on
+        $this->assertSame(1, $errors['UnusedVariable'] ?? 0, $init->getOutput());
+        $this->assertSame(1, $errors['MissingOverrideAttribute'] ?? 0);
         $this->assertEquals($errors, array_combine($matches[2], array_map(intval(...), $matches[1])));
         $this->assertMatchesRegularExpression(
             '/^The next run.* reports ' . array_sum($errors) . ' errors?:/m',
+            $init->getOutput(),
+        );
+        $this->assertStringContainsString(
+            'psalm' . $options_of_alter . ' --alter --issues=MissingOverrideAttribute    (adds',
             $init->getOutput(),
         );
         $this->assertStringContainsString('psalm --init-ci    (checks pull requests)', $init->getOutput());
     }
 
     /**
-     * @return iterable<string, array{list<string>}>
+     * @return iterable<string, array{list<string>, string}>
      * @psalm-pure
      */
     public static function provideOptionsOfTheNextRun(): iterable
     {
-        yield 'none' => [[]];
-        yield 'options the config does not hold' => [[
-            '--no-taint-analysis',
-            '--php-version=8.2',
-            '--plugin=' . dirname(__DIR__, 2) . '/examples/plugins/PreventFloatAssignmentChecker.php',
-        ]];
+        $plugin = dirname(__DIR__, 2) . '/examples/plugins/PreventFloatAssignmentChecker.php';
+
+        yield 'none' => [[], ''];
+        yield 'options the config does not hold' => [
+            ['--no-taint-analysis', '--php-version=8.3', '--plugin=' . $plugin],
+            ' --php-version=' . escapeshellarg('8.3') . ' --plugin=' . escapeshellarg($plugin),
+        ];
     }
 
     /**

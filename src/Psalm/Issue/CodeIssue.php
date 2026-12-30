@@ -41,13 +41,6 @@ abstract class CodeIssue
     public ?string $group_key = null;
 
     /**
-     * See IssueData::$only_unused_code
-     *
-     * @internal
-     */
-    public bool $only_unused_code = false;
-
-    /**
      * @psalm-mutation-free
      */
     public function __construct(

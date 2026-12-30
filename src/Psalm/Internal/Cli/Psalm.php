@@ -1107,11 +1107,9 @@ final class Psalm
         int $level,
         string $vendor_dir,
         bool $force,
-        ?InitSummary $summary = null,
     ): array {
         try {
             $contents = Creator::getContents($current_dir, $source_dir, $level, $vendor_dir);
-            $contents = $summary?->turnOffChecks($contents) ?? $contents;
         } catch (ConfigCreationException $e) {
             fwrite(STDERR, $e->getMessage() . PHP_EOL);
             exit(1);
@@ -1365,7 +1363,6 @@ final class Psalm
             $init_level,
             $vendor_dir,
             isset($options['force']),
-            $summary,
         );
 
         echo 'Created ' . $config_name . ' with errorLevel ' . $init_level
@@ -1373,10 +1370,12 @@ final class Psalm
             . '; 1 is the strictest, 8 the most lenient)' . PHP_EOL
             . self::getInitLevelNote($init_level)
             . $summary->render(
-                $config_name,
                 $contents,
                 $config->getPluginNames(),
                 InitSummary::getNextCommand($options),
+                InitSummary::getNextCommand(
+                    array_intersect_key($options, ['r' => true, 'php-version' => true, 'plugin' => true]),
+                ),
                 file_exists($current_dir . DIRECTORY_SEPARATOR . '.github' . DIRECTORY_SEPARATOR . 'workflows'
                     . DIRECTORY_SEPARATOR . 'psalm.yml')
                     ? null

@@ -583,14 +583,14 @@ final class NewAnalyzer extends CallAnalyzer
             ? 'anonymous ' . ($stmt->class->extends ? $stmt->class->extends->toString() : 'class')
             : $fq_class_name;
 
-        $issue = new UnusedMethodCall(
-            'The ' . $class_description . ' instance created here is never thrown or used',
-            new CodeLocation($statements_analyzer, $stmt),
-            (string) $method_id,
+        IssueBuffer::maybeAdd(
+            new UnusedMethodCall(
+                'The ' . $class_description . ' instance created here is never thrown or used',
+                new CodeLocation($statements_analyzer, $stmt),
+                (string) $method_id,
+            ),
+            $statements_analyzer->getSuppressedIssues(),
         );
-        $issue->only_unused_code = true;
-
-        IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
     }
 
     /**
