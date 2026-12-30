@@ -1006,7 +1006,6 @@
       <code><![CDATA[self::$issues]]></code>
       <code><![CDATA[self::$issues]]></code>
       <code><![CDATA[self::$issues]]></code>
-      <code><![CDATA[self::$issues]]></code>
     </ImpureStaticProperty>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[empty(self::$method_param_uses[$method_id][$offset])]]></code>
@@ -1246,11 +1245,6 @@
       <code><![CDATA[self::$issues_data]]></code>
       <code><![CDATA[self::$issues_data]]></code>
       <code><![CDATA[self::$issues_data]]></code>
-      <code><![CDATA[self::$issues_data]]></code>
-      <code><![CDATA[self::$issues_data]]></code>
-      <code><![CDATA[self::$issues_data]]></code>
-      <code><![CDATA[self::$issues_data]]></code>
-      <code><![CDATA[self::$issues_data]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
@@ -1259,7 +1253,6 @@
       <code><![CDATA[self::$recorded_issues]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
-      <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$recording_level]]></code>
