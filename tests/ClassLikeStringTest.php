@@ -671,6 +671,29 @@ final class ClassLikeStringTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'newTemplatedClassStringWithTheArgumentsOfItsBoundIsTheTemplate' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class C {
+                        public function __construct(string $val) {}
+                    }
+
+                    class D extends C {}
+
+                    /**
+                     * @template T of C
+                     * @param class-string<T> $c
+                     * @return T
+                     */
+                    function create(string $c): C {
+                        return new $c("a");
+                    }
+
+                    $d = create(D::class);',
+                'assertions' => [
+                    '$d===' => 'D',
+                ],
+            ],
             'isAWithStringsNarrowsBothTheObjectsAndTheClassStringsOfAUnion' => [
                 'code' => '<?php
                     interface X {
@@ -3529,6 +3552,40 @@ final class ClassLikeStringTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'constructorArgumentOfATemplatedClassString' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class C {
+                        public function __construct(string $val) {}
+                    }
+
+                    /**
+                     * @template T of C
+                     * @param class-string<T> $c
+                     * @return T
+                     */
+                    function create(string $c): C {
+                        return new $c(5);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'missingConstructorArgumentOfATemplatedClassString' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class C {
+                        public function __construct(string $val) {}
+                    }
+
+                    /**
+                     * @template T of C
+                     * @param class-string<T> $c
+                     * @return T
+                     */
+                    function create(string $c): C {
+                        return new $c();
+                    }',
+                'error_message' => 'TooFewArguments',
+            ],
             'classStringOfUnionTypeParameterRejectsAClassOutsideTheBound' => [
                 'code' => '<?php
                     final class A {}
