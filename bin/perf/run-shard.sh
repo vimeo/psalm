@@ -205,8 +205,8 @@ boot_failure() {
     LC_ALL=C awk '{ gsub(/\033\[[0-9;]*m|\r/, "") }
         /^(ERROR|SECURITY|INFO): [A-Za-z0-9]+( \[\*\])? - / { exit }
         sub(/^Warning: Laravel plugin: application bootstrap failed partway: /, "") {
-            while ($0 == "" && (getline) > 0) {} # the message can start on a later line
-            print "Laravel boot failed partway: " (/^Warning: / ? "" : substr($0, 1, 200)); exit
+            for (m = $0; m == "" && (getline) > 0 && !/^Warning: /; m = $0) {} # it can start on a later line
+            print "Laravel boot failed partway: " substr(m, 1, 200); exit
         }' "$1"
 }
 
@@ -319,7 +319,7 @@ aggregate() {
             cpu: (if $ok then map(select(.status == "ok" and .cpu != null) | .cpu) | min else $d.cpu end),
             max_rss_kb: $d.max_rss_kb, exit_code: $d.exit_code,
             runs: map({status, wall, cpu}), cpu_model: $cpu, issue_count: null, log_tail: $d.log_tail,
-            plugin_warning: $d.plugin_warning
+            plugin_warning: (map(.plugin_warning // empty)[0])
         }' "$RUNDIR/$1"-[0-9].json
 }
 
