@@ -4306,7 +4306,7 @@ final class AssignmentAnalyzer
 
         $assign_var->setAttribute(InstancePropertyAssignmentAnalyzer::WRITE_CHARGED, false);
 
-        if ($prop_name) {
+        if ($prop_name !== null) {
             InstancePropertyAssignmentAnalyzer::analyze(
                 $statements_analyzer,
                 $assign_var,

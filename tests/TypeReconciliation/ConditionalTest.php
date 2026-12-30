@@ -2236,6 +2236,73 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'callWithAParamOutComparedWithTrueInAnIfIsAnalysedOnce' => [
+                'code' => '<?php
+                    /** @param-out string $value */
+                    function convert(int &$value): bool {
+                        $value = "a";
+                        return true;
+                    }
+
+                    /** @param resource $file */
+                    function close($file): bool {
+                        if (fclose($file) === true) {
+                            return true;
+                        }
+
+                        return false;
+                    }
+
+                    function trueOnTheLeft(int $i): string {
+                        if (true === convert($i)) {
+                            return $i;
+                        }
+
+                        return "";
+                    }
+
+                    function loose(int $i): string {
+                        if (convert($i) == true) {
+                            return $i;
+                        }
+
+                        return "";
+                    }
+
+                    function inAnElseif(int $i, bool $b): string {
+                        if ($b) {
+                            return "";
+                        } elseif (convert($i) === true) {
+                            return $i;
+                        }
+
+                        return "";
+                    }
+
+                    function negated(int $i): string {
+                        if (!(convert($i) === true)) {
+                            return "";
+                        }
+
+                        return $i;
+                    }
+
+                    function conjunction(?string $a, ?string $b): string {
+                        if (($a !== null && $b !== null) === true) {
+                            return $a . $b;
+                        }
+
+                        return "";
+                    }
+
+                    function assigned(?string $a): string {
+                        if ((($c = $a) !== null) === true) {
+                            return $c;
+                        }
+
+                        return "";
+                    }',
+            ],
             'leavingIfKeepsWhatItsConditionChanged' => [
                 'code' => '<?php
                     final class A {
@@ -15239,6 +15306,28 @@ final class ConditionalTest extends TestCase
                     }',
                 'error_message' => 'PossiblyNullReference',
                 'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'repeatedNullsafeOnMixedIsRedundantAndNoParadox' => [
+                'code' => '<?php
+                    function isMiddle(mixed $row): bool {
+                        return $row->rank?->level >= 50 && $row->rank?->level < 80;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:60 - $row->rank is not null has already been asserted',
+                'error_levels' => ['MixedPropertyFetch'],
+                'php_version' => '8.0',
+            ],
+            'nullsafeOnMixedAfterItsNullCheckIsRedundantAndNoParadox' => [
+                'code' => '<?php
+                    function f(mixed $row): void {
+                        if ($row === null) {
+                            return;
+                        }
+
+                        $row?->m();
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - $row is not null has already been asserted',
+                'error_levels' => ['MixedMethodCall'],
                 'php_version' => '8.0',
             ],
             'shortTernaryWithAnotherConditionKeepsTheVarNullable' => [

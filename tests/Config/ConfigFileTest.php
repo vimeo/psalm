@@ -19,6 +19,7 @@ use function file_get_contents;
 use function file_put_contents;
 use function getcwd;
 use function sprintf;
+use function strlen;
 use function sys_get_temp_dir;
 use function tempnam;
 use function trim;
@@ -615,6 +616,41 @@ final class ConfigFileTest extends DeferredAnalyzerTestCase
             'Element "disableExtensions" is deprecated',
             $config->config_issues[0]->message,
         );
+    }
+
+    #[DataProvider('providerDeprecatedElement')]
+    public function testPositionOfADeprecatedElement(string $before_name, string $name, string $after_name): void
+    {
+        $before_name = '<?xml version="1.0"?>
+            <psalm xmlns="https://getpsalm.org/schema/config" xmlns:p="https://getpsalm.org/schema/config">
+            ' . $before_name;
+        file_put_contents($this->file_path, $before_name . $name . $after_name . '</psalm>');
+
+        $config = (new ConfigFile((string) getcwd(), $this->file_path))->getConfig();
+
+        $this->assertCount(1, $config->config_issues);
+        $location = $config->config_issues[0]->code_location;
+        $this->assertSame(strlen($before_name), $location->raw_file_start);
+        $this->assertSame(strlen($before_name . $name) - 1, $location->raw_file_end);
+    }
+
+    /**
+     * @return array<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function providerDeprecatedElement(): array
+    {
+        $name = 'disableExtensions';
+        $extension = '<extension name="pdo"/>';
+
+        return [
+            'startTagOnOneLine' => ['<', $name, ">\n$extension\n</$name>"],
+            'startTagOnTwoLines' => ['<', $name, "\n>\n$extension\n</$name>"],
+            'startTagOnTwoLinesWithTheEndTag' => ['<', $name, "\n>$extension</$name>"],
+            'startTagInACommentBefore' => ["<!-- <$name> --><", $name, ">$extension</$name>"],
+            'startTagInACommentAfter' => ['<', $name, ">$extension</$name><!-- <$name> -->"],
+            'prefixedName' => ['<', "p:$name", "><p:extension name=\"pdo\"/></p:$name>"],
+        ];
     }
 
     public function testInvalidExtension(): void

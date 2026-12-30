@@ -138,7 +138,6 @@ use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
-use function strpos;
 use function strrpos;
 use function strtolower;
 use function strval;
@@ -1036,7 +1035,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 'UndefinedMethod',
                 'PossiblyUndefinedMethod',
             ]);
-        } elseif ($cased_method_id && strpos($cased_method_id, '__destruct')) {
+        } elseif ($cased_method_id !== null && str_ends_with($cased_method_id, '::__destruct')) {
             $statements_analyzer->addSuppressedIssues([
                 'InvalidPropertyAssignmentValue',
                 'PossiblyNullPropertyAssignmentValue',
