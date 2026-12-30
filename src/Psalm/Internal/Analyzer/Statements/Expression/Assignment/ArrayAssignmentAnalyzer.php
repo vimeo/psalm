@@ -1561,6 +1561,7 @@ final class ArrayAssignmentAnalyzer
         Union $written_type,
         bool $has_several_keys,
         ?Union $rest_type,
+        bool $in_loop,
         bool $is_list = false,
         bool $writes_each_rest_key = false,
     ): Union {
@@ -1570,9 +1571,9 @@ final class ArrayAssignmentAnalyzer
 
         if ($item_type->possibly_undefined && !$item_type->isNever()) {
             // a loop over the keys writes each of them, a list is one only with the items before
-            return $is_list
-                ? Type::combineUnionTypes($item_type, $written_type, $codebase)->setPossiblyUndefined(true)
-                : $written_type;
+            return $in_loop && !$is_list
+                ? $written_type
+                : Type::combineUnionTypes($item_type, $written_type, $codebase)->setPossiblyUndefined(true);
         }
 
         if ($item_type->isNever()) {
@@ -1842,6 +1843,7 @@ final class ArrayAssignmentAnalyzer
                     $current_type,
                     $key_values,
                     $has_several_keys,
+                    $in_loop,
                 ) as $written_type) {
                     $types[$written_type->getKey()] = $written_type;
                 }
@@ -1872,6 +1874,7 @@ final class ArrayAssignmentAnalyzer
                                 : null) ?? $current_type,
                             $has_several_keys,
                             $type->fallback_params[1] ?? null,
+                            $in_loop,
                             $type->is_list,
                             // a loop over the keys writes each of them, and the rest takes back a key a pass added
                             $in_loop && !$type->is_list && $type->fallback_params !== null,
@@ -1890,6 +1893,7 @@ final class ArrayAssignmentAnalyzer
                                 : null) ?? $current_type,
                             true,
                             $type->fallback_params[1] ?? null,
+                            $in_loop,
                         );
                         $leaves_a_gap = $leaves_a_gap || (is_int($key_value->value)
                             && $key_value->value > 0
@@ -1915,6 +1919,11 @@ final class ArrayAssignmentAnalyzer
                     );
                 } else {
                     $type = $type->setProperties($properties);
+                }
+
+                // whichever of the keys is written, the shape has an item
+                if ($has_matching_objectlike_property && $type instanceof TKeyedArray) {
+                    $type = $type->setNonEmpty();
                 }
             } elseif ($type instanceof TClassStringMap
                 && self::isItemOfClassStringMap($codebase, $type, $key_values, $current_type)
@@ -2041,6 +2050,7 @@ final class ArrayAssignmentAnalyzer
         Union $current_type,
         array $key_values,
         bool $has_several_keys,
+        bool $in_loop,
     ): array {
         if (!$has_several_keys) {
             $written_type = TypeCombiner::writeItemOfEachShape(
@@ -2065,6 +2075,7 @@ final class ArrayAssignmentAnalyzer
                     $current_type,
                     $has_several_keys,
                     null,
+                    $in_loop,
                 );
             }
             $written_shapes[] = $shape->setProperties($properties);
