@@ -153,11 +153,44 @@ final class SuperGlobalsTest extends TestCase
                     /** @psalm-check-type-exact $http_response_header = non-empty-list<non-falsy-string>|null */;
                 }
 
-                function statusAfterALocalFile(string $url): string {
+                function hmacOfAUrl(string $url): void {
+                    $http_response_header = null;
+                    hash_hmac_file("sha256", $url, "key");
+                    /** @psalm-check-type-exact $http_response_header = non-empty-list<non-falsy-string>|null */;
+                }
+
+                function urlInAFilter(string $url): void {
+                    $http_response_header = null;
+                    file_get_contents("php://filter/resource=" . $url);
+                    /** @psalm-check-type-exact $http_response_header = non-empty-list<non-falsy-string>|null */;
+                }
+
+                function compressedUrl(string $url): void {
+                    $http_response_header = null;
+                    file_get_contents("compress.zlib://$url");
+                    /** @psalm-check-type-exact $http_response_header = non-empty-list<non-falsy-string>|null */;
+                }
+
+                function pageOfAHost(string $page): void {
+                    $http_response_header = null;
+                    file_get_contents("https://example.com/$page");
+                    /** @psalm-check-type-exact $http_response_header = non-empty-list<non-falsy-string>|null */;
+                }
+
+                function startOfAUrl(string $url): void {
+                    $http_response_header = null;
+                    file_get_contents("ht" . $url);
+                    /** @psalm-check-type-exact $http_response_header = non-empty-list<non-falsy-string>|null */;
+                }
+
+                function statusAfterALocalFile(string $url, string $name, int $max): string {
                     file_get_contents($url);
                     if (isset($http_response_header[1])) {
                         file_get_contents(__FILE__);
                         hash_file("sha256", __FILE__);
+                        file_get_contents(__DIR__ . "/" . $name);
+                        file_get_contents("/var/cache/$name.json");
+                        fopen("php://temp/maxmemory:" . $max, "r");
                         return $http_response_header[1];
                     }
                     return "";

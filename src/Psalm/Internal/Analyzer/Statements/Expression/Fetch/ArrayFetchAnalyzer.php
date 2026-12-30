@@ -995,7 +995,7 @@ final class ArrayFetchAnalyzer
      *
      * @psalm-capabilities read-props
      */
-    private static function getLiteralStart(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): ?string
+    public static function getLiteralStart(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): ?string
     {
         $type = $statements_analyzer->node_data->getType($expr);
 

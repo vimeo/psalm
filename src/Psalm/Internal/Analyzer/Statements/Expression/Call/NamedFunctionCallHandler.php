@@ -77,6 +77,7 @@ use function ltrim;
 use function preg_match;
 use function preg_split;
 use function str_starts_with;
+use function stripos;
 use function strlen;
 use function strpbrk;
 use function strtolower;
@@ -108,6 +109,7 @@ final class NamedFunctionCallHandler
         'get_meta_tags' => 0,
         'getimagesize' => 0,
         'hash_file' => 1,
+        'hash_hmac_file' => 1,
         'md5_file' => 0,
         'readfile' => 0,
         'sha1_file' => 0,
@@ -561,11 +563,21 @@ final class NamedFunctionCallHandler
     {
         $type = $arg ? $statements_analyzer->node_data->getType($arg->value) : null;
 
-        return $type === null
-            || !$type->allStringLiterals()
-            || array_any(
+        if ($type !== null && $type->allStringLiterals()) {
+            return array_any(
                 $type->getLiteralStrings(),
                 static fn(TLiteralString $literal): bool => preg_match('#https?://#i', $literal->value) === 1,
+            );
+        }
+
+        $start = $arg ? ArrayFetchAnalyzer::getLiteralStart($statements_analyzer, $arg->value) : null;
+
+        return $start === null
+            || preg_match('#https?://|^php://filter|^compress\.#i', $start) === 1
+            // too short to tell
+            || array_any(
+                ['http://', 'https://', 'php://filter', 'compress.'],
+                static fn(string $url_start): bool => stripos($url_start, $start) === 0,
             );
     }
 
