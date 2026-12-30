@@ -69,7 +69,8 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     #[Override]
     protected function mixedCoercion(TypeComparisonResult $result): ?CodeIssue
     {
-        if ($result->type_coerced_from_as_mixed) {
+        // the mixed part is reported on its own
+        if ($result->type_coerced_from_as_mixed || $this->hasAMixedPartAndAPartThatFits()) {
             return null;
         }
 
