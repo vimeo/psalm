@@ -2236,6 +2236,73 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'callWithAParamOutComparedWithTrueInAnIfIsAnalysedOnce' => [
+                'code' => '<?php
+                    /** @param-out string $value */
+                    function convert(int &$value): bool {
+                        $value = "a";
+                        return true;
+                    }
+
+                    /** @param resource $file */
+                    function close($file): bool {
+                        if (fclose($file) === true) {
+                            return true;
+                        }
+
+                        return false;
+                    }
+
+                    function trueOnTheLeft(int $i): string {
+                        if (true === convert($i)) {
+                            return $i;
+                        }
+
+                        return "";
+                    }
+
+                    function loose(int $i): string {
+                        if (convert($i) == true) {
+                            return $i;
+                        }
+
+                        return "";
+                    }
+
+                    function inAnElseif(int $i, bool $b): string {
+                        if ($b) {
+                            return "";
+                        } elseif (convert($i) === true) {
+                            return $i;
+                        }
+
+                        return "";
+                    }
+
+                    function negated(int $i): string {
+                        if (!(convert($i) === true)) {
+                            return "";
+                        }
+
+                        return $i;
+                    }
+
+                    function conjunction(?string $a, ?string $b): string {
+                        if (($a !== null && $b !== null) === true) {
+                            return $a . $b;
+                        }
+
+                        return "";
+                    }
+
+                    function assigned(?string $a): string {
+                        if ((($c = $a) !== null) === true) {
+                            return $c;
+                        }
+
+                        return "";
+                    }',
+            ],
             'leavingIfKeepsWhatItsConditionChanged' => [
                 'code' => '<?php
                     final class A {
