@@ -261,8 +261,8 @@ final class InsecureCallAnalyzer
     }
 
     /**
-     * The first literal string the argument can be that matches $weak_pattern. The value of any case of an enum isn't
-     * weak when one of its cases is strong: the code that chooses the case is.
+     * The first literal string the argument can be that matches $weak_pattern. The name or value of any case of an enum
+     * isn't weak when one of its cases is strong: the code that chooses the case is.
      *
      * @param non-empty-string $weak_pattern
      * @psalm-capabilities read-props
@@ -293,7 +293,8 @@ final class InsecureCallAnalyzer
     }
 
     /**
-     * Whether $expr is the value of an enum whose case isn't known: `$algorithm->value`, not `Algorithm::Md5->value`
+     * Whether $expr is the name or value of an enum whose case isn't known: `$algorithm->value`, not
+     * `Algorithm::Md5->value`
      *
      * @psalm-capabilities read-props
      */
@@ -303,7 +304,7 @@ final class InsecureCallAnalyzer
     ): bool {
         if (!$expr instanceof PhpParser\Node\Expr\PropertyFetch
             || !$expr->name instanceof PhpParser\Node\Identifier
-            || $expr->name->name !== 'value'
+            || !in_array($expr->name->name, ['name', 'value'], true)
         ) {
             return false;
         }
