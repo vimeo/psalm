@@ -237,7 +237,10 @@ final class ElseIfAnalyzer
 
             [$elseif_context->vars_in_scope, $elseif_context->references_in_scope] = Reconciler::reconcileKeyedTypes(
                 $reconcilable_elseif_types,
-                AndAnalyzer::removeAssertionsCheckedByTheAnd($elseif->cond, $active_elseif_types),
+                AndAnalyzer::removeIssetOfAssignedItems(
+                    AndAnalyzer::removeAssertionsCheckedByTheAnd($elseif->cond, $active_elseif_types),
+                    $assigned_in_conditional_var_ids,
+                ),
                 $elseif_context->vars_in_scope,
                 $elseif_context->references_in_scope,
                 $newly_reconciled_var_ids,
@@ -254,7 +257,7 @@ final class ElseIfAnalyzer
                 ),
             );
 
-            if ($newly_reconciled_var_ids) {
+            if ($newly_reconciled_var_ids !== []) {
                 IfAnalyzer::forgetWhatDependsOnReconciledVars(
                     $statements_analyzer,
                     $elseif_context,

@@ -737,7 +737,7 @@ final class CacheTest extends TestCase
     /** A warm run takes what each library stub declares from the index of the run before, if the stubs are the same */
     public function testLibraryStubIndexIsReadForTheSameStubs(): void
     {
-        $index = ['/stubs/vendor/package.phpstub' => [['Vendor\Client'], ['vendor\get']]];
+        $index = ['/stubs/vendor/package.phpstub' => [['Vendor\Client'], ['vendor\get'], null]];
         $this->newParserCacheProvider()->saveLibraryStubIndex('/stubs', 'hash of the stubs', $index);
 
         // A fresh instance, so the in-memory cache cannot mask a bad disk read
@@ -1082,8 +1082,9 @@ final class CacheTest extends TestCase
             (new ClassLikeStorageCacheProvider($config, ''))
                 ->writeToCache($codebase->classlike_storage_provider->get('D'), $file_path, $code);
 
-            self::assertNotNull((new FileStorageCacheProvider($config, ''))->getLatestFromCache($file_path, $code));
-            self::assertNotNull(
+            self::assertInstanceOf(FileStorage::class, (new FileStorageCacheProvider($config, ''))->getLatestFromCache($file_path, $code));
+            self::assertInstanceOf(
+                ClassLikeStorage::class,
                 (new ClassLikeStorageCacheProvider($config, ''))->getLatestFromCache('d', $file_path, $code),
             );
         });
@@ -1496,7 +1497,7 @@ final class CacheTest extends TestCase
         }
 
         $this->newCache()->saveItem(self::KEY, 'written', 'hash');
-        // what --clear-cache deleting the lock between is_file() and fopen() looks like to the reader
+        // the reader cannot open it either once --clear-cache has deleted it
         chmod($this->entryDirectory() . '/lock', 0o000);
 
         $cache = null;

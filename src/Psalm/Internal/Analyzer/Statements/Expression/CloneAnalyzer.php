@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibit
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableBounds;
@@ -103,7 +104,10 @@ final class CloneAnalyzer
         $location = new CodeLocation($statements_analyzer, $stmt);
 
         // Below PHP 8.5 this is a compile error; still analyze for tooling.
-        if ($statements_analyzer->codebase->analysis_php_version_id < 8_05_00) {
+        if (StatementsProvider::getPhpVersionIdOfFile(
+            $statements_analyzer->codebase,
+            $statements_analyzer->getFilePath(),
+        ) < 8_05_00) {
             IssueBuffer::maybeAdd(
                 new ParseError(
                     'Calling clone() as a function with arguments requires PHP 8.5',
@@ -399,6 +403,12 @@ final class CloneAnalyzer
             );
         }
 
+        if ($clone_type->isNever()) {
+            ExpressionAnalyzer::reportNoValue($statements_analyzer, $clone_type, $stmt, 'clone');
+
+            return null;
+        }
+
         if ($invalid_clone !== null) {
             $message = 'Cannot clone ' . $invalid_clone;
 
@@ -479,6 +489,17 @@ final class CloneAnalyzer
             || $with_properties_type->hasTemplate()
         ) {
             return true;
+        }
+
+        if ($with_properties_type->isNever()) {
+            ExpressionAnalyzer::reportNoValue(
+                $statements_analyzer,
+                $with_properties_type,
+                $with_properties_arg->value,
+                'argument',
+            );
+
+            return false;
         }
 
         IssueBuffer::maybeAdd(

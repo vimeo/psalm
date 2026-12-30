@@ -87,13 +87,11 @@ final class MismatchReasonPrinter
      */
     private static function leaveOutOthers(array $reasons): bool
     {
-        foreach ($reasons as $reason) {
-            if ($reason->among_others || ($reason->because !== null && self::leaveOutOthers($reason->because))) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $reasons,
+            static fn(MismatchReason $reason): bool => $reason->among_others
+                || ($reason->because !== null && self::leaveOutOthers($reason->because)),
+        );
     }
 
     /**

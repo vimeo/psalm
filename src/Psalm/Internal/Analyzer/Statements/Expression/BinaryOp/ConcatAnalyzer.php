@@ -716,13 +716,11 @@ final class ConcatAnalyzer
      */
     public static function hasNonStringTemplateParam(Union $type): bool
     {
-        foreach (self::getAtomicTypesOfTemplatesWithABound(array_values($type->getAtomicTypes())) as $atomic_type) {
-            if ($atomic_type instanceof TTemplateParam && !$atomic_type->as->isString()) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            self::getAtomicTypesOfTemplatesWithABound(array_values($type->getAtomicTypes())),
+            static fn(Atomic $atomic_type): bool => $atomic_type instanceof TTemplateParam
+                && !$atomic_type->as->isString(),
+        );
     }
 
     /**

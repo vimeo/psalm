@@ -52,6 +52,7 @@ use RuntimeException;
 use UnexpectedValueException;
 use WeakMap;
 
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_keys;
@@ -323,9 +324,12 @@ final class IssueBuffer
             return;
         }
 
-        $taint_analysis = $codebase->taint_flow_graph !== null;
+        $tracks_taints = $codebase->config->trackTaintsInPath($file_path);
 
         foreach ($suppressed_issues as $offset => $issue_type) {
+            // no suppression of an unsuppressible issue is used, also not in a file the taint analysis ignores
+            $taint_analysis = $codebase->taint_flow_graph !== null
+                && ($tracks_taints || !$codebase->config->isSuppressible($issue_type));
             self::addUnusedSuppression($file_path, $offset, $issue_type, $taint_analysis);
         }
     }
@@ -967,6 +971,18 @@ final class IssueBuffer
     }
 
     /**
+     * Forgets the suppressions used since getUsedSuppressions() returned these
+     *
+     * @internal
+     * @param array<string, array<int, bool>> $used_suppressions
+     * @psalm-capabilities write-globals
+     */
+    public static function restoreUsedSuppressions(array $used_suppressions): void
+    {
+        self::$used_suppressions = $used_suppressions;
+    }
+
+    /**
      * @param array<string, array<int, bool>> $used_suppressions
      * @psalm-external-mutation-free
      */
@@ -1382,6 +1398,7 @@ final class IssueBuffer
         // runs), so cached taint sinks/sources keep matching after the analysis is reused from cache.
         if (!$stopped) {
             $project_analyzer->persistCustomTaints();
+            $project_analyzer->project_cache_provider?->collectGarbage($start_time);
         }
 
         $min_type_coverage = $codebase->config->min_type_coverage;
@@ -1610,13 +1627,10 @@ final class IssueBuffer
      */
     public static function hasSarifReport(array $generated_report_options): bool
     {
-        foreach ($generated_report_options as $report_options) {
-            if ($report_options->format === Report::TYPE_SARIF) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $generated_report_options,
+            static fn(ReportOptions $report_options): bool => $report_options->format === Report::TYPE_SARIF,
+        );
     }
 
     /**
@@ -1709,7 +1723,8 @@ final class IssueBuffer
 
         if ($use_color) {
             // top and bottom sides of the color block
-            $paddingTop = $paddingBottom = str_repeat(' ', $blockSize);
+            $paddingTop = str_repeat(' ', $blockSize);
+            $paddingBottom = $paddingTop;
 
             // background color, 42 = green
             $background = "42";

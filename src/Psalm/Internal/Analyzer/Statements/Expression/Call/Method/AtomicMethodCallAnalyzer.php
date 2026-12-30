@@ -539,26 +539,10 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         // a named member resolves the method: `object{a: int}&Foo` is called as `Foo&object{a: int}` is
-        if ($lhs_type_part instanceof TObjectWithProperties && $lhs_type_part->extra_types) {
-            $extra_types = $lhs_type_part->extra_types;
-            $named_object = null;
-
-            foreach ($extra_types as $key => $extra_type) {
-                if ($extra_type instanceof TNamedObject) {
-                    $named_object = $extra_type;
-                    unset($extra_types[$key]);
-                    break;
-                }
-            }
-
-            if ($named_object) {
-                // the shape stays a member: it holds what `method_exists()` and `static` need to know of the receiver
-                $shape = $lhs_type_part->setIntersectionTypes([]);
-                $lhs_type_part = $named_object->setIntersectionTypes([
-                    ...$named_object->getIntersectionTypes(),
-                    $shape->getKey() => $shape,
-                    ...$extra_types,
-                ]);
+        if ($lhs_type_part instanceof TObjectWithProperties) {
+            $named_object = $lhs_type_part->getIntersectionWithClassFirst();
+            if ($named_object instanceof TNamedObject) {
+                $lhs_type_part = $named_object;
                 $static_type ??= $lhs_type_part;
             }
         }
@@ -1134,6 +1118,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $result->too_many_arguments = $intersection_result->too_many_arguments;
             $result->too_many_arguments_method_ids = $intersection_result->too_many_arguments_method_ids;
             $result->magic_call_classes += $intersection_result->magic_call_classes;
+            // the object has one method, which does no more than any part of its type allows
+            $result->target_may_have_effect = $intersection_result->target_may_have_effect;
             $intersects_with_missing_class = $intersects_with_missing_class
                 || $intersection_result->has_missing_class;
 
@@ -1170,13 +1156,14 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         MethodIdentifier $method_id,
         array $intersection_siblings,
     ): bool {
-        foreach (self::getIntersectionMethodIds($codebase, $method_id, $intersection_siblings) as $sibling_method_id) {
-            if (MethodAnalyzer::isMethodVisible($sibling_method_id, $context, $statements_analyzer)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            self::getIntersectionMethodIds($codebase, $method_id, $intersection_siblings),
+            static fn(MethodIdentifier $sibling_method_id): bool => MethodAnalyzer::isMethodVisible(
+                $sibling_method_id,
+                $context,
+                $statements_analyzer,
+            ),
+        );
     }
 
     /**
@@ -1263,6 +1250,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             case TNull::class:
             case TFalse::class:
                 // handled above
+                $result->target_may_have_effect = false;
+
                 return;
 
             case TTemplateParam::class:
@@ -1276,6 +1265,10 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $statements_analyzer->countMixed($context, true);
 
                 $result->has_mixed_method_call = true;
+
+                if ($lhs_type_part instanceof TNever) {
+                    $result->target_may_have_effect = false;
+                }
 
                 if ($lhs_type_part instanceof TObjectWithProperties
                     && $stmt->name instanceof PhpParser\Node\Identifier
@@ -1355,6 +1348,12 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
             default:
                 $result->invalid_method_call_types[] = (string)$lhs_type_part;
+
+                // an `iterable` may be a generator
+                if (!self::mayBeAnObject($lhs_type_part)) {
+                    $result->target_may_have_effect = false;
+                }
+
                 return;
         }
     }

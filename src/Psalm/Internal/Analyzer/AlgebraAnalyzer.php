@@ -11,6 +11,7 @@ use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -312,7 +313,16 @@ final class AlgebraAnalyzer
         }
 
         $operand_formulas = null;
-        $implying_formula = $formula_1;
+
+        // what was established of a variable the condition assigns is about its old value
+        $implying_formula = $formula_2_is_of_stmt
+            ? FormulaGenerator::withoutClausesOfVarsAssignedIn(
+                $formula_1,
+                $stmt,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer->node_data,
+            )
+            : $formula_1;
 
         try {
             $negated_formula2 = Algebra::negateFormula($formula_2, true);
@@ -329,20 +339,17 @@ final class AlgebraAnalyzer
             }
 
             $negated_formula2 = array_merge(...array_column($operand_formulas, 1));
-
-            // what was established of a variable an operand assigns is about its old value
-            $implying_formula = FormulaGenerator::withoutClausesOfVarsAssignedIn(
-                $formula_1,
-                $stmt,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer->node_data,
-            );
         }
 
         $implication = self::findImplication($implying_formula, $negated_formula2);
 
         if ($implication !== null) {
-            self::reportParadox($statements_analyzer, $stmt, $implication[0], $implication[1]);
+            // a `?->` whose receiver is known not to be null is redundant, as it is where the type tells so
+            if ($stmt->getAttribute(NullsafeAnalyzer::NULL_CHECK_ATTRIBUTE) === true) {
+                self::reportAlreadyAsserted($statements_analyzer, $stmt, $implication[1]);
+            } else {
+                self::reportParadox($statements_analyzer, $stmt, $implication[0], $implication[1]);
+            }
 
             return;
         }
@@ -386,16 +393,7 @@ final class AlgebraAnalyzer
                 && !self::hasUnidentifiedPossibility($clause)
                 && !self::testsSymbolCheckVar($clause)
             ) {
-                $clause_string = (string) $clause;
-
-                IssueBuffer::maybeAdd(
-                    new RedundantCondition(
-                        $clause_string . ' has already been asserted',
-                        new CodeLocation($statements_analyzer, $stmt),
-                        'already asserted ' . $clause_string,
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
+                self::reportAlreadyAsserted($statements_analyzer, $stmt, $clause);
             }
 
             $asserted_hashes[$clause->hash] = true;
@@ -624,6 +622,26 @@ final class AlgebraAnalyzer
         return null;
     }
 
+    private static function reportAlreadyAsserted(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        Clause $clause,
+    ): void {
+        $clause_string = ExpressionIdentifier::nameMethodsAsWritten(
+            (string) $clause,
+            $statements_analyzer->getFilePath(),
+        );
+
+        IssueBuffer::maybeAdd(
+            new RedundantCondition(
+                $clause_string . ' has already been asserted',
+                new CodeLocation($statements_analyzer, $stmt),
+                'already asserted ' . $clause_string,
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
     private static function reportParadox(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $stmt,
@@ -640,8 +658,11 @@ final class AlgebraAnalyzer
 
         IssueBuffer::maybeAdd(
             new ParadoxicalCondition(
-                'Condition ' . $condition
-                    . ' contradicts a previously-established condition (' . (string) $clause_1 . ')',
+                ExpressionIdentifier::nameMethodsAsWritten(
+                    'Condition ' . $condition
+                        . ' contradicts a previously-established condition (' . (string) $clause_1 . ')',
+                    $statements_analyzer->getFilePath(),
+                ),
                 new CodeLocation($statements_analyzer, $stmt),
             ),
             $statements_analyzer->getSuppressedIssues(),

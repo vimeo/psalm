@@ -59,7 +59,7 @@ final class Reflection
     private static array $builtin_functions = [];
 
     /**
-     * @psalm-mutation-free
+     * @psalm-capabilities write-globals
      */
     public function __construct(
         private readonly ClassLikeStorageProvider $storage_provider,
@@ -158,8 +158,10 @@ final class Reflection
 
             $property->has_default = $reflected_property->hasDefaultValue();
             $property->is_static = $reflected_property->isStatic();
-            $property->native_readonly = $property->readonly = $reflected_property->isReadOnly();
-            $property->visibility = $property->set_visibility = self::getVisibility($reflected_property);
+            $property->native_readonly = $reflected_property->isReadOnly();
+            $property->readonly = $property->native_readonly;
+            $property->visibility = self::getVisibility($reflected_property);
+            $property->set_visibility = $property->visibility;
 
             if (PHP_VERSION_ID >= 8_04_00) {
                 if ($reflected_property->isPrivateSet()) {
@@ -433,7 +435,7 @@ final class Reflection
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function hasFunction(string $function_id): bool
     {
@@ -441,7 +443,7 @@ final class Reflection
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function getFunctionStorage(string $function_id): FunctionStorage
     {
@@ -454,7 +456,7 @@ final class Reflection
 
     /**
      * @return array<string, FunctionStorage>
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function getFunctions(): array
     {
@@ -462,7 +464,7 @@ final class Reflection
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clearCache(): void
     {

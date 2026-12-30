@@ -27,6 +27,7 @@ use Psalm\IssueBuffer;
 use Psalm\Report;
 use Symfony\Component\Filesystem\Path;
 
+use function array_any;
 use function array_map;
 use function array_slice;
 use function array_values;
@@ -81,7 +82,7 @@ use const STDIN;
  * @psalm-type Answer = array{
  *     Strategy::*|null,
  *     array{protocol: int, new_issues: list<IssueArray>, analyzed_files: list<string>, not_checked: list<string>,
- *         not_modelled: list<string>},
+ *         plugins_with_unknown_reads: list<string>},
  * }
  * @internal
  */
@@ -337,7 +338,7 @@ final class OverlayCommand
             $not_checked[] = 'purity_suggestions';
         }
 
-        $not_modelled = $config->getPluginFileReads()->getNotModelled();
+        $plugins_with_unknown_reads = $config->getPluginFileReads()->getPluginsWithUnknownReads();
 
         if (getenv(Strategy::DEBUG_ENV) === '1') {
             $populated = 0;
@@ -359,7 +360,7 @@ final class OverlayCommand
             $baseline,
             $registry_files,
             $not_checked,
-            $not_modelled,
+            $plugins_with_unknown_reads,
             $taint,
             $rebootstrap,
         );
@@ -733,13 +734,11 @@ final class OverlayCommand
      */
     private static function reportsClassMustBeFinal(Config $config, array $project_files): bool
     {
-        foreach ($project_files as $file) {
-            if ($config->getReportingLevelForFile('ClassMustBeFinal', $file) !== Config::REPORT_SUPPRESS) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $project_files,
+            static fn(string $file): bool
+                => $config->getReportingLevelForFile('ClassMustBeFinal', $file) !== Config::REPORT_SUPPRESS,
+        );
     }
 
     private static function hasColdCache(Codebase $codebase): bool
