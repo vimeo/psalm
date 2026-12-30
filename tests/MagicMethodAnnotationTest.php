@@ -119,6 +119,31 @@ final class MagicMethodAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testSelfInPhpDocMethodOfATraitWithoutMagicCall(): void
+    {
+        Config::getInstance()->use_phpdoc_method_without_magic_or_parent = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @method self me()
+                 */
+                trait Tags {}
+
+                class Item {
+                    use Tags;
+                }
+
+                final class SmallItem extends Item {}
+
+                $me = (new SmallItem())->me();
+                /** @psalm-check-type-exact $me = Item */;',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testAnnotationWithoutCallConfig(): void
     {
         $this->expectExceptionMessage('UndefinedMethod');
@@ -905,6 +930,63 @@ final class MagicMethodAnnotationTest extends TestCase
                         $b->set(1);
                         $b->set("a");
                     }',
+            ],
+            'methodTagRefiningAMethodOfAGenericParentTakesTheTemplatesOfItsClass' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    class EntityRepository {
+                        /** @return T|null */
+                        public function find(int $id): ?object {
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @method T|null find(int $id)
+                     * @template T of object
+                     * @extends EntityRepository<T>
+                     */
+                    abstract class AbstractRepository extends EntityRepository {}
+
+                    /**
+                     * @method U|null find(int $id)
+                     * @template U of object
+                     * @extends EntityRepository<U>
+                     */
+                    abstract class RenamedRepository extends EntityRepository {}
+
+                    final class Mail {}
+
+                    /** @extends AbstractRepository<Mail> */
+                    final class MailRepository extends AbstractRepository {}
+
+                    /** @extends RenamedRepository<Mail> */
+                    final class RenamedMailRepository extends RenamedRepository {}
+
+                    /** @param AbstractRepository<Mail> $generic */
+                    function f(MailRepository $mails, RenamedMailRepository $renamed, AbstractRepository $generic): void {
+                        $mail = $mails->find(1);
+                        /** @psalm-check-type-exact $mail = Mail|null */;
+                        $renamedMail = $renamed->find(1);
+                        /** @psalm-check-type-exact $renamedMail = Mail|null */;
+                        $genericMail = $generic->find(1);
+                        /** @psalm-check-type-exact $genericMail = Mail|null */;
+                    }
+
+                    /**
+                     * @method T|null find(int $id)
+                     * @template T of Mail
+                     * @extends EntityRepository<T>
+                     */
+                    abstract class MailBoundRepository extends EntityRepository {}
+
+                    function raw(MailBoundRepository $raw): void {
+                        $found = $raw->find(1);
+                        /** @psalm-check-type-exact $found = Mail|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'namedArgumentTakesTheParamTypeOfAMethodTagThatRenamesTheParam' => [
                 'code' => '<?php
@@ -3874,6 +3956,324 @@ final class MagicMethodAnnotationTest extends TestCase
                     '$c===' => 'int',
                     '$d===' => 'int',
                 ],
+            ],
+            'selfInMethodTagOfTraitIsTheClassUsingIt' => [
+                'code' => '<?php
+                    /**
+                     * @method void each(callable(self): void $callback)
+                     * @method self me()
+                     */
+                    trait Magic {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Item {
+                        use Magic;
+
+                        public function use(): void {}
+                    }
+
+                    final class SmallItem extends Item {}
+
+                    function run(Item $item, SmallItem $small): void {
+                        $item->each(function (Item $checked): void {
+                            $checked->use();
+                        });
+
+                        $small->each(function ($checked): void {
+                            /** @psalm-check-type-exact $checked = Item */;
+                        });
+                        $me = $small->me();
+                        /** @psalm-check-type-exact $me = Item */;
+                        $closure = $small->me(...);
+                        $from_closure = $closure();
+                        /** @psalm-check-type-exact $from_closure = Item */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'selfInMethodTagOfTraitUsedAgainByAChildOrThroughAnotherTrait' => [
+                'code' => '<?php
+                    /**
+                     * @method self me()
+                     */
+                    trait Magic {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Item {
+                        use Magic;
+                    }
+
+                    final class Again extends Item {
+                        use Magic;
+                    }
+
+                    trait Outer {
+                        use Magic;
+                    }
+
+                    final class Nested {
+                        use Outer;
+                    }
+
+                    $again = (new Again())->me();
+                    $nested = (new Nested())->me();',
+                'assertions' => [
+                    '$again===' => 'Again',
+                    '$nested===' => 'Nested',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInMethodTagOfNestedAliasedTraitIsTheClassUsingIt' => [
+                'code' => '<?php
+                    /** @method self me() */
+                    trait Tags {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class_alias(Tags::class, TagsAlias::class);
+
+                    trait Outer {
+                        use TagsAlias;
+                    }
+
+                    class_alias(Outer::class, OuterAlias::class);
+
+                    class Item {
+                        use OuterAlias;
+                    }
+
+                    final class Child extends Item {}
+
+                    $me = (new Child())->me();',
+                'assertions' => ['$me===' => 'Item'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'parentInMethodTagOfTraitIsTheParentOfTheClassUsingIt' => [
+                'code' => '<?php
+                    /**
+                     * @method void withParent(callable(parent): void $callback)
+                     * @method parent up()
+                     */
+                    trait Magic {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Base {
+                        public function ofBase(): void {}
+                    }
+
+                    final class Item extends Base {
+                        use Magic;
+                    }
+
+                    function run(Item $item): void {
+                        $item->withParent(function ($checked): void {
+                            $checked->ofBase();
+                        });
+                        $item->up()->ofBase();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'selfInStaticMethodTagParameterOfTrait' => [
+                'code' => '<?php
+                    /**
+                     * @method static void take(self $item)
+                     */
+                    trait Tags {
+                        /** @param array<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Item {
+                        use Tags;
+                    }
+
+                    final class Child extends Item {}
+
+                    Child::take(new Item());
+
+                    $class = Child::class;
+                    $class::take(new Item());
+
+                    /** @param class-string<Child> $class */
+                    function takeItem(string $class): void {
+                        $class::take(new Item());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'selfInStaticMethodTagReturnOfTrait' => [
+                'code' => '<?php
+                    /**
+                     * @method static self make()
+                     * @method static static late()
+                     */
+                    trait Tags {
+                        /** @param array<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Item {
+                        use Tags;
+                    }
+
+                    final class Child extends Item {}
+
+                    $make = Child::make();
+                    $late = Child::late();
+                    $class = Child::class;
+                    $from_class_string = $class::make();',
+                'assertions' => [
+                    '$make===' => 'Item',
+                    '$late===' => 'Child',
+                    '$from_class_string===' => 'Item',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'parentInStaticMethodTagReturnOfTrait' => [
+                'code' => '<?php
+                    /**
+                     * @method static parent up()
+                     */
+                    trait Tags {
+                        /** @param array<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Base {}
+
+                    class Item extends Base {
+                        use Tags;
+                    }
+
+                    final class Child extends Item {}
+
+                    $up = Child::up();
+                    $class = Child::class;
+                    $from_class_string = $class::up();',
+                'assertions' => ['$up===' => 'Base', '$from_class_string===' => 'Base'],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'selfInStaticMethodTagFirstClassCallableOfTrait' => [
+                'code' => '<?php
+                    /**
+                     * @method static self make()
+                     */
+                    trait Tags {
+                        /** @param array<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Item {
+                        use Tags;
+                    }
+
+                    final class Child extends Item {}
+
+                    $make = Child::make(...);',
+                'assertions' => ['$make===' => 'Closure[impure]():Item'],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'selfInMethodTagFirstClassCallableOfTraitThroughParent' => [
+                'code' => '<?php
+                    /** @method self me() */
+                    trait Tags {
+                        /** @param array<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed {
+                            return null;
+                        }
+
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    class Item {
+                        use Tags;
+                    }
+
+                    final class Child extends Item {
+                        public function run(): void {
+                            $me = parent::me(...);
+                            /** @psalm-check-type-exact $me = Closure(): Item */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'selfInMethodTagOfTraitOfAMixin' => [
+                'code' => '<?php
+                    /**
+                     * @method void each(callable(self): void $callback)
+                     * @method self me()
+                     */
+                    trait Magic {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    final class Target {
+                        use Magic;
+
+                        public function use(): void {}
+                    }
+
+                    /**
+                     * @mixin Target
+                     */
+                    final class Host {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): mixed {
+                            return null;
+                        }
+                    }
+
+                    function run(Host $host): void {
+                        $host->me()->use();
+
+                        $each = $host->each(...);
+                        $each(function (Target $checked): void {
+                            $checked->use();
+                        });
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'parentPseudoMethodYieldsToMethodOfATraitOfTheChild' => [
                 'code' => '<?php

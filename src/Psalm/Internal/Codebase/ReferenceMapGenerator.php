@@ -14,7 +14,7 @@ final class ReferenceMapGenerator
 {
     /**
      * @return array<string, string>
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props
      */
     public static function getReferenceMap(
         ClassLikeStorageProvider $classlike_storage_provider,

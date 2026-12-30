@@ -742,7 +742,7 @@ final class Analyzer
      */
     private function throwUnlessFileChanged(Codebase $codebase, TaskCrashedException $crash): never
     {
-        if (!$codebase->scanner->changedSinceScan($crash->path)) {
+        if ($crash->path === null || !$codebase->scanner->changedSinceScan($crash->path)) {
             throw $crash;
         }
 
@@ -1318,9 +1318,7 @@ final class Analyzer
      */
     public function getMixedCountsForFile(string $file_path): array
     {
-        if (!isset($this->mixed_counts[$file_path])) {
-            $this->mixed_counts[$file_path] = [0, 0];
-        }
+        $this->mixed_counts[$file_path] ??= [0, 0];
 
         return $this->mixed_counts[$file_path];
     }
@@ -1339,9 +1337,7 @@ final class Analyzer
      */
     public function incrementMixedCount(string $file_path): void
     {
-        if (!isset($this->mixed_counts[$file_path])) {
-            $this->mixed_counts[$file_path] = [0, 0];
-        }
+        $this->mixed_counts[$file_path] ??= [0, 0];
 
         ++$this->mixed_counts[$file_path][0];
     }
@@ -1367,9 +1363,7 @@ final class Analyzer
      */
     public function incrementNonMixedCount(string $file_path): void
     {
-        if (!isset($this->mixed_counts[$file_path])) {
-            $this->mixed_counts[$file_path] = [0, 0];
-        }
+        $this->mixed_counts[$file_path] ??= [0, 0];
 
         ++$this->mixed_counts[$file_path][1];
     }
@@ -1461,7 +1455,7 @@ final class Analyzer
 
     /**
      * @return array{int, int}
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
      */
     public function getTotalTypeCoverage(Codebase $codebase): array
     {
@@ -1485,7 +1479,7 @@ final class Analyzer
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
      */
     public function getTypeInferenceSummary(Codebase $codebase): string
     {
