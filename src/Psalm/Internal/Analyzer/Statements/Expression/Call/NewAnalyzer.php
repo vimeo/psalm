@@ -78,6 +78,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -1869,6 +1870,22 @@ final class NewAnalyzer extends CallAnalyzer
         $stmt_class_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $stmt_class_type);
 
         foreach ($stmt_class_type->getAtomicTypes() as $class_type) {
+            if ($class_type instanceof TObjectWithProperties) {
+                $extra_types = $class_type->extra_types;
+                foreach ($extra_types as $key => $extra_type) {
+                    if ($extra_type instanceof TNamedObject || $extra_type instanceof TTemplateParam) {
+                        unset($extra_types[$key]);
+                        $shape = $class_type->setIntersectionTypes([]);
+                        $class_type = $extra_type->setIntersectionTypes([
+                            ...$extra_type->getIntersectionTypes(),
+                            $shape->getKey() => $shape,
+                            ...$extra_types,
+                        ]);
+                        break;
+                    }
+                }
+            }
+
             if ($class_type instanceof TTemplateParam) {
                 $as = self::getNewType(
                     $statements_analyzer,
