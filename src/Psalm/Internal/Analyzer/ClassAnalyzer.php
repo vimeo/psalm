@@ -110,6 +110,7 @@ use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIterable;
@@ -196,6 +197,34 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         return false;
+    }
+
+    /**
+     * Whether a descendant declares the property again, itself, through a trait or through an interface
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isDeclaredByADescendant(
+        ClassLikeStorage $storage,
+        string $property_name,
+        Codebase $codebase,
+    ): bool {
+        if ($storage->properties[$property_name]->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+            return false;
+        }
+
+        $declaring_class = $storage->declaring_property_ids[$property_name] ?? null;
+
+        return array_any(
+            $codebase->classlikes->getDescendants($storage->name),
+            static fn(ClassLikeStorage $descendant): bool
+                => ($descendant->declaring_property_ids[$property_name] ?? $declaring_class) !== $declaring_class
+                    || array_any(
+                        $descendant->class_implements,
+                        static fn(string $interface): bool => isset($codebase->classlikes->getStorageFor($interface)
+                            ->declaring_property_ids[$property_name]),
+                    ),
+        );
     }
 
     /** Set on the call of the constructor that stands for it when the initialization of properties is checked */
@@ -3217,6 +3246,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $suggested_type,
                 $this,
                 $suggested_type->from_docblock,
+                // PHP only accepts the type of a property along with the same one in all its declarations
+                self::overridesAParentProperty($this->storage, $property_name, $codebase)
+                    || self::isDeclaredByADescendant($this->storage, $property_name, $codebase),
             );
 
             return;
@@ -3402,7 +3434,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         PhpParser\Node\Stmt\Property $property,
         Union $inferred_type,
         StatementsSource $source,
-        bool $docblock_only = false,
+        bool $docblock_only,
+        bool $drops_native_type,
     ): void {
         $codebase = $project_analyzer->getCodebase();
         $inferred_type = TemplateInferredTypeReplacer::getWritableType($inferred_type, $codebase);
@@ -3417,6 +3450,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $property,
         );
 
+        $print = static fn(Union $type, bool $use_phpdoc_format): string => $type->toNamespacedString(
+            $source->getNamespace(),
+            $source->getAliasedClassesFlipped(),
+            $source->getFQCLN(),
+            $use_phpdoc_format,
+        );
+
         $allow_native_type = !$docblock_only
             && $codebase->analysis_php_version_id >= 7_04_00
             && $codebase->allow_backwards_incompatible_changes
@@ -3425,28 +3465,40 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             && $inferred_type->getCallableTypes() === []
             ;
 
+        $php_type = $allow_native_type
+            ? (string) $inferred_type->toPhpString(
+                $source->getNamespace(),
+                $source->getAliasedClassesFlipped(),
+                $source->getFQCLN(),
+                $codebase->analysis_php_version_id,
+            ) : '';
+
+        if ($drops_native_type && $php_type !== '') {
+            $php_type = '';
+            $inferred_type = self::getGeneralType($inferred_type, $codebase);
+        }
+
         $manipulator->setType(
-            $allow_native_type
-                ? (string) $inferred_type->toPhpString(
-                    $source->getNamespace(),
-                    $source->getAliasedClassesFlipped(),
-                    $source->getFQCLN(),
-                    $codebase->analysis_php_version_id,
-                ) : null,
-            $inferred_type->toNamespacedString(
-                $source->getNamespace(),
-                $source->getAliasedClassesFlipped(),
-                $source->getFQCLN(),
-                false,
-            ),
-            $inferred_type->toNamespacedString(
-                $source->getNamespace(),
-                $source->getAliasedClassesFlipped(),
-                $source->getFQCLN(),
-                true,
-            ),
+            $php_type,
+            $print($inferred_type, false),
+            $print($inferred_type, true),
             $inferred_type->canBeFullyExpressedInPhp($codebase->analysis_php_version_id),
         );
+    }
+
+    /**
+     * The type with `int` for `1` and `int<1, max>`, `string` for `'a'` and `non-empty-string` and so on, except in
+     * arrays: other code may write another value of that type
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getGeneralType(Union $type, Codebase $codebase): Union
+    {
+        return TypeCombiner::combine(array_map(static fn(Atomic $atomic_type): Atomic => match (true) {
+            $atomic_type instanceof TInt => new TInt(),
+            $atomic_type instanceof TString && !$atomic_type instanceof TClassString => new TString(),
+            default => $atomic_type,
+        }, array_values($type->getAtomicTypes())), $codebase);
     }
 
     private function analyzeClassMethod(

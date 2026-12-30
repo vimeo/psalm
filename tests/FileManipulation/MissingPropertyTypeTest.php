@@ -631,6 +631,187 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
             ],
+            'addOnlyTheDocblocksOfPropertiesAnAncestorDeclares' => [
+                'input' => '<?php
+                    interface HasSize {
+                        public $size { get; set; }
+                    }
+                    trait HasHeight {
+                        protected $height;
+                    }
+                    abstract class Shape implements HasSize {
+                        use HasHeight;
+
+                        protected $width;
+                    }
+                    abstract class Box extends Shape {}
+                    final class Crate extends Box {
+                        public $size = 1;
+                        protected $height = 2;
+                        protected $width = 3;
+                    }
+                    final class CrateException extends Exception {
+                        protected $code = 4;
+                        protected $message = "none";
+                    }',
+                'output' => '<?php
+                    interface HasSize {
+                        public $size { get; set; }
+                    }
+                    trait HasHeight {
+                        protected $height;
+                    }
+                    abstract class Shape implements HasSize {
+                        use HasHeight;
+
+                        protected $width;
+                    }
+                    abstract class Box extends Shape {}
+                    final class Crate extends Box {
+                        /**
+                         * @var int
+                         */
+                        public $size = 1;
+
+                        /**
+                         * @var int
+                         */
+                        protected $height = 2;
+
+                        /**
+                         * @var int
+                         */
+                        protected $width = 3;
+                    }
+                    final class CrateException extends Exception {
+                        /**
+                         * @var int
+                         */
+                        protected $code = 4;
+
+                        /**
+                         * @var string
+                         */
+                        protected $message = "none";
+                    }',
+                'php_version' => '8.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addTheTypesOfPropertiesPrivateInAnAncestor' => [
+                'input' => '<?php
+                    trait HasHeight {
+                        private $height;
+                    }
+                    abstract class Shape {
+                        use HasHeight;
+
+                        private $width;
+                    }
+                    final class Box extends Shape {
+                        public $height = 2;
+                        protected $width = 3;
+                    }',
+                'output' => '<?php
+                    trait HasHeight {
+                        private $height;
+                    }
+                    abstract class Shape {
+                        use HasHeight;
+
+                        private $width;
+                    }
+                    final class Box extends Shape {
+                        public int $height = 2;
+                        protected int $width = 3;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addOnlyTheDocblocksOfPropertiesADescendantDeclares' => [
+                'input' => '<?php
+                    interface HasDepth {
+                        public $depth { get; set; }
+                    }
+                    class Shape {
+                        public $height = 1;
+                        protected $width = 2;
+                        public $depth = 3;
+                    }
+                    abstract class Box extends Shape {}
+                    final class Cube extends Box implements HasDepth {}
+                    trait HasHeight {
+                        public $height;
+                    }
+                    final class Crate extends Box {
+                        use HasHeight;
+                    }
+                    final class Chest extends Box {
+                        protected $width;
+                    }',
+                'output' => '<?php
+                    interface HasDepth {
+                        public $depth { get; set; }
+                    }
+                    class Shape {
+                        /**
+                         * @var int
+                         */
+                        public $height = 1;
+
+                        /**
+                         * @var int
+                         */
+                        protected $width = 2;
+
+                        /**
+                         * @var int
+                         */
+                        public $depth = 3;
+                    }
+                    abstract class Box extends Shape {}
+                    final class Cube extends Box implements HasDepth {}
+                    trait HasHeight {
+                        public $height;
+                    }
+                    final class Crate extends Box {
+                        use HasHeight;
+                    }
+                    final class Chest extends Box {
+                        protected $width;
+                    }',
+                'php_version' => '8.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    // the taint analysis has the descendants of a class listed
+                    $config->run_taint_analysis = false;
+                },
+            ],
+            'addTheTypesOfPropertiesNoDescendantRedeclares' => [
+                'input' => '<?php
+                    class Shape {
+                        public $height = 1;
+                        private $width = 2;
+                    }
+                    final class Box extends Shape {
+                        protected $width;
+                    }',
+                'output' => '<?php
+                    class Shape {
+                        public int $height = 1;
+                        private int $width = 2;
+                    }
+                    final class Box extends Shape {
+                        protected $width;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
             'addMissingTypeWithAnEnumCaseDefault' => [
                 'input' => '<?php
                     enum Suit {
