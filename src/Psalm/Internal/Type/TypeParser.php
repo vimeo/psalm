@@ -3436,9 +3436,10 @@ final class TypeParser
             $declared = self::mergeProperties($first_declared, $second_declared, $codebase);
 
             foreach ($narrowed_from as $name => $_) {
-                $from_docblock = ($first_declared[$name] ?? null)?->from_docblock
-                    || ($second_declared[$name] ?? null)?->from_docblock;
-                $narrowed_from[$name] = $declared[$name]->setFromDocblock($from_docblock);
+                $declared_flags = (($first_declared[$name] ?? null)?->flags ?? 0)
+                    | (($second_declared[$name] ?? null)?->flags ?? 0);
+                $narrowed_from[$name] = $declared[$name]
+                    ->setFromDocblock(($declared_flags & Union::FROM_DOCBLOCK) !== 0);
             }
         }
 
