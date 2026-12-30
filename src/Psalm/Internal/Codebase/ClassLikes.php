@@ -2332,7 +2332,7 @@ final class ClassLikes
      * Migrates the types of the properties a docblock declares, as `Foo` and `Bar` in
      * `@property Foo $foo` and `@property-read Bar $bar`
      *
-     * @param lowercase-string|null $calling_method_id
+     * @param lowercase-string&non-falsy-string|null $calling_method_id
      */
     public function handlePropertiesInMigration(
         Codebase $codebase,
