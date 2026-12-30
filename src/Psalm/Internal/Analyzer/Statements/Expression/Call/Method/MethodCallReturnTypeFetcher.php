@@ -1295,7 +1295,7 @@ final class MethodCallReturnTypeFetcher
                 // for each class using it, wherever the trait is declared.
                 $body_class_location = $statements_analyzer->codebase->classlike_storage_provider
                     ->get($body_class)
-                    ->location;
+                    ->stmt_location;
 
                 if ($method_storage->stubbed
                     || $body_class_location === null
