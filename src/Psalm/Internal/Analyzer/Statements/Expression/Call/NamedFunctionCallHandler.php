@@ -1401,7 +1401,9 @@ final class NamedFunctionCallHandler
                         8_04_00,
                         null,
                     ) . ', pass an object implementing SessionHandlerInterface';
-                } elseif (self::lacksSessionIdMethods($statements_analyzer, $types[0] ?? null)) {
+                }
+
+                if (self::lacksSessionIdMethods($statements_analyzer, $types[0] ?? null)) {
                     return PhpDeprecations::getDeprecatedSinceMessage(
                         'A session handler without the create_sid() and validateId() methods',
                         8_06_00,

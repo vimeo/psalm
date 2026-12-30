@@ -450,7 +450,9 @@ final class CallableTypeComparator
             }
 
             return false;
-        } elseif ($input_type_part instanceof TKeyedArray) {
+        }
+
+        if ($input_type_part instanceof TKeyedArray) {
             if (($expanded_pairs = self::expandUnionBoundClassStringPair($input_type_part)) !== null) {
                 foreach ($expanded_pairs as $pair) {
                     if (!self::isNotExplicitlyCallableTypeCallable(
