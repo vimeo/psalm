@@ -766,7 +766,7 @@ final class StaticPropertyFetchAnalyzer
             );
 
             $context->vars_in_scope['$' . $fake_var_name] = new Union($other_atomic_types, [
-                'kind_from_docblock' => $stmt_class_type->kind_from_docblock,
+                'kind_from_docblock' => ($stmt_class_type->flags & Union::KIND_FROM_DOCBLOCK) !== 0,
             ]);
 
             $fake_instance_property = new VirtualPropertyFetch(
@@ -825,7 +825,7 @@ final class StaticPropertyFetchAnalyzer
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
-        } elseif ($stmt_class_type->isNullable() && !$stmt_class_type->ignore_nullable_issues) {
+        } elseif ($stmt_class_type->isNullable() && ($stmt_class_type->flags & Union::IGNORE_NULLABLE_ISSUES) === 0) {
             IssueBuffer::maybeAdd(
                 new PossiblyNullPropertyFetch(
                     'Cannot get property on possibly null variable ' . $class_name_for_message

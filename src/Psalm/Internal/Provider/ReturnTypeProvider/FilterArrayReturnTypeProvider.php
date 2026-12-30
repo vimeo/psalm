@@ -116,9 +116,9 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
                 $event->getCodeLocation(),
                 $function_id,
             );
-            $may_be_missing = $value === null || $value->possibly_undefined;
+            $may_be_missing = $value === null || ($value->flags & Union::POSSIBLY_UNDEFINED) !== 0;
 
-            if ($type !== null && $type->isNever() && !$may_be_missing && !$filter->possibly_undefined) {
+            if ($type !== null && $type->isNever() && !$may_be_missing && ($filter->flags & Union::POSSIBLY_UNDEFINED) === 0) {
                 // throws, unless there is no such input at all
                 return $is_input ? Type::getNull() : $type;
             }
@@ -129,7 +129,7 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
 
             if ($type !== null) {
                 $properties[$key] = $type->setPossiblyUndefined(
-                    $filter->possibly_undefined || ($may_be_missing && !$add_empty->isTrue()),
+                    ($filter->flags & Union::POSSIBLY_UNDEFINED) !== 0 || ($may_be_missing && !$add_empty->isTrue()),
                 );
             }
         }
@@ -217,7 +217,7 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
 
                 if (!$options instanceof TKeyedArray
                     || $options->fallback_params !== null
-                    || $options_type->possibly_undefined
+                    || ($options_type->flags & Union::POSSIBLY_UNDEFINED) !== 0
                 ) {
                     return Type::getMixed();
                 }
@@ -225,8 +225,8 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
         }
 
         if (!$filter->isSingleIntLiteral()
-            || ($filter !== $definition && $filter->possibly_undefined)
-            || ($flags !== null && (!$flags->isSingleIntLiteral() || $flags->possibly_undefined))
+            || ($filter !== $definition && ($filter->flags & Union::POSSIBLY_UNDEFINED) !== 0)
+            || ($flags !== null && (!$flags->isSingleIntLiteral() || ($flags->flags & Union::POSSIBLY_UNDEFINED) !== 0))
         ) {
             return Type::getMixed();
         }

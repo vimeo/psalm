@@ -11,6 +11,7 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+use Psalm\Type\Union;
 
 use function array_column;
 use function array_filter;
@@ -14937,9 +14938,9 @@ final class FunctionCallTest extends TestCase
             $context = new Context();
             $this->analyzeFile($file_path, $context);
 
-            self::assertSame($ignored, $context->vars_in_scope['$host']->ignore_falsable_issues);
-            self::assertSame($ignored, $context->vars_in_scope['$host']->ignore_nullable_issues);
-            self::assertSame($ignored, $context->vars_in_scope['$parts']->ignore_falsable_issues);
+            self::assertSame($ignored, ($context->vars_in_scope['$host']->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0);
+            self::assertSame($ignored, ($context->vars_in_scope['$host']->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0);
+            self::assertSame($ignored, ($context->vars_in_scope['$parts']->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0);
         }
     }
 

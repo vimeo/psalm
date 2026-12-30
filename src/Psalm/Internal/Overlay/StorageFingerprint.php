@@ -140,12 +140,12 @@ final class StorageFingerprint
         if ($value instanceof Union) {
             return [
                 self::normalizeString($value->getId(true), $generated),
-                $value->from_docblock,
-                $value->possibly_undefined,
-                $value->by_ref,
+                ($value->flags & Union::FROM_DOCBLOCK) !== 0,
+                ($value->flags & Union::POSSIBLY_UNDEFINED) !== 0,
+                ($value->flags & Union::BY_REF) !== 0,
                 $value->int_mask_bits,
-                $value->ignore_nullable_issues,
-                $value->ignore_falsable_issues,
+                ($value->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0,
+                ($value->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0,
             ];
         }
 

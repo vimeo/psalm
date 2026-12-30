@@ -136,7 +136,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             static fn(PhpParser\Node\Arg $arg): bool => !$arg->unpack
                 && ($array_type = $statements_source->node_data->getType($arg->value)) !== null
                 && $array_type->isEmptyArray()
-                && !$array_type->possibly_filled_by_include,
+                && ($array_type->flags & Union::POSSIBLY_FILLED_BY_INCLUDE) === 0,
         )) {
             // the result for a single array is appended to at the same key as the array
             return count($call_args) === 2
@@ -356,7 +356,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
                 if ($column === null) {
                     $columns []= $null;
-                } elseif ($column->possibly_undefined) {
+                } elseif (($column->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
                     $columns []= Type::combineUnionTypes($column->setPossiblyUndefined(false), $null);
                 } else {
                     $columns []= $column;
@@ -896,7 +896,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                     $mapped = TKeyedArray::make(
                         array_map(
                             static fn(Union $in): Union => $mapping_return_type->setPossiblyUndefined(
-                                $in->possibly_undefined,
+                                ($in->flags & Union::POSSIBLY_UNDEFINED) !== 0,
                             ),
                             $shape->properties,
                         ),
@@ -1108,7 +1108,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             $elements_type = new Union([TKeyedArray::make(
                 array_map(
                     static fn(Union $array_type): Union => self::getElementType($array_type, $codebase)
-                        ->setPossiblyUndefined($array_type->possibly_undefined),
+                        ->setPossiblyUndefined(($array_type->flags & Union::POSSIBLY_UNDEFINED) !== 0),
                     $array_types,
                 ),
                 null,

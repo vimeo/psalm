@@ -23,7 +23,8 @@ final class FromDocblockFinder extends TypeFinder
     #[Override]
     protected function enterNode(TypeNode $type): ?int
     {
-        if ((($type instanceof Union || $type instanceof Atomic) && $type->from_docblock)
+        if (($type instanceof Union && ($type->flags & Union::FROM_DOCBLOCK) !== 0)
+            || ($type instanceof Atomic && $type->from_docblock)
             || ($type instanceof TKeyedArray && $type->refines_native_array)
         ) {
             return self::STOP_TRAVERSAL;

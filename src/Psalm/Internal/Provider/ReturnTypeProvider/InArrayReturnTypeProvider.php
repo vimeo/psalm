@@ -47,7 +47,9 @@ final class InArrayReturnTypeProvider implements FunctionReturnTypeProviderInter
 
         $false = Type::getFalse();
         /** @psalm-suppress InaccessibleProperty We just created these types */
-        $false->from_docblock = $bool->from_docblock = $needle_type->from_docblock || $haystack_type->from_docblock;
+        $from_docblock = ($needle_type->flags | $haystack_type->flags) & Union::FROM_DOCBLOCK;
+        $bool->flags = $bool->flags & ~Union::FROM_DOCBLOCK | $from_docblock;
+        $false->flags = $false->flags & ~Union::FROM_DOCBLOCK | $from_docblock;
 
         if (!isset($call_args[2])) {
             return $bool;

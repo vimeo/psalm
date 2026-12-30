@@ -167,12 +167,16 @@ final class ArrayFirstLastReturnTypeProvider implements FunctionReturnTypeProvid
 
         if ($false) {
             // the false of an item is still reported
-            $value_type->ignore_falsable_issues = $codebase->config->ignore_internal_falsable_issues
-                && ($value_type->ignore_falsable_issues || !$value_type->isFalsable());
+            $value_type->flags = $codebase->config->ignore_internal_falsable_issues
+                && (($value_type->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0 || !$value_type->isFalsable())
+                    ? $value_type->flags | Union::IGNORE_FALSABLE_ISSUES
+                    : $value_type->flags & ~Union::IGNORE_FALSABLE_ISSUES;
             $value_type->addType(new TFalse());
         } else {
-            $value_type->ignore_nullable_issues = $codebase->config->ignore_internal_nullable_issues
-                && ($value_type->ignore_nullable_issues || !$value_type->isNullable());
+            $value_type->flags = $codebase->config->ignore_internal_nullable_issues
+                && (($value_type->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0 || !$value_type->isNullable())
+                    ? $value_type->flags | Union::IGNORE_NULLABLE_ISSUES
+                    : $value_type->flags & ~Union::IGNORE_NULLABLE_ISSUES;
             $value_type->addType(new TNull());
         }
 
@@ -190,7 +194,7 @@ final class ArrayFirstLastReturnTypeProvider implements FunctionReturnTypeProvid
         foreach (array_reverse($list->properties) as $element_type) {
             $last_type = Type::combineUnionTypes($element_type->setPossiblyUndefined(false), $last_type);
 
-            if (!$element_type->possibly_undefined) {
+            if (($element_type->flags & Union::POSSIBLY_UNDEFINED) === 0) {
                 break;
             }
         }

@@ -33,10 +33,10 @@ final class CapturedValueVisitor extends MutableTypeVisitor
             return self::DONT_TRAVERSE_CHILDREN;
         }
 
-        if ($type instanceof Union && $type->reference_free) {
+        if ($type instanceof Union && ($type->flags & Union::REFERENCE_FREE) !== 0) {
             $type = $type->setProperties([
                 'reference_free' => false,
-                'closure_state' => $type->allow_mutations,
+                'closure_state' => ($type->flags & Union::ALLOW_MUTATIONS) !== 0,
             ]);
         }
 

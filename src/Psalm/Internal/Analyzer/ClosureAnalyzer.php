@@ -495,7 +495,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                     // from these very types, with their literals, the closure leaves what it left where it was created
                     if ($holds_creation_types) {
                         $written_type = $closure->byref_use_creation_types[$use_name]
-                            ->setByRef($written_type->by_ref)
+                            ->setByRef(($written_type->flags & Union::BY_REF) !== 0)
                             ->setParentNodes($written_type->parent_nodes);
                     }
 
@@ -883,7 +883,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
      */
     private static function getBoundUseType(Union $type): Union
     {
-        if (!$type->possibly_undefined && !$type->possibly_undefined_from_try) {
+        if (($type->flags & Union::POSSIBLY_UNDEFINED) === 0 && ($type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) === 0) {
             return $type;
         }
 
@@ -1147,7 +1147,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
             // the variable is shared with the closure, but is still this scope's own unless it
             // was a reference already
-            $context->vars_in_scope[$key] = $value->setByRef($context->vars_in_scope[$key]->by_ref ?? false);
+            $context->vars_in_scope[$key] = $value->setByRef((($context->vars_in_scope[$key]->flags ?? 0) & Union::BY_REF) !== 0);
 
             // the closure may change it whenever it is called, if it writes it
             if (isset($closure_analyzer->captured_by_ref_writes[$key])) {
@@ -1748,9 +1748,9 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         string $use_var_id,
         Union $use_type,
     ): void {
-        if ($use_type->possibly_undefined_from_try) {
+        if (($use_type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) !== 0) {
             $origin = ' defined in try block';
-        } elseif ($use_type->possibly_undefined) {
+        } elseif (($use_type->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
             // extract() defines variables without a first appearance
             $first_appearance = $statements_analyzer->getFirstAppearance($use_var_id);
             $origin = $first_appearance ? ', first seen on line ' . $first_appearance->getLineNumber() : '';

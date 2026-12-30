@@ -43,7 +43,7 @@ final class ThrowAnalyzer
             ? $context->vars_in_scope['$' . $stmt->expr->name] ?? null
             : null;
         $is_null_undefined = $variable_type !== null
-            && $variable_type->possibly_undefined
+            && ($variable_type->flags & Union::POSSIBLY_UNDEFINED) !== 0
             && !$variable_type->isNullable();
         // another part of the expression the throw is in may have stopped it
         $analysis_was_stopped = $statements_analyzer->analysis_stopped;

@@ -155,8 +155,8 @@ final class NullsafeAnalyzer
 
         if ($array_type === null
             || $dim_type === null
-            || $array_type->possibly_undefined
-            || $array_type->possibly_undefined_from_try
+            || ($array_type->flags & Union::POSSIBLY_UNDEFINED) !== 0
+            || ($array_type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) !== 0
             || !$array_type->isSingleAtomic()
         ) {
             return false;
@@ -175,7 +175,7 @@ final class NullsafeAnalyzer
 
             $value = $array->properties[$key->value] ?? null;
 
-            if ($value === null || $value->possibly_undefined) {
+            if ($value === null || ($value->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
                 return false;
             }
         }
@@ -613,8 +613,8 @@ final class NullsafeAnalyzer
         $is_never_null = $receiver_type !== null
             && $receiver_type->isObjectType()
             && !$receiver_type->isNullable()
-            && !$receiver_type->possibly_undefined
-            && !$receiver_type->possibly_undefined_from_try;
+            && ($receiver_type->flags & Union::POSSIBLY_UNDEFINED) === 0
+            && ($receiver_type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) === 0;
 
         $receiver_is_known = $is_never_null
             && $stmt instanceof PhpParser\Node\Expr\NullsafePropertyFetch

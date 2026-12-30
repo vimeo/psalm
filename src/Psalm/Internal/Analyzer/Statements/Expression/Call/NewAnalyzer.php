@@ -1275,7 +1275,7 @@ final class NewAnalyzer extends CallAnalyzer
                 static fn(): DataFlowNode => DataFlowNode::getForAssignment(
                     '$this out of ' . $cased_constructor_id,
                     $constructor_location,
-                    $method_source->specialization_key,
+                    $method_source->specializationKey(),
                 ),
             );
 
@@ -1960,8 +1960,8 @@ final class NewAnalyzer extends CallAnalyzer
             if ($constructed_type === null) {
                 if ($class_type instanceof TNever) {
                     ExpressionAnalyzer::reportNoValue($statements_analyzer, $stmt_class_type, $stmt, 'class name');
-                } elseif (!($class_type instanceof TFalse && $stmt_class_type->ignore_falsable_issues)
-                    && !($class_type instanceof TNull && $stmt_class_type->ignore_nullable_issues)
+                } elseif (!($class_type instanceof TFalse && ($stmt_class_type->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0)
+                    && !($class_type instanceof TNull && ($stmt_class_type->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0)
                 ) {
                     IssueBuffer::maybeAdd(
                         new UndefinedClass(

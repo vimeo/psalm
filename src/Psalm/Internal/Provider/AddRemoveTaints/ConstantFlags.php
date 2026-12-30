@@ -224,8 +224,8 @@ final readonly class ConstantFlags
 
         if ($type === null
             || !$type->isInt()
-            || $type->possibly_undefined
-            || $type->possibly_undefined_from_try
+            || ($type->flags & Union::POSSIBLY_UNDEFINED) !== 0
+            || ($type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) !== 0
             || isset($visited[$id])
         ) {
             return self::UNKNOWN;

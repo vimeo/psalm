@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyze
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Type\Union;
 
 use function is_string;
 
@@ -157,7 +158,7 @@ final class ByRefArgumentAnalyzer
             }
 
             $object_type = $statements_analyzer->node_data->getType($root->var);
-            $on_global_state = $object_type !== null && $object_type->from_global_state;
+            $on_global_state = $object_type !== null && ($object_type->flags & Union::FROM_GLOBAL_STATE) !== 0;
 
             $capabilities = $is_this ? Capabilities::WRITE_THIS_PROPS : Capabilities::WRITE_PROPS;
 

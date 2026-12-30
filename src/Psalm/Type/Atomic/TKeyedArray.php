@@ -332,8 +332,8 @@ final class TKeyedArray extends Atomic
             && $fallback_params === null
             && count($properties) === 2
             && isset($properties[0], $properties[1])
-            && !$properties[0]->possibly_undefined
-            && !$properties[1]->possibly_undefined;
+            && ($properties[0]->flags & Union::POSSIBLY_UNDEFINED) === 0
+            && ($properties[1]->flags & Union::POSSIBLY_UNDEFINED) === 0;
         $cloned->properties = $properties;
         $cloned->fallback_params = $fallback_params;
         return $cloned->setNextKey($cloned->next_key)->normalizeNonEmpty();
@@ -372,10 +372,10 @@ final class TKeyedArray extends Atomic
         $last_k = -1;
         $had_possibly_undefined = false;
         foreach ($properties as $k => $v) {
-            if (is_string($k) || $last_k !== ($k-1) || ($had_possibly_undefined && !$v->possibly_undefined)) {
+            if (is_string($k) || $last_k !== ($k-1) || ($had_possibly_undefined && ($v->flags & Union::POSSIBLY_UNDEFINED) === 0)) {
                 return false;
             }
-            if ($v->possibly_undefined) {
+            if (($v->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
                 $had_possibly_undefined = true;
             }
             $last_k = $k;
@@ -428,7 +428,7 @@ final class TKeyedArray extends Atomic
     private function allShapeKeysPossiblyUndefined(): bool
     {
         foreach ($this->properties as $property) {
-            if (!$property->possibly_undefined) {
+            if (($property->flags & Union::POSSIBLY_UNDEFINED) === 0) {
                 return false;
             }
         }
@@ -531,7 +531,7 @@ final class TKeyedArray extends Atomic
     private function format(Closure $to_string, bool $sort_keys): string
     {
         if ($this->isGenericList()) {
-            $t = $this->properties[0]->possibly_undefined ? 'list' : 'non-empty-list';
+            $t = ($this->properties[0]->flags & Union::POSSIBLY_UNDEFINED) !== 0 ? 'list' : 'non-empty-list';
             return "$t<" . $to_string($this->fallback_params[1]) . '>';
         }
 
@@ -541,7 +541,7 @@ final class TKeyedArray extends Atomic
         foreach ($this->properties as $name => $type) {
             $property_strings[] = $use_list_syntax
                 ? $to_string($type)
-                : $this->getKeyId($name) . ($type->possibly_undefined ? '?' : '') . ': ' . $to_string($type);
+                : $this->getKeyId($name) . (($type->flags & Union::POSSIBLY_UNDEFINED) !== 0 ? '?' : '') . ': ' . $to_string($type);
         }
 
         if (!$this->is_list && $sort_keys) {
@@ -609,7 +609,9 @@ final class TKeyedArray extends Atomic
         $key_type = TypeCombiner::combine($key_types);
 
         /** @psalm-suppress InaccessibleProperty, ImpurePropertyAssignment We just created this type */
-        $key_type->possibly_undefined = $possibly_undefined;
+        $key_type->flags = $possibly_undefined
+            ? $key_type->flags | Union::POSSIBLY_UNDEFINED
+            : $key_type->flags & ~Union::POSSIBLY_UNDEFINED;
 
         if ($this->fallback_params === null) {
             return $key_type;
@@ -727,7 +729,7 @@ final class TKeyedArray extends Atomic
         }
         if ($this->is_list) {
             foreach ($this->properties as $k => $property) {
-                if ($property->possibly_undefined || $property->isNever()) {
+                if (($property->flags & Union::POSSIBLY_UNDEFINED) !== 0 || $property->isNever()) {
                     /** @var int<0, max> */
                     return $k;
                 }
@@ -736,7 +738,7 @@ final class TKeyedArray extends Atomic
         }
         $prop_min_count = 0;
         foreach ($this->properties as $property) {
-            if (!($property->possibly_undefined || $property->isNever())) {
+            if (!(($property->flags & Union::POSSIBLY_UNDEFINED) !== 0 || $property->isNever())) {
                 $prop_min_count++;
             }
         }
@@ -780,7 +782,7 @@ final class TKeyedArray extends Atomic
     public function allShapeKeysAlwaysDefined(): bool
     {
         foreach ($this->properties as $property) {
-            if ($property->possibly_undefined) {
+            if (($property->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
                 return false;
             }
         }
@@ -1015,7 +1017,7 @@ final class TKeyedArray extends Atomic
             }
 
             foreach ($this->properties as $key => $property) {
-                if ($property->possibly_undefined) {
+                if (($property->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
                     continue;
                 }
 
@@ -1032,7 +1034,7 @@ final class TKeyedArray extends Atomic
 
             if ($this->fallback_params === null) {
                 foreach ($input_shape->properties as $key => $input_property) {
-                    if (!$input_property->possibly_undefined && !isset($this->properties[$key])) {
+                    if (($input_property->flags & Union::POSSIBLY_UNDEFINED) === 0 && !isset($this->properties[$key])) {
                         continue 2;
                     }
                 }

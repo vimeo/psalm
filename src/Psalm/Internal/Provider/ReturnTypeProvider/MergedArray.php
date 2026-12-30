@@ -119,7 +119,7 @@ final class MergedArray
                     $this->class_strings[$key] = true;
                 }
             } elseif (!$this->keeps_int_keys) {
-                if ($offsets_unknown || $type->possibly_undefined) {
+                if ($offsets_unknown || ($type->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
                     $this->offsets_unknown = true;
                     $this->addRest([new TInt()], $type);
                 } else {
@@ -248,7 +248,7 @@ final class MergedArray
      */
     private function addKnownKey(int|string $key, Union $type): void
     {
-        if ($type->possibly_undefined) {
+        if (($type->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
             $known_type = $this->properties[$key] ?? null;
 
             if ($known_type !== null) {
@@ -256,7 +256,7 @@ final class MergedArray
                     $known_type,
                     $type,
                     $this->codebase,
-                    possibly_undefined: $known_type->possibly_undefined,
+                    possibly_undefined: ($known_type->flags & Union::POSSIBLY_UNDEFINED) !== 0,
                 );
             } else {
                 foreach ($this->sources as [$key_type, $value_type]) {

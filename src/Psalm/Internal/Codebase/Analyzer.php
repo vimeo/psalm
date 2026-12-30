@@ -1896,7 +1896,7 @@ final class Analyzer
         return $mixed !== null
             && $mixed::class === TMixed::class
             && !$mixed->from_loop_isset
-            && !$type->failed_reconciliation;
+            && ($type->flags & Union::FAILED_RECONCILIATION) === 0;
     }
 
     /**

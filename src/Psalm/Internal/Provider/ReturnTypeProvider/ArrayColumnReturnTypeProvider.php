@@ -219,13 +219,13 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
 
             $value_type = $value['type'];
             // array_column() skips a missing row, and a row without the value column
-            $possibly_undefined = $row_type->possibly_undefined || $value['may_be_missing'];
+            $possibly_undefined = ($row_type->flags & Union::POSSIBLY_UNDEFINED) !== 0 || $value['may_be_missing'];
             $had_possibly_undefined = $had_possibly_undefined || $possibly_undefined;
 
             if ($possibly_undefined && isset($properties[$key])) {
                 // an earlier row's value stays under this key when this row is skipped
                 $value_type = Type::combineUnionTypes($properties[$key], $value_type);
-                $possibly_undefined = $properties[$key]->possibly_undefined;
+                $possibly_undefined = ($properties[$key]->flags & Union::POSSIBLY_UNDEFINED) !== 0;
             }
 
             $properties[$key] = $value_type->setPossiblyUndefined($possibly_undefined);
@@ -314,7 +314,7 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
             $columns[] = [
                 // a column the shape doesn't list is one of the other items of an unsealed shape
                 'type' => $is_listed ? $type?->setPossiblyUndefined(false) : $row_shape->fallback_params[1] ?? null,
-                'may_be_missing' => $type->possibly_undefined ?? true,
+                'may_be_missing' => (($type->flags ?? Union::POSSIBLY_UNDEFINED) & Union::POSSIBLY_UNDEFINED) !== 0,
                 'is_listed' => $is_listed,
             ];
         }

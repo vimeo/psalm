@@ -69,7 +69,7 @@ final class PropertyExistsReturnTypeProvider implements FunctionReturnTypeProvid
 
         $true = Type::getTrue();
         /** @psalm-suppress InaccessibleProperty We just created this type */
-        $true->from_docblock = $object_type->from_docblock;
+        $true->flags = $true->flags & ~Union::FROM_DOCBLOCK | $object_type->flags & Union::FROM_DOCBLOCK;
 
         return $true;
     }

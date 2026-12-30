@@ -402,29 +402,29 @@ final class UnionTest extends TestCase
     {
         $union = new Union([new TInt()], ['checked' => true, 'from_property' => true]);
 
-        self::assertFalse($union->checked);
-        self::assertTrue($union->from_property);
+        self::assertFalse(($union->flags & Union::CHECKED) !== 0);
+        self::assertTrue(($union->flags & Union::FROM_PROPERTY) !== 0);
     }
 
     public function testConstructorIsFromDocblockWhenOneTypeIs(): void
     {
-        self::assertTrue((new Union([new TInt(true), new TNever()]))->from_docblock);
-        self::assertTrue((new Union([new TNever(), new TInt(true)]))->from_docblock);
-        self::assertTrue((new Union([new TInt()], ['from_docblock' => true]))->from_docblock);
-        self::assertFalse((new Union([new TInt(), new TNever()]))->from_docblock);
+        self::assertTrue(((new Union([new TInt(true), new TNever()]))->flags & Union::FROM_DOCBLOCK) !== 0);
+        self::assertTrue(((new Union([new TNever(), new TInt(true)]))->flags & Union::FROM_DOCBLOCK) !== 0);
+        self::assertTrue(((new Union([new TInt()], ['from_docblock' => true]))->flags & Union::FROM_DOCBLOCK) !== 0);
+        self::assertFalse(((new Union([new TInt(), new TNever()]))->flags & Union::FROM_DOCBLOCK) !== 0);
     }
 
     public function testBuilderAndFreezeDeriveTheFlagsOfTheTypes(): void
     {
-        self::assertTrue((new Union([new TNever()]))->getBuilder()->freeze()->explicit_never);
-        self::assertTrue((new Union([new TInt(true)]))->getBuilder()->freeze()->from_docblock);
-        self::assertTrue(Type::getInt()->getBuilder()->setTypes([new TInt(true)])->freeze()->from_docblock);
+        self::assertTrue(((new Union([new TNever()]))->getBuilder()->freeze()->flags & Union::EXPLICIT_NEVER) !== 0);
+        self::assertTrue(((new Union([new TInt(true)]))->getBuilder()->freeze()->flags & Union::FROM_DOCBLOCK) !== 0);
+        self::assertTrue((Type::getInt()->getBuilder()->setTypes([new TInt(true)])->freeze()->flags & Union::FROM_DOCBLOCK) !== 0);
 
         $builder = Type::getInt()->getBuilder();
-        $builder->from_docblock = true;
-        self::assertTrue($builder->freeze()->from_docblock);
-        self::assertFalse(Type::getInt()->getBuilder()->freeze()->from_docblock);
-        self::assertFalse(Type::getInt()->getBuilder()->freeze()->explicit_never);
+        $builder->flags |= Union::FROM_DOCBLOCK;
+        self::assertTrue(($builder->freeze()->flags & Union::FROM_DOCBLOCK) !== 0);
+        self::assertFalse((Type::getInt()->getBuilder()->freeze()->flags & Union::FROM_DOCBLOCK) !== 0);
+        self::assertFalse((Type::getInt()->getBuilder()->freeze()->flags & Union::EXPLICIT_NEVER) !== 0);
     }
 
     public function testBuilderAndFreezeKeepTheTypesAndTheLiteralsOfTheUnion(): void

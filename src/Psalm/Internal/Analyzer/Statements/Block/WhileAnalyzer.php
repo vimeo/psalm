@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\Statements\Block;
 use PhpParser;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Type\Union;
 
 use function is_string;
 
@@ -35,7 +36,7 @@ final class WhileAnalyzer
             if ($cond_variable instanceof PhpParser\Node\Expr\Variable
                 && is_string($cond_variable->name)
                 && isset($context->vars_in_scope['$' . $cond_variable->name])
-                && !$context->vars_in_scope['$' . $cond_variable->name]->possibly_undefined
+                && ($context->vars_in_scope['$' . $cond_variable->name]->flags & Union::POSSIBLY_UNDEFINED) === 0
             ) {
                 $init_var_types[$cond_variable->name] = $context->vars_in_scope['$' . $cond_variable->name];
             }

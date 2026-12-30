@@ -288,7 +288,7 @@ final class GlobalAnalyzer
             ? $scope_context->vars_in_scope[$var_id]
             : VariableFetchAnalyzer::getGlobalType($var_id, $codebase->analysis_php_version_id);
 
-        return $type->possibly_undefined || $type->possibly_undefined_from_try
+        return ($type->flags & Union::POSSIBLY_UNDEFINED) !== 0 || ($type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) !== 0
             ? AssignmentAnalyzer::createAsNull($type, $var_id)
             : $type;
     }

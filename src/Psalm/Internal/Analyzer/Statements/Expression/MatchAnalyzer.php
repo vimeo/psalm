@@ -357,10 +357,10 @@ final class MatchAnalyzer
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TNull) {
-                $only_null_or_bool = $only_null_or_bool && !$type->ignore_nullable_issues;
+                $only_null_or_bool = $only_null_or_bool && ($type->flags & Union::IGNORE_NULLABLE_ISSUES) === 0;
             } elseif ($atomic_type instanceof TBool) {
                 $only_null_or_bool = $only_null_or_bool
-                    && !($atomic_type instanceof TFalse && $type->ignore_falsable_issues);
+                    && !($atomic_type instanceof TFalse && ($type->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0);
             } elseif (AtomicKind::isSingleValue($atomic_type)) {
                 return true;
             } else {
@@ -563,7 +563,7 @@ final class MatchAnalyzer
         foreach ($conds as $cond) {
             $cond_type = $statements_analyzer->node_data->getType($cond);
 
-            if (!$cond_type?->isSingleAtomic() || $cond_type->from_docblock) {
+            if (!$cond_type?->isSingleAtomic() || ($cond_type->flags & Union::FROM_DOCBLOCK) !== 0) {
                 continue;
             }
 

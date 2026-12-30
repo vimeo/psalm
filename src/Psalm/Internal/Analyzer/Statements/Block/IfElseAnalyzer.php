@@ -153,7 +153,7 @@ final class IfElseAnalyzer
             // each branch defines what the operands assign: the body as they left it, the else as derived below
             foreach (array_diff_key($assigned_in_conditional_var_ids, $pre_cond_vars) as $var_id => $_) {
                 if (isset($if_context->vars_in_scope[$var_id])
-                    && ($context->vars_in_scope[$var_id]->possibly_undefined ?? false)
+                    && ((($context->vars_in_scope[$var_id]->flags ?? 0) & Union::POSSIBLY_UNDEFINED) !== 0)
                     && ExpressionIdentifier::isPlainVarId($var_id)
                 ) {
                     unset($context->vars_in_scope[$var_id], $post_if_context->vars_in_scope[$var_id]);
@@ -421,7 +421,7 @@ final class IfElseAnalyzer
 
             foreach ($if_scope->possibly_redefined_vars as $var_id => $type) {
                 if (isset($context->vars_in_scope[$var_id])) {
-                    if (!$type->failed_reconciliation
+                    if (($type->flags & Union::FAILED_RECONCILIATION) === 0
                         && !isset($if_scope->updated_vars[$var_id])
                     ) {
                         self::mergeTypeOfBranches($statements_analyzer, $context, $var_id, $type, $stmt_writes);
@@ -430,10 +430,10 @@ final class IfElseAnalyzer
 
                         // what a later branch writes (`elseif`, `else`) is not in the type the first branch's
                         // update left, nor that a branch unset the variable
-                        if (!$type->failed_reconciliation
+                        if (($type->flags & Union::FAILED_RECONCILIATION) === 0
                             && !$type->hasMixed()
                             && isset($if_scope->possibly_assigned_var_ids[$var_id])
-                            && (($type->possibly_undefined && !$updated_type->possibly_undefined)
+                            && ((($type->flags & Union::POSSIBLY_UNDEFINED) !== 0 && ($updated_type->flags & Union::POSSIBLY_UNDEFINED) === 0)
                                 || !UnionTypeComparator::isContainedBy($codebase, $type, $updated_type))
                         ) {
                             $updated_type = Type::combineUnionTypes($updated_type, $type, $codebase);
@@ -1050,7 +1050,7 @@ final class IfElseAnalyzer
                     ? $end_context->vars_in_scope[$var_id] ?? null
                     : null;
 
-            if ($var_type === null || $var_type->possibly_undefined || $var_type->hasMixed()) {
+            if ($var_type === null || ($var_type->flags & Union::POSSIBLY_UNDEFINED) !== 0 || $var_type->hasMixed()) {
                 continue;
             }
 
@@ -1138,10 +1138,10 @@ final class IfElseAnalyzer
         $new_clauses = [];
 
         foreach (array_diff_key($context->vars_in_scope, $pre_if_vars) as $var_id => $type) {
-            if (!$type->possibly_undefined
-                || $type->possibly_undefined_from_try
+            if (($type->flags & Union::POSSIBLY_UNDEFINED) === 0
+                || ($type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) !== 0
                 || !isset($if_context->vars_in_scope[$var_id])
-                || $if_context->vars_in_scope[$var_id]->possibly_undefined
+                || ($if_context->vars_in_scope[$var_id]->flags & Union::POSSIBLY_UNDEFINED) !== 0
                 || strpbrk($var_id, '[-:') !== false
             ) {
                 continue;

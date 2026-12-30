@@ -99,39 +99,34 @@ trait UnionTrait
      */
     public function __construct(array $types, array $properties = [])
     {
-        if ($properties !== []) {
-            foreach ($properties as $key => $value) {
+        $flags = Union::DEFAULT_FLAGS;
+
+        foreach ($properties as $key => $value) {
+            if ($key === 'flags') {
+                $flags = $value;
+            } elseif (isset(Union::FLAGS[$key])) {
+                $flags = $value ? $flags | Union::FLAGS[$key] : $flags & ~Union::FLAGS[$key];
+            } else {
                 $this->{$key} = $value;
             }
-            // a new union is always unchecked, whatever $properties say
-            $this->checked = false;
         }
 
         $keyed_types = [];
 
         foreach ($types as $type) {
-            $key = $type->getKey();
-            $keyed_types[$key] = $type;
-
-            if ($type instanceof TLiteralInt) {
-                $this->literal_int_types[$key] = $type;
-            } elseif ($type instanceof TLiteralString) {
-                $this->literal_string_types[$key] = $type;
-            } elseif ($type instanceof TLiteralFloat) {
-                $this->literal_float_types[$key] = $type;
-            } elseif ($type instanceof TClassString
-                && ($type->as_type || $type instanceof TTemplateParamClass)
-            ) {
-                $this->typed_class_strings[$key] = $type;
-            } elseif ($type instanceof TNever) {
-                $this->explicit_never = true;
-            }
+            $keyed_types[$type->getKey()] = $type;
 
             if ($type->from_docblock) {
-                $this->from_docblock = true;
+                $flags |= Union::FROM_DOCBLOCK;
+            }
+
+            if ($type instanceof TNever) {
+                $flags |= Union::EXPLICIT_NEVER;
             }
         }
 
+        // a new union is always unchecked, whatever $properties say
+        $this->flags = $flags & ~Union::CHECKED;
         $this->types = $keyed_types;
     }
 
@@ -148,125 +143,22 @@ trait UnionTrait
     private function getNonDefaultProperties(): array
     {
         $properties = [];
+        $flags = $this->flags & ~Union::CHECKED;
 
-        if ($this->from_docblock) {
-            $properties['from_docblock'] = true;
-        }
-
-        if ($this->kind_from_docblock) {
-            $properties['kind_from_docblock'] = true;
-        }
-
-        if ($this->from_calculation) {
-            $properties['from_calculation'] = true;
-        }
-
-        if ($this->from_array_key) {
-            $properties['from_array_key'] = true;
+        if ($flags !== Union::DEFAULT_FLAGS) {
+            $properties['flags'] = $flags;
         }
 
         if ($this->int_mask_bits !== null) {
             $properties['int_mask_bits'] = $this->int_mask_bits;
         }
 
-        if ($this->from_property) {
-            $properties['from_property'] = true;
-        }
-
-        if ($this->from_static_property) {
-            $properties['from_static_property'] = true;
-        }
-
-        if ($this->from_global_state) {
-            $properties['from_global_state'] = true;
-        }
-
-        if ($this->possibly_filled_by_include) {
-            $properties['possibly_filled_by_include'] = true;
-        }
-
-        if ($this->possibly_missing_offset) {
-            $properties['possibly_missing_offset'] = true;
-        }
-
-        if ($this->offset_asserted_set) {
-            $properties['offset_asserted_set'] = true;
-        }
-
-        if (!$this->initialized) {
-            $properties['initialized'] = false;
-        }
-
         if ($this->initialized_class !== null) {
             $properties['initialized_class'] = $this->initialized_class;
         }
 
-        if ($this->failed_reconciliation) {
-            $properties['failed_reconciliation'] = true;
-        }
-
-        if ($this->ignore_nullable_issues) {
-            $properties['ignore_nullable_issues'] = true;
-        }
-
-        if ($this->ignore_falsable_issues) {
-            $properties['ignore_falsable_issues'] = true;
-        }
-
-        if ($this->ignore_isset) {
-            $properties['ignore_isset'] = true;
-        }
-
-        if ($this->possibly_undefined) {
-            $properties['possibly_undefined'] = true;
-        }
-
-        if ($this->possibly_undefined_from_try) {
-            $properties['possibly_undefined_from_try'] = true;
-        }
-
-        if ($this->explicit_never) {
-            $properties['explicit_never'] = true;
-        }
-
-        if ($this->had_template) {
-            $properties['had_template'] = true;
-        }
-
-        if ($this->from_template_default) {
-            $properties['from_template_default'] = true;
-        }
-
-        if ($this->by_ref) {
-            $properties['by_ref'] = true;
-        }
-
-        if ($this->reference_free) {
-            $properties['reference_free'] = true;
-        }
-
-        if ($this->closure_state) {
-            $properties['closure_state'] = true;
-        }
-
-        if (!$this->allow_mutations) {
-            $properties['allow_mutations'] = false;
-        }
-
-        if (!$this->has_mutations) {
-            $properties['has_mutations'] = false;
-        }
-
         if ($this->parent_nodes !== []) {
             $properties['parent_nodes'] = $this->parent_nodes;
-        }
-
-        if ($this->propagate_parent_nodes) {
-            $properties['propagate_parent_nodes'] = true;
-        }
-
-        if ($this->different) {
-            $properties['different'] = true;
         }
 
         return $properties;
@@ -980,7 +872,13 @@ trait UnionTrait
      */
     public function hasLiteralClassString(): bool
     {
-        return count($this->typed_class_strings) > 0;
+        foreach ($this->types as $type) {
+            if ($type instanceof TClassString && ($type->as_type || $type instanceof TTemplateParamClass)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -988,11 +886,11 @@ trait UnionTrait
      */
     public function hasInt(): bool
     {
-        if (isset($this->types['int']) || isset($this->types['array-key']) || $this->literal_int_types) {
+        if (isset($this->types['int']) || isset($this->types['array-key'])) {
             return true;
         }
         foreach ($this->types as $t) {
-            if ($t instanceof TIntRange) {
+            if ($t instanceof TLiteralInt || $t instanceof TIntRange) {
                 return true;
             }
         }
@@ -1012,7 +910,7 @@ trait UnionTrait
      */
     public function hasFloat(): bool
     {
-        return isset($this->types['float']) || $this->literal_float_types;
+        return isset($this->types['float']) || $this->hasLiteralFloat();
     }
 
     /**
@@ -1046,10 +944,8 @@ trait UnionTrait
             || isset($this->types['true'])
             || isset($this->types['numeric'])
             || isset($this->types['numeric-string'])
-            || $this->literal_int_types
-            || $this->literal_float_types
-            || $this->literal_string_types
-            || $this->typed_class_strings;
+            || $this->hasLiteral()
+            || $this->hasLiteralClassString();
     }
 
     /**
@@ -1270,7 +1166,7 @@ trait UnionTrait
      */
     public function isAlwaysTruthy(): bool
     {
-        if ($this->possibly_undefined || $this->possibly_undefined_from_try) {
+        if (($this->flags & Union::POSSIBLY_UNDEFINED) !== 0 || ($this->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) !== 0) {
             return false;
         }
 
@@ -1347,15 +1243,22 @@ trait UnionTrait
      */
     private function countTypesWithLiteralsGroupedByKind(): int
     {
-        $type_count = count($this->types);
+        $type_count = 0;
+        $has_literal_int = $has_literal_string = $has_literal_float = 0;
 
-        foreach ([$this->literal_int_types, $this->literal_string_types, $this->literal_float_types] as $literals) {
-            if ($literals !== []) {
-                $type_count -= count($literals) - 1;
+        foreach ($this->types as $type) {
+            if ($type instanceof TLiteralInt) {
+                $has_literal_int = 1;
+            } elseif ($type instanceof TLiteralString) {
+                $has_literal_string = 1;
+            } elseif ($type instanceof TLiteralFloat) {
+                $has_literal_float = 1;
+            } else {
+                ++$type_count;
             }
         }
 
-        return $type_count;
+        return $type_count + $has_literal_int + $has_literal_string + $has_literal_float;
     }
 
     /**
@@ -1472,7 +1375,7 @@ trait UnionTrait
      */
     public function isSingleStringLiteral(): bool
     {
-        return count($this->types) === 1 && count($this->literal_string_types) === 1;
+        return count($this->types) === 1 && $this->types[array_key_first($this->types)] instanceof TLiteralString;
     }
 
     /**
@@ -1498,11 +1401,13 @@ trait UnionTrait
      */
     public function getSingleStringLiteral(): TLiteralString
     {
-        if (count($this->types) !== 1 || count($this->literal_string_types) !== 1) {
+        $type = $this->types[array_key_first($this->types)];
+
+        if (count($this->types) !== 1 || !$type instanceof TLiteralString) {
             throw new InvalidArgumentException('Not a string literal');
         }
 
-        return $this->literal_string_types[array_key_first($this->literal_string_types)];
+        return $type;
     }
 
     /**
@@ -1600,11 +1505,40 @@ trait UnionTrait
      */
     public function hasLiteralValue(): bool
     {
-        return $this->literal_int_types
-            || $this->literal_string_types
-            || $this->literal_float_types
-            || isset($this->types['false'])
-            || isset($this->types['true']);
+        return isset($this->types['false'])
+            || isset($this->types['true'])
+            || $this->hasLiteral();
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function hasLiteral(): bool
+    {
+        foreach ($this->types as $type) {
+            if ($type instanceof TLiteralInt || $type instanceof TLiteralString || $type instanceof TLiteralFloat) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @psalm-mutation-free
+     * @return array<string, TClassString>
+     */
+    private function getTypedClassStrings(): array
+    {
+        $class_strings = [];
+
+        foreach ($this->types as $key => $type) {
+            if ($type instanceof TClassString && ($type->as_type || $type instanceof TTemplateParamClass)) {
+                $class_strings[$key] = $type;
+            }
+        }
+
+        return $class_strings;
     }
 
     /**
@@ -1612,11 +1546,7 @@ trait UnionTrait
      */
     public function isSingleLiteral(): bool
     {
-        return count($this->types) === 1
-            && count($this->literal_int_types)
-                + count($this->literal_string_types)
-                + count($this->literal_float_types) === 1
-        ;
+        return count($this->types) === 1 && $this->hasLiteral();
     }
 
     /**
@@ -1640,7 +1570,13 @@ trait UnionTrait
      */
     public function hasLiteralString(): bool
     {
-        return count($this->literal_string_types) > 0;
+        foreach ($this->types as $type) {
+            if ($type instanceof TLiteralString) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1648,7 +1584,13 @@ trait UnionTrait
      */
     public function hasLiteralInt(): bool
     {
-        return count($this->literal_int_types) > 0;
+        foreach ($this->types as $type) {
+            if ($type instanceof TLiteralInt) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1657,7 +1599,7 @@ trait UnionTrait
      */
     public function isSingleIntLiteral(): bool
     {
-        return count($this->types) === 1 && count($this->literal_int_types) === 1;
+        return count($this->types) === 1 && $this->types[array_key_first($this->types)] instanceof TLiteralInt;
     }
 
     /**
@@ -1667,11 +1609,13 @@ trait UnionTrait
      */
     public function getSingleIntLiteral(): TLiteralInt
     {
-        if (count($this->types) !== 1 || count($this->literal_int_types) !== 1) {
+        $type = $this->types[array_key_first($this->types)];
+
+        if (count($this->types) !== 1 || !$type instanceof TLiteralInt) {
             throw new InvalidArgumentException('Not an int literal');
         }
 
-        return $this->literal_int_types[array_key_first($this->literal_int_types)];
+        return $type;
     }
 
     /**
@@ -1688,7 +1632,7 @@ trait UnionTrait
         bool $prevent_template_covariance = false,
         ?Context $context = null,
     ): bool {
-        if ($this->checked) {
+        if (($this->flags & Union::CHECKED) !== 0) {
             return true;
         }
 
@@ -1817,40 +1761,25 @@ trait UnionTrait
             return false;
         }
 
-        if ($this->possibly_undefined !== $other_type->possibly_undefined && $ensure_possibly_undefined_equality) {
-            return false;
+        $compared_flags = Union::HAD_TEMPLATE
+            | Union::POSSIBLY_UNDEFINED_FROM_TRY
+            | Union::FROM_CALCULATION
+            | Union::INITIALIZED
+            | Union::POSSIBLY_FILLED_BY_INCLUDE;
+
+        if ($ensure_possibly_undefined_equality) {
+            $compared_flags |= Union::POSSIBLY_UNDEFINED;
         }
 
-        if ($this->had_template !== $other_type->had_template) {
-            return false;
+        if ($ensure_source_equality) {
+            $compared_flags |= Union::FROM_DOCBLOCK
+                | Union::REFERENCE_FREE
+                | Union::CLOSURE_STATE
+                | Union::IGNORE_NULLABLE_ISSUES
+                | Union::IGNORE_FALSABLE_ISSUES;
         }
 
-        if ($this->possibly_undefined_from_try !== $other_type->possibly_undefined_from_try) {
-            return false;
-        }
-
-        if ($this->from_calculation !== $other_type->from_calculation) {
-            return false;
-        }
-
-        if ($this->initialized !== $other_type->initialized) {
-            return false;
-        }
-
-        if ($this->possibly_filled_by_include !== $other_type->possibly_filled_by_include) {
-            return false;
-        }
-
-        if ($ensure_source_equality && $this->from_docblock !== $other_type->from_docblock) {
-            return false;
-        }
-
-        if ($ensure_source_equality
-            && ($this->reference_free !== $other_type->reference_free
-                || $this->closure_state !== $other_type->closure_state
-                || $this->ignore_nullable_issues !== $other_type->ignore_nullable_issues
-                || $this->ignore_falsable_issues !== $other_type->ignore_falsable_issues)
-        ) {
+        if ((($this->flags ^ $other_type->flags) & $compared_flags) !== 0) {
             return false;
         }
 
@@ -1860,7 +1789,7 @@ trait UnionTrait
             return false;
         }
 
-        if ($this->different || $other_type->different) {
+        if (($this->flags & Union::DIFFERENT) !== 0 || ($other_type->flags & Union::DIFFERENT) !== 0) {
             return false;
         }
 
@@ -1976,7 +1905,15 @@ trait UnionTrait
      */
     public function getLiteralStrings(): array
     {
-        return $this->literal_string_types;
+        $literals = [];
+
+        foreach ($this->types as $key => $type) {
+            if ($type instanceof TLiteralString) {
+                $literals[$key] = $type;
+            }
+        }
+
+        return $literals;
     }
 
     /**
@@ -1985,7 +1922,15 @@ trait UnionTrait
      */
     public function getLiteralInts(): array
     {
-        return $this->literal_int_types;
+        $literals = [];
+
+        foreach ($this->types as $key => $type) {
+            if ($type instanceof TLiteralInt) {
+                $literals[$key] = $type;
+            }
+        }
+
+        return $literals;
     }
 
     /**
@@ -2006,7 +1951,15 @@ trait UnionTrait
      */
     public function getLiteralFloats(): array
     {
-        return $this->literal_float_types;
+        $literals = [];
+
+        foreach ($this->types as $key => $type) {
+            if ($type instanceof TLiteralFloat) {
+                $literals[$key] = $type;
+            }
+        }
+
+        return $literals;
     }
 
     /**
@@ -2015,7 +1968,7 @@ trait UnionTrait
      */
     public function isSingleFloatLiteral(): bool
     {
-        return count($this->types) === 1 && count($this->literal_float_types) === 1;
+        return count($this->types) === 1 && $this->types[array_key_first($this->types)] instanceof TLiteralFloat;
     }
 
     /**
@@ -2025,11 +1978,13 @@ trait UnionTrait
      */
     public function getSingleFloatLiteral(): TLiteralFloat
     {
-        if (count($this->types) !== 1 || count($this->literal_float_types) !== 1) {
+        $type = $this->types[array_key_first($this->types)];
+
+        if (count($this->types) !== 1 || !$type instanceof TLiteralFloat) {
             throw new InvalidArgumentException('Not a float literal');
         }
 
-        return $this->literal_float_types[array_key_first($this->literal_float_types)];
+        return $type;
     }
 
     /**
@@ -2037,7 +1992,13 @@ trait UnionTrait
      */
     public function hasLiteralFloat(): bool
     {
-        return count($this->literal_float_types) > 0;
+        foreach ($this->types as $type) {
+            if ($type instanceof TLiteralFloat) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

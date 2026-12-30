@@ -310,7 +310,7 @@ final class CodeLocationTest extends BaseTestCase
         $read_back = CodeLocation::fromCompactState(
             $location->file_path,
             $location->file_name,
-            $location->raw_line_number,
+            $location->getRawLineNumber(),
             $location->raw_file_start,
             $location->raw_file_end,
             $state,

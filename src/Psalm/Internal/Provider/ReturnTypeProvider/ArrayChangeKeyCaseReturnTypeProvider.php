@@ -184,13 +184,13 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
                 && self::mayBeKeyInOtherCase($fallback_params[0], $key, $new_key, $lower_case)
             ) {
                 $type = Type::combineUnionTypes($type, $fallback_params[1])
-                    ->setPossiblyUndefined($type->possibly_undefined);
+                    ->setPossiblyUndefined(($type->flags & Union::POSSIBLY_UNDEFINED) !== 0);
             }
 
             if (isset($properties[$new_key])) {
                 // the order of the keys isn't known, so any of them can be the last one
                 $type = Type::combineUnionTypes($properties[$new_key], $type)
-                    ->setPossiblyUndefined($properties[$new_key]->possibly_undefined && $type->possibly_undefined);
+                    ->setPossiblyUndefined(($properties[$new_key]->flags & Union::POSSIBLY_UNDEFINED) !== 0 && ($type->flags & Union::POSSIBLY_UNDEFINED) !== 0);
             }
             $properties[$new_key] = $type;
         }

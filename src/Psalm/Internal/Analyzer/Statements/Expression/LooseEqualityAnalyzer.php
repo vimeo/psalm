@@ -192,8 +192,8 @@ final class LooseEqualityAnalyzer
 
         $kinds = self::getKinds($statements_analyzer->codebase, $type);
 
-        if ($type->possibly_undefined
-            || $type->possibly_undefined_from_try
+        if (($type->flags & Union::POSSIBLY_UNDEFINED) !== 0
+            || ($type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) !== 0
             || self::mayReadMissingOffset($statements_analyzer, $operand)
         ) {
             $kinds |= self::NULL;
@@ -311,7 +311,7 @@ final class LooseEqualityAnalyzer
         foreach ($array_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TKeyedArray
                 || !isset($atomic_type->properties[$offset])
-                || $atomic_type->properties[$offset]->possibly_undefined
+                || ($atomic_type->properties[$offset]->flags & Union::POSSIBLY_UNDEFINED) !== 0
             ) {
                 return true;
             }

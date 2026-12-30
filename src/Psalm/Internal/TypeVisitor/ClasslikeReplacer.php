@@ -15,6 +15,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TShapeWithConstantKeys;
 use Psalm\Type\MutableTypeVisitor;
 use Psalm\Type\TypeNode;
+use Psalm\Type\Union;
 
 use function array_diff_key;
 use function array_filter;
@@ -118,7 +119,7 @@ final class ClasslikeReplacer extends MutableTypeVisitor
                 ? Type::combineUnionTypes(
                     $properties[$key],
                     $type,
-                    possibly_undefined: $properties[$key]->possibly_undefined && $type->possibly_undefined,
+                    possibly_undefined: ($properties[$key]->flags & Union::POSSIBLY_UNDEFINED) !== 0 && ($type->flags & Union::POSSIBLY_UNDEFINED) !== 0,
                 )
                 : $type;
         }

@@ -174,7 +174,7 @@ final class ArrayFunctionArgumentsAnalyzer
         }
 
         if ($is_value && !$recursive) {
-            return $value_out_type->setPossiblyUndefined($type->possibly_undefined);
+            return $value_out_type->setPossiblyUndefined(($type->flags & Union::POSSIBLY_UNDEFINED) !== 0);
         }
 
         $types = [];
@@ -385,7 +385,7 @@ final class ArrayFunctionArgumentsAnalyzer
         // the first offset an added value can have: the one after the items the list surely has
         $offset = 0;
 
-        while (isset($properties[$offset]) && !$properties[$offset]->possibly_undefined) {
+        while (isset($properties[$offset]) && ($properties[$offset]->flags & Union::POSSIBLY_UNDEFINED) === 0) {
             $offset++;
         }
 
@@ -451,7 +451,7 @@ final class ArrayFunctionArgumentsAnalyzer
         $min_count = 0;
 
         foreach ($list->properties as $property) {
-            if ($property->possibly_undefined) {
+            if (($property->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
                 break;
             }
 
@@ -488,7 +488,7 @@ final class ArrayFunctionArgumentsAnalyzer
         foreach ($array_type instanceof TKeyedArray ? $array_type->properties : [] as $key => $property) {
             if (is_int($key) && $renumbers_keys) {
                 $added_type = Type::combineUnionTypes($added_type, $property->setPossiblyUndefined(false));
-            } elseif (is_int($key) && $property->possibly_undefined) {
+            } elseif (is_int($key) && ($property->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
                 $properties[$key] = Type::combineUnionTypes($property, $added_type)->setPossiblyUndefined(true);
             } else {
                 $properties[$key] = $property;
@@ -561,7 +561,7 @@ final class ArrayFunctionArgumentsAnalyzer
 
         $type = $context->vars_in_scope[$var_id] ?? null;
 
-        if ($type && !$type->possibly_undefined && !$type->possibly_undefined_from_try) {
+        if ($type && ($type->flags & Union::POSSIBLY_UNDEFINED) === 0 && ($type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) === 0) {
             return null;
         }
 
@@ -1249,8 +1249,8 @@ final class ArrayFunctionArgumentsAnalyzer
         // several atomics may be arrays, which a Union would index by the same key. The null or false of a function
         // whose null or false return is ignored are still ignored
         return TypeCombiner::combine($array_atomic_types, $codebase)->setProperties([
-            'ignore_nullable_issues' => $array_type->ignore_nullable_issues,
-            'ignore_falsable_issues' => $array_type->ignore_falsable_issues,
+            'ignore_nullable_issues' => ($array_type->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0,
+            'ignore_falsable_issues' => ($array_type->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0,
         ]);
     }
 
@@ -1289,7 +1289,7 @@ final class ArrayFunctionArgumentsAnalyzer
         foreach ($parent_shape->disjoint_shapes as $shape) {
             $item_type = $shape->properties[$key] ?? null;
 
-            if ($item_type === null || $item_type->possibly_undefined) {
+            if ($item_type === null || ($item_type->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
                 return null;
             }
 
@@ -2022,8 +2022,8 @@ final class ArrayFunctionArgumentsAnalyzer
             $codebase,
             $input_type,
             $closure_param_type,
-            $input_type->ignore_nullable_issues,
-            $input_type->ignore_falsable_issues,
+            ($input_type->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0,
+            ($input_type->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0,
             $union_comparison_results,
         );
 
@@ -2037,8 +2037,8 @@ final class ArrayFunctionArgumentsAnalyzer
             $codebase,
             $input_type,
             $closure_param_type,
-            $input_type->ignore_nullable_issues,
-            $input_type->ignore_falsable_issues,
+            ($input_type->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0,
+            ($input_type->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0,
         );
         $location = new CodeLocation($statements_analyzer, $closure_arg);
 

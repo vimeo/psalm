@@ -30,10 +30,6 @@ final class RecursiveUnion extends Union
     /** the properties computed when one of them is first read */
     private const UNFOLDED_PROPERTIES = [
         'types' => true,
-        'literal_string_types' => true,
-        'typed_class_strings' => true,
-        'literal_int_types' => true,
-        'literal_float_types' => true,
     ];
 
     /**
@@ -78,7 +74,9 @@ final class RecursiveUnion extends Union
         }
 
         $cloned = clone $this;
-        $cloned->from_docblock = $from_docblock;
+        $cloned->flags = $from_docblock
+            ? $cloned->flags | Union::FROM_DOCBLOCK
+            : $cloned->flags & ~Union::FROM_DOCBLOCK;
         $cloned->recursive_parts = $parts;
 
         return $cloned;

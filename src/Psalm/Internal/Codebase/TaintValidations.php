@@ -76,7 +76,7 @@ final class TaintValidations
         if ($var_id === null
             || !preg_match('/^\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/', $var_id)
             || $value_type === null
-            || $value_type->by_ref
+            || ($value_type->flags & Union::BY_REF) !== 0
             || $value_type->parent_nodes === []
         ) {
             return;

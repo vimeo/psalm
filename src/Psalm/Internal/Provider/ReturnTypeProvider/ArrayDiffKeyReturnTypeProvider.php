@@ -83,7 +83,7 @@ final class ArrayDiffKeyReturnTypeProvider implements FunctionReturnTypeProvider
 
                 $touched_keys[$key] = true;
 
-                if ($other_property->possibly_undefined) {
+                if (($other_property->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
                     $properties[$key] = $properties[$key]->setPossiblyUndefined(true);
                 } else {
                     unset($properties[$key]);

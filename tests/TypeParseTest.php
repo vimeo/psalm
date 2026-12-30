@@ -3874,7 +3874,7 @@ final class TypeParseTest extends TestCase
         self::assertInstanceOf(Union::class, $unserialized);
         self::assertCount(2, $unserialized->getRecursiveParts() ?? []);
         self::assertSame($type->getId(), $unserialized->getId());
-        self::assertTrue($unserialized->from_docblock);
+        self::assertTrue(($unserialized->flags & Union::FROM_DOCBLOCK) !== 0);
         self::assertCount(1, $unserialized->getLiteralStrings());
         self::assertCount(2, $unserialized->getAtomicTypes());
     }
@@ -3884,12 +3884,12 @@ final class TypeParseTest extends TestCase
         $recursive = Union::makeRecursive([new TLiteralString('a'), new TInt()], ['from_docblock' => true]);
 
         $type = $recursive->setFromDocblock(false);
-        self::assertFalse($type->from_docblock);
+        self::assertFalse(($type->flags & Union::FROM_DOCBLOCK) !== 0);
         self::assertCount(2, $type->getRecursiveParts() ?? []);
 
         $list = (new Union([Type::getListAtomic($recursive)]))->setFromDocblock(false)->getArray();
         self::assertInstanceOf(TKeyedArray::class, $list);
-        self::assertFalse($list->getGenericValueType()->from_docblock);
+        self::assertFalse(($list->getGenericValueType()->flags & Union::FROM_DOCBLOCK) !== 0);
     }
 
     public function testStarProjectionNextToTemplate(): void

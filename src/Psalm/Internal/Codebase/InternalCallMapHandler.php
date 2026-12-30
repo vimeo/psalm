@@ -254,7 +254,7 @@ final class InternalCallMapHandler
             $lengths = [];
 
             foreach ($values as $value_index => $value) {
-                if ($value->possibly_undefined) {
+                if (($value->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
                     $lengths[] = $value_index;
                 }
             }
@@ -347,7 +347,7 @@ final class InternalCallMapHandler
 
         $definite_value_count = count(array_filter(
             $passed_values,
-            static fn(array $value): bool => !$value[1]?->possibly_undefined,
+            static fn(array $value): bool => (($value[1]?->flags ?? 0) & Union::POSSIBLY_UNDEFINED) === 0,
         ));
 
         $has_unknown_count = array_any(

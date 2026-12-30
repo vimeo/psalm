@@ -621,7 +621,7 @@ final class TryAnalyzer
                 $try_context->vars_in_scope[$var_id] = $type;
                 $is_check = ($var_id[0] ?? '') === '#';
 
-                if ($is_check && !$type->possibly_undefined) {
+                if ($is_check && ($type->flags & Union::POSSIBLY_UNDEFINED) === 0) {
                     $checks_of_try[$var_id] = true;
                 }
 
@@ -742,7 +742,7 @@ final class TryAnalyzer
     {
         foreach ($var_ids as $var_id => $_) {
             if (isset($context->vars_in_scope[$var_id])) {
-                if ($context->vars_in_scope[$var_id]->possibly_undefined_from_try) {
+                if (($context->vars_in_scope[$var_id]->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) !== 0) {
                     $context->vars_in_scope[$var_id] =
                         $context->vars_in_scope[$var_id]->setPossiblyUndefined(
                             false,
@@ -782,7 +782,7 @@ final class TryAnalyzer
                 // fetched or checked is not known where it threw, what it assigned is
                 if (isset($newly_assigned_var_ids[$var_id])) {
                     $catch_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(
-                        $type->possibly_undefined,
+                        ($type->flags & Union::POSSIBLY_UNDEFINED) !== 0,
                         false,
                     );
                 } else {
@@ -790,7 +790,7 @@ final class TryAnalyzer
                 }
             } elseif (!isset($old_context->vars_in_scope[$var_id])) {
                 $catch_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(
-                    $catch_context->vars_in_scope[$var_id]->possibly_undefined,
+                    ($catch_context->vars_in_scope[$var_id]->flags & Union::POSSIBLY_UNDEFINED) !== 0,
                     true,
                 );
             } else {

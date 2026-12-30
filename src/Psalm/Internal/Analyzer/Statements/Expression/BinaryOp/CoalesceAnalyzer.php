@@ -23,6 +23,7 @@ use Psalm\Node\VirtualName;
 use Psalm\Type;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Reconciler;
+use Psalm\Type\Union;
 
 use function explode;
 use function is_string;
@@ -355,9 +356,9 @@ final class CoalesceAnalyzer
         $type = $var_id !== null ? $context->vars_in_scope[$var_id] ?? null : null;
 
         return $type !== null
-            && !$type->possibly_undefined
-            && !$type->possibly_undefined_from_try
-            && !$type->possibly_missing_offset
+            && ($type->flags & Union::POSSIBLY_UNDEFINED) === 0
+            && ($type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) === 0
+            && ($type->flags & Union::POSSIBLY_MISSING_OFFSET) === 0
             && !Reconciler::mayHoldNull($type);
     }
 

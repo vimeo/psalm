@@ -349,7 +349,7 @@ final class FilterUtils
 
                             $only_callables = false;
                         }
-                        if ($options_type->possibly_undefined) {
+                        if (($options_type->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
                             $only_callables = false;
                         }
 
@@ -372,7 +372,7 @@ final class FilterUtils
                             $return_type,
                             $function_id,
                         );
-                    } elseif ($options_type->possibly_undefined && $options_type->isArray()) {
+                    } elseif (($options_type->flags & Union::POSSIBLY_UNDEFINED) !== 0 && $options_type->isArray()) {
                         // the key may be absent, cannot infer a 100% correct specific return type
                         $return_null = true;
                     } elseif (! $options_type->isArray()) {
@@ -397,7 +397,7 @@ final class FilterUtils
 
                 if (isset($atomic_type->properties['flags'])) {
                     if ($atomic_type->properties['flags']->hasMixed()
-                        || ($atomic_type->properties['flags']->possibly_undefined
+                        || (($atomic_type->properties['flags']->flags & Union::POSSIBLY_UNDEFINED) !== 0
                             && $atomic_type->properties['flags']->isInt())
                     ) {
                         // the key may be absent or valid, cannot infer a 100% correct specific return type
@@ -716,7 +716,7 @@ final class FilterUtils
 
         $valid_options = self::getFilters($codebase)[$filter_int_used]['options'];
         foreach ($options->properties as $option => $option_value) {
-            $option_possibly_undefined = $option_value->possibly_undefined;
+            $option_possibly_undefined = ($option_value->flags & Union::POSSIBLY_UNDEFINED) !== 0;
             $option_value = $option_value->setPossiblyUndefined(false);
 
             if (!isset($valid_options[$option])) {
@@ -1104,7 +1104,7 @@ final class FilterUtils
             );
 
             $filtered_type = $filter_types === [] ? $fails_type : TypeCombiner::combine($filter_types, $codebase);
-            if ($can_fail || (!$in_array_recursion && !$not_set_type && $input_type->possibly_undefined)) {
+            if ($can_fail || (!$in_array_recursion && !$not_set_type && ($input_type->flags & Union::POSSIBLY_UNDEFINED) !== 0)) {
                 $filtered_type = Type::combineUnionTypes($fails_type, $filtered_type, $codebase);
             }
 
@@ -1133,9 +1133,9 @@ final class FilterUtils
             $return_type = Type::combineUnionTypes($return_type, $other_return_type, $codebase);
         }
 
-        if ($in_array_recursion && $input_type->possibly_undefined) {
+        if ($in_array_recursion && ($input_type->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
             $return_type = $return_type->setPossiblyUndefined(true);
-        } elseif (!$in_array_recursion && $not_set_type && $input_type->possibly_undefined) {
+        } elseif (!$in_array_recursion && $not_set_type && ($input_type->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
             // in case of PHP CLI it will always fail for all filter_input even when they're set
             // to fix this we would have to add support for environments in Context
             // e.g. if php_sapi_name() === 'cli'
@@ -1184,7 +1184,7 @@ final class FilterUtils
         foreach ($array->properties as $key => $property) {
             $properties[$key] = $filter_element($property);
 
-            if ($properties[$key]->isNever() && !$property->isNever() && !$property->possibly_undefined) {
+            if ($properties[$key]->isNever() && !$property->isNever() && ($property->flags & Union::POSSIBLY_UNDEFINED) === 0) {
                 return null;
             }
         }

@@ -108,10 +108,10 @@ final class ArrayFlipReturnTypeProvider implements FunctionReturnTypeProviderInt
                             ? new TLiteralClassString($key)
                             : Type::getAtomicStringFromLiteral($key))]);
                     $flipped_value = $flipped_value->setPossiblyUndefined(
-                        $value_type->possibly_undefined,
+                        ($value_type->flags & Union::POSSIBLY_UNDEFINED) !== 0,
                     );
                     if (isset($properties[$literal])) {
-                        if (!$value_type->possibly_undefined && $array->is_list) {
+                        if (($value_type->flags & Union::POSSIBLY_UNDEFINED) === 0 && $array->is_list) {
                             // a list's property order is the runtime order, so
                             // a later entry that is always present wins there;
                             // other shapes don't encode the order their entries
@@ -126,7 +126,7 @@ final class ArrayFlipReturnTypeProvider implements FunctionReturnTypeProviderInt
                                 $flipped_value->setPossiblyUndefined(false),
                             );
                             $properties[$literal] = $combined->setPossiblyUndefined(
-                                $properties[$literal]->possibly_undefined && $value_type->possibly_undefined,
+                                ($properties[$literal]->flags & Union::POSSIBLY_UNDEFINED) !== 0 && ($value_type->flags & Union::POSSIBLY_UNDEFINED) !== 0,
                             );
                         }
                     } else {

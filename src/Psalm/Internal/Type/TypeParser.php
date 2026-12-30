@@ -2478,7 +2478,7 @@ final class TypeParser
             }
 
             if (!UnionTypeComparator::isContainedBy($codebase, new Union([$key_atomic]), $key_type)) {
-                if ($property_type->possibly_undefined) {
+                if (($property_type->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
                     continue;
                 }
 
@@ -2487,9 +2487,9 @@ final class TypeParser
             }
 
             $intersected_type = self::intersectUnions($property_type, $value_type, $codebase, $from_docblock)
-                ->setPossiblyUndefined($property_type->possibly_undefined);
+                ->setPossiblyUndefined(($property_type->flags & Union::POSSIBLY_UNDEFINED) !== 0);
 
-            if ($intersected_type->isNever() && !$property_type->possibly_undefined) {
+            if ($intersected_type->isNever() && ($property_type->flags & Union::POSSIBLY_UNDEFINED) === 0) {
                 return [];
             }
 
@@ -3261,7 +3261,7 @@ final class TypeParser
             }
 
             if ($property_maybe_undefined) {
-                $property_type->possibly_undefined = true;
+                $property_type->flags |= Union::POSSIBLY_UNDEFINED;
                 $had_optional = true;
             }
 

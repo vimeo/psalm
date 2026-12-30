@@ -599,7 +599,7 @@ final readonly class FilterInputTaints
                 ? $this->getRemovedTaints(
                     $atomic->properties['filter'] ?? null,
                     $flags,
-                    $flags !== null ? !$flags->possibly_undefined : $atomic->fallback_params === null,
+                    $flags !== null ? ($flags->flags & Union::POSSIBLY_UNDEFINED) === 0 : $atomic->fallback_params === null,
                 )
                 : $this->getRemovedTaints(new Union([$atomic]), null);
         }
@@ -612,7 +612,7 @@ final readonly class FilterInputTaints
      */
     private function getRemovedTaints(?Union $filter, ?Union $flags, bool $is_flags_known = true): int
     {
-        if ($filter === null || $filter->possibly_undefined || !$filter->isInt()) {
+        if ($filter === null || ($filter->flags & Union::POSSIBLY_UNDEFINED) !== 0 || !$filter->isInt()) {
             return 0;
         }
 

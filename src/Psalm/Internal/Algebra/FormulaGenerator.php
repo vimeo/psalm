@@ -50,6 +50,7 @@ use Psalm\Storage\Assertion\NotInArray;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Union;
 
 use function array_any;
 use function array_diff_key;
@@ -1319,7 +1320,7 @@ final class FormulaGenerator
 
         foreach ($context->vars_in_scope as $var_id => $type) {
             if ($type->isMixed()) {
-                $mixed_vars[$var_id] = $type->possibly_undefined || $type->possibly_undefined_from_try;
+                $mixed_vars[$var_id] = ($type->flags & Union::POSSIBLY_UNDEFINED) !== 0 || ($type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) !== 0;
             }
         }
 

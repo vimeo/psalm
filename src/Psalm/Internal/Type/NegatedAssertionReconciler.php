@@ -355,7 +355,7 @@ final class NegatedAssertionReconciler extends Reconciler
                         }
 
                         if ($as_has_reverse_match) {
-                            $existing_var_type->different = true;
+                            $existing_var_type->flags |= Union::DIFFERENT;
                         }
                     }
 
@@ -380,7 +380,7 @@ final class NegatedAssertionReconciler extends Reconciler
                                     $existing_var_type->addType($narrowed_type);
                                 }
                             } elseif ($has_reverse_match) {
-                                $existing_var_type->different = true;
+                                $existing_var_type->flags |= Union::DIFFERENT;
                             }
 
                             continue;
@@ -396,7 +396,7 @@ final class NegatedAssertionReconciler extends Reconciler
                     ) {
                         $comparable_part = self::getClassStringNamedObject($existing_var_type_part);
                         if ($comparable_part === null) {
-                            $existing_var_type->different = true;
+                            $existing_var_type->flags |= Union::DIFFERENT;
                             continue;
                         }
                     }
@@ -447,7 +447,7 @@ final class NegatedAssertionReconciler extends Reconciler
                         if (!$reverse_comparison_result->type_variable_lower_bounds
                             && !$reverse_comparison_result->type_variable_upper_bounds
                         ) {
-                            $existing_var_type->different = true;
+                            $existing_var_type->flags |= Union::DIFFERENT;
                         }
                     }
                 }
@@ -638,7 +638,7 @@ final class NegatedAssertionReconciler extends Reconciler
 
         if ($types !== $existing_types) {
             $builder = $existing_var_type->getBuilder()->setTypes($types === [] ? [new TNever()] : $types);
-            $builder->from_docblock = $existing_var_type->from_docblock;
+            $builder->flags = $builder->flags & ~Union::FROM_DOCBLOCK | $existing_var_type->flags & Union::FROM_DOCBLOCK;
             $narrowed_type = $builder->freeze();
         }
 

@@ -73,10 +73,10 @@ final class ArrayFillKeysReturnTypeProvider implements FunctionReturnTypeProvide
             $prev_key = -1;
             $had_possibly_undefined = false;
             foreach ($array as $key_k) {
-                if ($had_possibly_undefined && !$key_k->possibly_undefined) {
+                if ($had_possibly_undefined && ($key_k->flags & Union::POSSIBLY_UNDEFINED) === 0) {
                     $is_list = false;
                 }
-                $had_possibly_undefined = $had_possibly_undefined || $key_k->possibly_undefined;
+                $had_possibly_undefined = $had_possibly_undefined || ($key_k->flags & Union::POSSIBLY_UNDEFINED) !== 0;
 
                 if ($key_k->isSingleIntLiteral()) {
                     $key = $key_k->getSingleIntLiteral()->value;
@@ -91,7 +91,7 @@ final class ArrayFillKeysReturnTypeProvider implements FunctionReturnTypeProvide
                     return null;
                 }
                 $result[$key] = $second_arg_type->setPossiblyUndefined(
-                    $key_k->possibly_undefined,
+                    ($key_k->flags & Union::POSSIBLY_UNDEFINED) !== 0,
                 );
             }
             return new Union([TKeyedArray::make(

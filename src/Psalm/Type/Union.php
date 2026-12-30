@@ -9,10 +9,6 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\FromTypeVariableMarker;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
-use Psalm\Type\Atomic\TClassString;
-use Psalm\Type\Atomic\TLiteralFloat;
-use Psalm\Type\Atomic\TLiteralInt;
-use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TTypeAlias;
@@ -25,6 +21,7 @@ use function ksort;
 /**
  * @psalm-immutable
  * @psalm-type TProperties=array{
+ *      flags?: int,
  *      from_docblock?: bool,
  *      kind_from_docblock?: bool,
  *      from_calculation?: bool,
@@ -65,6 +62,42 @@ class Union implements TypeNode
     use UnionTrait;
     use UnserializeMemoryUsageSuppressionTrait;
 
+    public const DEFAULT_FLAGS = self::INITIALIZED | self::ALLOW_MUTATIONS | self::HAS_MUTATIONS;
+
+    /**
+     * The names of the flags in the properties the constructor and setProperties() take => their bits
+     */
+    public const FLAGS = [
+        'from_docblock' => self::FROM_DOCBLOCK,
+        'kind_from_docblock' => self::KIND_FROM_DOCBLOCK,
+        'from_calculation' => self::FROM_CALCULATION,
+        'from_array_key' => self::FROM_ARRAY_KEY,
+        'from_property' => self::FROM_PROPERTY,
+        'from_static_property' => self::FROM_STATIC_PROPERTY,
+        'from_global_state' => self::FROM_GLOBAL_STATE,
+        'possibly_filled_by_include' => self::POSSIBLY_FILLED_BY_INCLUDE,
+        'possibly_missing_offset' => self::POSSIBLY_MISSING_OFFSET,
+        'offset_asserted_set' => self::OFFSET_ASSERTED_SET,
+        'initialized' => self::INITIALIZED,
+        'checked' => self::CHECKED,
+        'failed_reconciliation' => self::FAILED_RECONCILIATION,
+        'ignore_nullable_issues' => self::IGNORE_NULLABLE_ISSUES,
+        'ignore_falsable_issues' => self::IGNORE_FALSABLE_ISSUES,
+        'ignore_isset' => self::IGNORE_ISSET,
+        'possibly_undefined' => self::POSSIBLY_UNDEFINED,
+        'possibly_undefined_from_try' => self::POSSIBLY_UNDEFINED_FROM_TRY,
+        'explicit_never' => self::EXPLICIT_NEVER,
+        'had_template' => self::HAD_TEMPLATE,
+        'from_template_default' => self::FROM_TEMPLATE_DEFAULT,
+        'by_ref' => self::BY_REF,
+        'reference_free' => self::REFERENCE_FREE,
+        'closure_state' => self::CLOSURE_STATE,
+        'allow_mutations' => self::ALLOW_MUTATIONS,
+        'has_mutations' => self::HAS_MUTATIONS,
+        'propagate_parent_nodes' => self::PROPAGATE_PARENT_NODES,
+        'different' => self::DIFFERENT,
+    ];
+
     /**
      * A union of recursive aliases, and possibly other types, that is unfolded when its atomic types are read. With a
      * mixed part, or only never ones, it is the union of that part, so a recursive union is neither.
@@ -102,14 +135,8 @@ class Union implements TypeNode
         $union = new RecursiveUnion(array_values($parts_by_id), $properties);
         $union->id = implode('|', array_keys($parts_by_id));
         $union->exact_id = $union->id;
-        // RecursiveUnion::__get() gives them
-        unset(
-            $union->types,
-            $union->literal_string_types,
-            $union->typed_class_strings,
-            $union->literal_int_types,
-            $union->literal_float_types,
-        );
+        // RecursiveUnion::__get() gives it
+        unset($union->types);
 
         return $union;
     }
@@ -148,9 +175,15 @@ class Union implements TypeNode
     private array $types;
 
     /**
+     * The flags of the type: a bit of each of the constants of Union, packed in one property as there are millions
+     * of unions
+     */
+    public int $flags = self::DEFAULT_FLAGS;
+
+    /**
      * Whether the type originated in a docblock
      */
-    public bool $from_docblock = false;
+    public const FROM_DOCBLOCK = 1 << 0;
 
     /**
      * Whether a condition that says nothing of the kind of the value (`if ($s)`, `isset($a[$k])`) narrowed a type
@@ -160,18 +193,18 @@ class Union implements TypeNode
      *
      * On never, whether only a docblock says that the conditions leave no value
      */
-    public bool $kind_from_docblock = false;
+    public const KIND_FROM_DOCBLOCK = 1 << 1;
 
     /**
      * Whether the type originated from integer calculation
      */
-    public bool $from_calculation = false;
+    public const FROM_CALCULATION = 1 << 2;
 
     /**
      * Whether the type holds a string key read from an array. PHP casts keys like `'5'` to ints, so the value may be
      * an int.
      */
-    public bool $from_array_key = false;
+    public const FROM_ARRAY_KEY = 1 << 3;
 
     /**
      * Set when the value is a bit set: declared as `int-mask` or `int-mask-of`, or derived from one
@@ -185,7 +218,7 @@ class Union implements TypeNode
      *
      * This helps turn isset($foo->bar) into a different sort of issue
      */
-    public bool $from_property = false;
+    public const FROM_PROPERTY = 1 << 4;
 
     /**
      * Whether the type originated from *static* property
@@ -193,37 +226,37 @@ class Union implements TypeNode
      * Unlike non-static properties, static properties have no prescribed place
      * like __construct() to be initialized in
      */
-    public bool $from_static_property = false;
+    public const FROM_STATIC_PROPERTY = 1 << 5;
 
     /**
      * Whether the value was reached from global state: read from a static property, a
      * superglobal or a `global` variable, returned by a callee that reads globals, or fetched
      * from such a value. Mutating it needs the write-globals capability.
      */
-    public bool $from_global_state = false;
+    public const FROM_GLOBAL_STATE = 1 << 6;
 
     /**
      * Whether an included file Psalm doesn't analyze may have written into this empty array, so that reading an item of
      * it gives a value Psalm doesn't know rather than none
      */
-    public bool $possibly_filled_by_include = false;
+    public const POSSIBLY_FILLED_BY_INCLUDE = 1 << 7;
 
     /**
      * Whether this item of an array was derived from the array for an assertion on one of its offsets: it is what a
      * read of the item gives, which isn't reported possibly undefined, but the array may not have it
      */
-    public bool $possibly_missing_offset = false;
+    public const POSSIBLY_MISSING_OFFSET = 1 << 8;
 
     /**
      * Whether this item of an array was asserted to be in the array (`isset($a[$k])`, `array_key_exists($k, $a)`): the
      * array has it under the key its id names, even where the type of the array doesn't tell which keys it has
      */
-    public bool $offset_asserted_set = false;
+    public const OFFSET_ASSERTED_SET = 1 << 9;
 
     /**
      * Whether the property that this type has been derived from has been initialized in a constructor
      */
-    public bool $initialized = true;
+    public const INITIALIZED = 1 << 10;
 
     /**
      * Which class the type was initialised in
@@ -233,90 +266,70 @@ class Union implements TypeNode
     /**
      * Whether or not the type has been checked yet
      */
-    public bool $checked = false;
+    public const CHECKED = 1 << 11;
 
-    public bool $failed_reconciliation = false;
+    public const FAILED_RECONCILIATION = 1 << 12;
 
     /**
      * Whether or not to ignore issues with possibly-null values
      */
-    public bool $ignore_nullable_issues = false;
+    public const IGNORE_NULLABLE_ISSUES = 1 << 13;
 
     /**
      * Whether or not to ignore issues with possibly-false values
      */
-    public bool $ignore_falsable_issues = false;
+    public const IGNORE_FALSABLE_ISSUES = 1 << 14;
 
     /**
      * Whether or not to ignore issues with isset on this type
      */
-    public bool $ignore_isset = false;
+    public const IGNORE_ISSET = 1 << 15;
 
     /**
      * Whether or not this variable is possibly undefined
      */
-    public bool $possibly_undefined = false;
+    public const POSSIBLY_UNDEFINED = 1 << 16;
 
     /**
      * Whether or not this variable is possibly undefined
      */
-    public bool $possibly_undefined_from_try = false;
+    public const POSSIBLY_UNDEFINED_FROM_TRY = 1 << 17;
 
     /**
      * whether this type had never set explicitly
      * since it's the bottom type, it's combined into everything else and lost
      */
-    public bool $explicit_never = false;
+    public const EXPLICIT_NEVER = 1 << 18;
 
     /**
      * Whether or not this union had a template, since replaced
      */
-    public bool $had_template = false;
+    public const HAD_TEMPLATE = 1 << 19;
 
     /**
      * Whether or not this union comes from a template "as" default
      */
-    public bool $from_template_default = false;
-
-    /**
-     * @var array<string, TLiteralString>
-     */
-    private array $literal_string_types = [];
-
-    /**
-     * @var array<string, TClassString>
-     */
-    private array $typed_class_strings = [];
-
-    /**
-     * @var array<string, TLiteralInt>
-     */
-    private array $literal_int_types = [];
-
-    /**
-     * @var array<string, TLiteralFloat>
-     */
-    private array $literal_float_types = [];
+    public const FROM_TEMPLATE_DEFAULT = 1 << 20;
 
     /**
      * True if the type was passed or returned by reference, or if the type refers to an object's
      * property or an item in an array. Note that this is not true for locally created references
      * that don't refer to properties or array items (see Context::$references_in_scope).
      */
-    public bool $by_ref = false;
+    public const BY_REF = 1 << 21;
 
-    public bool $reference_free = false;
+    public const REFERENCE_FREE = 1 << 22;
 
     /**
      * Whether the value is state of the closure being analysed: a closure captured it from the
      * scope that created it (it was reference-free there), so only that scope and the closure hold
      * it, as a class instance holds the objects it creates. Writing it needs write-this-props.
      */
-    public bool $closure_state = false;
+    public const CLOSURE_STATE = 1 << 23;
 
-    public bool $allow_mutations = true;
+    public const ALLOW_MUTATIONS = 1 << 24;
 
-    public bool $has_mutations = true;
+    public const HAS_MUTATIONS = 1 << 25;
 
     /**
      * This is a cache of getId on non-exact mode
@@ -334,9 +347,9 @@ class Union implements TypeNode
      */
     public array $parent_nodes = [];
 
-    public bool $propagate_parent_nodes = false;
+    public const PROPAGATE_PARENT_NODES = 1 << 26;
 
-    public bool $different = false;
+    public const DIFFERENT = 1 << 27;
 
     /**
      * @param TProperties $properties
@@ -345,11 +358,18 @@ class Union implements TypeNode
     public function setProperties(array $properties): self
     {
         $obj = null;
+        $flags = $this->flags;
         foreach ($properties as $key => $value) {
-            if ($this->{$key} !== $value) {
+            if (isset(self::FLAGS[$key])) {
+                $flags = $value ? $flags | self::FLAGS[$key] : $flags & ~self::FLAGS[$key];
+            } elseif ($this->{$key} !== $value) {
                 $obj ??= clone $this;
                 $obj->{$key} = $value;
             }
+        }
+        if ($flags !== $this->flags) {
+            $obj ??= clone $this;
+            $obj->flags = $flags;
         }
         return $obj ?? $this;
     }
@@ -372,11 +392,11 @@ class Union implements TypeNode
      */
     public function setDifferent(bool $different): self
     {
-        if ($different === $this->different) {
+        if ($different === (($this->flags & self::DIFFERENT) !== 0)) {
             return $this;
         }
         $cloned = clone $this;
-        $cloned->different = $different;
+        $cloned->flags = $different ? $cloned->flags | self::DIFFERENT : $cloned->flags & ~self::DIFFERENT;
         return $cloned;
     }
 
@@ -392,7 +412,9 @@ class Union implements TypeNode
         }
         $cloned = clone $this;
         $cloned->parent_nodes = $parent_nodes;
-        $cloned->propagate_parent_nodes = $propagate_changes;
+        $cloned->flags = $propagate_changes
+            ? $cloned->flags | self::PROPAGATE_PARENT_NODES
+            : $cloned->flags & ~self::PROPAGATE_PARENT_NODES;
         return $cloned;
     }
 
@@ -442,25 +464,29 @@ class Union implements TypeNode
     /** @return static */
     public function setPossiblyUndefined(bool $possibly_undefined, ?bool $from_try = null): self
     {
-        $from_try ??= $this->possibly_undefined_from_try;
-        if ($this->possibly_undefined === $possibly_undefined
-            && $this->possibly_undefined_from_try === $from_try
+        $from_try ??= ($this->flags & self::POSSIBLY_UNDEFINED_FROM_TRY) !== 0;
+        if ((($this->flags & self::POSSIBLY_UNDEFINED) !== 0) === $possibly_undefined
+            && (($this->flags & self::POSSIBLY_UNDEFINED_FROM_TRY) !== 0) === $from_try
         ) {
             return $this;
         }
         $cloned = clone $this;
-        $cloned->possibly_undefined = $possibly_undefined;
-        $cloned->possibly_undefined_from_try = $from_try;
+        $cloned->flags = $possibly_undefined
+            ? $cloned->flags | self::POSSIBLY_UNDEFINED
+            : $cloned->flags & ~self::POSSIBLY_UNDEFINED;
+        $cloned->flags = $from_try
+            ? $cloned->flags | self::POSSIBLY_UNDEFINED_FROM_TRY
+            : $cloned->flags & ~self::POSSIBLY_UNDEFINED_FROM_TRY;
         return $cloned;
     }
 
     public function setByRef(bool $by_ref): static
     {
-        if ($by_ref === $this->by_ref) {
+        if ($by_ref === (($this->flags & self::BY_REF) !== 0)) {
             return $this;
         }
         $cloned = clone $this;
-        $cloned->by_ref = $by_ref;
+        $cloned->flags = $by_ref ? $cloned->flags | self::BY_REF : $cloned->flags & ~self::BY_REF;
         return $cloned;
     }
 
@@ -476,7 +502,7 @@ class Union implements TypeNode
 
         // the constructor computes it from the new types
         $properties = $this->getNonDefaultProperties();
-        unset($properties['from_docblock']);
+        $properties['flags'] = $this->flags & ~self::FROM_DOCBLOCK;
 
         return new self($types, $properties);
     }
@@ -513,7 +539,7 @@ class Union implements TypeNode
     public function setFromDocblock(bool $fromDocblock = true): self
     {
         $cloned = clone $this;
-        $cloned->kind_from_docblock = false;
+        $cloned->flags &= ~self::KIND_FROM_DOCBLOCK;
         /** @psalm-suppress ImpureMethodCall Acting on clone */
         (new FromDocblockSetter($fromDocblock))->traverse($cloned);
         return $cloned;

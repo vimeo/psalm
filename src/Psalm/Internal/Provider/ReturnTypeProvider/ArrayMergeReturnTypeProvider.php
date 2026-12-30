@@ -174,7 +174,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
 
         foreach ($values as $i => $value) {
             // merging what a recursive alias names may merge the same types again
-            if ($value->possibly_undefined || $value->getRecursiveParts() !== null) {
+            if (($value->flags & Union::POSSIBLY_UNDEFINED) !== 0 || $value->getRecursiveParts() !== null) {
                 return null;
             }
 
@@ -197,7 +197,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                             continue;
                         }
 
-                        if ($key !== $next_int_key || $item->possibly_undefined) {
+                        if ($key !== $next_int_key || ($item->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
                             return null;
                         }
 
@@ -332,8 +332,8 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                             new TArray([Type::getArrayKey(), Type::getMixed(true)]),
                             $possibly_none,
                         );
-                    } elseif (!($merged_type instanceof TFalse && $call_arg_type->ignore_falsable_issues)
-                        && !($merged_type instanceof TNull && $call_arg_type->ignore_nullable_issues)
+                    } elseif (!($merged_type instanceof TFalse && ($call_arg_type->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0)
+                        && !($merged_type instanceof TNull && ($call_arg_type->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0)
                     ) {
                         return Type::getArray();
                     }

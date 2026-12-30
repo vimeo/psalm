@@ -254,7 +254,7 @@ final class ReturnAnalyzer
 
         $storage = $source->getFunctionLikeStorage($statements_analyzer);
 
-        if ($storage->signature_return_type?->by_ref && $stmt->expr !== null) {
+        if ((($storage->signature_return_type?->flags ?? 0) & Union::BY_REF) !== 0 && $stmt->expr !== null) {
             self::checkReferenceReturned($statements_analyzer, $stmt->expr);
         }
 
@@ -467,8 +467,8 @@ final class ReturnAnalyzer
             $codebase,
             $inferred_type,
             $property_type,
-            $inferred_type->ignore_nullable_issues,
-            $inferred_type->ignore_falsable_issues,
+            ($inferred_type->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0,
+            ($inferred_type->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0,
             $comparison_result,
         )
             // like a return type, a value that only mismatches because of a nested `mixed` is not reported
@@ -1014,7 +1014,7 @@ final class ReturnAnalyzer
         // the type of the expression, not that of a `@var` above the statement
         $type = $statements_analyzer->node_data->getType($expr);
 
-        if ($type === null || $type->reference_free || $type->holdsNoObject()) {
+        if ($type === null || ($type->flags & Union::REFERENCE_FREE) !== 0 || $type->holdsNoObject()) {
             return;
         }
 
@@ -1757,7 +1757,7 @@ final class ReturnAnalyzer
             || $expr instanceof PhpParser\Node\Expr\MethodCall
             || $expr instanceof PhpParser\Node\Expr\StaticCall
         ) {
-            return (bool) $statements_analyzer->node_data->getType($expr)?->by_ref;
+            return (bool) ((($statements_analyzer->node_data->getType($expr)?->flags ?? 0) & Union::BY_REF) !== 0);
         }
 
         if (!$expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {

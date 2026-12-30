@@ -140,7 +140,7 @@ final class ArrayIntersectKeyReturnTypeProvider implements FunctionReturnTypePro
 
             foreach ($properties as $key => $property) {
                 if (isset($other_properties[$key])) {
-                    $may_be_missing = $other_properties[$key]->possibly_undefined;
+                    $may_be_missing = ($other_properties[$key]->flags & Union::POSSIBLY_UNDEFINED) !== 0;
                 } elseif ($other_rest_key !== null && MergedArray::canHoldKey($other_rest_key, $key)) {
                     $may_be_missing = true;
                 } else {

@@ -2533,7 +2533,7 @@ final class ClassLikes
         }
 
         // a constant that may be a float from an overflow stays one where it is fetched
-        return new Union($types, ['from_calculation' => $constant_types->from_calculation ?? false]);
+        return new Union($types, ['from_calculation' => (($constant_types->flags ?? 0) & Union::FROM_CALCULATION) !== 0]);
     }
 
     /**
@@ -3137,7 +3137,7 @@ final class ClassLikes
                     $project_analyzer,
                     $param->name,
                     $param_type,
-                    $possible_type->from_docblock
+                    ($possible_type->flags & Union::FROM_DOCBLOCK) !== 0
                         && $project_analyzer->only_replace_php_types_with_non_docblock_types,
                 );
             }
@@ -3747,10 +3747,10 @@ final class ClassLikes
                 /** @psalm-suppress InaccessibleProperty Lazy resolution */
                 $constant_storage->inferred_type = new Union(
                     $resolved_atomics,
-                    ['from_calculation' => $resolved_type->from_calculation],
+                    ['from_calculation' => ($resolved_type->flags & Union::FROM_CALCULATION) !== 0],
                 );
 
-                if ($constant_storage->type === null || !$constant_storage->type->from_docblock) {
+                if ($constant_storage->type === null || ($constant_storage->type->flags & Union::FROM_DOCBLOCK) === 0) {
                     /** @psalm-suppress InaccessibleProperty Lazy resolution */
                     $constant_storage->type = $constant_storage->inferred_type;
                 }
@@ -3758,7 +3758,7 @@ final class ClassLikes
 
             // a subclass may give the constant another value, of its docblock or native type
             $constant_type = $late_static_binding
-                ? ($constant_storage->type?->from_docblock
+                ? ((($constant_storage->type?->flags ?? 0) & Union::FROM_DOCBLOCK) !== 0
                     ? $constant_storage->type
                     : $constant_storage->signature_type ?? $constant_storage->type)
                 // a value no inferrer understands still defines the constant
@@ -3780,7 +3780,7 @@ final class ClassLikes
             foreach ($constant_type->getAtomicTypes() as $atomic_type) {
                 $new_atomic_types[] = $atomic_type;
             }
-            $from_calculation = $from_calculation || $constant_type->from_calculation;
+            $from_calculation = $from_calculation || ($constant_type->flags & Union::FROM_CALCULATION) !== 0;
         }
 
         if ($new_atomic_types === []) {

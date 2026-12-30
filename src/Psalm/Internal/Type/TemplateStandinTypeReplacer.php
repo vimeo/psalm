@@ -930,22 +930,22 @@ final class TemplateStandinTypeReplacer
             return $union_type;
         }
 
-        $from_array_key = $union_type->from_array_key || array_any(
+        $from_array_key = ($union_type->flags & Union::FROM_ARRAY_KEY) !== 0 || array_any(
             $original_atomic_types,
             static fn(Atomic $type): bool => $type instanceof TTemplateParam
-                && ($template_result->template_types[$type->param_name][$type->defining_class] ?? null)
-                    ?->from_array_key === true,
+                && (((($template_result->template_types[$type->param_name][$type->defining_class] ?? null)
+                    ?->flags ?? 0) & Union::FROM_ARRAY_KEY) !== 0),
         );
 
         $properties = [
-            'ignore_nullable_issues' => $union_type->ignore_nullable_issues,
-            'ignore_falsable_issues' => $union_type->ignore_falsable_issues,
-            'possibly_undefined' => $union_type->possibly_undefined,
+            'ignore_nullable_issues' => ($union_type->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0,
+            'ignore_falsable_issues' => ($union_type->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0,
+            'possibly_undefined' => ($union_type->flags & Union::POSSIBLY_UNDEFINED) !== 0,
             'had_template' => $had_template,
             'parent_nodes' => $union_type->parent_nodes,
             // a template replaced with never leaves no value of its own: it doesn't say the function may
             // not return, as a `|never` the type was written with does
-            'explicit_never' => $union_type->explicit_never,
+            'explicit_never' => ($union_type->flags & Union::EXPLICIT_NEVER) !== 0,
             'from_array_key' => $from_array_key,
         ];
 
@@ -1841,7 +1841,7 @@ final class TemplateStandinTypeReplacer
                 $depth,
             );
 
-            if ($was_single && $replaced_extra_union->had_template) {
+            if ($was_single && ($replaced_extra_union->flags & Union::HAD_TEMPLATE) !== 0) {
                 $had_template = true;
             }
 
@@ -2913,11 +2913,13 @@ final class TemplateStandinTypeReplacer
                     return array_values($generic_param->getAtomicTypes());
                 }
 
-                $generic_param->possibly_undefined = false;
+                $generic_param->flags &= ~Union::POSSIBLY_UNDEFINED;
                 // setFromDocblock() forgets that only a docblock says there is no value
-                $is_never_from_docblock = $generic_param->isNever() && $generic_param->kind_from_docblock;
+                $is_never_from_docblock = $generic_param->isNever() && ($generic_param->flags & Union::KIND_FROM_DOCBLOCK) !== 0;
                 $generic_param = $generic_param->setFromDocblock();
-                $generic_param->kind_from_docblock = $is_never_from_docblock;
+                $generic_param->flags = $is_never_from_docblock
+                    ? $generic_param->flags | Union::KIND_FROM_DOCBLOCK
+                    : $generic_param->flags & ~Union::KIND_FROM_DOCBLOCK;
                 $generic_param = $generic_param->freeze();
 
                 // read back by the template name, and also under `T&Foo`, where the upper bound is compared

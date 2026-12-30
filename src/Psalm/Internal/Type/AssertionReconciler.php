@@ -348,7 +348,7 @@ final class AssertionReconciler extends Reconciler
         }
 
         foreach ($shape->properties as $property) {
-            if (!$property->possibly_undefined) {
+            if (($property->flags & Union::POSSIBLY_UNDEFINED) === 0) {
                 return false;
             }
         }
@@ -402,7 +402,7 @@ final class AssertionReconciler extends Reconciler
 
         $assertion = self::resolveClassAlias($statements_analyzer->codebase, $assertion);
 
-        if ($existing_var_type?->from_array_key && !$existing_var_type->hasInt()) {
+        if ((($existing_var_type?->flags ?? 0) & Union::FROM_ARRAY_KEY) !== 0 && !$existing_var_type->hasInt()) {
             return self::reconcileArrayKey(
                 $assertion,
                 $existing_var_type,
@@ -574,7 +574,7 @@ final class AssertionReconciler extends Reconciler
         $visible_type = $reconciled_type->getBuilder();
 
         if ($visible_type->removeType('int')) {
-            $visible_type->from_array_key = true;
+            $visible_type->flags |= Union::FROM_ARRAY_KEY;
         }
 
         return $visible_type->freeze();
@@ -1187,7 +1187,7 @@ final class AssertionReconciler extends Reconciler
         Union $reconciled_type,
         array $template_key_or_value_of_bounds,
     ): Union {
-        if ($reconciled_type->isNever() || $reconciled_type->failed_reconciliation) {
+        if ($reconciled_type->isNever() || ($reconciled_type->flags & Union::FAILED_RECONCILIATION) !== 0) {
             return $reconciled_type;
         }
 
@@ -1638,7 +1638,7 @@ final class AssertionReconciler extends Reconciler
 
             if ($code_location && $impossible) {
                 if ($new_type_part instanceof TNull) {
-                    if ($existing_var_type->from_docblock) {
+                    if (($existing_var_type->flags & Union::FROM_DOCBLOCK) !== 0) {
                         IssueBuffer::maybeAdd(
                             new DocblockTypeContradiction(
                                 'Cannot resolve types for '
@@ -2357,7 +2357,7 @@ final class AssertionReconciler extends Reconciler
 
             // an optional key of shapes compared with === or == is left to intersectOverlappingKeyedArrays(), at every
             // level of the comparison
-            if (self::$compares && ($property_1->possibly_undefined || $property_2->possibly_undefined)) {
+            if (self::$compares && (($property_1->flags & Union::POSSIBLY_UNDEFINED) !== 0 || ($property_2->flags & Union::POSSIBLY_UNDEFINED) !== 0)) {
                 return null;
             }
 
@@ -2376,7 +2376,7 @@ final class AssertionReconciler extends Reconciler
 
             // a key is missing only from the arrays of both shapes that may lack it
             $properties[$key] = $property->setPossiblyUndefined(
-                $property_1->possibly_undefined && $property_2->possibly_undefined,
+                ($property_1->flags & Union::POSSIBLY_UNDEFINED) !== 0 && ($property_2->flags & Union::POSSIBLY_UNDEFINED) !== 0,
             );
         }
 
@@ -2442,8 +2442,8 @@ final class AssertionReconciler extends Reconciler
             $property = null;
 
             if ($list_is_cut) {
-                if (($property_1 ?? $property_2)?->possibly_undefined === false
-                    || $property_2?->possibly_undefined === false
+                if ((((($property_1 ?? $property_2)?->flags ?? Union::POSSIBLY_UNDEFINED) & Union::POSSIBLY_UNDEFINED) === 0)
+                    || ((($property_2?->flags ?? Union::POSSIBLY_UNDEFINED) & Union::POSSIBLY_UNDEFINED) === 0)
                 ) {
                     return null;
                 }
@@ -2452,7 +2452,7 @@ final class AssertionReconciler extends Reconciler
             }
 
             if ($property_1 === null || $property_2 === null) {
-                if (($property_1 ?? $property_2)?->possibly_undefined === false) {
+                if ((((($property_1 ?? $property_2)?->flags ?? Union::POSSIBLY_UNDEFINED) & Union::POSSIBLY_UNDEFINED) === 0)) {
                     return null;
                 }
             } else {
@@ -2465,14 +2465,14 @@ final class AssertionReconciler extends Reconciler
                     $is_loose_equality,
                 );
 
-                if ($property === null && (!$property_1->possibly_undefined || !$property_2->possibly_undefined)) {
+                if ($property === null && (($property_1->flags & Union::POSSIBLY_UNDEFINED) === 0 || ($property_2->flags & Union::POSSIBLY_UNDEFINED) === 0)) {
                     return null;
                 }
             }
 
             if ($property !== null && $property_1 !== null && $property_2 !== null) {
                 $properties[$key] = $property->setPossiblyUndefined(
-                    $property_1->possibly_undefined && $property_2->possibly_undefined,
+                    ($property_1->flags & Union::POSSIBLY_UNDEFINED) !== 0 && ($property_2->flags & Union::POSSIBLY_UNDEFINED) !== 0,
                 );
             } elseif ($keep_excluded_keys && isset($array_1->properties[$key])) {
                 $properties[$key] = $array_1->properties[$key];
@@ -2584,7 +2584,7 @@ final class AssertionReconciler extends Reconciler
 
             if ($filtered_param === null || $filtered_param->isNever()) {
                 // no array has an item without a value
-                if (!$type_1_param->possibly_undefined) {
+                if (($type_1_param->flags & Union::POSSIBLY_UNDEFINED) === 0) {
                     return null;
                 }
 
@@ -2602,7 +2602,7 @@ final class AssertionReconciler extends Reconciler
                     unset($type_1_properties[$key]);
                 }
             } elseif ($type_1_param->getId() !== $filtered_param->getId()) {
-                $type_1_properties[$key] = $filtered_param->setPossiblyUndefined($type_1_param->possibly_undefined);
+                $type_1_properties[$key] = $filtered_param->setPossiblyUndefined(($type_1_param->flags & Union::POSSIBLY_UNDEFINED) !== 0);
             }
         }
 
@@ -2745,7 +2745,7 @@ final class AssertionReconciler extends Reconciler
             $declaring_class = $storage->declaring_property_ids[$name] ?? null;
 
             if ($declaring_class === null) {
-                if ($has_only_declared_properties && !$property_type->possibly_undefined) {
+                if ($has_only_declared_properties && ($property_type->flags & Union::POSSIBLY_UNDEFINED) === 0) {
                     return null;
                 }
 
@@ -2755,7 +2755,7 @@ final class AssertionReconciler extends Reconciler
             $property_storage = $codebase->properties->getStorage($declaring_class . '::$' . $name);
 
             if ($has_only_public_properties
-                && !$property_type->possibly_undefined
+                && ($property_type->flags & Union::POSSIBLY_UNDEFINED) === 0
                 && $property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
             ) {
                 return null;
@@ -4233,7 +4233,7 @@ final class AssertionReconciler extends Reconciler
             if ($loosely_equal_bools_and_null !== []) {
                 $other_atomic_types = array_diff_key($existing_var_atomic_types, $bools_and_null);
                 $other_types = $other_atomic_types === [] ? null : new Union(array_values($other_atomic_types), [
-                    'from_docblock' => $existing_var_type->from_docblock,
+                    'from_docblock' => ($existing_var_type->flags & Union::FROM_DOCBLOCK) !== 0,
                 ]);
 
                 // the other types are reconciled without reporting: the comparison may be true for a bool or null
@@ -4261,7 +4261,7 @@ final class AssertionReconciler extends Reconciler
                 return new Union([
                     ...$other_type->isNever() ? [] : array_values($other_type->getAtomicTypes()),
                     ...$loosely_equal_bools_and_null,
-                ], ['from_docblock' => $existing_var_type->from_docblock]);
+                ], ['from_docblock' => ($existing_var_type->flags & Union::FROM_DOCBLOCK) !== 0]);
             }
         }
 
@@ -4410,7 +4410,7 @@ final class AssertionReconciler extends Reconciler
             }
 
             $as = $existing_var_atomic_type->as->setProperties([
-                'from_docblock' => $existing_var_type->from_docblock,
+                'from_docblock' => ($existing_var_type->flags & Union::FROM_DOCBLOCK) !== 0,
             ]);
 
             $narrowed_as = self::handleLiteralEquality(
@@ -4442,7 +4442,7 @@ final class AssertionReconciler extends Reconciler
                 $statements_analyzer,
                 $assertion,
                 $assertion_type,
-                new Union($other_types, ['from_docblock' => $existing_var_type->from_docblock]),
+                new Union($other_types, ['from_docblock' => ($existing_var_type->flags & Union::FROM_DOCBLOCK) !== 0]),
                 $old_var_type_string,
                 null,
                 $negated,
@@ -4472,7 +4472,7 @@ final class AssertionReconciler extends Reconciler
             return Type::getNever();
         }
 
-        return new Union($narrowed_types, ['from_docblock' => $existing_var_type->from_docblock]);
+        return new Union($narrowed_types, ['from_docblock' => ($existing_var_type->flags & Union::FROM_DOCBLOCK) !== 0]);
     }
 
     /**
@@ -4551,7 +4551,7 @@ final class AssertionReconciler extends Reconciler
 
         // the literal that is asserted, returned when the type may hold it
         $literal_asserted_type = new Union([$literal_atomic], [
-            'from_docblock' => $existing_var_type->from_docblock,
+            'from_docblock' => ($existing_var_type->flags & Union::FROM_DOCBLOCK) !== 0,
         ]);
 
         foreach ($existing_var_atomic_types as $existing_var_atomic_type) {
@@ -4853,7 +4853,7 @@ final class AssertionReconciler extends Reconciler
             return $existing_var_type;
         }
 
-        return new Union(array_values($loosely_equal_types), ['from_docblock' => $existing_var_type->from_docblock]);
+        return new Union(array_values($loosely_equal_types), ['from_docblock' => ($existing_var_type->flags & Union::FROM_DOCBLOCK) !== 0]);
     }
 
     /**
@@ -4877,7 +4877,7 @@ final class AssertionReconciler extends Reconciler
                 }
 
                 return new Union([$assertion_type], [
-                    'from_docblock' => $existing_var_type->from_docblock,
+                    'from_docblock' => ($existing_var_type->flags & Union::FROM_DOCBLOCK) !== 0,
                 ]);
             }
         }
@@ -4924,7 +4924,7 @@ final class AssertionReconciler extends Reconciler
                 }
 
                 return new Union([$assertion_type], [
-                    'from_docblock' => $existing_var_type->from_docblock,
+                    'from_docblock' => ($existing_var_type->flags & Union::FROM_DOCBLOCK) !== 0,
                 ]);
             }
         }

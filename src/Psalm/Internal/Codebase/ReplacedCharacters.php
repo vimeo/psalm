@@ -200,7 +200,7 @@ final class ReplacedCharacters
         $literals = [];
 
         foreach ($atomic->properties as $property) {
-            $literal = $property->possibly_undefined ? null : self::getLiteral($property);
+            $literal = ($property->flags & Union::POSSIBLY_UNDEFINED) !== 0 ? null : self::getLiteral($property);
 
             if ($literal === null) {
                 return null;

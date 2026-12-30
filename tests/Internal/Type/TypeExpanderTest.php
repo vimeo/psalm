@@ -144,12 +144,12 @@ final class TypeExpanderTest extends TestCase
 
         $expanded = TypeExpander::expandUnion($this->codebase, $type, null, null, null);
 
-        $this->assertTrue($expanded->from_docblock);
-        $this->assertTrue($expanded->possibly_undefined);
-        $this->assertFalse($expanded->from_calculation);
-        $this->assertFalse($expanded->failed_reconciliation);
-        $this->assertFalse($expanded->ignore_isset);
-        $this->assertFalse($expanded->different);
+        $this->assertTrue(($expanded->flags & Union::FROM_DOCBLOCK) !== 0);
+        $this->assertTrue(($expanded->flags & Union::POSSIBLY_UNDEFINED) !== 0);
+        $this->assertFalse(($expanded->flags & Union::FROM_CALCULATION) !== 0);
+        $this->assertFalse(($expanded->flags & Union::FAILED_RECONCILIATION) !== 0);
+        $this->assertFalse(($expanded->flags & Union::IGNORE_ISSET) !== 0);
+        $this->assertFalse(($expanded->flags & Union::DIFFERENT) !== 0);
     }
 
     public function testUnrepresentableDocblockIntersectionBecomesADocblockMixedNotSetByALoop(): void

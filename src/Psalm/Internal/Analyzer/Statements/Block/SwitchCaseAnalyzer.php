@@ -57,6 +57,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Reconciler;
+use Psalm\Type\Union;
 
 use function array_all;
 use function array_any;
@@ -1303,7 +1304,7 @@ final class SwitchCaseAnalyzer
             if (!isset($vars[$var_id])) {
                 unset($switch_scope->new_vars_in_scope[$var_id]);
             } elseif (str_ends_with($var_id, ']')
-                && $type->possibly_undefined !== $vars[$var_id]->possibly_undefined
+                && (($type->flags & Union::POSSIBLY_UNDEFINED) !== 0) !== (($vars[$var_id]->flags & Union::POSSIBLY_UNDEFINED) !== 0)
             ) {
                 unset($switch_scope->new_vars_in_scope[$var_id]);
                 $switch_scope->unknown_offsets[$var_id] = true;
@@ -1345,7 +1346,7 @@ final class SwitchCaseAnalyzer
 
             $break_type = $case_scope->break_vars[$var_id] ?? null;
             $changed_at_breaks = $case_scope->break_vars !== null
-                && ($break_type === null || ($break_type->possibly_undefined && !$type->possibly_undefined));
+                && ($break_type === null || (($break_type->flags & Union::POSSIBLY_UNDEFINED) !== 0 && ($type->flags & Union::POSSIBLY_UNDEFINED) === 0));
 
             // what a way out of the case drops counts only when it changed something the variable depends on: a
             // variable of which the case only narrowed the object is kept, as after an if
@@ -1673,7 +1674,7 @@ final class SwitchCaseAnalyzer
         // comparing `$a ?? D` reports a group that `$a` can't match
         if ($last_label_expr === null
             || $var_type === null
-            || $var_type->possibly_undefined
+            || ($var_type->flags & Union::POSSIBLY_UNDEFINED) !== 0
             || $var_type->isNullable()
             || $var_type->isNever()
             || self::getLabelsOtherThanDefault(

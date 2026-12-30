@@ -69,7 +69,7 @@ final class ArraySumReturnTypeProvider implements FunctionReturnTypeProviderInte
                     && (array_any(
                         $atomic_type->properties,
                         static fn(Union $property_type): bool
-                            => !$property_type->possibly_undefined && self::isFloat($property_type),
+                            => ($property_type->flags & Union::POSSIBLY_UNDEFINED) === 0 && self::isFloat($property_type),
                     ) || ($atomic_type->isNonEmpty() && self::isFloat($atomic_type->getGenericValueType()))),
                 $atomic_type instanceof TNonEmptyArray => self::isFloat($atomic_type->type_params[1]),
                 default => false,

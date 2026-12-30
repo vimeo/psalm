@@ -128,7 +128,7 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
     #[Override]
     protected function isStrict(): bool
     {
-        return $this->strict_types && !$this->expected_type->from_docblock;
+        return $this->strict_types && ($this->expected_type->flags & Union::FROM_DOCBLOCK) === 0;
     }
 
     private function createMismatch(bool $possibly): CodeIssue

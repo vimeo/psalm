@@ -16,6 +16,7 @@ use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\ArrayKeyDoesNotExist;
 use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Type\Reconciler;
+use Psalm\Type\Union;
 
 use function array_intersect_key;
 use function array_merge;
@@ -102,9 +103,9 @@ final class ElseAnalyzer
                     if (($else_context->vars_in_scope[$changed_var_id] ?? null)?->isNever()
                         && $original_type !== null
                         && !$original_type->isNever()
-                        && !$original_type->from_docblock
-                        && !$original_type->possibly_undefined
-                        && $original_type->initialized
+                        && ($original_type->flags & Union::FROM_DOCBLOCK) === 0
+                        && ($original_type->flags & Union::POSSIBLY_UNDEFINED) === 0
+                        && ($original_type->flags & Union::INITIALIZED) !== 0
                         && !self::assertsUnset($else_types[$changed_var_id] ?? [])
                     ) {
                         $if_scope->implicit_else_is_impossible = true;

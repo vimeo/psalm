@@ -610,7 +610,7 @@ final class ConcatAnalyzer
      */
     private static function getScalarRefinements(Union $type): ?int
     {
-        if ($type->possibly_undefined || $type->possibly_undefined_from_try) {
+        if (($type->flags & Union::POSSIBLY_UNDEFINED) !== 0 || ($type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) !== 0) {
             return null;
         }
 
@@ -854,7 +854,7 @@ final class ConcatAnalyzer
             return;
         }
 
-        if ($operand_type->isNullable() && !$operand_type->ignore_nullable_issues) {
+        if ($operand_type->isNullable() && ($operand_type->flags & Union::IGNORE_NULLABLE_ISSUES) === 0) {
             IssueBuffer::maybeAdd(
                 new PossiblyNullOperand(
                     'Cannot concatenate with a possibly null ' . $operand_type,
@@ -864,7 +864,7 @@ final class ConcatAnalyzer
             );
         }
 
-        if ($operand_type->isFalsable() && !$operand_type->ignore_falsable_issues) {
+        if ($operand_type->isFalsable() && ($operand_type->flags & Union::IGNORE_FALSABLE_ISSUES) === 0) {
             IssueBuffer::maybeAdd(
                 new PossiblyFalseOperand(
                     'Cannot concatenate with a possibly false ' . $operand_type,

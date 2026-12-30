@@ -584,7 +584,7 @@ final class AssertionFinder
                     && $source instanceof StatementsAnalyzer
                     && ($var_type = $source->node_data->getType($conditional->expr))
                     && !$var_type->isMixed()
-                    && !$var_type->possibly_undefined
+                    && ($var_type->flags & Union::POSSIBLY_UNDEFINED) === 0
                 ) {
                     $if_types[$var_name] = [[new Falsy()]];
                 } else {
@@ -627,8 +627,8 @@ final class AssertionFinder
                     && $source instanceof StatementsAnalyzer
                     && ($var_type = $source->node_data->getType($isset_var))
                     && !$var_type->isMixed()
-                    && !$var_type->possibly_undefined
-                    && !$var_type->possibly_undefined_from_try
+                    && ($var_type->flags & Union::POSSIBLY_UNDEFINED) === 0
+                    && ($var_type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) === 0
                 ) {
                     $if_types[$var_name] = [[new IsNotType(new TNull())]];
                 } else {
@@ -1346,18 +1346,18 @@ final class AssertionFinder
         }
 
         // a possibly undefined variable read in isset mode (`$a?->b ?? 1`) is null, as the reconciler takes it
-        if ($var_type->possibly_undefined && !$var_type->possibly_undefined_from_try && $value_type->isNull()) {
+        if (($var_type->flags & Union::POSSIBLY_UNDEFINED) !== 0 && ($var_type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) === 0 && $value_type->isNull()) {
             return;
         }
 
         $code_location = new CodeLocation($source, $conditional);
         // the key of the issue the reconciler reports for the same comparison, so that only one is shown
-        $dupe_key = !$negated && !$var_type->from_docblock && $value_type->isNull()
+        $dupe_key = !$negated && ($var_type->flags & Union::FROM_DOCBLOCK) === 0 && $value_type->isNull()
             ? $var_type->getId()
             : $var_type->getId() . ' ' . $value_type->getId();
 
         if ($negated) {
-            $from_docblock = $var_type->from_docblock;
+            $from_docblock = ($var_type->flags & Union::FROM_DOCBLOCK) !== 0;
             $message = ($from_docblock ? 'Docblock-defined type ' : '')
                 . $var_type->getId() . ' can never be ' . $value_name;
         } else {
@@ -1823,7 +1823,7 @@ final class AssertionFinder
             return false;
         }
 
-        return $type->isBool() && !$type->isTrue() && !$type->isFalse() && !$type->possibly_undefined;
+        return $type->isBool() && !$type->isTrue() && !$type->isFalse() && ($type->flags & Union::POSSIBLY_UNDEFINED) === 0;
     }
 
     /**
@@ -1872,7 +1872,7 @@ final class AssertionFinder
         $expected_type = new Union([$assertion->type]);
 
         // an int from a calculation may have overflowed to a float, as the reconciler takes it for a variable
-        $compared_type = $first_var_type->from_calculation && $first_var_type->hasInt()
+        $compared_type = ($first_var_type->flags & Union::FROM_CALCULATION) !== 0 && $first_var_type->hasInt()
             ? $first_var_type->getBuilder()->addType(new Atomic\TFloat())->freeze()
             : $first_var_type;
 
@@ -2007,7 +2007,7 @@ final class AssertionFinder
                 $item_type = $array_type->properties[$offset_value] ?? null;
 
                 if ($item_type === null
-                    || $item_type->possibly_undefined
+                    || ($item_type->flags & Union::POSSIBLY_UNDEFINED) !== 0
                     || $item_type->isNullable()
                     || $item_type->hasMixed()
                 ) {
@@ -3732,7 +3732,7 @@ final class AssertionFinder
         }
 
         if ($receiver instanceof PhpParser\Node\Expr\Variable
-            && ($type->possibly_undefined || $type->possibly_undefined_from_try)
+            && (($type->flags & Union::POSSIBLY_UNDEFINED) !== 0 || ($type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) !== 0)
         ) {
             return NullsafeReceiverState::Undefined;
         }
@@ -4132,7 +4132,7 @@ final class AssertionFinder
                 && !$codebase->config->allow_bool_to_literal_bool_comparison
                 && $var_type->isSingleAtomic()
                 && $var_type->hasBool()
-                && !$var_type->from_docblock
+                && ($var_type->flags & Union::FROM_DOCBLOCK) === 0
                 && !$conditional instanceof VirtualIdentical
                 && !$conditional instanceof VirtualNotIdentical
             ) {
@@ -6046,7 +6046,7 @@ final class AssertionFinder
                     $held_values = [];
 
                     foreach ($shape->properties as $property) {
-                        $held_value = $property->possibly_undefined ? null : self::getInArraySingletonNeedle($property);
+                        $held_value = ($property->flags & Union::POSSIBLY_UNDEFINED) !== 0 ? null : self::getInArraySingletonNeedle($property);
 
                         if ($held_value !== null) {
                             $held_values[IsType::getTypeKey($held_value)] = true;
@@ -6334,7 +6334,7 @@ final class AssertionFinder
                         $keys_may_be_missing = true;
                     }
 
-                    if ($key_type->allStringLiterals() && !$key_type->possibly_undefined) {
+                    if ($key_type->allStringLiterals() && ($key_type->flags & Union::POSSIBLY_UNDEFINED) === 0) {
                         foreach ($key_type->getLiteralStrings() as $array_literal_type) {
                             $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt($array_literal_type->value);
                             if ($string_to_int === false) {
@@ -6346,7 +6346,7 @@ final class AssertionFinder
                                 );
                             }
                         }
-                    } elseif ($key_type->allIntLiterals() && !$key_type->possibly_undefined) {
+                    } elseif ($key_type->allIntLiterals() && ($key_type->flags & Union::POSSIBLY_UNDEFINED) === 0) {
                         foreach ($key_type->getLiteralInts() as $array_literal_type) {
                             array_push(
                                 $literal_assertions,
@@ -7124,7 +7124,7 @@ final class AssertionFinder
     private static function isComparisonGivenByDocblock(Union $type, Union $other_type): bool
     {
         // that a value is not empty is no news where a condition checked it, whatever its docblock says
-        return $type->from_docblock || ($type->kind_from_docblock && !$other_type->isAlwaysFalsy());
+        return ($type->flags & Union::FROM_DOCBLOCK) !== 0 || (($type->flags & Union::KIND_FROM_DOCBLOCK) !== 0 && !$other_type->isAlwaysFalsy());
     }
 
     /**

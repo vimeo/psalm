@@ -119,8 +119,8 @@ final class DataFlowNode implements Stringable
      */
     private function __construct(
         public readonly string $id,
-        public readonly ?string $unspecialized_id,
-        public readonly ?string $specialization_key,
+        /** The length of the id without its specialization, 0 if it has none */
+        public readonly int $unspecialized_length,
         public readonly string $label,
         public readonly ?CodeLocation $code_location = null,
         public readonly int $taints = 0,
@@ -128,6 +128,28 @@ final class DataFlowNode implements Stringable
         /** @var list<string> */
         public readonly array $path_types = [],
     ) {
+    }
+
+    /**
+     * The id without the specialization, null if there is none
+     *
+     * @psalm-mutation-free
+     */
+    public function unspecializedId(): ?string
+    {
+        return $this->unspecialized_length === 0 ? null : substr($this->id, 0, $this->unspecialized_length);
+    }
+
+    /**
+     * The key of the call site the node is specialized to, null if there is none
+     *
+     * @psalm-mutation-free
+     */
+    public function specializationKey(): ?string
+    {
+        return $this->unspecialized_length === 0
+            ? null
+            : substr($this->id, $this->unspecialized_length + strlen(TaintFlowGraph::SPECIALIZATION_SEPARATOR));
     }
 
     /**
@@ -167,16 +189,14 @@ final class DataFlowNode implements Stringable
         ?string $specialization_key = null,
         int $taints = 0,
     ): self {
-        if ($specialization_key === null) {
-            $unspecialized_id = null;
-        } else {
-            $unspecialized_id = $id;
+        $unspecialized_length = 0;
+        if ($specialization_key !== null) {
+            $unspecialized_length = strlen($id);
             $id .= TaintFlowGraph::SPECIALIZATION_SEPARATOR . $specialization_key;
         }
         return new self(
             $id,
-            $unspecialized_id,
-            $specialization_key,
+            $unspecialized_length,
             $label,
             $code_location,
             $taints,
@@ -624,10 +644,10 @@ final class DataFlowNode implements Stringable
     private static function deriveFrom(self $node, string $id_suffix, string $label_suffix, int $taints = 0): self
     {
         return self::make(
-            ($node->unspecialized_id ?? $node->id) . $id_suffix,
+            ($node->unspecializedId() ?? $node->id) . $id_suffix,
             $node->label . $label_suffix,
             $node->code_location,
-            $node->specialization_key,
+            $node->specializationKey(),
             $taints,
         );
     }
@@ -1176,7 +1196,7 @@ final class DataFlowNode implements Stringable
      */
     public static function getForVariableUse(): self
     {
-        return self::$forVariableUse ??= new self(self::VARIABLE_USE, null, null, 'variable use');
+        return self::$forVariableUse ??= new self(self::VARIABLE_USE, 0, 'variable use');
     }
 
 
@@ -1186,7 +1206,7 @@ final class DataFlowNode implements Stringable
      */
     public static function getForUnknownOrigin(): self
     {
-        return self::$forUnknownOrigin ??= new self('unknown-origin', null, null, 'unknown origin');
+        return self::$forUnknownOrigin ??= new self('unknown-origin', 0, 'unknown origin');
     }
 
     private static self $forClosureUse;
@@ -1195,7 +1215,7 @@ final class DataFlowNode implements Stringable
      */
     public static function getForClosureUse(): self
     {
-        return self::$forClosureUse ??= new self(self::CLOSURE_USE, null, null, 'closure use');
+        return self::$forClosureUse ??= new self(self::CLOSURE_USE, 0, 'closure use');
     }
 
     /**
@@ -1208,8 +1228,7 @@ final class DataFlowNode implements Stringable
         }
         return new self(
             $this->id,
-            $this->unspecialized_id,
-            $this->specialization_key,
+            $this->unspecialized_length,
             $this->label,
             $this->code_location,
             $taints,
@@ -1233,8 +1252,7 @@ final class DataFlowNode implements Stringable
     ): self {
         return new self(
             $id,
-            $unspecialized_id,
-            $specialization_key,
+            $unspecialized_id === null ? 0 : strlen($unspecialized_id),
             $this->label,
             $this->code_location,
             $this->taints,
@@ -1259,8 +1277,7 @@ final class DataFlowNode implements Stringable
     ): self {
         return new self(
             $this->id,
-            $this->unspecialized_id,
-            $this->specialization_key,
+            $this->unspecialized_length,
             $this->label,
             $this->code_location,
             $taints,
@@ -1281,8 +1298,7 @@ final class DataFlowNode implements Stringable
     {
         return new self(
             $from_id . ' via ' . $path_type,
-            null,
-            null,
+            0,
             $from->label ?? $from_id,
             $from?->code_location,
         );
@@ -1305,8 +1321,7 @@ final class DataFlowNode implements Stringable
 
         return new self(
             $return_node->id . $suffix,
-            null,
-            null,
+            0,
             $return_node->label . $suffix,
             $return_node->code_location,
             $taints,
@@ -1323,7 +1338,7 @@ final class DataFlowNode implements Stringable
      */
     public static function getForVariableUseDestination(string $id, array $path_types = []): self
     {
-        return new self($id, null, null, $id, null, 0, null, $path_types);
+        return new self($id, 0, $id, null, 0, null, $path_types);
     }
 
     /**
@@ -1334,13 +1349,12 @@ final class DataFlowNode implements Stringable
      */
     public static function fromRow(
         string $id,
-        ?string $unspecialized_id,
-        ?string $specialization_key,
+        int $unspecialized_length,
         string $label,
         ?CodeLocation $code_location,
         int $taints,
     ): self {
-        return new self($id, $unspecialized_id, $specialization_key, $label, $code_location, $taints);
+        return new self($id, $unspecialized_length, $label, $code_location, $taints);
     }
 
     /**

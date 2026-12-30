@@ -882,7 +882,7 @@ final class UnsetAnalyzer
             $properties[$key] = ($element_type !== null
                 ? self::replaceWithElement($properties[$key], $element_type)
                 : self::removePath($codebase, $properties[$key], $path)
-            )->setPossiblyUndefined($properties[$key]->possibly_undefined);
+            )->setPossiblyUndefined(($properties[$key]->flags & Union::POSSIBLY_UNDEFINED) !== 0);
         } else {
             foreach ($properties as $property_key => $property) {
                 if (self::canBeKey($key_type, $property_key)) {
@@ -890,7 +890,7 @@ final class UnsetAnalyzer
                         $property,
                         self::removePath($codebase, $property, $path),
                         $codebase,
-                    )->setPossiblyUndefined($property->possibly_undefined);
+                    )->setPossiblyUndefined(($property->flags & Union::POSSIBLY_UNDEFINED) !== 0);
                 }
             }
 

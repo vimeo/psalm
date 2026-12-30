@@ -502,7 +502,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         if ($assertion_type instanceof TFloat
             && !$assertion instanceof IsLooselyEqual
-            && $existing_var_type->from_calculation
+            && ($existing_var_type->flags & Union::FROM_CALCULATION) !== 0
             && $existing_var_type->hasInt()
         ) {
             return Type::getFloat();
@@ -617,9 +617,9 @@ final class SimpleAssertionReconciler extends Reconciler
 
         // if key references an array offset
         $redundant = !(($key && strpos($key, '['))
-            || !$existing_var_type->initialized
-            || $existing_var_type->possibly_undefined
-            || $existing_var_type->ignore_isset);
+            || ($existing_var_type->flags & Union::INITIALIZED) === 0
+            || ($existing_var_type->flags & Union::POSSIBLY_UNDEFINED) !== 0
+            || ($existing_var_type->flags & Union::IGNORE_ISSET) !== 0);
 
         if ($existing_var_type->isNullable()) {
             $existing_var_type->removeType('null');
@@ -670,12 +670,12 @@ final class SimpleAssertionReconciler extends Reconciler
             }
         }
 
-        $existing_var_type->from_property = false;
-        $existing_var_type->from_static_property = false;
-        $existing_var_type->possibly_undefined = false;
-        $existing_var_type->possibly_undefined_from_try = false;
-        $existing_var_type->ignore_isset = false;
-        $existing_var_type->initialized = true;
+        $existing_var_type->flags &= ~Union::FROM_PROPERTY;
+        $existing_var_type->flags &= ~Union::FROM_STATIC_PROPERTY;
+        $existing_var_type->flags &= ~Union::POSSIBLY_UNDEFINED;
+        $existing_var_type->flags &= ~Union::POSSIBLY_UNDEFINED_FROM_TRY;
+        $existing_var_type->flags &= ~Union::IGNORE_ISSET;
+        $existing_var_type->flags |= Union::INITIALIZED;
 
         return $existing_var_type->freeze();
     }
@@ -764,7 +764,7 @@ final class SimpleAssertionReconciler extends Reconciler
         // the keys that can be set, all defined
         $defined_properties = [];
         foreach ($shape->properties as $key => $property) {
-            if ($property->possibly_undefined) {
+            if (($property->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
                 // a key that can't be set is never one of the items, nor are those after it in a list
                 if ($property->isNever()) {
                     if ($shape->is_list) {
@@ -1001,7 +1001,7 @@ final class SimpleAssertionReconciler extends Reconciler
                         $redundant = false;
                         $required_properties = array_filter(
                             $array_atomic_type->properties,
-                            static fn(Union $property): bool => !$property->possibly_undefined,
+                            static fn(Union $property): bool => ($property->flags & Union::POSSIBLY_UNDEFINED) === 0,
                         );
 
                         if ($required_properties !== [] && count($required_properties) === $assertion->count) {
@@ -1333,7 +1333,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $types = [];
         // an integer calculation may have overflowed to a float
-        $redundant = !($kind instanceof TInt && $existing_var_type->from_calculation && $existing_var_type->hasInt());
+        $redundant = !($kind instanceof TInt && ($existing_var_type->flags & Union::FROM_CALCULATION) !== 0 && $existing_var_type->hasInt());
 
         $checked_type = $kind instanceof TNumeric ? self::withNumericString($existing_var_type) : $existing_var_type;
 
@@ -2123,7 +2123,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         foreach ($shape->properties as $key => $property) {
             if (is_int($key)) {
-                if (!$property->possibly_undefined) {
+                if (($property->flags & Union::POSSIBLY_UNDEFINED) === 0) {
                     // keys that are always set keep their order: `[1 => 0, 0 => 1]` is not a list
                     if ($key < $previous_required_key) {
                         return null;
@@ -2133,7 +2133,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 }
 
                 $int_properties[$key] = $property;
-            } elseif (!$property->possibly_undefined) {
+            } elseif (($property->flags & Union::POSSIBLY_UNDEFINED) === 0) {
                 return null;
             }
         }
@@ -2144,7 +2144,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         foreach ($int_properties as $key => $property) {
             if ($key !== count($properties)) {
-                if (!$property->possibly_undefined) {
+                if (($property->flags & Union::POSSIBLY_UNDEFINED) === 0) {
                     return null;
                 }
 
@@ -2153,7 +2153,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
             $properties[$key] = $property;
 
-            if (!$property->possibly_undefined) {
+            if (($property->flags & Union::POSSIBLY_UNDEFINED) === 0) {
                 $last_required_key = $key;
             }
         }
@@ -2184,7 +2184,7 @@ final class SimpleAssertionReconciler extends Reconciler
         $required = false;
         // a key can only be set if all the keys before it are
         foreach (array_reverse($keyed_array->properties, true) as $key => $property) {
-            $required = $required || !$property->possibly_undefined;
+            $required = $required || ($property->flags & Union::POSSIBLY_UNDEFINED) === 0;
             $properties[$key] = $required ? $property->setPossiblyUndefined(false) : $property;
         }
 
@@ -2507,7 +2507,7 @@ final class SimpleAssertionReconciler extends Reconciler
      */
     private static function withoutEmptyArray(Union $existing_var_type, Union $type): Union
     {
-        if ($existing_var_type->possibly_filled_by_include) {
+        if (($existing_var_type->flags & Union::POSSIBLY_FILLED_BY_INCLUDE) !== 0) {
             return $type->setProperties(['possibly_filled_by_include' => true]);
         }
 
@@ -2773,7 +2773,7 @@ final class SimpleAssertionReconciler extends Reconciler
         // a method: any other element has to be optional, and the offsets the shape lacks have to come from the
         // fallback
         foreach ($type->properties as $offset => $property) {
-            if ($offset !== 0 && $offset !== 1 && !$property->possibly_undefined) {
+            if ($offset !== 0 && $offset !== 1 && ($property->flags & Union::POSSIBLY_UNDEFINED) === 0) {
                 return null;
             }
         }
@@ -2875,8 +2875,8 @@ final class SimpleAssertionReconciler extends Reconciler
     ): Union {
         $types = $existing_var_type->getAtomicTypes();
 
-        $redundant = !($existing_var_type->possibly_undefined
-            || $existing_var_type->possibly_undefined_from_try);
+        $redundant = !(($existing_var_type->flags & Union::POSSIBLY_UNDEFINED) !== 0
+            || ($existing_var_type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) !== 0);
 
         foreach ($types as $existing_var_type_key => $existing_var_type_part) {
             //if any atomic in the union is either always falsy, we remove it. If not always truthy, we mark the check

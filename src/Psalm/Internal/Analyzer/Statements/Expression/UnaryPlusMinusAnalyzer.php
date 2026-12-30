@@ -69,7 +69,7 @@ final class UnaryPlusMinusAnalyzer
                 new Union(
                     $acceptable_types,
                     [
-                        'from_calculation' => $stmt_expr_type->from_calculation || $may_overflow,
+                        'from_calculation' => ($stmt_expr_type->flags & Union::FROM_CALCULATION) !== 0 || $may_overflow,
                         'kind_from_docblock' => ArithmeticOpAnalyzer::isKindFromDocblock($stmt->expr, $stmt_expr_type),
                     ],
                 ),
