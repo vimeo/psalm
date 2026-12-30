@@ -15241,6 +15241,28 @@ final class ConditionalTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'repeatedNullsafeOnMixedIsRedundantAndNoParadox' => [
+                'code' => '<?php
+                    function isMiddle(mixed $row): bool {
+                        return $row->rank?->level >= 50 && $row->rank?->level < 80;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:60 - $row->rank is not null has already been asserted',
+                'error_levels' => ['MixedPropertyFetch'],
+                'php_version' => '8.0',
+            ],
+            'nullsafeOnMixedAfterItsNullCheckIsRedundantAndNoParadox' => [
+                'code' => '<?php
+                    function f(mixed $row): void {
+                        if ($row === null) {
+                            return;
+                        }
+
+                        $row?->m();
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - $row is not null has already been asserted',
+                'error_levels' => ['MixedMethodCall'],
+                'php_version' => '8.0',
+            ],
             'shortTernaryWithAnotherConditionKeepsTheVarNullable' => [
                 'code' => '<?php
                     final class A {
