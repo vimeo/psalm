@@ -3584,7 +3584,9 @@ class Reconciler
             $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
             foreach ([$fq_class_name, ...array_values($class_storage->parent_classes)] as $candidate) {
-                if (isset($codebase->classlike_storage_provider->get($candidate)->used_traits[$trait_lc])) {
+                if ($codebase->classlike_storage_provider->has($candidate)
+                    && isset($codebase->classlike_storage_provider->get($candidate)->used_traits[$trait_lc])
+                ) {
                     return false;
                 }
             }
