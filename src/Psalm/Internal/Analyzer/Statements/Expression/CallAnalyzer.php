@@ -2466,7 +2466,7 @@ abstract class CallAnalyzer
      * Applies the assertions of the called method to the context, and records its conditional ones on the call
      *
      * @param list<PhpParser\Node\Arg> $args
-     * @param ?string $this_var_id the variable `$this` of the called method is, if any
+     * @param non-falsy-string|null $this_var_id the variable `$this` of the called method is, if any
      * @param ?string $static_class the class `static` is in the called method, `static` when the call forwards the
      *                              caller's, null when unknown
      * @param TNamedObject|TTemplateParam|null $static_type what `static` is in the types of the assertions
@@ -2823,7 +2823,7 @@ abstract class CallAnalyzer
      * @param array<int, Possibilities> $if_true_assertions
      * @param array<int, Possibilities> $if_false_assertions
      * @param list<PhpParser\Node\Arg> $args
-     * @param ?string $this_var_id the object the method is called on, null when the call has none
+     * @param non-falsy-string|null $this_var_id the object the method is called on, null when the call has none
      * @param ?string $static_class the class `static` is in the called method, as for
      *                              resolveStaticPropertyAssertionClasses()
      */
