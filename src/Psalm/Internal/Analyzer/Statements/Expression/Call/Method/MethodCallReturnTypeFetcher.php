@@ -1003,6 +1003,7 @@ final class MethodCallReturnTypeFetcher
                 $method_id,
                 $declaring_method_id,
                 $method_storage,
+                $body_method_id->fq_class_name,
                 $cased_body_method_id,
                 $body_suffix,
                 $specialization_location,
@@ -1220,6 +1221,7 @@ final class MethodCallReturnTypeFetcher
         MethodIdentifier $method_id,
         MethodIdentifier $declaring_method_id,
         MethodStorage $method_storage,
+        string $body_class,
         string $cased_body_method_id,
         ?string $body_suffix,
         CodeLocation $call_location,
@@ -1288,8 +1290,17 @@ final class MethodCallReturnTypeFetcher
                     $removed_taints,
                 );
 
-                // a stubbed method has no body to take `$this` through: the object keeps what it has
-                if ($method_storage->stubbed) {
+                // a method whose body isn't analysed, a stubbed one or one of a class out of the project files, has no
+                // body to take `$this` through: the object keeps what it has. The body of a trait's method is analysed
+                // for each class using it, wherever the trait is declared.
+                $body_class_location = $statements_analyzer->codebase->classlike_storage_provider
+                    ->get($body_class)
+                    ->stmt_location;
+
+                if ($method_storage->stubbed
+                    || $body_class_location === null
+                    || !$statements_analyzer->codebase->config->isInProjectDirs($body_class_location->file_path)
+                ) {
                     $taint_flow_graph->addPath($this_in_node, $this_out_node, '$this');
                 }
             }
