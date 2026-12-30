@@ -373,6 +373,55 @@ final class ArrayAccessTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testLiteralKeyOnTemplateBoundedByShapeIsShaped(): void
+    {
+        $this->project_analyzer->getCodebase()->literal_array_key_check = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @template T of array{a?: bool, ...}
+                 * @param T $arr
+                 */
+                function f(array $arr): bool {
+                    return array_key_exists("a", $arr) && $arr["a"];
+                }
+
+                /** @template T of array{a: int, ...} */
+                final class C {
+                    /** @param T $arr */
+                    public function g(array $arr): int {
+                        return $arr["a"];
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testLiteralKeyOnTemplateBoundedByUnshapedArrayIsUnshaped(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('LiteralKeyUnshapedArray - somefile.php:7');
+
+        $this->project_analyzer->getCodebase()->literal_array_key_check = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @template T of array<string, int>
+                 * @param T $arr
+                 */
+                function f(array $arr): int {
+                    return $arr["a"];
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testEnsureArrayOffsetsExistWithIssetCheckFollowedByIsArray(): void
     {
         Config::getInstance()->ensure_array_string_offsets_exist = true;
@@ -3510,6 +3559,26 @@ final class ArrayAccessTest extends TestCase
                             $by_ref_in_another_conjunct,
                             $by_ref_in_a_nested_condition,
                         ];
+                    }',
+            ],
+            'optionalKeyAssertedUnderTheIndexIsThereWhenTheIndexIsNarrowed' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: array{days: int}, b?: int} $f
+                     * @param "a"|"b" $k
+                     */
+                    function f(array $f, string $k): int {
+                        if (array_key_exists($k, $f)) {
+                            if ($k === "a") {
+                                return $f[$k]["days"];
+                            }
+                        }
+
+                        if (isset($f[$k]) && $k === "b") {
+                            return $f[$k];
+                        }
+
+                        return 0;
                     }',
             ],
             'checkOfAnOffsetSaysNothingOnceAnOperandAfterItReassignsTheIndex' => [
@@ -9111,6 +9180,34 @@ final class ArrayAccessTest extends TestCase
                         return $x;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'optionalKeyReadUnderTheIndexMayBeMissingWhenTheIndexIsNarrowed' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: array{days: int}, b?: int} $f
+                     * @param "a"|"b" $k
+                     */
+                    function f(array $f, string $k): void {
+                        $_ = $f[$k];
+
+                        if ($k === "a") {
+                            echo $f[$k]["days"];
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'nullOfAnOptionalKeyAssertedUnderTheIndexIsKeptWhenTheIndexIsNarrowed' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: ?array{days: int}, b?: int} $f
+                     * @param "a"|"b" $k
+                     */
+                    function f(array $f, string $k): void {
+                        if (array_key_exists($k, $f) && $k === "a") {
+                            echo $f[$k]["days"];
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArrayAccess',
             ],
         ];
     }

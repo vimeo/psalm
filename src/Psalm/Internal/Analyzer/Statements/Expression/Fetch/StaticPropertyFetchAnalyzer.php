@@ -12,6 +12,7 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -634,11 +635,17 @@ final class StaticPropertyFetchAnalyzer
 
         $receiver_state = NullsafeChainState::of($stmt_class);
 
-        $class_name_for_message = ExpressionIdentifier::getExtendedVarId(
+        $class_name_for_message = ExpressionIdentifier::getNameForMessage(
+            NullsafeAnalyzer::getDisplayName(
+                ExpressionIdentifier::getExtendedVarId(
+                    $stmt_class,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                ),
+                $statements_analyzer->getFilePath(),
+            ),
             $stmt_class,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        ) ?? ExpressionIdentifier::getNameForMessage(null, $stmt_class);
+        );
 
         // the null of a `?->` short-circuit is added to the result below, it is not a fetch on null
         if (!$receiver_state->isNullOnlyByShortCircuit()) {

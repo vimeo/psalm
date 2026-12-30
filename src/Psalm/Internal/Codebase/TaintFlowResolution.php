@@ -4042,9 +4042,7 @@ final class TaintFlowResolution
      */
     private function getCallerStates(int $entry): array
     {
-        $states = unpack('V*', $this->entry_caller_states[$entry]);
-
-        return $states;
+        return unpack('V*', $this->entry_caller_states[$entry]);
     }
 
     /**
