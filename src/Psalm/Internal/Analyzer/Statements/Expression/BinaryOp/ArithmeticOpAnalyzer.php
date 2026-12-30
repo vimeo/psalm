@@ -117,7 +117,6 @@ final class ArithmeticOpAnalyzer
             $codebase,
             $nodes->getType($left),
             $nodes->getType($right),
-            $parent,
             self::isItemOfAnArray($nodes, $left),
             self::isItemOfAnArray($nodes, $right),
         );
@@ -226,8 +225,8 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
-     * The types the operation is computed with: an operand that is never takes the type of the other one, but the item
-     * of an empty array counts as the 0 that null is when a number is added to it or taken from it
+     * The types the operation is computed with: an operand that is never takes the type of the other one, but a missing
+     * item of an array is the null PHP reads, which counts as 0
      *
      * @return array{?Union, ?Union}
      */
@@ -235,7 +234,6 @@ final class ArithmeticOpAnalyzer
         ?Codebase $codebase,
         ?Union $left_type,
         ?Union $right_type,
-        PhpParser\Node $parent,
         bool $left_is_item,
         bool $right_is_item,
     ): array {
@@ -244,21 +242,15 @@ final class ArithmeticOpAnalyzer
             $right_type = $right_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $right_type) : null;
         }
 
-        $adds = $parent instanceof PhpParser\Node\Expr\BinaryOp\Plus
-            || $parent instanceof PhpParser\Node\Expr\BinaryOp\Minus
-            || $parent instanceof PhpParser\Node\Expr\PreInc
-            || $parent instanceof PhpParser\Node\Expr\PostInc
-            || $parent instanceof PhpParser\Node\Expr\PreDec
-            || $parent instanceof PhpParser\Node\Expr\PostDec;
-
         if ($left_type && $left_type->isNever()) {
-            $zero = $adds && $left_is_item && $right_type && self::isNumber($right_type);
+            // null and an array are a TypeError, as the arrays they would be
+            $zero = $left_is_item && $right_type && !$right_type->hasArray();
 
             return [$zero ? Type::getInt(false, 0) : $right_type, $right_type];
         }
 
         if ($right_type && $right_type->isNever()) {
-            $zero = $adds && $right_is_item && $left_type && self::isNumber($left_type);
+            $zero = $right_is_item && $left_type && !$left_type->hasArray();
 
             return [$left_type, $zero ? Type::getInt(false, 0) : $left_type];
         }
@@ -277,20 +269,6 @@ final class ArithmeticOpAnalyzer
         return $expr instanceof PhpParser\Node\Expr\ArrayDimFetch
             && ($array_type = $nodes->getType($expr->var)) !== null
             && !$array_type->isNever();
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function isNumber(Union $type): bool
-    {
-        foreach ($type->getAtomicTypes() as $atomic) {
-            if (!$atomic instanceof TInt && !$atomic instanceof TFloat) {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     private static function reportStringIncrement(

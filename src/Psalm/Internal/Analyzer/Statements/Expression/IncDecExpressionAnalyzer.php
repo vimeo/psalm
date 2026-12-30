@@ -102,18 +102,41 @@ final class IncDecExpressionAnalyzer
 
         $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
 
+        // the missing item of an array is never, but PHP creates it as null; decrementing null leaves it null
+        $is_missing_item = $stmt_var_type?->isNever()
+            && ArithmeticOpAnalyzer::isItemOfAnArray($statements_analyzer->node_data, $stmt->var);
+
         if ($stmt instanceof PostInc || $stmt instanceof PostDec) {
-            // the item of an empty array is never, but its increment runs, and gives the null the item was
             $statements_analyzer->node_data->setType(
                 $stmt,
-                $stmt_var_type?->isNever()
-                    && ArithmeticOpAnalyzer::isItemOfAnArray($statements_analyzer->node_data, $stmt->var)
-                    ? Type::getNull()
-                    : $stmt_var_type ?? Type::getMixed(),
+                $is_missing_item ? Type::getNull() : $stmt_var_type ?? Type::getMixed(),
             );
         }
 
-        if (($stmt_var_type = $statements_analyzer->node_data->getType($stmt->var))
+        if (($stmt instanceof PreDec || $stmt instanceof PostDec)
+            && ($is_missing_item || $stmt_var_type?->isNull())
+        ) {
+            if (!$is_missing_item) {
+                ArithmeticOpAnalyzer::reportNullOperand($statements_analyzer, $stmt->var, $stmt_var_type, 'Left');
+            }
+
+            if (AssignmentAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->var,
+                null,
+                Type::getNull(),
+                $context,
+                null,
+                null,
+                $stmt,
+            ) === null) {
+                return false;
+            }
+
+            if ($stmt instanceof PreDec) {
+                $statements_analyzer->node_data->setType($stmt, Type::getNull());
+            }
+        } elseif (($stmt_var_type = $statements_analyzer->node_data->getType($stmt->var))
             && $stmt_var_type->hasString()
             && ($stmt instanceof PostInc || $stmt instanceof PreInc || self::mayBeNonNumericString($stmt_var_type))
         ) {

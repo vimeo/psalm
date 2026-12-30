@@ -3858,29 +3858,32 @@ final class BinaryOperationTest extends TestCase
                     }
 
                     /** @param list<string> $keys */
-                    function printUnique(array $keys): void {
-                        $counts = [];
-                        foreach ($keys as $key) {
-                            $counts[$key]++;
-                        }
-                        foreach ($counts as $key => $count) {
-                            if ($count === 1) {
-                                echo $key;
-                            }
-                        }
-                    }
-
-                    /** @param list<string> $keys */
-                    function decrementAndAdd(array $keys): void {
-                        $down = [];
+                    function addAndSubtract(array $keys): void {
                         $added = [];
+                        $added_string = [];
+                        $subtracted = [];
+                        foreach ($keys as $key) {
+                            $added[$key] += 1;
+                            $added_string[$key] += "2";
+                            $subtracted[$key] -= 1;
+                        }
+                        /** @psalm-check-type-exact $added = array<string, int<1, max>> */;
+                        /** @psalm-check-type-exact $added_string = array<string, int<2, max>> */;
+                        /** @psalm-check-type-exact $subtracted = array<string, int<min, -1>> */;
+                    }',
+            ],
+            'decrementOfTheItemsOfAnArrayThatStartsEmptyLeavesTheirNull' => [
+                'code' => '<?php
+                    /** @param list<string> $keys */
+                    function decrement(array $keys): void {
+                        $down = [];
                         foreach ($keys as $key) {
                             $down[$key]--;
-                            $added[$key] += 1;
                         }
-                        /** @psalm-check-type-exact $down = array<string, int<min, -1>> */;
-                        /** @psalm-check-type-exact $added = array<string, int<1, max>> */;
+                        /** @psalm-check-type-exact $down = array<string, null> */;
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['NullOperand'],
             ],
             'intArithmeticAssignmentAdditionFromFunction' => [
                 'code' => '<?php
