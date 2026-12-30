@@ -75,6 +75,7 @@ use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
@@ -1886,7 +1887,9 @@ final class NewAnalyzer extends CallAnalyzer
             $constructed_type = self::getConstructedAtomic($class_type);
 
             if ($constructed_type === null) {
-                if (!($class_type instanceof TFalse && $stmt_class_type->ignore_falsable_issues)
+                if ($class_type instanceof TNever) {
+                    ExpressionAnalyzer::reportNoValue($statements_analyzer, $stmt_class_type, $stmt, 'class name');
+                } elseif (!($class_type instanceof TFalse && $stmt_class_type->ignore_falsable_issues)
                     && !($class_type instanceof TNull && $stmt_class_type->ignore_nullable_issues)
                 ) {
                     IssueBuffer::maybeAdd(

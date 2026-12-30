@@ -1901,6 +1901,12 @@ final class InstancePropertyAssignmentAnalyzer
             return [];
         }
 
+        if ($lhs_type->isNever()) {
+            ExpressionAnalyzer::reportNoValue($statements_analyzer, $lhs_type, $stmt->var, 'property assignment');
+
+            return [];
+        }
+
         if ($lhs_type->isNullable() && !$lhs_type->ignore_nullable_issues) {
             IssueBuffer::maybeAdd(
                 new PossiblyNullPropertyAssignment(
