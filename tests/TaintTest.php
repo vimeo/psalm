@@ -13053,6 +13053,14 @@ final class TaintTest extends TestCase
                         exec("convert page" . $page . ".png");
                     }',
             ],
+            'anchoredPatternMatchedWithItsGroupsComparedToOne' => [
+                'code' => '<?php
+                    $name = (string) $_GET["name"];
+                    if (preg_match("/^([a-z]+)$/D", $name, $matches) !== 1) {
+                        exit;
+                    }
+                    echo $name;',
+            ],
             'anchoredPatternMatchedWithArgumentsGivenByName' => [
                 'code' => '<?php
                     $name = (string) $_GET["name"];
@@ -15499,6 +15507,56 @@ final class TaintTest extends TestCase
 
                     echo store_get("pf");
                     echo store_get("other");',
+            ],
+            'keyedStoreKeyStartOfAPropertyOfAReadonlyClassDoesNotReachOtherKeys' => [
+                'code' => '<?php
+                    final class Cache {
+                        /** @psalm-flow ($value) -> Cache::$data[$key] */
+                        public static function set(string $key, string $value): void {}
+
+                        /** @psalm-flow Cache::$data[$key] -> return */
+                        public static function get(string $key): string { return ""; }
+                    }
+
+                    final readonly class A {
+                        public string $prefix;
+
+                        public function __construct() {
+                            $this->prefix = "lock_";
+                        }
+
+                        public function store(string $id): void {
+                            Cache::set($this->prefix . $id, (string) $_GET["q"]);
+                        }
+                    }
+
+                    echo Cache::get("title");',
+                'php_version' => '8.2',
+            ],
+            'keyedStoreConstructorArgumentStartOfAReadonlyClassDoesNotReachOtherKeys' => [
+                'code' => '<?php
+                    /** @psalm-flow ($value) -> Store::$data[$key] */
+                    function store_set(string $key, string $value): void {}
+
+                    /** @psalm-flow Store::$data[$key] -> return */
+                    function store_get(string $key): string {}
+
+                    final readonly class Prefixed {
+                        public function __construct(public string $prefix) {}
+
+                        public function write(string $id, string $value): void {
+                            store_set($this->prefix . $id, $value);
+                        }
+                    }
+
+                    final class Writer {
+                        public static function write(): void {
+                            (new Prefixed("pfx_"))->write((string) $_GET["id"], (string) $_GET["x"]);
+                        }
+                    }
+
+                    echo store_get("other");',
+                'php_version' => '8.2',
             ],
             'keyedStoreNamedConstructorArgumentStartDoesNotReachOtherKeys' => [
                 'code' => '<?php
