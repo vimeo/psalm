@@ -9147,6 +9147,40 @@ final class PropertyTypeTest extends TestCase
                     'MixedAssignment',
                 ],
             ],
+            'propertyOfAMixedValueIsStillAnArrayAfterAnItemOfItIsWritten' => [
+                'code' => '<?php
+                    /** @param mixed $r */
+                    function f($r, bool $b): int {
+                        if (is_array($r->items) && $b) {
+                            $r->items["a"] = 1;
+                            $r->items["b"] = 2;
+                            return count($r->items);
+                        }
+                        return 0;
+                    }
+
+                    /** @param mixed $r */
+                    function g($r): int {
+                        if (isset($r->items) && is_array($r->items)) {
+                            $r->items["a"] = 1;
+                            return count($r->items);
+                        }
+                        return 0;
+                    }
+
+                    /** @param mixed $r */
+                    function h($r, bool $b): int {
+                        if (is_array($r->items) && $b) {
+                            while (rand(0, 1)) {
+                                $r->items["a"] = 1;
+                            }
+                            return count($r->items);
+                        }
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedPropertyFetch', 'MixedPropertyAssignment'],
+            ],
             'propertySetInBothIfBranches' => [
                 'code' => '<?php
                     class Foo
