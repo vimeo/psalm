@@ -902,7 +902,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             && isset(GlobalAnalyzer::FUNCTIONS_RUNNING_HANDLERS[strtolower($function_call_info->function_id)])
         ) {
             GlobalAnalyzer::forgetGlobals($statements_analyzer, $context, $stmt->getArgs());
-            MethodCallPurityAnalyzer::forgetWhatHandlersWrite($statements_analyzer, $context, $stmt->getArgs());
         }
 
         if ($is_assert && $other_callees_type === null && isset($stmt->getArgs()[0])) {

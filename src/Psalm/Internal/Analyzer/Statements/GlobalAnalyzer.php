@@ -49,7 +49,7 @@ final class GlobalAnalyzer
 {
     /**
      * The builtin functions that run handlers registered by an earlier call, as those of xml_set_element_handler(),
-     * which the call does not name: they may write any global, and any property of the object they are methods of
+     * which the call does not name: they may write any global
      */
     public const FUNCTIONS_RUNNING_HANDLERS = [
         'xml_parse' => true,
@@ -526,18 +526,6 @@ final class GlobalAnalyzer
                 self::forgetBoundGlobal($statements_analyzer, $context, $var_id, $declared_type);
             }
         }
-    }
-
-    /**
-     * Whether the body of the function-like of $storage, or of those it calls by name, calls one of
-     * FUNCTIONS_RUNNING_HANDLERS
-     */
-    public static function runsHandlers(StatementsAnalyzer $statements_analyzer, FunctionLikeStorage $storage): bool
-    {
-        return array_intersect_key(
-            self::getGlobalsWrittenBy($statements_analyzer, $storage),
-            self::FUNCTIONS_RUNNING_HANDLERS,
-        ) !== [];
     }
 
     /**
