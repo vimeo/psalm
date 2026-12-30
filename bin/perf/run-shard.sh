@@ -200,6 +200,12 @@ log_tail() {
     } | sed $'s/\033\\[[0-9;]*m//g' | cut -c1-300 | head -c 4000 || true
 }
 
+# The exception message if the Laravel plugin could not boot the application: Psalm still exits normally then.
+boot_failure() {
+    LC_ALL=C sed $'s/\033\\[[0-9;]*m//g' "$1" \
+        | sed -n 's/^Warning: Laravel plugin: application bootstrap failed partway: //p' | sed -n '1p' | cut -c1-200
+}
+
 # classify <exit code> <wall> <log> <report>: RUN_STATUS (ok|crash|timeout|error), RUN_REASON, RUN_MEMORY_CRASH.
 RUN_STATUS='' RUN_REASON='' RUN_MEMORY_CRASH=false
 classify() {
@@ -230,7 +236,7 @@ classify() {
 
 # run_once <base|head> <n>: one analysis, recorded as $RUNDIR/<rev>-<n>.json (+ .log, .report.json, .profile.json).
 run_once() {
-    local rev=$1 n=$2 psalm_dir prefix rc=0 start end wall mb='' tail_text=''
+    local rev=$1 n=$2 psalm_dir prefix rc=0 start end wall mb='' tail_text='' boot=''
     psalm_dir=$BASE_DIR
     if [ "$rev" = head ]; then psalm_dir=$HEAD_DIR; fi
     prefix="$RUNDIR/$rev-$n"
@@ -249,14 +255,20 @@ run_once() {
 
     parse_time "$prefix.time"
     classify "$rc" "$wall" "$prefix.log" "$prefix.report.json"
-    if [ "$RUN_STATUS" = ok ]; then mb="$(parse_psalm_mb "$prefix.log")"; else tail_text="$(log_tail "$prefix.log")"; fi
+    if [ "$RUN_STATUS" = ok ]; then
+        mb="$(parse_psalm_mb "$prefix.log")"
+        boot="$(boot_failure "$prefix.log")"
+    else
+        tail_text="$(log_tail "$prefix.log")"
+    fi
 
     jq -n --arg status "$RUN_STATUS" --arg reason "$RUN_REASON" --argjson memory_crash "$RUN_MEMORY_CRASH" \
         --argjson exit_code "$rc" --argjson wall "$wall" --argjson cpu "$(num "$TIME_CPU")" \
-        --argjson rss "$(num "$TIME_RSS_KB")" --argjson mb "$(num "$mb")" --arg tail "$tail_text" '{
+        --argjson rss "$(num "$TIME_RSS_KB")" --argjson mb "$(num "$mb")" --arg tail "$tail_text" --arg boot "$boot" '{
             status: $status, reason: (if $reason == "" then null else $reason end), memory_crash: $memory_crash,
             exit_code: $exit_code, wall: $wall, cpu: $cpu, max_rss_kb: $rss, psalm_mb: $mb,
-            log_tail: (if $tail == "" then null else $tail end)
+            log_tail: (if $tail == "" then null else $tail end),
+            plugin_warning: (if $boot == "" then null else "Laravel boot failed partway: \($boot)" end)
         }' > "$prefix.json"
 }
 
@@ -291,7 +303,7 @@ write_error() {
     jq -n --arg project "$NAME" --arg rev "$rev" --arg sha "$sha" --arg reason "$reason" --arg cpu "$CPU_MODEL" '{
         schema: 1, project: $project, rev: $rev, sha: $sha, status: "error", reason: $reason, memory_crash: false,
         psalm_mb: null, wall: null, cpu: null, max_rss_kb: null, exit_code: null, runs: [], cpu_model: $cpu,
-        issue_count: null, log_tail: null
+        issue_count: null, log_tail: null, plugin_warning: null
     }' > "$OUT/$rev/$NAME.json"
 }
 
@@ -306,7 +318,8 @@ aggregate() {
             wall: (if $ok then map(select(.status == "ok") | .wall) | min else $d.wall end),
             cpu: (if $ok then map(select(.status == "ok" and .cpu != null) | .cpu) | min else $d.cpu end),
             max_rss_kb: $d.max_rss_kb, exit_code: $d.exit_code,
-            runs: map({status, wall, cpu}), cpu_model: $cpu, issue_count: null, log_tail: $d.log_tail
+            runs: map({status, wall, cpu}), cpu_model: $cpu, issue_count: null, log_tail: $d.log_tail,
+            plugin_warning: $d.plugin_warning
         }' "$RUNDIR/$1"-[0-9].json
 }
 

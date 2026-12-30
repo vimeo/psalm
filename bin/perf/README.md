@@ -3,7 +3,7 @@
 Every non-draft PR to `master` or `6.x` that changes more than docs, tests or CI (changes to `perf.yml` count) runs Psalm on a pinned corpus of real projects (`corpus.yml`) with the merge-base (base) and the PR head (head) side by side on the same runner, and reports peak memory, peak RSS (informational), wall time, weighted issues and the exact issues added or removed (job summary and the `perf-report` artifact).
 
 - ❌ fail (only this fails the check): Psalm memory more than 5 % above base (not when the PR changes `composer.json`); head timed out or ran out of memory while base used less than half of that limit; any other head crash.
-- ⚠️ warn: a timeout or memory crash with base already above half of the limit, wall time of a project more than 10 % above base after a re-run, wall time summed over the compared projects more than 5 % above base (neither when the PR changes `composer.json`), a missing or invalid result, a setup failure, or 💥 (base crashed or timed out, so the project is not comparable).
+- ⚠️ warn: a timeout or memory crash with base already above half of the limit, wall time of a project more than 10 % above base after a re-run, wall time summed over the compared projects more than 5 % above base (neither when the PR changes `composer.json`), a missing or invalid result, a setup failure, a Laravel application that the plugin booted only partly on either side, or 💥 (base crashed or timed out, so the project is not comparable).
 - ✅ pass: otherwise. Weighted issues never change the verdict.
 
 Two projects are applications, `pixelfed` (Laravel) and `part-db` (Symfony), and run with the plugins Psalm bundles. A PR that changes nothing in the libraries can still change what users of those plugins see. A base older than a plugin release may crash in the plugin. The application is then reported as not comparable until the PR merges `master`.
@@ -38,7 +38,7 @@ Run it manually for a PR with `gh workflow run Perf -f pr=<number>` (only works 
 
 Add or bump a project: edit `corpus.yml` (the header lists every field; pin `ref` to a commit SHA) and add it to exactly one job. The harness drops the project's `require-dev` before `composer update`.
 
-To add an application, set `library_plugins: true` and `composer: false`, and drop `require-dev` and install from its lock file in `before_install`. A Laravel application must lock the major version of `symfony/console` that Psalm installs. Then look for `Laravel plugin:` warnings in the log of the run, because a failed boot only degrades the analysis.
+To add an application, set `library_plugins: true` and `composer: false`, and drop `require-dev` and install from its lock file in `before_install`. A Laravel application must lock the major version of `symfony/console` that Psalm installs. A failed boot only degrades the analysis, so the report shows it as a warning.
 
 Run one job locally (needs `yq`, `jq`, `gtimeout` on macOS; both checkouts need `composer install --no-dev`, base and head may be the same directory):
 

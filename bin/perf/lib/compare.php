@@ -107,6 +107,7 @@ const RESULT_FIELD_TYPES = [
     'exit_code' => '?int',
     'issue_count' => '?int',
     'log_tail' => '?string',
+    'plugin_warning' => '?string',
 ];
 
 function isType(mixed $v, string $type): bool
@@ -161,7 +162,7 @@ function invalidField(array $r): ?string
 function slim(array $r): array
 {
     $keys = ['status', 'reason', 'memory_crash', 'psalm_mb', 'max_rss_kb', 'wall', 'cpu', 'exit_code', 'issue_count',
-        'log_tail'];
+        'log_tail', 'plugin_warning'];
 
     return array_intersect_key($r, array_flip($keys)) + ['runs' => count($r['runs'] ?? [])];
 }
@@ -196,7 +197,38 @@ function judgeProject(array $base, array $head, array $plan, string $name, bool 
         return $verdict(...headFailure($base, $head, $plan, $name));
     }
 
-    return judgeMetrics($base, $head, $depsChanged);
+    return withPluginWarnings(judgeMetrics($base, $head, $depsChanged), $base, $head);
+}
+
+/**
+ * A plugin that could not do its work leaves the run ok, but what was measured is not the whole analysis.
+ *
+ * @param array{verdict: string, notes: list<string>, mb_delta: ?float, wall_delta: ?float} $judged
+ * @param array<string, mixed> $base ok
+ * @param array<string, mixed> $head ok
+ * @return array{verdict: string, notes: list<string>, mb_delta: ?float, wall_delta: ?float}
+ */
+function withPluginWarnings(array $judged, array $base, array $head): array
+{
+    $warnings = array_filter([
+        'base' => $base['plugin_warning'] ?? null,
+        'head' => $head['plugin_warning'] ?? null,
+    ]);
+    if ($warnings === []) {
+        return $judged;
+    }
+
+    if (count($warnings) === 2 && $warnings['base'] === $warnings['head']) {
+        $warnings = ['base and head' => $warnings['head']];
+    }
+
+    foreach ($warnings as $side => $warning) {
+        $judged['notes'][] = "{$side}: {$warning}";
+    }
+
+    $judged['verdict'] = $judged['verdict'] === 'fail' ? 'fail' : 'warn';
+
+    return $judged;
 }
 
 /**
