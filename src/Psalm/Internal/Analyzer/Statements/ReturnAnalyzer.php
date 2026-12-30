@@ -1109,10 +1109,17 @@ final class ReturnAnalyzer
                 );
 
                 if ($found_generic_params !== null) {
-                    $declared_type = TemplateInferredTypeReplacer::replace(
-                        $declared_type,
-                        new TemplateResult([], $found_generic_params),
+                    // `key-of<T>`, `value-of<T>` and `properties-of<T>` can only be expanded once T is replaced
+                    $declared_type = TypeExpander::expandUnion(
                         $codebase,
+                        TemplateInferredTypeReplacer::replace(
+                            $declared_type,
+                            new TemplateResult([], $found_generic_params),
+                            $codebase,
+                        ),
+                        null,
+                        null,
+                        null,
                     );
                 }
             }

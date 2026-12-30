@@ -184,6 +184,22 @@ final class ValueOfTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'inheritedConstructorConcatenatesAValueOfATemplateTheClassBinds' => [
+                'code' => '<?php
+                    /** @template T of array<string, int|string> */
+                    abstract class Sort {
+                        public string $label;
+
+                        /** @param value-of<T> $value */
+                        public function __construct(int|string $value) { $this->label = "by " . $value; }
+                    }
+
+                    /** @extends Sort<array{name: string, age: int}> */
+                    final class UserSort extends Sort {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'valueOfATemplateOfBackedEnumKeysAnArray' => [
                 'code' => '<?php
                     /**
@@ -939,6 +955,26 @@ final class ValueOfTemplateTest extends TestCase
                 'error_message' => 'InvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'traitGeneratorReturnsAnIteratorOfTheValuesOfATemplateTheClassBinds' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    trait Values {
+                        /** @return Iterator<int, value-of<T>> */
+                        public function values(): Iterator {
+                            yield 1;
+
+                            return "done";
+                        }
+                    }
+
+                    final class UserValues {
+                        /** @use Values<array{name: string, age: int}> */
+                        use Values;
+                    }',
+                'error_message' => 'Iterator<int, int|string',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'valueOfATemplateOfUnitEnumIsNoArrayKey' => [
                 'code' => '<?php
