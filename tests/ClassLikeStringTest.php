@@ -671,6 +671,42 @@ final class ClassLikeStringTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'templatedClassStringNarrowedToSeveralClassesHasNoKnownConstructor' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class A {
+                        /** @param-out string $out */
+                        public function __construct(mixed &$out) { $out = "x"; }
+                    }
+
+                    /** @psalm-consistent-constructor */
+                    class B {
+                        /** @param-out int $out */
+                        public function __construct(mixed &$out) { $out = 1; }
+                    }
+
+                    /** @psalm-consistent-constructor */
+                    class Z {
+                        public function __construct(bool $val) {}
+                    }
+
+                    /**
+                     * @template T of A|B|Z
+                     * @param class-string<T> $c
+                     */
+                    function create(string $c): void {
+                        if (!is_a($c, Z::class, true)) {
+                            $out = null;
+                            new $c($out);
+                            if (is_int($out)) {
+                                echo "B was created";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'newTemplatedClassStringWithTheArgumentsOfItsBoundIsTheTemplate' => [
                 'code' => '<?php
                     /** @psalm-consistent-constructor */
@@ -3568,6 +3604,20 @@ final class ClassLikeStringTest extends TestCase
                         return new $c(5);
                     }',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'argumentOfATemplatedClassStringOfAClassWithoutAConstructor' => [
+                'code' => '<?php
+                    final class C {}
+
+                    /**
+                     * @template T of C
+                     * @param class-string<T> $c
+                     * @return T
+                     */
+                    function create(string $c): C {
+                        return new $c(5);
+                    }',
+                'error_message' => 'TooManyArguments',
             ],
             'missingConstructorArgumentOfATemplatedClassString' => [
                 'code' => '<?php
