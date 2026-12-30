@@ -12,12 +12,47 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_map;
+use function class_exists;
 use function sort;
 
 final class InsecureCallTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    #[Override]
+    public function setUp(): void
+    {
+        parent::setUp();
+
+        // Psalm reads a builtin class without a stub from the running PHP, which can lack the xmlreader extension
+        if (!class_exists('XMLReader', false)) {
+            $this->addStubFile(
+                'xmlreader.phpstub',
+                '<?php
+                    class XMLReader {
+                        const LOADDTD = 1;
+                        const DEFAULTATTRS = 2;
+                        const SUBST_ENTITIES = 4;
+
+                        /** @return bool|static */
+                        public static function XML(string $source, ?string $encoding = null, int $flags = 0) {}
+
+                        /** @return bool|static */
+                        public static function open(string $uri, ?string $encoding = null, int $flags = 0) {}
+
+                        public static function fromString(string $source, ?string $encoding = null, int $flags = 0): static {}
+
+                        public static function fromUri(string $uri, ?string $encoding = null, int $flags = 0): static {}
+
+                        /** @param resource $stream */
+                        public static function fromStream($stream, ?string $encoding = null, int $flags = 0): static {}
+
+                        public function setParserProperty(int $property, bool $value): bool {}
+                    }',
+            );
+        }
+    }
 
     /**
      * @psalm-pure
