@@ -200,10 +200,14 @@ log_tail() {
     } | sed $'s/\033\\[[0-9;]*m//g' | cut -c1-300 | head -c 4000 || true
 }
 
-# The exception message if the Laravel plugin could not boot the application: Psalm still exits normally then.
+# The note if the Laravel plugin booted the application only partly. Read above the first issue: a snippet can match.
 boot_failure() {
-    LC_ALL=C sed $'s/\033\\[[0-9;]*m//g' "$1" \
-        | sed -n 's/^Warning: Laravel plugin: application bootstrap failed partway: //p' | sed -n '1p' | cut -c1-200
+    LC_ALL=C awk '{ gsub(/\033\[[0-9;]*m|\r/, "") }
+        /^(ERROR|SECURITY|INFO): [A-Za-z0-9]+( \[\*\])? - / { exit }
+        sub(/^Warning: Laravel plugin: application bootstrap failed partway: /, "") {
+            while ($0 == "" && (getline) > 0) {} # the message can start on a later line
+            print "Laravel boot failed partway: " (/^Warning: / ? "" : substr($0, 1, 200)); exit
+        }' "$1"
 }
 
 # classify <exit code> <wall> <log> <report>: RUN_STATUS (ok|crash|timeout|error), RUN_REASON, RUN_MEMORY_CRASH.
@@ -236,7 +240,7 @@ classify() {
 
 # run_once <base|head> <n>: one analysis, recorded as $RUNDIR/<rev>-<n>.json (+ .log, .report.json, .profile.json).
 run_once() {
-    local rev=$1 n=$2 psalm_dir prefix rc=0 start end wall mb='' tail_text='' boot=''
+    local rev=$1 n=$2 psalm_dir prefix rc=0 start end wall mb='' tail_text=''
     psalm_dir=$BASE_DIR
     if [ "$rev" = head ]; then psalm_dir=$HEAD_DIR; fi
     prefix="$RUNDIR/$rev-$n"
@@ -255,20 +259,16 @@ run_once() {
 
     parse_time "$prefix.time"
     classify "$rc" "$wall" "$prefix.log" "$prefix.report.json"
-    if [ "$RUN_STATUS" = ok ]; then
-        mb="$(parse_psalm_mb "$prefix.log")"
-        boot="$(boot_failure "$prefix.log")"
-    else
-        tail_text="$(log_tail "$prefix.log")"
-    fi
+    if [ "$RUN_STATUS" = ok ]; then mb="$(parse_psalm_mb "$prefix.log")"; else tail_text="$(log_tail "$prefix.log")"; fi
 
     jq -n --arg status "$RUN_STATUS" --arg reason "$RUN_REASON" --argjson memory_crash "$RUN_MEMORY_CRASH" \
         --argjson exit_code "$rc" --argjson wall "$wall" --argjson cpu "$(num "$TIME_CPU")" \
-        --argjson rss "$(num "$TIME_RSS_KB")" --argjson mb "$(num "$mb")" --arg tail "$tail_text" --arg boot "$boot" '{
+        --argjson rss "$(num "$TIME_RSS_KB")" --argjson mb "$(num "$mb")" --arg tail "$tail_text" \
+        --arg boot "$(boot_failure "$prefix.log")" '{
             status: $status, reason: (if $reason == "" then null else $reason end), memory_crash: $memory_crash,
             exit_code: $exit_code, wall: $wall, cpu: $cpu, max_rss_kb: $rss, psalm_mb: $mb,
             log_tail: (if $tail == "" then null else $tail end),
-            plugin_warning: (if $boot == "" then null else "Laravel boot failed partway: \($boot)" end)
+            plugin_warning: (if $boot == "" then null else $boot end)
         }' > "$prefix.json"
 }
 

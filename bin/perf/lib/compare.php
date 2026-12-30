@@ -34,7 +34,7 @@ function compareAll(array $plan, string $inDir, bool $depsChanged): array
             $dir = "{$inDir}/perf-{$job['job']}";
             $base = loadResult("{$dir}/base/{$name}.json");
             $head = loadResult("{$dir}/head/{$name}.json");
-            $judged = judgeProject($base, $head, $plan, $name, $depsChanged);
+            $judged = withPluginWarnings(judgeProject($base, $head, $plan, $name, $depsChanged), $base, $head);
             if ($base['status'] === 'ok' && $head['status'] === 'ok') {
                 $judged = withIssueDiff($judged, $dir, $name);
             }
@@ -197,15 +197,15 @@ function judgeProject(array $base, array $head, array $plan, string $name, bool 
         return $verdict(...headFailure($base, $head, $plan, $name));
     }
 
-    return withPluginWarnings(judgeMetrics($base, $head, $depsChanged), $base, $head);
+    return judgeMetrics($base, $head, $depsChanged);
 }
 
 /**
  * A plugin that could not do its work leaves the run ok, but what was measured is not the whole analysis.
  *
  * @param array{verdict: string, notes: list<string>, mb_delta: ?float, wall_delta: ?float} $judged
- * @param array<string, mixed> $base ok
- * @param array<string, mixed> $head ok
+ * @param array<string, mixed> $base
+ * @param array<string, mixed> $head
  * @return array{verdict: string, notes: list<string>, mb_delta: ?float, wall_delta: ?float}
  */
 function withPluginWarnings(array $judged, array $base, array $head): array
@@ -222,11 +222,13 @@ function withPluginWarnings(array $judged, array $base, array $head): array
         $warnings = ['base and head' => $warnings['head']];
     }
 
+    // Notes are in a <summary>: GitHub renders HTML there, not Markdown, and would show the backslash of `\|`.
     foreach ($warnings as $side => $warning) {
-        $judged['notes'][] = "{$side}: {$warning}";
+        $html = str_replace('|', '&#124;', htmlspecialchars($warning, ENT_NOQUOTES));
+        $judged['notes'][] = "{$side}: <code>{$html}</code>";
     }
 
-    $judged['verdict'] = $judged['verdict'] === 'fail' ? 'fail' : 'warn';
+    $judged['verdict'] = $judged['verdict'] === 'pass' ? 'warn' : $judged['verdict']; // 💥 and ❌ say more
 
     return $judged;
 }
