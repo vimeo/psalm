@@ -460,7 +460,7 @@ final class GlobalAnalyzer
         $analysis_php_version_id = $statements_analyzer->codebase->analysis_php_version_id;
         $global_variables = self::getGlobalsWrittenBy($statements_analyzer, $storage);
 
-        if (self::runsHandlers($statements_analyzer, $storage)) {
+        if (array_intersect_key($global_variables, self::FUNCTIONS_RUNNING_HANDLERS) !== []) {
             self::forgetGlobals($statements_analyzer, $context, $args);
         }
 
@@ -508,7 +508,11 @@ final class GlobalAnalyzer
             }
 
             foreach ($context->vars_in_scope as $var_id => $_) {
-                if (isset($global_names[substr($var_id, 1)]) && !VariableFetchAnalyzer::isSuperGlobal($var_id)) {
+                if (isset($global_names[substr($var_id, 1)])
+                    // constants are in scope too
+                    && ExpressionIdentifier::isPlainVarId($var_id)
+                    && !VariableFetchAnalyzer::isSuperGlobal($var_id)
+                ) {
                     $declared_types[$var_id] ??= VariableFetchAnalyzer::getGlobalType(
                         $var_id,
                         $statements_analyzer->codebase->analysis_php_version_id,

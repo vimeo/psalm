@@ -825,9 +825,9 @@ final class MethodCallPurityAnalyzer
 
     /**
      * Forgets the properties that the methods of the class may write as the handlers a function of
-     * GlobalAnalyzer::FUNCTIONS_RUNNING_HANDLERS runs. Handlers are given the parser and what was parsed: a method with
-     * fewer parameters isn't one, nor is one that runs the handlers. The properties given as $args are taken as not
-     * written.
+     * GlobalAnalyzer::FUNCTIONS_RUNNING_HANDLERS runs. Handlers are given the parser and what was parsed: a method
+     * declaring fewer parameters, as a setter, is taken as not being one, as are the constructor and a method that runs
+     * the handlers. The properties of `$this` given as $args are taken as not written.
      *
      * @param array<PhpParser\Node\Arg> $args
      */
@@ -853,7 +853,7 @@ final class MethodCallPurityAnalyzer
             $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
             if ($method_name === '__construct'
-                || !isset($method_storage->params[1])
+                || (!isset($method_storage->params[1]) && !($method_storage->params[0]->is_variadic ?? false))
                 || GlobalAnalyzer::runsHandlers($statements_analyzer, $method_storage)
             ) {
                 continue;

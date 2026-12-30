@@ -1552,9 +1552,12 @@ final class ReferenceTest extends TestCase
                     }
 
                     $errors = 0;
+                    define("_errors", 5);
                     $parser = xml_parser_create();
                     xml_set_element_handler($parser, "startElement", null);
                     xml_parse($parser, "<a/>", true);
+                    $constant = _errors;
+                    /** @psalm-check-type-exact $constant = 5 */;
                     if ($errors > 0) {
                         echo "error";
                     }',
@@ -1652,6 +1655,11 @@ final class ReferenceTest extends TestCase
                         /** @var list<string> */
                         private array $names = [];
                         private static int $errors = 0;
+                        private int $calls = 0;
+
+                        public function count(mixed ...$args): void {
+                            $this->calls++;
+                        }
 
                         public function start(XMLParser $parser, string $name, array $attributes): void {
                             $this->depth++;
@@ -1666,8 +1674,13 @@ final class ReferenceTest extends TestCase
                             $this->count = 0;
                             $this->depth = 0;
                             $this->names = [];
+                            $this->calls = 0;
                             self::$errors = 0;
                             xml_parse($parser, $data, true);
+
+                            if ($this->calls > 0) {
+                                echo "calls";
+                            }
 
                             if ($this->count > 0) {
                                 return "text";
@@ -1726,6 +1739,22 @@ final class ReferenceTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MissingTypeArguments'],
                 'php_version' => '8.0',
+            ],
+            'globalOfTheFileScopeMayBeWrittenWhileAFiberIsSuspended' => [
+                'code' => '<?php
+                    function f(): void {
+                        global $count;
+                        $count = 1;
+                    }
+
+                    $count = 0;
+                    Fiber::suspend();
+                    if ($count > 0) {
+                        echo "changed";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'globalsGivenToAnXmlParserAreNotWrittenByItsHandlers' => [
                 'code' => '<?php

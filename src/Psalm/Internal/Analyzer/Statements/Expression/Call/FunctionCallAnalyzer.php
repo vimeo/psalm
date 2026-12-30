@@ -894,7 +894,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $statements_analyzer,
                 $context,
                 $function_call_info->function_storage,
-                $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
+                $stmt->getArgs(),
             );
         }
 
