@@ -444,6 +444,14 @@ final class Methods
             return $storage->params;
         }
 
+        $class_storage = $this->classlike_storage_provider->get(
+            $this->classlikes->getUnAliasedName($fq_class_name),
+        );
+
+        if (isset($class_storage->pseudo_static_methods[$method_name])) {
+            return $class_storage->pseudo_static_methods[$method_name]->params;
+        }
+
         throw new UnexpectedValueException('Cannot get method params for ' . $method_id);
     }
 

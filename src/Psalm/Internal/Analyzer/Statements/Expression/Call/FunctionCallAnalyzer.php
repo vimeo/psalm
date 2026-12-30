@@ -97,7 +97,6 @@ use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
@@ -1532,7 +1531,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $receiver = $receiver_type?->isSingleAtomic() === true ? $receiver_type->getSingleAtomic() : null;
         $names_class = $receiver_type === null
-            || $receiver instanceof TLiteralClassString
             || $receiver instanceof TLiteralString;
 
         // the member of an intersection the method is of, and the others, which may declare it too

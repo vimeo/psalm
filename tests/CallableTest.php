@@ -681,6 +681,20 @@ final class CallableTest extends TestCase
                     $f = "Hidden::st";
                     echo $f("x");',
             ],
+            'callableOfAStaticPseudoMethodIsAccepted' => [
+                'code' => '<?php
+                    /** @method static int make(int $i) */
+                    class BaseModel {
+                        /** @param array<mixed> $a */
+                        public static function __callStatic(string $n, array $a): int { return count($a); }
+                    }
+
+                    final class Model extends BaseModel {}
+
+                    $f = "BaseModel::make";
+                    echo $f(1);
+                    echo call_user_func([Model::class, "make"], 1);',
+            ],
             'callableArrayCallOfThisInATraitKeepsTheTypeArgumentsOfTheClassUsingIt' => [
                 'code' => '<?php
                     /** @template TKey of array-key */
@@ -13622,6 +13636,18 @@ final class CallableTest extends TestCase
                     $f = "C::st";
                     echo $f("a");',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'argumentOfAStaticPseudoMethodCallIsChecked' => [
+                'code' => '<?php
+                    /** @method static int make(int $i) */
+                    final class Model {
+                        /** @param array<mixed> $a */
+                        public static function __callStatic(string $n, array $a): int { return count($a); }
+                    }
+
+                    $f = "Model::make";
+                    echo $f("a");',
+                'error_message' => 'InvalidArgument',
             ],
             'argumentOfACallUserFuncArrayOfAMethodStringIsChecked' => [
                 'code' => '<?php
