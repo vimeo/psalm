@@ -37,17 +37,22 @@ use function count;
 use function implode;
 use function in_array;
 use function is_string;
+use function max;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
 use function preg_replace_callback;
 use function str_contains;
+use function str_ends_with;
 use function str_starts_with;
 use function stripslashes;
+use function strlen;
 use function strpbrk;
 use function strtolower;
 use function substr;
 use function var_export;
+
+use const PREG_OFFSET_CAPTURE;
 
 /**
  * @internal
@@ -69,9 +74,10 @@ final class ExpressionIdentifier
     private const CONTAINED_PREFIX = '#contained (';
 
     /**
-     * The names of the methods called in a file, as they are written there, by the name in lowercase that ids use
+     * The names of the methods called in a file, as they are written there, by the name in lowercase that ids use and
+     * the id of the receiver
      *
-     * @var array<string, array<lowercase-string, string>>
+     * @var array<string, array<lowercase-string, array<string, string>>>
      */
     private static array $method_names = [];
 
@@ -277,15 +283,15 @@ final class ExpressionIdentifier
     }
 
     /**
-     * The id of a remembered call has the method in lowercase: issue messages show it as the file writes it
+     * The id of a remembered call has the method in lowercase: issue messages show it as the call writes it
      */
-    public static function recordMethodName(string $method_name, string $file_path): void
+    public static function recordMethodName(string $receiver_id, string $method_name, string $file_path): void
     {
-        self::$method_names[$file_path][strtolower($method_name)] = $method_name;
+        self::$method_names[$file_path][strtolower($method_name)][$receiver_id] = $method_name;
     }
 
     /**
-     * The id, or a text made of ids, with the methods named as the file writes them
+     * The id, or a text made of ids, with the methods named as the calls on the same receiver write them
      */
     public static function nameMethodsAsWritten(string $text, string $file_path): string
     {
@@ -296,13 +302,22 @@ final class ExpressionIdentifier
         }
 
         return (string) preg_replace_callback(
-            '/(?<=->)[\w\x80-\xff]++(?=\()/',
-            static function (array $match) use ($method_names): string {
-                $method_name = $match[0] ?? '';
+            // skips the literal keys
+            '/\'(?:[^\'\\\\]|\\\\.)*\'(*SKIP)(*FAIL)|(?<=->)[\w\x80-\xff]++(?=\()/s',
+            static function (array $match) use ($method_names, $text): string {
+                [$method_name, $offset] = $match[0] ?? ['', 0];
+                $receiver = substr($text, 0, max(0, $offset - strlen('->')));
 
-                return $method_names[$method_name] ?? $method_name;
+                foreach ($method_names[$method_name] ?? [] as $receiver_id => $written_name) {
+                    if (str_ends_with($receiver, $receiver_id)) {
+                        return $written_name;
+                    }
+                }
+
+                return $method_name;
             },
             $text,
+            flags: PREG_OFFSET_CAPTURE,
         );
     }
 

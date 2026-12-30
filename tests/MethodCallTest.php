@@ -1930,6 +1930,18 @@ final class MethodCallTest extends TestCase
                     while (rand(0, 1)) {
                         $a->getNext()::$total;
                     }
+                }
+
+                function k(A $a): void {
+                    if ($a->getNext()) {
+                        if (!$a->getNext()) {}
+                    }
+                }
+
+                function l(A $a, A $other, array $array): void {
+                    $other->GETNEXT();
+                    $a->GetSelf()->getSelf()->getNext()->count;
+                    $array["->getnext()"]["a"];
                 }',
         );
 
@@ -1970,6 +1982,10 @@ final class MethodCallTest extends TestCase
                 '45: RedundantCondition: $a->getSelf()->count has already been asserted',
                 '51: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
                     . ' $a->getNext() of type A|null',
+                '57: TypeDoesNotContainType: Type A for $a->getNext() is never falsy',
+                '63: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                    . ' $a->GetSelf()->getSelf()->getNext() of type A|null',
+                '64: MixedArrayAccess: Cannot access array value on mixed variable $array[\'->getnext()\']',
             ],
             array_map(
                 static fn(IssueData $issue): string =>
@@ -1991,6 +2007,8 @@ final class MethodCallTest extends TestCase
                 final class A {
                     /** @var array{a?: int} */
                     public array $shape = [];
+                    public int $count = 0;
+                    public int $total = 0;
 
                     public function getSelf(): A { return $this; }
                 }
@@ -2003,6 +2021,18 @@ final class MethodCallTest extends TestCase
                 function g(A $a): void {
                     $a->getSelf();
                     $b = &$a->getSelf()->shape["a"];
+                }
+
+                function h(A $a): void {
+                    $a->getSelf();
+                    $b = &$a->getSelf()->count;
+                    $b = "";
+                }
+
+                /** @param "count"|"total" $name */
+                function i(A $a, string $name): void {
+                    $a->getSelf();
+                    $a->getSelf()->{$name} = "";
                 }',
         );
 
@@ -2010,9 +2040,13 @@ final class MethodCallTest extends TestCase
 
         self::assertSame(
             [
-                '11: PossiblyUndefinedArrayOffset: Possibly undefined array key $a->getSelf()->shape[\'a\'] on array{a?: int}',
-                '16: PossiblyInvalidPropertyAssignmentValue: Binding a reference to $a->getSelf()->shape[\'a\'] creates it'
+                '13: PossiblyUndefinedArrayOffset: Possibly undefined array key $a->getSelf()->shape[\'a\'] on array{a?: int}',
+                '18: PossiblyInvalidPropertyAssignmentValue: Binding a reference to $a->getSelf()->shape[\'a\'] creates it'
                     . ' as null when it is not set, but it is declared as int',
+                '24: ReferenceConstraintViolation: Variable $b is limited to values of type int because it is a reference to'
+                    . ' $a->getSelf()->count, \'\' type found',
+                '30: InvalidPropertyAssignmentValue: $a->getSelf()->{$name} with declared type \'int\' cannot be assigned'
+                    . ' type \'\'\'\'',
             ],
             array_map(
                 static fn(IssueData $issue): string =>

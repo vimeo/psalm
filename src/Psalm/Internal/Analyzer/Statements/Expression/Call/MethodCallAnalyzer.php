@@ -188,8 +188,12 @@ final class MethodCallAnalyzer extends CallAnalyzer
             ? $lhs_var_id . '->' . strtolower($stmt->name->name) . $method_arguments_id
             : null;
 
-        if ($method_var_id !== null && $stmt->name instanceof PhpParser\Node\Identifier) {
-            ExpressionIdentifier::recordMethodName($stmt->name->name, $statements_analyzer->getFilePath());
+        if ($method_var_id !== null && $lhs_var_id && $stmt->name instanceof PhpParser\Node\Identifier) {
+            ExpressionIdentifier::recordMethodName(
+                $lhs_var_id,
+                $stmt->name->name,
+                $statements_analyzer->getFilePath(),
+            );
         }
 
         // a memoized call returns what the same call returned before, even if it may change what it returns next
