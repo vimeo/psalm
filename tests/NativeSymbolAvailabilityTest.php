@@ -1484,6 +1484,16 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '8.1',
         ];
 
+        yield 'callableOfAClassNamedByAStringBelowItsVersion' => [
+            'code' => '<?php
+                function take(callable $c): void {}
+                take(["Pdo\\\\Sqlite", "getAvailableDrivers"]);
+            ',
+            'error_message' => 'UndefinedClass',
+            'error_levels' => ['MissingExtensionRequirement'],
+            'php_version' => '8.1',
+        ];
+
         yield 'docblockClassBelowItsVersion' => [
             'code' => '<?php
                 /** @param WeakMap<object, int> $m */
