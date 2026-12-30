@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
@@ -1092,6 +1093,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         $fake_function_call = new VirtualFuncCall($stmt->var, $args, $stmt->getAttributes());
 
         FunctionCallAnalyzer::analyze($statements_analyzer, $fake_function_call, $context);
+
+        if ($fake_function_call->getAttribute(GlobalStateAnalyzer::ATTRIBUTE) === true) {
+            $stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
+        }
 
         return $statements_analyzer->node_data->getType($fake_function_call) ?? Type::getMixed();
     }

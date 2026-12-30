@@ -940,6 +940,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $statements_analyzer,
                 $codebase,
                 $stmt,
+                $real_stmt,
                 $function_name,
                 $function_call_info,
                 $context,
@@ -2670,6 +2671,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $statements_analyzer,
             $context,
             $stmt,
+            $real_stmt,
             $function_name,
             $var_type_part,
             $function_call_info,
@@ -2734,6 +2736,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         PhpParser\Node\Expr\FuncCall $stmt,
+        PhpParser\Node\Expr\FuncCall $real_stmt,
         PhpParser\Node\Expr $function_name,
         TClosure|TCallable $closure,
         FunctionCallInfo $function_call_info,
@@ -2774,7 +2777,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         if (!$stmt->isFirstClassCallable()) {
             if (($closure_capabilities & Capabilities::READ_GLOBALS) !== 0) {
-                $stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
+                $real_stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
             }
 
             // what the closure was made of may hand its arguments over
@@ -3573,6 +3576,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         PhpParser\Node\Expr\FuncCall $stmt,
+        PhpParser\Node\Expr\FuncCall $real_stmt,
         PhpParser\Node $function_name,
         FunctionCallInfo $function_call_info,
         Context $context,
@@ -3656,7 +3660,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 }
 
                 if ($reads_globals) {
-                    $stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
+                    $real_stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
                 }
 
                 GlobalStateAnalyzer::checkArguments(
