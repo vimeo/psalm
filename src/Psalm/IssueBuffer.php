@@ -772,10 +772,11 @@ final class IssueBuffer
     }
 
     /**
-     * This will try to remove an issue that has been added for emission
+     * This will try to remove an issue that has been added for emission. What is removed can be added again.
      *
      * @param bool $enclosing_levels whether to also remove the issue from what the enclosing recording levels hold,
      *                               up to the one of a trial analysis
+     * @param list<IssueData> $kept_issues the issues of the file when the analysis started, another one added them
      * @psalm-external-mutation-free
      */
     public static function remove(
@@ -783,27 +784,40 @@ final class IssueBuffer
         string $issue_type,
         int $file_offset,
         bool $enclosing_levels = true,
+        array $kept_issues = [],
     ): void {
         if (self::$recording_level > 0) {
             self::removeRecordedIssue($file_path, $issue_type, $file_offset, $enclosing_levels);
         }
 
-        if (!isset(self::$issues_data[$file_path])) {
-            return;
-        }
+        $issues = [];
 
-        $filtered_issues = [];
+        foreach (self::$issues_data[$file_path] ?? [] as $issue) {
+            if ($issue->type !== $issue_type
+                || $issue->from !== $file_offset
+                || in_array($issue, $kept_issues, true)
+            ) {
+                $issues[] = $issue;
+                continue;
+            }
 
-        foreach (self::$issues_data[$file_path] as $issue) {
-            if ($issue->type !== $issue_type || $issue->from !== $file_offset) {
-                $filtered_issues[] = $issue;
+            unset(self::$emitted[hash('xxh3', self::getEmittedKey(
+                $issue->type,
+                $issue->file_name,
+                $issue->line_from,
+                $issue->column_from,
+                $issue->dupe_key ?? $issue->message,
+            ))]);
+
+            if ($issue->severity === IssueData::SEVERITY_ERROR) {
+                --self::$error_count;
             }
         }
 
-        if ($filtered_issues === []) {
+        if ($issues === []) {
             unset(self::$issues_data[$file_path]);
         } else {
-            self::$issues_data[$file_path] = $filtered_issues;
+            self::$issues_data[$file_path] = $issues;
         }
     }
 

@@ -1246,10 +1246,12 @@
       <code><![CDATA[self::$emitted]]></code>
       <code><![CDATA[self::$emitted]]></code>
       <code><![CDATA[self::$emitted]]></code>
+      <code><![CDATA[self::$emitted]]></code>
+      <code><![CDATA[self::$error_count]]></code>
+      <code><![CDATA[self::$error_count]]></code>
       <code><![CDATA[self::$error_count]]></code>
       <code><![CDATA[self::$grouped_issues]]></code>
       <code><![CDATA[self::$held_back_issues]]></code>
-      <code><![CDATA[self::$issues_data]]></code>
       <code><![CDATA[self::$issues_data]]></code>
       <code><![CDATA[self::$issues_data]]></code>
       <code><![CDATA[self::$issues_data]]></code>

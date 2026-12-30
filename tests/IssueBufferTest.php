@@ -7,6 +7,7 @@ namespace Psalm\Tests;
 use Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use Psalm\CodeLocation\Raw;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
@@ -14,6 +15,7 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\EventDispatcher;
+use Psalm\Issue\UndefinedConstant;
 use Psalm\Issue\UnresolvableConstant;
 use Psalm\IssueBuffer;
 use Psalm\Report;
@@ -517,6 +519,28 @@ final class IssueBufferTest extends TestCase
         self::assertSame(['MissingParamType' => 1, 'MissingReturnType' => 2], $counts);
         self::assertSame(['MissingReturnType' => 2], $counts_after_removal);
         self::assertSame([], IssueBuffer::getFixableIssues());
+    }
+
+    public function testAnIssueTakenBackByRemoveCanBeAddedAgain(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->addFile('/path/a.php', 'X');
+        IssueBuffer::clearCache();
+        $issue = new UndefinedConstant('Constant X is not defined', new Raw('X', '/path/a.php', 'a.php', 0, 1));
+
+        IssueBuffer::add($issue);
+        IssueBuffer::remove('/path/a.php', 'UndefinedConstant', 0);
+        $issues_after_removal = IssueBuffer::getIssuesDataForFile('/path/a.php');
+        $error_count_after_removal = IssueBuffer::getErrorCount();
+        IssueBuffer::add($issue);
+        $issues = IssueBuffer::getIssuesDataForFile('/path/a.php');
+        $error_count = IssueBuffer::getErrorCount();
+        IssueBuffer::clearCache();
+
+        self::assertSame([], $issues_after_removal);
+        self::assertSame(0, $error_count_after_removal);
+        self::assertCount(1, $issues);
+        self::assertSame(1, $error_count);
     }
 
     /**
