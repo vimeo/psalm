@@ -67,7 +67,7 @@ final class DisjointArrayShapesTest extends TestCase
     }
 
     /**
-     * A union of 10 shapes narrows by its tag only when maxDisjointShapes keeps 10 apart
+     * A union of 10 shapes narrows by its tag when maxDisjointShapes keeps 10 apart
      */
     public function testMaxDisjointShapesKeepsThatManyShapesApart(): void
     {
@@ -76,9 +76,12 @@ final class DisjointArrayShapesTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
-    public function testMoreShapesThanMaxDisjointShapesCombine(): void
+    /**
+     * A tagged union may have TypeCombiner::TAGGED_SHAPES_FACTOR times maxDisjointShapes shapes apart, not more
+     */
+    public function testMoreTaggedShapesThanTheirLimitCombine(): void
     {
-        $this->testConfig->max_disjoint_shapes = 9;
+        $this->testConfig->max_disjoint_shapes = 2;
         $this->addFile('somefile.php', self::TEN_TAGGED_SHAPES);
 
         $this->expectException(CodeException::class);
@@ -184,6 +187,35 @@ final class DisjointArrayShapesTest extends TestCase
                 'assertions' => [
                     '$x===' => 'array{a: int}|array{b: string}',
                 ],
+            ],
+            'moreTaggedShapesThanMaxDisjointShapesAreKeptApart' => [
+                'code' => '<?php
+                    const ITEMS = [
+                        "a" => ["type" => "t0", "f0" => "x", "url" => "u"],
+                        "b" => ["type" => "t1", "f1" => "x", "url" => "u"],
+                        "c" => ["type" => "t2", "f2" => "x", "url" => "u"],
+                        "d" => ["type" => "t3", "f3" => "x", "url" => "u"],
+                        "e" => ["type" => "t4", "f4" => "x", "url" => "u"],
+                        "f" => ["type" => "t5", "f5" => "x", "url" => "u"],
+                        "g" => ["type" => "t6", "f6" => "x", "url" => "u"],
+                        "h" => ["type" => "t7", "f7" => "x", "url" => "u"],
+                        "i" => ["type" => "t8", "f8" => "x", "url" => "u"],
+                    ];
+
+                    function f(): string {
+                        $s = "";
+                        foreach (ITEMS as $item) {
+                            switch ($item["type"]) {
+                                case "t0":
+                                    $s .= $item["f0"];
+                                    break;
+                                case "t8":
+                                    $s .= $item["f8"];
+                                    break;
+                            }
+                        }
+                        return $s;
+                    }',
             ],
             'unionOfShapesGivenInExtendsIsKeptApart' => [
                 'code' => '<?php
@@ -1540,6 +1572,21 @@ final class DisjointArrayShapesTest extends TestCase
             'moreShapesThanTheLimitAreOneShape' => [
                 'code' => '<?php
                     /**
+                     * @return array{k: 1, a: 1}|array{k: 2, b: 2}|array{k: 3, c: 3}|array{k: 4, d: 4}|array{k: 5, e: 5}
+                     *     |array{k: 6, f: 6}|array{k: 7, g: 7}|array{k: 8, h: 8}|array{k: 1, i: 9}
+                     */
+                    function f(): array {
+                        return ["k" => 1, "a" => 1];
+                    }
+
+                    $x = f();',
+                'assertions' => [
+                    '$x===' => 'array{a?: 1, b?: 2, c?: 3, d?: 4, e?: 5, f?: 6, g?: 7, h?: 8, i?: 9, k: 1|2|3|4|5|6|7|8}',
+                ],
+            ],
+            'moreTaggedShapesThanTheLimitAreKeptApart' => [
+                'code' => '<?php
+                    /**
                      * @return array{k: 1, a: 1}|array{k: 2, a: 2}|array{k: 3, a: 3}|array{k: 4, a: 4}|array{k: 5, a: 5}
                      *     |array{k: 6, a: 6}|array{k: 7, a: 7}|array{k: 8, a: 8}|array{k: 9, a: 9}
                      */
@@ -1549,7 +1596,8 @@ final class DisjointArrayShapesTest extends TestCase
 
                     $x = f();',
                 'assertions' => [
-                    '$x===' => 'array{a: 1|2|3|4|5|6|7|8|9, k: 1|2|3|4|5|6|7|8|9}',
+                    '$x===' => 'array{a: 1, k: 1}|array{a: 2, k: 2}|array{a: 3, k: 3}|array{a: 4, k: 4}'
+                        . '|array{a: 5, k: 5}|array{a: 6, k: 6}|array{a: 7, k: 7}|array{a: 8, k: 8}|array{a: 9, k: 9}',
                 ],
             ],
             'writeToANewLiteralOffsetWritesItInEachShape' => [
@@ -2987,6 +3035,36 @@ final class DisjointArrayShapesTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:47',
+            ],
+            'offsetOfAnotherOfMoreTaggedShapesThanMaxDisjointShapesIsNotThere' => [
+                'code' => '<?php
+                    /**
+                     * @param array{type: "t0", f0: string}|array{type: "t1", f1: string}|array{type: "t2", f2: string}
+                     *     |array{type: "t3", f3: string}|array{type: "t4", f4: string}|array{type: "t5", f5: string}
+                     *     |array{type: "t6", f6: string}|array{type: "t7", f7: string}|array{type: "t8", f8: string} $x
+                     */
+                    function f(array $x): string {
+                        if ($x["type"] === "t0") {
+                            return $x["f1"];
+                        }
+                        return "";
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'moreShapesThanMaxDisjointShapesThatShareATagCombine' => [
+                'code' => '<?php
+                    /**
+                     * @param array{type: "t0", f0: string}|array{type: "t0", f1: string}|array{type: "t2", f2: string}
+                     *     |array{type: "t3", f3: string}|array{type: "t4", f4: string}|array{type: "t5", f5: string}
+                     *     |array{type: "t6", f6: string}|array{type: "t7", f7: string}|array{type: "t8", f8: string} $x
+                     */
+                    function f(array $x): string {
+                        if ($x["type"] === "t8") {
+                            return $x["f8"];
+                        }
+                        return "";
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
         ];
     }

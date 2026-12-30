@@ -33,7 +33,7 @@ propose one and explain it.
 - `<classesComparedByValue>`: classes whose objects may be compared with `==` (`LooseEqualityComparison`).
 - `<forbiddenFunctions>`: functions and methods to report, such as `dd`.
 - `maxShapedArraySize`: raise it when a large array shape turns into a generic array. `maxDisjointShapes`: when a check of
-  a tag key no longer narrows a union of many shapes.
+  a tag key no longer narrows a union of many shapes (a tagged union keeps four times as many apart).
 - `allowInternalNamedArgumentCalls="false"` reports named arguments in calls to `@internal` code, except where a tag such
   as `@arguments-by-name` asks for them.
 - Stricter options: [strictness.md](strictness.md). `issueHandlers` and baselines: [fixing.md](fixing.md).

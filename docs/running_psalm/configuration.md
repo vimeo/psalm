@@ -885,7 +885,7 @@ function f(array $item): void {
     }
 }
 ```
-A union with more shapes than this (8 by default) combines them into one shape, whose keys hold the types of all of them. A higher value lets bigger tagged unions narrow, at the cost of analysis time.
+A union with more shapes than this (8 by default) combines them into one shape, whose keys hold the types of all of them. A tagged union, whose shapes all have a key with literals that no two of them share (`type` above), keeps up to four times as many apart (32 by default): a check of that key leaves only the shapes of the literals it compares to. A higher value lets bigger tagged unions narrow, at the cost of analysis time.
 
 #### longScanWarning
 ```xml

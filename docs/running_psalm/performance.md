@@ -64,7 +64,7 @@ When an analysis would cost too much, Psalm cuts it short and knows less. Each `
 |`concat.literal_combinations`, `pow.combinations`|a concatenation or `**` of literals would give more than 64 results|
 |`literal_string.length`|a literal string reaches `maxStringLength`|
 |`shaped_array.size`, `match.chain`|an array, a `match` or the enum cases of `cases()` have more items than `maxShapedArraySize`|
-|`shapes.disjoint`|a union has more array shapes than `maxDisjointShapes` (8 by default) to keep apart|
+|`shapes.disjoint`|a union has more array shapes than `maxDisjointShapes` (8 by default) to keep apart, or a tagged union more than four times as many|
 |`int_ranges.disjoint`|a union has more than 8 int ranges and literals with gaps between them: the smallest gaps are closed|
 |`arithmetic.literal_results`|a `+`, `-` or `*` of literal ints gives more than 512 results: the literals of each operand are the range they span|
 |`int_mask.literal_pairs`, `int_mask.literal_bits`|a bitwise operation has more than 256 pairs of literals, or a mask more than 9 bits|

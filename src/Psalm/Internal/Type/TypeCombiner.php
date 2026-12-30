@@ -155,6 +155,13 @@ final class TypeCombiner
     public const MAX_DISJOINT_INT_RANGES = 8;
 
     /**
+     * How many times maxDisjointShapes a union keeps apart when the shapes are told apart by a key they all have
+     * (a tagged union): a check of that key leaves only the shapes of the literals it compares to, so the shapes
+     * cost as much to narrow as fewer that are not tagged
+     */
+    public const TAGGED_SHAPES_FACTOR = 4;
+
+    /**
      * Any greater number of literals of one kind is merged to their scalar type. 512 keeps every set of a 9-bit
      * mask, such as capability sets.
      */
@@ -3006,13 +3013,53 @@ final class TypeCombiner
 
         $shapes[] = $shape;
 
-        if (count($shapes) > Config::getInstance()->max_disjoint_shapes) {
+        $max_disjoint_shapes = Config::getInstance()->max_disjoint_shapes;
+
+        if (count($shapes) > $max_disjoint_shapes
+            && (count($shapes) > $max_disjoint_shapes * self::TAGGED_SHAPES_FACTOR || !self::areTagged($shapes))
+        ) {
             Perf\Collector::cap('shapes.disjoint');
 
             return null;
         }
 
         return $shapes;
+    }
+
+    /**
+     * Whether the shapes all have a key whose literals no two of them share, such as `type` in
+     * `array{type: 'a', a: int}|array{type: 'b', b: string}`
+     *
+     * @param non-empty-list<TKeyedArray> $shapes
+     * @psalm-mutation-free
+     */
+    private static function areTagged(array $shapes): bool
+    {
+        foreach ($shapes[0]->properties as $key => $_) {
+            $seen_literals = [];
+
+            foreach ($shapes as $shape) {
+                $property = $shape->properties[$key] ?? null;
+
+                if ($property === null || $property->possibly_undefined) {
+                    continue 2;
+                }
+
+                foreach ($property->getAtomicTypes() as $atomic_type) {
+                    if ((!$atomic_type instanceof TLiteralString && !$atomic_type instanceof TLiteralInt)
+                        || isset($seen_literals[$atomic_type->getId()])
+                    ) {
+                        continue 3;
+                    }
+
+                    $seen_literals[$atomic_type->getId()] = true;
+                }
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     /**
