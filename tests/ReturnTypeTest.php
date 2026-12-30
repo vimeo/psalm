@@ -145,6 +145,33 @@ final class ReturnTypeTest extends TestCase
         self::assertSame(['Possibly-mixed return value'], $messages);
     }
 
+    public function testPartlyMixedValueWithoutACheckedKeyIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array<mixed> $a */
+                function f(array $a): array {
+                    return $a["x"] ?? [];
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'MixedReturnStatement') {
+                $messages[] = $issue->message;
+            }
+        }
+
+        self::assertSame(['Possibly-mixed return value'], $messages);
+    }
+
     public function testParamOfAConditionalReturnTypeIsNotMoreSpecificThanTheDeclaredType(): void
     {
         $config = $this->project_analyzer->getConfig();
