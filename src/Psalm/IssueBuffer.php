@@ -776,7 +776,7 @@ final class IssueBuffer
      *
      * @param bool $enclosing_levels whether to also remove the issue from what the enclosing recording levels hold,
      *                               up to the one of a trial analysis
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-refs|read-globals|write-globals
      */
     public static function remove(
         string $file_path,
