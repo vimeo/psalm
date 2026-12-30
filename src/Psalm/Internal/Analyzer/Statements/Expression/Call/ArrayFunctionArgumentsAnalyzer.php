@@ -1841,7 +1841,8 @@ final class ArrayFunctionArgumentsAnalyzer
             || $other_type === null
             || $other_type->isNever()
         ) {
-            $first_type = $other_type = $any_type;
+            $first_type = $any_type;
+            $other_type = $any_type;
         }
 
         return new TCallable([

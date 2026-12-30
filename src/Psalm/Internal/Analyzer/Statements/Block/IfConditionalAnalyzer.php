@@ -143,7 +143,8 @@ final class IfConditionalAnalyzer
         $pre_negated_and_context = self::isNegatedAnd($cond) ? clone $outer_context : null;
 
         if ($pre_negated_and_context !== null) {
-            $externally_applied_if_cond_expr = $internally_applied_if_cond_expr = $cond;
+            $externally_applied_if_cond_expr = $cond;
+            $internally_applied_if_cond_expr = $cond;
         }
 
         $pre_condition_vars_in_scope = $outer_context->vars_in_scope;
