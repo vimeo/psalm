@@ -140,11 +140,17 @@ final class SuperGlobalsTest extends TestCase
                 }
 
                 function statusOfAFailure(string $url): string {
-                    $http_response_header = [];
-                    if (get_headers($url) !== false) {
+                    $http_response_header = null;
+                    if (get_headers($url) !== false || $http_response_header === null) {
                         return "";
                     }
-                    return isset($http_response_header[0]) ? $http_response_header[0] : "";
+                    return $http_response_header[0];
+                }
+
+                function literalUrl(): void {
+                    $http_response_header = null;
+                    readfile("https://example.com");
+                    /** @psalm-check-type-exact $http_response_header = non-empty-list<non-falsy-string>|null */;
                 }
 
                 function statusAfterALocalFile(string $url): string {

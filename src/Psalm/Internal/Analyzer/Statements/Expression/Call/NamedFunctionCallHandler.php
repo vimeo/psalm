@@ -347,7 +347,6 @@ final class NamedFunctionCallHandler
             $context->removeDescendents('$http_response_header', $response_header_type, $new_type);
             $context->vars_in_scope['$http_response_header'] = $new_type;
             $context->assigned_var_ids['$http_response_header'] = (int) $stmt->getAttribute('startFilePos');
-            $context->possibly_assigned_var_ids['$http_response_header'] = true;
         }
 
         if ($function_id === 'compact') {
