@@ -94,6 +94,20 @@ final class InsecureCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'hashAlgorithmNamedLikeAnyEnumCase' => [
+                'code' => '<?php
+                    enum Algorithm {
+                        case md5;
+                        case sha256;
+                    }
+
+                    function digest(string $data, Algorithm $algorithm): string {
+                        return hash($algorithm->name, $data);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'authenticatedCipher' => [
                 'code' => '<?php
                     function encrypt(string $data, string $key, string $iv): string {
