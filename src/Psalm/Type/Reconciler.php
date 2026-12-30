@@ -1654,6 +1654,17 @@ class Reconciler
                 continue;
             }
 
+            // an item that isset() or array_key_exists() found on the first pass of a loop is what a later iteration
+            // assigns, as for isset() of its offset: the next pass knows its type, and an asserted array would widen it
+            if (str_contains($array_key, '[')
+                && !array_intersect(array_slice($key_parts, 0, -3), ['->', '::$'])
+                && $array_type->isSingleAtomic()
+                && ($placeholder = $array_type->getSingleAtomic()) instanceof TMixed
+                && $placeholder->from_loop_isset
+            ) {
+                continue;
+            }
+
             // reconciling an array that is already non-empty would forget what is known of its offsets
             $array_assertions = $array_type->isAlwaysTruthy() ? [] : [[new NonEmpty()]];
 
