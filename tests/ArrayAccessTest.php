@@ -3561,6 +3561,26 @@ final class ArrayAccessTest extends TestCase
                         ];
                     }',
             ],
+            'optionalKeyAssertedUnderTheIndexIsThereWhenTheIndexIsNarrowed' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: array{days: int}, b?: int} $f
+                     * @param "a"|"b" $k
+                     */
+                    function f(array $f, string $k): int {
+                        if (array_key_exists($k, $f)) {
+                            if ($k === "a") {
+                                return $f[$k]["days"];
+                            }
+                        }
+
+                        if (isset($f[$k]) && $k === "b") {
+                            return $f[$k];
+                        }
+
+                        return 0;
+                    }',
+            ],
             'checkOfAnOffsetSaysNothingOnceAnOperandAfterItReassignsTheIndex' => [
                 'code' => '<?php
                     /** @return "foo"|"bar" */
@@ -9160,6 +9180,34 @@ final class ArrayAccessTest extends TestCase
                         return $x;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'optionalKeyReadUnderTheIndexMayBeMissingWhenTheIndexIsNarrowed' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: array{days: int}, b?: int} $f
+                     * @param "a"|"b" $k
+                     */
+                    function f(array $f, string $k): void {
+                        $_ = $f[$k];
+
+                        if ($k === "a") {
+                            echo $f[$k]["days"];
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'nullOfAnOptionalKeyAssertedUnderTheIndexIsKeptWhenTheIndexIsNarrowed' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: ?array{days: int}, b?: int} $f
+                     * @param "a"|"b" $k
+                     */
+                    function f(array $f, string $k): void {
+                        if (array_key_exists($k, $f) && $k === "a") {
+                            echo $f[$k]["days"];
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArrayAccess',
             ],
         ];
     }
