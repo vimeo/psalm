@@ -165,6 +165,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
      */
     public array $byref_uses = [];
 
+    /** Where the statement being analysed starts in the file */
+    public int $statement_start = 0;
+
     private ?ParsedDocblock $parsed_docblock = null;
 
     private ?Doc $parsed_doc_comment = null;
@@ -1619,7 +1622,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $analysis_result = null;
 
         if (!$is_unevaluated) {
+            $enclosing_statement_start = $this->statement_start;
+            $this->statement_start = (int) $stmt->getAttribute('startFilePos');
             $analysis_result = $this->analyzeStatementOfItsKind($stmt, $context, $global_context);
+            $this->statement_start = $enclosing_statement_start;
         } elseif ($this->codebase->reportsUselessCode()) {
             IssueBuffer::maybeAdd(
                 new UnevaluatedCode(
@@ -2346,6 +2352,11 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public function addVariableInitialization(string $var_id, int $branch_point): void
     {
         $file_contents = $this->codebase->getFileContents($this->getFilePath());
+        // the text before `<?=` is not PHP code
+        if (substr($file_contents, $branch_point, 3) === '<?=') {
+            return;
+        }
+
         $newline_pos = (int)strrpos($file_contents, "\n", $branch_point - strlen($file_contents)) + 1;
         // the statement may follow other code on its line
         $indentation_length = strspn($file_contents, " \t", $newline_pos, $branch_point - $newline_pos);
