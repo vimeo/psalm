@@ -49,6 +49,7 @@ use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\ReferenceConstraint;
@@ -3170,6 +3171,7 @@ final class AssignmentAnalyzer
             && !$stmt->name instanceof PhpParser\Node\Identifier
             && ($object_type = $statements_analyzer->node_data->getType($stmt->var)) !== null
         ) {
+            PropertyWrites::record($statements_analyzer, $context, $stmt);
             InstancePropertyAssignmentAnalyzer::markPossiblyInitialized($statements_analyzer, $stmt, $context);
 
             DynamicPropertyTaints::taintAssignment(
@@ -3198,6 +3200,7 @@ final class AssignmentAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
+            PropertyWrites::record($statements_analyzer, $context, $stmt, $by_ref_out_type);
             $property_id = StaticPropertyAssignmentAnalyzer::getPropertyId($statements_analyzer, $stmt, $context);
 
             if ($property_id !== null
@@ -4346,6 +4349,7 @@ final class AssignmentAnalyzer
                     $context,
                 );
             } else {
+                PropertyWrites::record($statements_analyzer, $context, $assign_var);
                 InstancePropertyAssignmentAnalyzer::checkAssignmentUnderUnknownName(
                     $statements_analyzer,
                     $assign_var,

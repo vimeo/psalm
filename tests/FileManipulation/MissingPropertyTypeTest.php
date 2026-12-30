@@ -510,7 +510,7 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                     }',
                 'output' => '<?php
                     class A {
-                        public true|null $v;
+                        public bool|null $v;
 
                         public function __construct() {
                             if (rand(0, 1)) {
@@ -809,6 +809,466 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                         protected $width;
                     }',
                 'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addTheTypeBoolForADefaultOfTrueOrFalse' => [
+                'input' => '<?php
+                    class Options {
+                        public $dry = true;
+                        public $output = false;
+
+                        public function setOutput(string $output): void {
+                            $this->output = $output;
+                        }
+                    }',
+                'output' => '<?php
+                    class Options {
+                        public bool $dry = true;
+                        public string|bool $output = false;
+
+                        public function setOutput(string $output): void {
+                            $this->output = $output;
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addTheDocblockTypeBoolForADefaultOfTrue' => [
+                'input' => '<?php
+                    class Options {
+                        public $dry = true;
+                    }',
+                'output' => '<?php
+                    class Options {
+                        /**
+                         * @var bool
+                         */
+                        public $dry = true;
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addOnlyTheDocblocksOfPropertiesWrittenOutsideTheirClass' => [
+                'input' => '<?php
+                    interface HasSize {}
+                    abstract class Settings {}
+                    class Options extends Settings {
+                        public $limit = 1;
+                        public $offset = 2;
+                        public $page = PHP_INT_MAX;
+                        public $size = 4;
+                        public $order = "asc";
+                        public $handler = ArrayObject::class;
+                        public $ratio = 1.5;
+                        public $path = "a" . PHP_OS;
+                        public static $count = 6;
+                        public static $total = 7;
+                    }
+                    final class ChildOptions extends Options implements HasSize {}
+                    class_alias(Options::class, "OptionsAlias");
+
+                    /** @param Countable&Options $list */
+                    function configure(Options $options, Settings $settings, ChildOptions $child, HasSize $sized, $list): void {
+                        $options->limit = "none";
+                        $settings->offset = "none";
+                        settype($child->page, "string");
+                        $sized->size = "none";
+                        $list->order = "none";
+                        $options->handler = "none";
+                        $options->path = "none";
+                        $options->ratio = "none";
+                        OptionsAlias::$count = "none";
+                        settype(ChildOptions::$total, "string");
+                    }',
+                'output' => '<?php
+                    interface HasSize {}
+                    abstract class Settings {}
+                    class Options extends Settings {
+                        /**
+                         * @var int
+                         */
+                        public $limit = 1;
+
+                        /**
+                         * @var int
+                         */
+                        public $offset = 2;
+
+                        /**
+                         * @var int
+                         */
+                        public $page = PHP_INT_MAX;
+
+                        /**
+                         * @var int
+                         */
+                        public $size = 4;
+
+                        /**
+                         * @var string
+                         */
+                        public $order = "asc";
+
+                        /**
+                         * @var string
+                         */
+                        public $handler = ArrayObject::class;
+
+                        /**
+                         * @var float
+                         */
+                        public $ratio = 1.5;
+
+                        /**
+                         * @var string
+                         */
+                        public $path = "a" . PHP_OS;
+
+                        /**
+                         * @var int
+                         */
+                        public static $count = 6;
+
+                        /**
+                         * @var int
+                         */
+                        public static $total = 7;
+                    }
+                    final class ChildOptions extends Options implements HasSize {}
+                    class_alias(Options::class, "OptionsAlias");
+
+                    /** @param Countable&Options $list */
+                    function configure(Options $options, Settings $settings, ChildOptions $child, HasSize $sized, $list): void {
+                        $options->limit = "none";
+                        $settings->offset = "none";
+                        settype($child->page, "string");
+                        $sized->size = "none";
+                        $list->order = "none";
+                        $options->handler = "none";
+                        $options->path = "none";
+                        $options->ratio = "none";
+                        OptionsAlias::$count = "none";
+                        settype(ChildOptions::$total, "string");
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addOnlyTheDocblocksOfPropertiesOfTheOtherClassesAWriteMayBeTo' => [
+                'input' => '<?php
+                    final class Options {
+                        public static $limit = 1;
+
+                        public static function change(Page|self $object): void {
+                            $class = get_class($object);
+                            $class::$limit = "none";
+                        }
+                    }
+                    final class Page {
+                        public static $limit = 2;
+                    }',
+                'output' => '<?php
+                    final class Options {
+                        public static string|int $limit = 1;
+
+                        public static function change(Page|self $object): void {
+                            $class = get_class($object);
+                            $class::$limit = "none";
+                        }
+                    }
+                    final class Page {
+                        /**
+                         * @var int
+                         */
+                        public static $limit = 2;
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addOnlyTheDocblocksOfPropertiesWrittenInAClone' => [
+                'input' => '<?php
+                    final class Options {
+                        public $limit = 1;
+                    }
+                    final class Page {
+                        public $offset = 2;
+                    }
+                    final class Size {
+                        public $width = 3;
+                    }
+
+                    /** @param array<string, string> $values */
+                    function change($options, Page $page, Size $size, string $name, array $values): array {
+                        return [
+                            clone($options, ["limit" => "none"]),
+                            clone($page, [$name => "none"]),
+                            clone($size, $values),
+                        ];
+                    }',
+                'output' => '<?php
+                    final class Options {
+                        /**
+                         * @var int
+                         */
+                        public $limit = 1;
+                    }
+                    final class Page {
+                        /**
+                         * @var int
+                         */
+                        public $offset = 2;
+                    }
+                    final class Size {
+                        /**
+                         * @var int
+                         */
+                        public $width = 3;
+                    }
+
+                    /** @param array<string, string> $values */
+                    function change($options, Page $page, Size $size, string $name, array $values): array {
+                        return [
+                            clone($options, ["limit" => "none"]),
+                            clone($page, [$name => "none"]),
+                            clone($size, $values),
+                        ];
+                    }',
+                'php_version' => '8.5',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addOnlyTheDocblocksOfPropertiesWrittenOnAnObjectOfAnUnknownClass' => [
+                'input' => '<?php
+                    final class Options {
+                        public $limit = 1;
+                        private $offset = 2;
+
+                        public function copyTo($other): void {
+                            $other->offset = "none";
+                        }
+                    }
+
+                    function limit($options): void {
+                        $options->limit = "none";
+                    }',
+                'output' => '<?php
+                    final class Options {
+                        /**
+                         * @var int
+                         */
+                        public $limit = 1;
+
+                        /**
+                         * @var int
+                         */
+                        private $offset = 2;
+
+                        public function copyTo($other): void {
+                            $other->offset = "none";
+                        }
+                    }
+
+                    function limit($options): void {
+                        $options->limit = "none";
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addOnlyTheDocblocksOfPropertiesWrittenUnderAnUnknownName' => [
+                'input' => '<?php
+                    final class Options {
+                        public $limit = 1;
+                    }
+                    final class Page {
+                        public $offset = 2;
+                    }
+                    final class Size {
+                        public $width = 3;
+                    }
+                    final class Order {
+                        private $column = 4;
+
+                        public function set($order, string $name): void {
+                            $order->$name = "none";
+                        }
+                    }
+
+                    function change(Options $options, Page $page, Size $size, string $name): void {
+                        $options->$name = "none";
+                        $page->{$name}["key"] = "none";
+                        settype($size->$name, "string");
+                    }',
+                'output' => '<?php
+                    final class Options {
+                        /**
+                         * @var int
+                         */
+                        public $limit = 1;
+                    }
+                    final class Page {
+                        /**
+                         * @var int
+                         */
+                        public $offset = 2;
+                    }
+                    final class Size {
+                        /**
+                         * @var int
+                         */
+                        public $width = 3;
+                    }
+                    final class Order {
+                        /**
+                         * @var int
+                         */
+                        private $column = 4;
+
+                        public function set($order, string $name): void {
+                            $order->$name = "none";
+                        }
+                    }
+
+                    function change(Options $options, Page $page, Size $size, string $name): void {
+                        $options->$name = "none";
+                        $page->{$name}["key"] = "none";
+                        settype($size->$name, "string");
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addTheTypesOfPropertiesOtherWritesCannotBeOf' => [
+                'input' => '<?php
+                    final class Options {
+                        public $limit = 1;
+                        protected $offset = 2;
+                        private $page = 3;
+
+                        public function next(): void {
+                            $this->limit = 4;
+                        }
+                    }
+                    final class Page {
+                        public string $limit = "none";
+
+                        public function reset(): void {
+                            $this->limit = "";
+                        }
+                    }
+
+                    interface HasSize {}
+                    class Size {
+                        public $width = 5;
+
+                        public function reset(): void {
+                            if ($this instanceof HasSize) {
+                                $this->width = "none";
+                            }
+                        }
+                    }
+                    final class ChildSize extends Size implements HasSize {}
+
+                    /** @param Page|false $other_page */
+                    function change($object, string $name, ?Page $page, $other_page): void {
+                        $page->limit = "";
+                        $other_page->limit = "";
+                        $object->page = "none";
+                        $object->$name = "none";
+                    }',
+                'output' => '<?php
+                    final class Options {
+                        public int $limit = 1;
+                        protected int $offset = 2;
+                        private int $page = 3;
+
+                        public function next(): void {
+                            $this->limit = 4;
+                        }
+                    }
+                    final class Page {
+                        public string $limit = "none";
+
+                        public function reset(): void {
+                            $this->limit = "";
+                        }
+                    }
+
+                    interface HasSize {}
+                    class Size {
+                        public string|int $width = 5;
+
+                        public function reset(): void {
+                            if ($this instanceof HasSize) {
+                                $this->width = "none";
+                            }
+                        }
+                    }
+                    final class ChildSize extends Size implements HasSize {}
+
+                    /** @param Page|false $other_page */
+                    function change($object, string $name, ?Page $page, $other_page): void {
+                        $page->limit = "";
+                        $other_page->limit = "";
+                        $object->page = "none";
+                        $object->$name = "none";
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addTheTypesOfPropertiesTheConstructorOfAParentWrites' => [
+                'input' => '<?php
+                    class Shape {
+                        protected $width;
+                        private $height;
+
+                        public function __construct() {
+                            $this->width = 1;
+                            $this->height = 2;
+                        }
+                    }
+                    final class Box extends Shape {
+                        private $height = "none";
+                        private int $depth;
+
+                        public function __construct() {
+                            parent::__construct();
+                            $this->depth = 3;
+                        }
+
+                        public function getSize(): string {
+                            return $this->height . $this->depth;
+                        }
+                    }',
+                'output' => '<?php
+                    class Shape {
+                        protected int $width;
+                        private int $height;
+
+                        public function __construct() {
+                            $this->width = 1;
+                            $this->height = 2;
+                        }
+                    }
+                    final class Box extends Shape {
+                        private string $height = "none";
+                        private int $depth;
+
+                        public function __construct() {
+                            parent::__construct();
+                            $this->depth = 3;
+                        }
+
+                        public function getSize(): string {
+                            return $this->height . $this->depth;
+                        }
+                    }',
+                'php_version' => '8.2',
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
             ],

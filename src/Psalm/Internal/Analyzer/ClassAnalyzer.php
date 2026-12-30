@@ -110,6 +110,7 @@ use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
@@ -3444,9 +3445,18 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             return;
         }
 
+        // a flag that could only hold its default is hardly what the author wants
+        if ($inferred_type->hasType('true') || $inferred_type->hasType('false')) {
+            $builder = $inferred_type->getBuilder();
+            $builder->removeType('true');
+            $builder->removeType('false');
+            $inferred_type = $builder->addType(new TBool())->freeze();
+        }
+
         $manipulator = PropertyDocblockManipulator::getForProperty(
             $project_analyzer,
             $source->getFilePath(),
+            (string) $source->getFQCLN(),
             $property,
         );
 
@@ -3472,10 +3482,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $source->getFQCLN(),
                 $codebase->analysis_php_version_id,
             ) : '';
+        $general_type = self::getGeneralType($inferred_type, $codebase);
 
         if ($drops_native_type && $php_type !== '') {
             $php_type = '';
-            $inferred_type = self::getGeneralType($inferred_type, $codebase);
+            $inferred_type = $general_type;
         }
 
         $manipulator->setType(
@@ -3483,6 +3494,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $print($inferred_type, false),
             $print($inferred_type, true),
             $inferred_type->canBeFullyExpressedInPhp($codebase->analysis_php_version_id),
+            [$print($general_type, false), $print($general_type, true)],
         );
     }
 
