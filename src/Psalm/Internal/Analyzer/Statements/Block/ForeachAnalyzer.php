@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
@@ -1805,7 +1806,7 @@ final class ForeachAnalyzer
                 $keys_from_docblock = false;
 
                 if ($iterator_atomic_type instanceof TKeyedArray) {
-                    $keys_from_docblock = $codebase->alter_code
+                    $keys_from_docblock = ProjectAnalyzer::tracksDocblockExclusions()
                         && ($iterator_atomic_type->from_docblock || $iterator_atomic_type->refines_native_array);
 
                     if (!$iterator_atomic_type->isNonEmpty()) {

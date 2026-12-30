@@ -14,6 +14,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ConditionIssueFactory;
 use Psalm\Internal\Analyzer\ExtensionRequirementAnalyzer;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
@@ -275,6 +276,7 @@ class Reconciler
         $new_types = self::moveNestedAssertionsLast($new_types);
 
         $codebase = $statements_analyzer->codebase;
+        $tracks_docblock_exclusions = ProjectAnalyzer::tracksDocblockExclusions();
 
         foreach ($new_types as $key => $new_type_parts) {
             // a class constant of a single type is what it is, but the one of `static` depends on the called class.
@@ -737,7 +739,7 @@ class Reconciler
                         }
                     }
 
-                    if ($codebase->alter_code) {
+                    if ($tracks_docblock_exclusions) {
                         $result_type_candidate = self::markExclusionByDocblock(
                             $result_type_candidate,
                             $result_type,

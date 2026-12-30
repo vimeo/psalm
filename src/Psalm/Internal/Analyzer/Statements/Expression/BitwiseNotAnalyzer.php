@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -114,7 +115,7 @@ final class BitwiseNotAnalyzer
                     $stmt,
                     TypeCombiner::combine($acceptable_types, $statements_analyzer->codebase)->setProperties([
                         'kind_from_docblock' => ArithmeticOpAnalyzer::isKindFromDocblock($stmt->expr, $stmt_expr_type),
-                        'excludes_by_docblock' => $statements_analyzer->codebase->alter_code
+                        'excludes_by_docblock' => ProjectAnalyzer::tracksDocblockExclusions()
                             && $stmt_expr_type->excludes_by_docblock,
                     ]),
                 );

@@ -27,6 +27,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ConditionIssueFactory;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
@@ -2139,7 +2140,7 @@ final class AssertionFinder
                 $rules = self::withContainedNeedle($rules, $expr, $this_class_name, $source);
             }
 
-            if ($source->getCodebase()->alter_code) {
+            if (ProjectAnalyzer::tracksDocblockExclusions()) {
                 $rules = array_map(
                     static fn(Assertion $rule): Assertion => $rule instanceof IsType || $rule instanceof IsNotType
                         ? new ($rule::class)($rule->type, $rule->comparand, true)

@@ -923,6 +923,98 @@ final class LooseEqualityComparisonManipulationTest extends FileManipulationTest
                 'php_version' => '8.0',
                 ...$fix,
             ],
+            'safeTypesKeepTypesALoopSwaps' => [
+                'input' => '<?php
+                    /** @param int $doc */
+                    function swap(int $native, $doc): void {
+                        $a = ~$native;
+                        $b = ~$doc;
+                        $t = ~$native;
+                        while (rand(0, 1)) {
+                            echo $a == 0;
+                            echo $b == 0;
+                            $t = $a;
+                            $a = $b;
+                            $b = $t;
+                        }
+                    }
+                    /** @param int $wide */
+                    function swapWhileOthersChange(int $native, int|string $wide): bool {
+                        $a = $t = $last = $native;
+                        $b = $wide;
+                        $x = $y = 0;
+                        while (rand(0, 1)) {
+                            echo $x;
+                            $x = $y;
+                            $y = "a";
+                            $last = $a;
+                            $t = $a;
+                            $a = $b;
+                            $b = $t;
+                        }
+                        return $a == 0 || $b == 0 || $last == 0;
+                    }
+                    /** @param int $wide */
+                    function swapWhileOneChanges(int $native, int|string $wide): bool {
+                        $a = $t = $native;
+                        $b = $wide;
+                        $x = 0;
+                        while (rand(0, 1)) {
+                            echo $x;
+                            $x = "a";
+                            $t = $a;
+                            $a = $b;
+                            $b = $t;
+                        }
+                        return $a == 0 || $b == 0;
+                    }',
+                'output' => '<?php
+                    /** @param int $doc */
+                    function swap(int $native, $doc): void {
+                        $a = ~$native;
+                        $b = ~$doc;
+                        $t = ~$native;
+                        while (rand(0, 1)) {
+                            echo $a == 0;
+                            echo $b == 0;
+                            $t = $a;
+                            $a = $b;
+                            $b = $t;
+                        }
+                    }
+                    /** @param int $wide */
+                    function swapWhileOthersChange(int $native, int|string $wide): bool {
+                        $a = $t = $last = $native;
+                        $b = $wide;
+                        $x = $y = 0;
+                        while (rand(0, 1)) {
+                            echo $x;
+                            $x = $y;
+                            $y = "a";
+                            $last = $a;
+                            $t = $a;
+                            $a = $b;
+                            $b = $t;
+                        }
+                        return $a == 0 || $b == 0 || $last == 0;
+                    }
+                    /** @param int $wide */
+                    function swapWhileOneChanges(int $native, int|string $wide): bool {
+                        $a = $t = $native;
+                        $b = $wide;
+                        $x = 0;
+                        while (rand(0, 1)) {
+                            echo $x;
+                            $x = "a";
+                            $t = $a;
+                            $a = $b;
+                            $b = $t;
+                        }
+                        return $a == 0 || $b == 0;
+                    }',
+                'php_version' => '8.0',
+                ...$fix,
+            ],
             'keepWhatLooseEqualityNarrowedTo' => [
                 'input' => '<?php
                     function f(int|string $x, int|string $y): bool {

@@ -417,11 +417,14 @@ final class TernaryAnalyzer
 
             self::mergeChangedVars($statements_analyzer, $context, $branches, $assigned_var_ids);
         } else {
-            $changed_vars = array_intersect_key($branches[0]->context->vars_in_scope, $assigned_var_ids)
-                + $branches[0]->context->getRedefinedVars($context->vars_in_scope);
+            $branch_vars = $branches[0]->context->vars_in_scope;
+            $redefined_vars = $branches[0]->context->getRedefinedVars($context->vars_in_scope);
+            $changed_vars = $redefined_vars + array_intersect_key($assigned_var_ids, $branch_vars);
 
-            foreach ($changed_vars as $var_id => $type) {
-                $context->vars_in_scope[$var_id] = $type;
+            foreach ($changed_vars as $var_id => $_) {
+                $context->vars_in_scope[$var_id] = isset($assigned_var_ids[$var_id])
+                    ? $branch_vars[$var_id]
+                    : $redefined_vars[$var_id];
             }
         }
 
@@ -501,15 +504,15 @@ final class TernaryAnalyzer
         $types_by_var_id = [];
 
         foreach ($branches as $branch) {
-            $changed_vars = array_intersect_key(
-                $branch->context->vars_in_scope,
-                $assigned_var_ids,
-                $context->vars_in_scope,
-            ) + $branch->context->getRedefinedVars($context->vars_in_scope);
+            $redefined_vars = $branch->context->getRedefinedVars($context->vars_in_scope);
+            $changed_vars = $redefined_vars
+                + array_intersect_key($assigned_var_ids, $branch->context->vars_in_scope, $context->vars_in_scope);
 
-            foreach ($changed_vars as $var_id => $type) {
+            foreach ($changed_vars as $var_id => $_) {
                 $branches_by_var_id[$var_id][] = $branch;
-                $types_by_var_id[$var_id][] = $type;
+                $types_by_var_id[$var_id][] = isset($assigned_var_ids[$var_id])
+                    ? $branch->context->vars_in_scope[$var_id]
+                    : $redefined_vars[$var_id];
             }
         }
 

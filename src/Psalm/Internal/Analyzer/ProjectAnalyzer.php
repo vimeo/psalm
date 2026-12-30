@@ -457,6 +457,21 @@ final class ProjectAnalyzer
         return self::$instance;
     }
 
+    /**
+     * Whether Psalter runs with `--safe-types` and replaces loose comparisons, the only fix that reads
+     * Union::$excludes_by_docblock
+     *
+     * @psalm-mutation-free
+     */
+    public static function tracksDocblockExclusions(): bool
+    {
+        $project_analyzer = self::getInstance();
+
+        return $project_analyzer->only_replace_php_types_with_non_docblock_types
+            && $project_analyzer->codebase->alter_code
+            && isset($project_analyzer->codebase->issues_to_fix['LooseEqualityComparison']);
+    }
+
     /** @psalm-mutation-free */
     public function canReportIssues(string $file_path): bool
     {

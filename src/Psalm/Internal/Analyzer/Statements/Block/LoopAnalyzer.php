@@ -13,6 +13,7 @@ use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
@@ -399,6 +400,10 @@ final class LoopAnalyzer
             // what the variables held where the pass being checked started, before the conditions
             $pass_start_types = Context::copyVarsWithoutReferences($pre_loop_context->vars_in_scope);
             $settled = false;
+            $tracks_docblock_exclusions = ProjectAnalyzer::tracksDocblockExclusions();
+            // the variables that only a docblock gave their type where a pass started or ended. They start every later
+            // pass marked, as equal types are not combined, so a loop that swaps them settles
+            $marked_var_ids = [];
 
             // what the post-expressions (`$i++`) assign starts the next iteration, after the continues
             $post_expression_var_ids = self::getAssignedVarIds($post_expressions, $continue_context->self);
@@ -407,8 +412,7 @@ final class LoopAnalyzer
                 $vars_to_remove = [];
                 // what the variables known before the loop start the next pass with
                 $next_pass_types = [];
-                // those that start another pass with the same types, but knowing what only a docblock excludes
-                $marked_pass_types = [];
+                $marks_new_var = false;
 
                 $loop_scope->iteration_count++;
 
@@ -516,13 +520,13 @@ final class LoopAnalyzer
                             }
                         }
 
-                        if ($statements_analyzer->codebase->alter_code
+                        if ($tracks_docblock_exclusions
+                            && !isset($marked_var_ids[$var_id])
                             && isset($pass_start_types[$var_id])
-                            && $type->dependsOnDocblock()
-                            && !$pass_start_types[$var_id]->dependsOnDocblock()
+                            && ($type->dependsOnDocblock() || $pass_start_types[$var_id]->dependsOnDocblock())
                         ) {
-                            $marked_pass_types[$var_id]
-                                = $pass_start_types[$var_id]->setProperties(['excludes_by_docblock' => true]);
+                            $marked_var_ids[$var_id] = true;
+                            $marks_new_var = $marks_new_var || !$pass_start_types[$var_id]->dependsOnDocblock();
                         }
                     } else {
                         // the next iteration starts with what this one left in the variable (see below)
@@ -639,14 +643,27 @@ final class LoopAnalyzer
 
                 // if there are no changes to the types, no need to re-examine
                 if (!$has_changes && !$force_pass) {
-                    if ($marked_pass_types === []) {
+                    if (!$marks_new_var) {
                         $settled = true;
 
                         break;
                     }
 
-                    $next_pass_types = $marked_pass_types + $next_pass_types;
+                    // this pass is only for the marks: it starts with the types of the last one
+                    $next_pass_types = array_intersect_key(
+                        $pass_start_types,
+                        $marked_var_ids,
+                        $continue_context->vars_in_scope,
+                    ) + $next_pass_types;
                     ++$max_passes;
+                }
+
+                foreach ($marked_var_ids as $var_id => $_) {
+                    $next_type = $next_pass_types[$var_id] ?? $continue_context->vars_in_scope[$var_id] ?? null;
+
+                    if ($next_type !== null) {
+                        $next_pass_types[$var_id] = $next_type->setProperties(['excludes_by_docblock' => true]);
+                    }
                 }
 
                 $force_pass = false;
@@ -1136,7 +1153,7 @@ final class LoopAnalyzer
                         ])
                     ;
 
-                    if ($statements_analyzer->codebase->alter_code
+                    if (ProjectAnalyzer::tracksDocblockExclusions()
                         && !$type->dependsOnDocblock()
                         && $continue_context->vars_in_scope[$var_id]->dependsOnDocblock()
                     ) {

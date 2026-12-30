@@ -235,8 +235,8 @@ final class RedundantCastManipulationTest extends FileManipulationTestCase
                     }
                 ',
                 'php_version' => '8.0',
-                'issues_to_fix' => ['RedundantCast'],
-                'safe_types' => false,
+                'issues_to_fix' => ['RedundantCast', 'LooseEqualityComparison'],
+                'safe_types' => true,
             ],
             'RemoveRedundantCastOfATypeATernaryGivesFromADocblock' => [
                 'input' => '<?php
@@ -256,8 +256,8 @@ final class RedundantCastManipulationTest extends FileManipulationTestCase
                     }
                 ',
                 'php_version' => '8.0',
-                'issues_to_fix' => ['RedundantCast'],
-                'safe_types' => false,
+                'issues_to_fix' => ['RedundantCast', 'LooseEqualityComparison'],
+                'safe_types' => true,
             ],
             'RemoveRedundantCastOfATypeALoopGivesFromADocblock' => [
                 'input' => '<?php
@@ -283,8 +283,8 @@ final class RedundantCastManipulationTest extends FileManipulationTestCase
                     }
                 ',
                 'php_version' => '8.0',
-                'issues_to_fix' => ['RedundantCast'],
-                'safe_types' => false,
+                'issues_to_fix' => ['RedundantCast', 'LooseEqualityComparison'],
+                'safe_types' => true,
             ],
             'RemoveRedundantCastGivenDocblockType' => [
                 'input' => '<?php

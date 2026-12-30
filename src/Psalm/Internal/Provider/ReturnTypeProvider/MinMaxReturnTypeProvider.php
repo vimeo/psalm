@@ -8,6 +8,7 @@ use Override;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr\Cast\Int_;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\LoopTypeWidener;
@@ -84,7 +85,8 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
         return self::getIntType($compared_types, $event->getFunctionId() === 'min')->setProperties([
             // the call returns one of the values it compares, whatever its type is
             'kind_from_docblock' => $combined_type->from_docblock || $combined_type->kind_from_docblock,
-            'excludes_by_docblock' => $codebase->alter_code && $combined_type->excludes_by_docblock,
+            'excludes_by_docblock' => ProjectAnalyzer::tracksDocblockExclusions()
+                && $combined_type->excludes_by_docblock,
         ]);
     }
 

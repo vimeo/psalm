@@ -10,6 +10,7 @@ use PhpParser;
 use Psalm\Internal\Analyzer\AnalysedClosures;
 use Psalm\Internal\Analyzer\ConstructorExits;
 use Psalm\Internal\Analyzer\IncluderState;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\BranchWrites;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
@@ -1436,6 +1437,8 @@ final class Context
     public function getRedefinedVars(array $new_vars_in_scope, bool $include_new_vars = false): array
     {
         $redefined_vars = [];
+        // no branch point: the implicit else of an if, which assigns nothing
+        $tracks_docblock_exclusions = $this->branch_point !== null && ProjectAnalyzer::tracksDocblockExclusions();
 
         foreach ($this->vars_in_scope as $var_id => $this_type) {
             if (!isset($new_vars_in_scope[$var_id])) {
@@ -1454,12 +1457,12 @@ final class Context
             )
             ) {
                 $redefined_vars[$var_id] = $this_type;
-            } elseif ($this->branch_point !== null
+            } elseif ($tracks_docblock_exclusions
                 && $this_type->dependsOnDocblock()
                 && !$new_type->dependsOnDocblock()
             ) {
-                // equal types, but Psalter, for which the branch point is set, needs to know the difference. The other
-                // flags stay as they were: issues depend on them
+                // equal types, but Psalter needs to know the difference. The other flags stay as they were: issues
+                // depend on them
                 $redefined_vars[$var_id] = $new_type->setProperties(['excludes_by_docblock' => true]);
             }
         }

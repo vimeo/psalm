@@ -1445,7 +1445,7 @@ final class ArithmeticOpAnalyzer
             return $result_type;
         }
 
-        $marks_exclusion = ProjectAnalyzer::getInstance()->getCodebase()->alter_code;
+        $marks_exclusion = ProjectAnalyzer::tracksDocblockExclusions();
         $from_docblock = false;
 
         foreach ([$left, $right] as $operand) {
