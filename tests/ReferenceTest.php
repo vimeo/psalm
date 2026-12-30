@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
@@ -4120,6 +4121,100 @@ final class ReferenceTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidPropertyAssignmentValue'],
             ],
+            'itemOfAReferenceToAPropertyIsForgottenByACallWritingTheProperty' => [
+                'code' => '<?php
+                    final class T {
+                        /** @var array<string, list<int>> */
+                        public array $own = [];
+
+                        public function read(): void {
+                            $this->own["ifd"][] = 1;
+                        }
+
+                        public function sameMethod(): void {
+                            $own = &$this->own;
+                            $own["ifd"] = [];
+                            $this->read();
+
+                            if ($own["ifd"]) {
+                                echo "filled";
+                            }
+                        }
+
+                        public function possibleCall(bool $b): void {
+                            $own = &$this->own;
+                            $own["ifd"] = [];
+
+                            if ($b) {
+                                $this->read();
+                            }
+
+                            if ($own["ifd"]) {
+                                echo "filled";
+                            }
+                        }
+
+                        public function referenceToTheItem(): void {
+                            $own = &$this->own;
+                            $own["ifd"] = [];
+                            $ifd = &$own["ifd"];
+                            $this->read();
+
+                            if ($ifd) {
+                                echo "filled";
+                            }
+                        }
+                    }
+
+                    $t = new T();
+                    $own = &$t->own;
+                    $own["ifd"] = [];
+                    $t->read();
+
+                    if ($own["ifd"]) {
+                        echo "filled";
+                    }',
+            ],
+            'itemOfAReferenceToAStaticPropertyIsForgottenByACallWritingTheProperty' => [
+                'code' => '<?php
+                    final class T {
+                        /** @var array<string, list<int>> */
+                        public static array $own = [];
+
+                        public static function read(): void {
+                            self::$own["ifd"][] = 1;
+                        }
+
+                        public static function run(): void {
+                            $own = &self::$own;
+                            $own["ifd"] = [];
+                            self::read();
+
+                            if ($own["ifd"]) {
+                                echo "filled";
+                            }
+                        }
+                    }',
+            ],
+            'walkOfAPropertyByReferenceWithCallsWritingIt' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?Node $next = null;
+
+                        public function cut(): void {
+                            $this->next = null;
+                        }
+
+                        public function walk(): void {
+                            $node = &$this->next;
+
+                            while ($node !== null) {
+                                $node = &$node->next;
+                                $this->cut();
+                            }
+                        }
+                    }',
+            ],
             'referenceToOffsetOfNullPropertyMakesItAnArray' => [
                 'code' => '<?php
                     final class C {
@@ -5319,6 +5414,28 @@ final class ReferenceTest extends TestCase
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
             ],
+            'itemOfAReferenceToAPropertyIsKeptByACallThatDoesNotWriteTheProperty' => [
+                'code' => '<?php
+                    final class T {
+                        /** @var array<string, list<int>> */
+                        public array $own = [];
+
+                        public function count(): int {
+                            return count($this->own);
+                        }
+
+                        public function run(): void {
+                            $own = &$this->own;
+                            $own["ifd"] = [];
+                            echo $this->count();
+
+                            if ($own["ifd"]) {
+                                echo "filled";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
             'staticPropertyItemPassedByReferenceIsCheckedAgainstThePropertyType' => [
                 'code' => '<?php
                     final class Box {
@@ -5929,6 +6046,42 @@ final class ReferenceTest extends TestCase
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
+    }
+
+    public function testItemOfAReferenceToAPropertyIsForgottenByAnyCallWhenAssignmentsAreNotRemembered(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            <<<'PHP'
+                <?php
+                final class T {
+                    /** @var array<string, list<int>> */
+                    public array $own = [];
+
+                    public static ?T $last = null;
+                }
+
+                function fillLast(): void {
+                    if (T::$last) {
+                        T::$last->own["ifd"][] = 1;
+                    }
+                }
+
+                function run(T $t): void {
+                    $own = &$t->own;
+                    $own["ifd"] = [];
+                    fillLast();
+
+                    if ($own["ifd"]) {
+                        echo "filled";
+                    }
+                }
+                PHP,
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
     }
 
     public function testIssueInTheKeyOfAnArrayItemPassedByReferenceIsReportedOnce(): void
