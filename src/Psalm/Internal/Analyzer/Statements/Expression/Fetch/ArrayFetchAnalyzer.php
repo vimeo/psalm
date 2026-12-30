@@ -1501,11 +1501,8 @@ final class ArrayFetchAnalyzer
 
                 $has_array_access = true;
 
-                // the object checks the offset itself, and may have the item that the arrays before it lack
-                if (!$in_assignment
-                    && (!self::isSimpleXmlElement($codebase, $type, $context)
-                        || self::canBeAnArrayKey($offset_type->getAtomicTypes(), $codebase))
-                ) {
+                // the object may have the item that the arrays before it lack
+                if (!$in_assignment && self::canBeAnArrayKey($offset_type->getAtomicTypes(), $codebase)) {
                     if ($expected_offset_types !== []
                         && !$has_valid_expected_offset
                         && $array_access_type?->isMixed()
@@ -3593,13 +3590,6 @@ final class ArrayFetchAnalyzer
         return $call;
     }
 
-    private static function isSimpleXmlElement(Codebase $codebase, TNamedObject $type, Context $context): bool
-    {
-        return strtolower($type->value) === 'simplexmlelement'
-            || ($codebase->classExists($type->value, null, $context)
-                && $codebase->classExtendsOrImplements($type->value, 'SimpleXMLElement'));
-    }
-
     /**
      * @param bool $by_reference whether the item is written by a call it is passed to by reference
      * @param ?Union $receiver_type the part of the receiver's type the calls are made on, null if they are made on
@@ -3622,7 +3612,10 @@ final class ArrayFetchAnalyzer
     ): Union {
         $codebase = $statements_analyzer->codebase;
 
-        if (self::isSimpleXmlElement($codebase, $type, $context)) {
+        if (strtolower($type->value) === 'simplexmlelement'
+            || ($codebase->classExists($type->value, null, $context)
+                && $codebase->classExtendsOrImplements($type->value, 'SimpleXMLElement'))
+        ) {
             return Type::combineUnionTypes(
                 $array_access_type,
                 new Union([new TNull(), $type]),

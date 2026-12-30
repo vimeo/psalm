@@ -8559,10 +8559,10 @@ final class ArrayAccessTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'objectOffsetOfAShapeOrSimpleXmlElementIsInvalid' => [
+            'objectOffsetOfAShapeOrArrayAccessIsInvalid' => [
                 'code' => '<?php
-                    /** @param SimpleXMLElement|array{a: 1} $values */
-                    function f(SimpleXMLElement|array $values, stdClass $key): bool {
+                    /** @param SplObjectStorage<stdClass, int>|array{a: 1} $values */
+                    function f(SplObjectStorage|array $values, stdClass $key): bool {
                         return isset($values[$key]);
                     }',
                 'error_message' => 'InvalidArrayOffset',
