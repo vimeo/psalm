@@ -2462,6 +2462,130 @@ final class TypeAnnotationTest extends TestCase
                     (new Item())->add(['item' => new Special(), 'next' => ['item' => new Item()]]);
                     PHP,
             ],
+            'recursiveTypeAliasOfArraysOfMixedInALoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Tree = array{a: array<string, mixed>, b?: array<string, Tree>} */
+                    final class Trees {
+                        /** @return Tree */
+                        public static function get(): array { return ['a' => []]; }
+                    }
+                    $values = null;
+                    foreach (Trees::get() as $values) {
+                        foreach ($values as $values) {}
+                    }
+                    PHP,
+                'assertions' => ['$values===' => 'array<string, array<string, mixed>|mixed>|mixed'],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'recursiveTypeAliasOfAClassStringMapOfMixedInALoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Tree = array{a: class-string-map<T, mixed>, b?: array<string, Tree>} */
+                    final class Trees {
+                        /** @return Tree */
+                        public static function get(): array { return ['a' => []]; }
+                    }
+                    $values = null;
+                    foreach (Trees::get() as $values) {
+                        foreach ($values as $values) {}
+                    }
+                    PHP,
+                'assertions' => ['$values===' => 'array<string, array<string, mixed>|mixed>|mixed'],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'recursiveTypeAliasBeforeAClassStringMapOfMixedInALoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Tree = array{b?: array<string, Tree>, a: class-string-map<T, mixed>} */
+                    final class Trees {
+                        /** @return Tree */
+                        public static function get(): array { return ['a' => []]; }
+                    }
+                    $values = null;
+                    foreach (Trees::get() as $values) {
+                        foreach ($values as $values) {}
+                    }
+                    PHP,
+                'assertions' => ['$values===' => 'array<string, array<string, mixed>|mixed>|mixed'],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'recursiveTypeAliasNextToMixedAndAnArrayInAShape' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Tree = array{a?: Tree, b?: mixed, c?: array<string, list<int>>} */
+                    final class Trees {
+                        /** @return Tree */
+                        public static function get(): array { return []; }
+                    }
+                    $value = null;
+                    foreach (Trees::get() as $value) {}
+                    PHP,
+                'assertions' => [
+                    '$value===' => 'array<string, array<int<0, max>|string, int|list<int>|mixed>|mixed>|mixed|null',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'recursiveTypeAliasUnfoldedWhileArraysOfItAreCombined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type A = array{a?: array{a?: array{c?: A}, b?: array{c?: B}}, b?: array<string, B>}
+                     * @psalm-type B = array{a?: array<string, A>, b?: A}
+                     */
+                    final class Trees {
+                        /**
+                         * @param A $a
+                         * @param B $b
+                         * @param array{b: A} $c
+                         */
+                        public function f(array $a, array $b, array $c, bool $flag): void {
+                            $either = $flag ? $a : $c;
+                            foreach ($either as $value) {}
+                            foreach ($b as $values) {
+                                foreach ($values as $value) {}
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'narrowedMixedNextToARecursiveTypeAliasInAColumn' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Tree = array{node?: Tree} */
+                    final class Trees {
+                        /** @return Tree */
+                        public static function get(): array { return ['node' => []]; }
+                    }
+                    /** @var mixed $filled */
+                    $filled = 1;
+                    /** @var mixed $empty */
+                    $empty = 0;
+                    if (!$filled || $empty) { exit; }
+                    $column = rand(0, 1) ? 'node' : 'x';
+                    $filled_nodes = array_column([Trees::get() + ['x' => $filled]], $column);
+                    $empty_nodes = array_column([Trees::get() + ['x' => $empty]], $column);
+                    PHP,
+                'assertions' => [
+                    '$filled_nodes===' => 'list{0?: mixed}',
+                    '$empty_nodes===' => 'list{0?: mixed}',
+                ],
+            ],
+            'mixedNextToARecursiveTypeAliasInAnyOrder' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var mixed $mixed */
+                    $mixed = 1;
+                    $first = $last = null;
+                    foreach ([$_GET['a'], $mixed, 3] as $first) {}
+                    foreach ([$_GET['a'], 3, $mixed] as $last) {}
+                    PHP,
+                'assertions' => [
+                    '$first===' => '3|array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|mixed|string',
+                    '$last===' => '3|array<int|non-empty-string, Psalm\RecursiveTypes::RequestInput>|mixed|string',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'recursiveTypeAliasRefusedForStaticIsMixed' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3576,6 +3700,23 @@ final class TypeAnnotationTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'mixedNextToARecursiveTypeAliasAfterALoopThatStartsWithoutAType' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(mixed $mixed, bool $flag): void {
+                        $input = $_GET['a'];
+                        foreach ([1, 2] as $i) {
+                            if (isset($last)) { $either = $flag ? $input : $last; }
+                            $last = $i;
+                        }
+                        $value = $flag ? $input : $mixed;
+                        strlen($value);
+                    }
+                    PHP,
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:',
+                'error_levels' => ['MixedAssignment', 'PossiblyInvalidArgument', 'UnusedVariable'],
+                'php_version' => '8.0',
             ],
             'recursiveTypeAliasDeepMismatch' => [
                 'code' => <<<'PHP'
