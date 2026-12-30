@@ -16,6 +16,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ConditionIssueFactory;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -40,6 +41,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_diff;
 use function array_diff_assoc;
 use function array_diff_key;
@@ -107,7 +109,7 @@ final class IfConditionalAnalyzer
                     ),
                 );
 
-                if ($changed_var_ids) {
+                if ($changed_var_ids !== []) {
                     $outer_context = clone $outer_context;
                     $outer_context->vars_in_scope = $vars_reconciled;
                     $outer_context->references_in_scope = $references_reconciled;
@@ -613,7 +615,7 @@ final class IfConditionalAnalyzer
 
         // this will see whether any of the clauses in set A conflict with the clauses in set B
         AlgebraAnalyzer::checkForParadox(
-            $already_reconciled_clauses
+            $already_reconciled_clauses !== []
                 ? array_values(array_filter(
                     $entry_clauses,
                     static fn(Clause $c): bool => !in_array($c->hash, $already_reconciled_clauses, true),
@@ -656,13 +658,13 @@ final class IfConditionalAnalyzer
      */
     public static function setBodyClauses(Context $body_context, array $entry_clauses, array $cond_clauses): void
     {
-        $clauses = $entry_clauses
+        $clauses = $entry_clauses !== []
             ? Algebra::simplifyCNF([...$entry_clauses, ...$cond_clauses])
             : $cond_clauses;
 
         $reconciled_expression_clauses = $body_context->reconciled_expression_clauses;
 
-        if ($reconciled_expression_clauses) {
+        if ($reconciled_expression_clauses !== []) {
             $clauses = array_values(array_filter(
                 $clauses,
                 static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
@@ -827,17 +829,13 @@ final class IfConditionalAnalyzer
      */
     public static function isChangedByAny(string $var_id, array $changed_var_ids): bool
     {
-        foreach ($changed_var_ids as $changed_var_id => $written) {
-            if ($var_id === $changed_var_id
+        return array_any(
+            $changed_var_ids,
+            static fn(int|bool $written, string $changed_var_id): bool => $var_id === $changed_var_id
                 || ($written === 0 && ExpressionIdentifier::isPlainVarId($changed_var_id)
                     ? BranchWrites::isItemOf($var_id, $changed_var_id)
-                    : ExpressionIdentifier::dependsOnVar($var_id, $changed_var_id))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                    : ExpressionIdentifier::dependsOnVar($var_id, $changed_var_id)),
+        );
     }
 
     /**
@@ -1072,7 +1070,11 @@ final class IfConditionalAnalyzer
             )) !== null
         ) {
             $message = ($type->from_docblock ? 'Docblock-defined type ' : 'Type ') . $operand_type->getId()
-                . ' for ' . $operand_id
+                . ' for '
+                . CoalesceAnalyzer::getDisplayName(
+                    $operand_id,
+                    new CodeLocation($statements_analyzer, $compared_stmt),
+                )
                 . ' is ' . ($operand_type->isAlwaysFalsy() ? 'always' : 'never') . ' falsy';
             $dupe_key = $operand_type->getId() . ' falsy';
 
@@ -1414,7 +1416,7 @@ final class IfConditionalAnalyzer
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node */
-            $sub_node = $node->$name;
+            $sub_node = $node->{$name};
 
             if ($sub_node instanceof PhpParser\Node) {
                 self::addAssignmentsInCondition($sub_node, $only_unconditional, $assignments);

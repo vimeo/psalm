@@ -38,7 +38,7 @@ final class CountReturnTypeProvider implements FunctionReturnTypeProviderInterfa
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {
         $call_args = $event->getCallArgs();
-        if (!$call_args) {
+        if ($call_args === []) {
             return null;
         }
 
