@@ -58,7 +58,7 @@ final class IsType extends Assertion
     }
 
     #[Override]
-    public function getAtomicType(): ?Atomic
+    public function getAtomicType(): Atomic
     {
         return $this->type;
     }

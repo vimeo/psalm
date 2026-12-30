@@ -87,7 +87,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     }
 
     #[Override]
-    protected function coercion(): ?CodeIssue
+    protected function coercion(): CodeIssue
     {
         $after = $this->getMoreGeneralMessageEnd();
         $explanation = $this->explain();
@@ -129,7 +129,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     }
 
     #[Override]
-    protected function possiblyNullIssue(): ?CodeIssue
+    protected function possiblyNullIssue(): CodeIssue
     {
         return new NullableReturnStatement(
             'The declared return type \'' . $this->expected_type->getId() . '\' for ' . $this->cased_method_id
@@ -139,7 +139,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     }
 
     #[Override]
-    protected function possiblyFalseIssue(): ?CodeIssue
+    protected function possiblyFalseIssue(): CodeIssue
     {
         return new FalsableReturnStatement(
             'The declared return type \'' . $this->expected_type->getId() . '\' for ' . $this->cased_method_id
