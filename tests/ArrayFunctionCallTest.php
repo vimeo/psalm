@@ -13685,6 +13685,14 @@ final class ArrayFunctionCallTest extends TestCase
                     sort(array_filter($reference, "is_string"));',
                 'error_message' => 'InvalidPassByReference',
             ],
+            'arrayFilterOfAnEmptyArrayWithAVoidClosure' => [
+                'code' => '<?php
+                    $empty = [];
+                    $a = array_filter($empty, function (int $i): void {
+                        echo $i;
+                    });',
+                'error_message' => 'InvalidReturnType',
+            ],
             'arrayFilterWithoutCallbackChecksTheArray' => [
                 'code' => '<?php
                     /** @var string $s */
