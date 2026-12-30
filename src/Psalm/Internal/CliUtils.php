@@ -61,7 +61,6 @@ use function explode;
 use function extension_loaded;
 use function file_exists;
 use function file_get_contents;
-use function file_put_contents;
 use function fwrite;
 use function get_include_path;
 use function getcwd;
@@ -79,7 +78,6 @@ use function json_decode;
 use function min;
 use function preg_last_error_msg;
 use function preg_match;
-use function preg_replace;
 use function preg_split;
 use function realpath;
 use function restore_error_handler;
@@ -96,7 +94,6 @@ use function strlen;
 use function strpos;
 use function strtolower;
 use function substr;
-use function substr_replace;
 use function trim;
 
 use const ARRAY_FILTER_USE_BOTH;
@@ -1240,53 +1237,21 @@ final class CliUtils
             return;
         }
 
-        $config_file = $config_file_path;
+        $config_file = is_dir($config_file_path) ? Config::locateConfigFile($config_file_path) : $config_file_path;
 
-        if (is_dir($config_file_path)) {
-            $config_file = Config::locateConfigFile($config_file_path);
-        }
+        if ($config_file !== null) {
+            try {
+                $editor = ConfigEditor::open($config_file);
+                $editor->setAttribute('errorBaseline', $baseline_path);
+                $editor->save();
 
-        if (!$config_file) {
-            fwrite(STDERR, "Add errorBaseline=\"{$baseline_path}\" to the config to use it" . PHP_EOL);
-
-            return;
-        }
-
-        $config_file_contents = file_get_contents($config_file);
-        assert($config_file_contents !== false);
-
-        if ($config->error_baseline) {
-            $amended_config_file_contents = (string) preg_replace(
-                '/errorBaseline=".*?"/',
-                "errorBaseline=\"{$baseline_path}\"",
-                $config_file_contents,
-            );
-        } else {
-            $end_psalm_open_tag = strpos($config_file_contents, '>', (int)strpos($config_file_contents, '<psalm'));
-
-            if (!$end_psalm_open_tag) {
-                fwrite(STDERR, "Add errorBaseline=\"{$baseline_path}\" to the config to use it" . PHP_EOL);
                 return;
-            }
-
-            if ($config_file_contents[$end_psalm_open_tag - 1] === "\n") {
-                $amended_config_file_contents = substr_replace(
-                    $config_file_contents,
-                    "    errorBaseline=\"{$baseline_path}\"\n>",
-                    $end_psalm_open_tag,
-                    1,
-                );
-            } else {
-                $amended_config_file_contents = substr_replace(
-                    $config_file_contents,
-                    " errorBaseline=\"{$baseline_path}\">",
-                    $end_psalm_open_tag,
-                    1,
-                );
+            } catch (ConfigException $e) {
+                fwrite(STDERR, $e->getMessage() . PHP_EOL);
             }
         }
 
-        file_put_contents($config_file, $amended_config_file_contents);
+        fwrite(STDERR, "Add errorBaseline=\"{$baseline_path}\" to the config to use it" . PHP_EOL);
     }
 
     public static function rejectSeveralConfigs(array $options): void

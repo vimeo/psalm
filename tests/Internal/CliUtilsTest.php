@@ -17,6 +17,7 @@ use Psalm\Tests\TemporaryDirectory;
 
 use function array_keys;
 use function chdir;
+use function file_get_contents;
 use function file_put_contents;
 use function getcwd;
 use function getenv;
@@ -24,6 +25,8 @@ use function putenv;
 use function realpath;
 use function rmdir;
 use function stream_isatty;
+use function sys_get_temp_dir;
+use function tempnam;
 use function unlink;
 
 use const DIRECTORY_SEPARATOR;
@@ -560,6 +563,81 @@ final class CliUtilsTest extends TestCase
             @unlink($project . '/composer.json');
             rmdir($project);
         }
+    }
+
+    #[DataProvider('provideConfigsToSetTheBaselineOf')]
+    public function testTheBaselineIsSetInTheConfig(string $contents, string $baseline, string $expected): void
+    {
+        $path = (string) tempnam(sys_get_temp_dir(), 'psalm-test-config');
+        file_put_contents($path, $contents);
+
+        try {
+            CliUtils::updateConfigFile(Config::loadFromXML(__DIR__, $contents), $path, $baseline);
+
+            self::assertSame($expected, file_get_contents($path));
+        } finally {
+            unlink($path);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{non-empty-string, string, string}>
+     * @psalm-pure
+     */
+    public static function provideConfigsToSetTheBaselineOf(): iterable
+    {
+        yield 'attributes on one line' => [
+            '<psalm errorLevel="1"></psalm>',
+            'new.xml',
+            '<psalm errorLevel="1" errorBaseline="new.xml"></psalm>',
+        ];
+        yield 'an attribute per line' => [
+            "<psalm\n\terrorLevel=\"1\"\n\tname=\"a\"\n></psalm>",
+            'new.xml',
+            "<psalm\n\terrorLevel=\"1\"\n\tname=\"a\"\n\terrorBaseline=\"new.xml\"\n></psalm>",
+        ];
+        yield 'an attribute per line, with the end of the tag on the last one' => [
+            "<psalm\r\n  errorLevel=\"1\"\r\n  name=\"a\"></psalm>",
+            'new.xml',
+            "<psalm\r\n  errorLevel=\"1\"\r\n  name=\"a\"\r\n  errorBaseline=\"new.xml\"></psalm>",
+        ];
+        yield 'no attribute' => ['<psalm></psalm>', 'new.xml', '<psalm errorBaseline="new.xml"></psalm>'];
+        yield 'an empty root' => ['<psalm />', 'new.xml', '<psalm errorBaseline="new.xml" />'];
+        yield 'another baseline' => [
+            '<psalm errorBaseline="old.xml" errorLevel="1"></psalm>',
+            'new.xml',
+            '<psalm errorBaseline="new.xml" errorLevel="1"></psalm>',
+        ];
+        yield 'another baseline in single quotes' => [
+            "<psalm errorBaseline = 'old.xml'></psalm>",
+            "it's.xml",
+            "<psalm errorBaseline = 'it&apos;s.xml'></psalm>",
+        ];
+        yield 'an empty baseline' => [
+            '<psalm errorBaseline=""></psalm>',
+            'new.xml',
+            '<psalm errorBaseline="new.xml"></psalm>',
+        ];
+        yield 'a comment that names the root and the attribute' => [
+            '<!-- <psalm errorBaseline="a.xml"> --><psalm></psalm>',
+            'new.xml',
+            '<!-- <psalm errorBaseline="a.xml"> --><psalm errorBaseline="new.xml"></psalm>',
+        ];
+        yield 'a comment that names the baseline to replace' => [
+            '<psalm errorBaseline="old.xml"><!-- errorBaseline="old.xml" --></psalm>',
+            'new.xml',
+            '<psalm errorBaseline="new.xml"><!-- errorBaseline="old.xml" --></psalm>',
+        ];
+        yield 'the end of a tag in an attribute' => [
+            '<psalm name="a>b"></psalm>',
+            'new.xml',
+            '<psalm name="a>b" errorBaseline="new.xml"></psalm>',
+        ];
+        yield 'a path to escape' => [
+            '<psalm errorBaseline="old.xml"></psalm>',
+            'a&b$0.xml',
+            '<psalm errorBaseline="a&amp;b$0.xml"></psalm>',
+        ];
     }
 
     /**
