@@ -1819,9 +1819,9 @@ final class InstancePropertyAssignmentAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
 
-            // what a condition said of the property no longer holds
+            // what a condition said of the property no longer holds: a later read is a fetch on the mixed value again
             if ($var_id !== null) {
-                $context->vars_in_scope[$var_id] = Type::getMixed();
+                unset($context->vars_in_scope[$var_id]);
             }
 
             return [];
