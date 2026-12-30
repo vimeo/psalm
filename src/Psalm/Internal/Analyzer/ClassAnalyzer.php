@@ -228,6 +228,21 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         );
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isDeclaredByATrait(
+        ClassLikeStorage $storage,
+        string $property_name,
+        Codebase $codebase,
+    ): bool {
+        return array_any(
+            $storage->used_traits,
+            static fn(string $trait): bool
+                => isset($codebase->classlikes->getStorageFor($trait)->declaring_property_ids[$property_name]),
+        );
+    }
+
     /** Set on the call of the constructor that stands for it when the initialization of properties is checked */
     public const FAKE_CONSTRUCTOR_CALL_ATTRIBUTE = 'fake_constructor_call';
 
@@ -242,6 +257,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
      * @var array<string, Union>
      */
     public array $inferred_property_types = [];
+
+    /** From then on, the types inferred for some properties are used already */
+    public bool $analyzes_properties = false;
 
     /** @var array<string, true>|null */
     private ?array $properties_only_read_under_isset = null;
@@ -630,6 +648,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         if ($class instanceof PhpParser\Node\Stmt\Enum_) {
             $this->checkEnum();
         }
+
+        $this->analyzes_properties = true;
 
         foreach ($class->stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Property) {
@@ -3237,7 +3257,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             // a type can't be added to a single property of `public $a, $b;`
             && count($stmt->props) === 1
         ) {
-            if ($suggested_type->hasMixed() || $suggested_type->isNull()) {
+            // PHP has no properties of the types `void` and `never` of a call
+            if ($suggested_type->hasMixed()
+                || $suggested_type->isNull()
+                || $suggested_type->hasType('void')
+                || $suggested_type->hasType('never')
+            ) {
                 return;
             }
 
@@ -3249,7 +3274,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $suggested_type->from_docblock,
                 // PHP only accepts the type of a property along with the same one in all its declarations
                 self::overridesAParentProperty($this->storage, $property_name, $codebase)
-                    || self::isDeclaredByADescendant($this->storage, $property_name, $codebase),
+                    || self::isDeclaredByADescendant($this->storage, $property_name, $codebase)
+                    || self::isDeclaredByATrait($this->storage, $property_name, $codebase)
+                    // so do its hooks
+                    || $stmt->hooks !== []
+                    // the types that the class writes are dropped then
+                    || $this->uses_missing_trait,
             );
 
             return;
@@ -3473,7 +3503,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             // PHP does not support callable properties, but does allow Closure properties
             // hasCallableType() treats Closure as a callable, but getCallableTypes() does not
             && $inferred_type->getCallableTypes() === []
-            ;
+            // nor static ones
+            && !$inferred_type->hasStaticObject();
 
         $php_type = $allow_native_type
             ? (string) $inferred_type->toPhpString(

@@ -288,7 +288,7 @@ class A {
 }
 ```
 
-A property only gets a docblock type if a parent class, an interface or a child class declares it too, or if code outside its class may write it. A property that is only set to `true` or `false` gets the type `bool`. A native type can still be too narrow for a write in code that Psalm does not analyse, or for a write under an unknown name on an object of an unknown class.
+A property only gets a docblock type if a parent class, an interface, a child class or a trait of its class declares it too, if it has hooks, if its class writes it through a reference or under an unknown name, or if code outside its class may write it. A property that is only set to `true` or `false` gets the type `bool`. A native type can still be too narrow for a write in code that Psalm does not analyse, or for a write under an unknown name on an object of an unknown class.
 
 ### UndefinedThisPropertyAssignment and UndefinedThisPropertyFetch
 

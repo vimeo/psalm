@@ -2305,6 +2305,9 @@ final class AssignmentAnalyzer
         $context->inside_by_ref_offset = $was_inside_by_ref_offset;
         $context->inside_general_use = $was_inside_general_use;
 
+        PropertyWrites::record($statements_analyzer, $context, $stmt->expr);
+        PropertyWrites::record($statements_analyzer, $context, $stmt->var);
+
         $rhs_var_id = ExpressionIdentifier::getExtendedVarId(
             $stmt->expr,
             $statements_analyzer->getFQCLN(),
@@ -3118,6 +3121,10 @@ final class AssignmentAnalyzer
         $statements_analyzer->node_data->markWrittenByReference($stmt);
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt);
 
+        if ($may_keep_reference) {
+            PropertyWrites::record($statements_analyzer, $context, $stmt);
+        }
+
         $source = $statements_analyzer->getSource();
 
         if ($stmt instanceof PhpParser\Node\Expr\Variable
@@ -3858,6 +3865,10 @@ final class AssignmentAnalyzer
             && $var->name !== 'this'
         ) {
             self::releaseBinding($statements_analyzer, $context, $var, '$' . $var->name, $item_type);
+        }
+
+        if ($item->byRef) {
+            PropertyWrites::record($statements_analyzer, $context, $var);
         }
 
         if ($suppress_mixed_assignment) {

@@ -7,10 +7,10 @@ namespace Psalm\Internal\FileManipulation;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticPropertyFetch;
-use PhpParser\Node\Expr\Variable;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\StaticPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -42,7 +42,7 @@ final class PropertyWrites
     /**
      * Records what $target may write, or gives the type of the value to the class if it is the one suggesting the type
      *
-     * @param ?Union $value_type null when it may be any
+     * @param ?Union $value_type null when it may be any, as for a reference to $target
      * @param ?string $property_name what the name of $target may be, when it isn't a single one
      */
     public static function record(
@@ -62,13 +62,13 @@ final class PropertyWrites
 
         $property_name ??= InstancePropertyFetchAnalyzer::getPropertyName($statements_analyzer, $target) ?? '';
         $object = $target instanceof PropertyFetch ? $target->var : $target->class;
-        $object_type = $statements_analyzer->node_data->getType($object) ?? Type::getMixed();
-        $class_analyzer = $statements_analyzer->getSource()->getSource();
-
-        // the suggested type only has the types of what is written to `$this`
-        if ($target instanceof PropertyFetch && !($object instanceof Variable && $object->name === 'this')) {
-            $value_type = null;
-        }
+        $object_type = $statements_analyzer->node_data->getType($object)
+            // the target of a reference assignment isn't analysed
+            ?? $context->vars_in_scope[$object instanceof Expr
+                ? ExpressionIdentifier::getExtendedVarId($object, null) ?? ''
+                : '']
+            ?? Type::getMixed();
+        $class_analyzer = $statements_analyzer->getClassLikeAnalyzer();
 
         foreach (StaticPropertyFetchAnalyzer::getReceiverTypes($object_type) as $type) {
             if ($type instanceof TNull || $type instanceof TFalse) {
@@ -91,6 +91,7 @@ final class PropertyWrites
             foreach ($class_names as $class_name) {
                 if ($value_type !== null
                     && $class_analyzer instanceof ClassAnalyzer
+                    && !$class_analyzer->analyzes_properties
                     && $class_analyzer->getFQCLN() === ($codebase->classlikes->getStorageFor($class_name)
                         ->declaring_property_ids[$property_name] ?? null)
                 ) {

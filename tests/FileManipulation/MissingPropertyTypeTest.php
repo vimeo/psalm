@@ -1272,6 +1272,513 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
             ],
+            'addTheTypesTheClassWritesToItsOtherObjectsAndInAClosure' => [
+                'input' => '<?php
+                    final class Options {
+                        private $limit = 1;
+                        private $offset = 2;
+                        private $page = 3;
+
+                        public static function create(): self {
+                            $options = new self();
+                            $options->limit = "none";
+
+                            return $options;
+                        }
+
+                        public function getReset(): Closure {
+                            return function (): void {
+                                $this->offset = "none";
+                            };
+                        }
+
+                        public function withoutPage(): self {
+                            return clone($this, ["page" => "none"]);
+                        }
+                    }
+                    interface HasSize {}
+                    class Size {
+                        public $width = 4;
+
+                        public function copyTo(HasSize&Size $other): void {
+                            $other->width = 5;
+                        }
+                    }
+                    final class ChildSize extends Size implements HasSize {}',
+                'output' => '<?php
+                    final class Options {
+                        private string|int $limit = 1;
+                        private string|int $offset = 2;
+                        private string|int $page = 3;
+
+                        public static function create(): self {
+                            $options = new self();
+                            $options->limit = "none";
+
+                            return $options;
+                        }
+
+                        public function getReset(): Closure {
+                            return function (): void {
+                                $this->offset = "none";
+                            };
+                        }
+
+                        public function withoutPage(): self {
+                            return clone($this, ["page" => "none"]);
+                        }
+                    }
+                    interface HasSize {}
+                    class Size {
+                        public int $width = 4;
+
+                        public function copyTo(HasSize&Size $other): void {
+                            $other->width = 5;
+                        }
+                    }
+                    final class ChildSize extends Size implements HasSize {}',
+                'php_version' => '8.5',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addOnlyTheDocblocksOfPropertiesTheClassHasReferencesTo' => [
+                'input' => '<?php
+                    final class Options {
+                        private $assigned = 1;
+                        private static $total = 2;
+                        private $bound = 3;
+                        private $item = 4;
+                        private $unset = 5;
+                        private $returned = 6;
+                        private $kept = 7;
+                        private $value = 8;
+                        private $destructured = 9;
+                        private $yielded = 10;
+
+                        public function change(string $name, int $value): void {
+                            $values = [$value];
+                            $assigned = &$this->assigned;
+                            $assigned = "none";
+                            $total = &self::$total;
+                            $total = "none";
+                            $this->bound = &$name;
+                            $this->call([&$this->item]);
+                            unset($this->unset);
+                            $this->keep($this->kept);
+
+                            foreach ($values as &$this->value) {
+                            }
+
+                            [&$this->destructured] = $values;
+                        }
+
+                        public function &getReturned() {
+                            return $this->returned;
+                        }
+
+                        public function &getYielded(): Generator {
+                            yield $this->yielded;
+                        }
+
+                        private function call(array $items): void {}
+
+                        private function keep(int &$kept): void {
+                            $GLOBALS["kept"] = &$kept;
+                        }
+                    }
+                    final class Page {
+                        public $bound = 10;
+                    }
+                    final class Size {
+                        public $width = 11;
+
+                        public function reset(): void {
+                            foreach ($this as &$value) {
+                                $value = "none";
+                            }
+                        }
+                    }',
+                'output' => '<?php
+                    final class Options {
+                        /**
+                         * @var int
+                         */
+                        private $assigned = 1;
+
+                        /**
+                         * @var int
+                         */
+                        private static $total = 2;
+
+                        /**
+                         * @var int
+                         */
+                        private $bound = 3;
+
+                        /**
+                         * @var int
+                         */
+                        private $item = 4;
+
+                        /**
+                         * @var int
+                         */
+                        private $unset = 5;
+
+                        /**
+                         * @var int
+                         */
+                        private $returned = 6;
+
+                        /**
+                         * @var int
+                         */
+                        private $kept = 7;
+
+                        /**
+                         * @var int
+                         */
+                        private $value = 8;
+
+                        /**
+                         * @var int
+                         */
+                        private $destructured = 9;
+
+                        /**
+                         * @var int
+                         */
+                        private $yielded = 10;
+
+                        public function change(string $name, int $value): void {
+                            $values = [$value];
+                            $assigned = &$this->assigned;
+                            $assigned = "none";
+                            $total = &self::$total;
+                            $total = "none";
+                            $this->bound = &$name;
+                            $this->call([&$this->item]);
+                            unset($this->unset);
+                            $this->keep($this->kept);
+
+                            foreach ($values as &$this->value) {
+                            }
+
+                            [&$this->destructured] = $values;
+                        }
+
+                        public function &getReturned() {
+                            return $this->returned;
+                        }
+
+                        public function &getYielded(): Generator {
+                            yield $this->yielded;
+                        }
+
+                        private function call(array $items): void {}
+
+                        private function keep(int &$kept): void {
+                            $GLOBALS["kept"] = &$kept;
+                        }
+                    }
+                    final class Page {
+                        public int $bound = 10;
+                    }
+                    final class Size {
+                        /**
+                         * @var int
+                         */
+                        public $width = 11;
+
+                        public function reset(): void {
+                            foreach ($this as &$value) {
+                                $value = "none";
+                            }
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addTheTypesOfPropertiesTheClassHasReferencesToTheItemsOf' => [
+                'input' => '<?php
+                    final class Options {
+                        private $limits = [];
+                        private $offset = 1;
+
+                        public function change(): void {
+                            $limit = &$this->limits["limit"];
+                            $limit = "none";
+                            unset($this->limits["limit"]);
+                            settype($this->offset, "int");
+
+                            foreach ($this->limits as &$value) {
+                                $value = "none";
+                            }
+                        }
+                    }',
+                'output' => '<?php
+                    final class Options {
+                        /**
+                         * @var array
+                         */
+                        private array $limits = [];
+                        private int $offset = 1;
+
+                        public function change(): void {
+                            $limit = &$this->limits["limit"];
+                            $limit = "none";
+                            unset($this->limits["limit"]);
+                            settype($this->offset, "int");
+
+                            foreach ($this->limits as &$value) {
+                                $value = "none";
+                            }
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addTheTypesOfPropertiesOfATraversableIteratedByReference' => [
+                'input' => '<?php
+                    final class Options extends ArrayObject {
+                        public $limit = 1;
+
+                        public function reset(): void {
+                            foreach ($this as &$value) {
+                                $value = "none";
+                            }
+                        }
+                    }',
+                'output' => '<?php
+                    final class Options extends ArrayObject {
+                        public int $limit = 1;
+
+                        public function reset(): void {
+                            foreach ($this as &$value) {
+                                $value = "none";
+                            }
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addOnlyTheDocblockOfAStaticType' => [
+                'input' => '<?php
+                    class Options {
+                        private $parent = null;
+
+                        public function nest(): static {
+                            $options = new static();
+                            $options->parent = $this;
+
+                            return $options;
+                        }
+                    }',
+                'output' => '<?php
+                    class Options {
+                        /**
+                         * @var null|static
+                         */
+                        private $parent = null;
+
+                        public function nest(): static {
+                            $options = new static();
+                            $options->parent = $this;
+
+                            return $options;
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'dontAddATypeForTheResultOfACallThatReturnsNothing' => [
+                'input' => '<?php
+                    final class Options {
+                        private $result;
+                        private $outcome;
+                        private static $last_result;
+                        private static $last_outcome;
+
+                        public function run(): void {
+                            $this->result = self::reset();
+                            self::$last_result = self::reset();
+                            $this->outcome = self::fail();
+                        }
+
+                        public function runAgain(): void {
+                            self::$last_outcome = self::fail();
+                        }
+
+                        private static function reset(): void {}
+
+                        private static function fail(): never {
+                            throw new Exception();
+                        }
+                    }',
+                'output' => '<?php
+                    final class Options {
+                        private $result;
+                        private $outcome;
+                        private static $last_result;
+                        private static $last_outcome;
+
+                        public function run(): void {
+                            $this->result = self::reset();
+                            self::$last_result = self::reset();
+                            $this->outcome = self::fail();
+                        }
+
+                        public function runAgain(): void {
+                            self::$last_outcome = self::fail();
+                        }
+
+                        private static function reset(): void {}
+
+                        private static function fail(): never {
+                            throw new Exception();
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addOnlyTheDocblocksOfPropertiesTheClassWritesUnderAnUnknownName' => [
+                'input' => '<?php
+                    final class Options {
+                        private $limit = 1;
+
+                        public function set(string $name, string $value): void {
+                            $this->$name = $value;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Options {
+                        /**
+                         * @var int
+                         */
+                        private $limit = 1;
+
+                        public function set(string $name, string $value): void {
+                            $this->$name = $value;
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addOnlyTheDocblocksOfPropertiesATraitOfTheClassWritesOrDeclares' => [
+                'input' => '<?php
+                    trait HasLimit {
+                        private $limit = 1;
+                    }
+                    trait HasPaging {
+                        use HasLimit;
+
+                        public function reset(): void {
+                            $this->offset = "none";
+                        }
+                    }
+                    final class Options {
+                        use HasPaging;
+
+                        private $limit = 1;
+                        private $offset = 2;
+                        private $page = 3;
+                    }
+                    final class Page {
+                        use MissingTrait;
+
+                        private $limit = 1;
+
+                        public function reset(): void {
+                            $this->limit = "none";
+                        }
+                    }',
+                'output' => '<?php
+                    trait HasLimit {
+                        private $limit = 1;
+                    }
+                    trait HasPaging {
+                        use HasLimit;
+
+                        public function reset(): void {
+                            $this->offset = "none";
+                        }
+                    }
+                    final class Options {
+                        use HasPaging;
+
+                        /**
+                         * @var int
+                         */
+                        private $limit = 1;
+
+                        /**
+                         * @var int
+                         */
+                        private $offset = 2;
+                        private int $page = 3;
+                    }
+                    final class Page {
+                        use MissingTrait;
+
+                        /**
+                         * @var int
+                         */
+                        private $limit = 1;
+
+                        public function reset(): void {
+                            $this->limit = "none";
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addOnlyTheDocblocksOfPropertiesWithHooks' => [
+                'input' => '<?php
+                    final class Options {
+                        private $page = 1;
+                        public $limit = 1 {
+                            set($limit) {
+                                $this->limit = (int) $limit;
+                            }
+                        }
+                        public $offset {
+                            set(string $offset) {
+                                $this->page = $offset;
+                            }
+                        }
+                    }',
+                'output' => '<?php
+                    final class Options {
+                        /**
+                         * @var int
+                         */
+                        private $page = 1;
+
+                        /**
+                         * @var int
+                         */
+                        public $limit = 1 {
+                            set($limit) {
+                                $this->limit = (int) $limit;
+                            }
+                        }
+                        public $offset {
+                            set(string $offset) {
+                                $this->page = $offset;
+                            }
+                        }
+                    }',
+                'php_version' => '8.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
             'addMissingTypeWithAnEnumCaseDefault' => [
                 'input' => '<?php
                     enum Suit {
