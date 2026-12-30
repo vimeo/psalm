@@ -2250,6 +2250,7 @@ final class Codebase
     }
 
     /**
+     * @return non-falsy-string|null
      * @psalm-mutation-free
      */
     public function getDeclaringMethodId(string|MethodIdentifier $method_id): ?string
