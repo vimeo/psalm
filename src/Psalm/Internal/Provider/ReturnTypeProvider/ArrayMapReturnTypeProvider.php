@@ -34,6 +34,7 @@ use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
+use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\Expr\VirtualPipeValue;
@@ -134,9 +135,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         if ($first_array_type !== null && array_all(
             array_slice($call_args, 1),
             static fn(PhpParser\Node\Arg $arg): bool => !$arg->unpack
-                && ($array_type = $statements_source->node_data->getType($arg->value)) !== null
-                && $array_type->isEmptyArray()
-                && !$array_type->possibly_filled_by_include,
+                && self::isKnownEmptyArray($statements_source->node_data->getType($arg->value)),
         )) {
             // the result for a single array is appended to at the same key as the array
             return count($call_args) === 2
@@ -1031,6 +1030,14 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
     }
 
     /**
+     * @psalm-pure
+     */
+    private static function isKnownEmptyArray(?Union $array_type): bool
+    {
+        return $array_type !== null && $array_type->isEmptyArray() && !$array_type->possibly_filled_by_include;
+    }
+
+    /**
      * The call array_map() makes of a function or method with an element of each array
      *
      * @param list<PhpParser\Node\Arg> $array_args
@@ -1046,17 +1053,25 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
         foreach ($array_args as $array_arg) {
             $attributes = $array_arg->value->getAttributes();
+
+            if ($array_arg->unpack) {
+                $value = new VirtualPipeValue(
+                    self::getElementsOfUnpackedArrays($statements_analyzer, $array_arg),
+                    $attributes,
+                );
+            } elseif (self::isKnownEmptyArray($statements_analyzer->node_data->getType($array_arg->value))) {
+                // PHP pads the shorter arrays with null
+                $value = new VirtualConstFetch(new VirtualFullyQualified('null', $attributes), $attributes);
+            } else {
+                $value = new VirtualArrayDimFetch(
+                    $array_arg->value,
+                    new VirtualVariable($offset_var_name, $attributes),
+                    $attributes,
+                );
+            }
+
             $fake_args[] = new VirtualArg(
-                $array_arg->unpack
-                    ? new VirtualPipeValue(
-                        self::getElementsOfUnpackedArrays($statements_analyzer, $array_arg),
-                        $attributes,
-                    )
-                    : new VirtualArrayDimFetch(
-                        $array_arg->value,
-                        new VirtualVariable($offset_var_name, $attributes),
-                        $attributes,
-                    ),
+                $value,
                 false,
                 $array_arg->unpack,
                 $array_arg->getAttributes(),
