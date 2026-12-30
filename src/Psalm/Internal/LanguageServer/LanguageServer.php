@@ -374,7 +374,8 @@ final class LanguageServer extends Dispatcher
             if ($socket === false) {
                 return;
             }
-            $input = $output = $socket;
+            $input = $socket;
+            $output = $socket;
             fwrite(STDOUT, "Connection accepted\n");
         } else {
             // Connect to a TCP server
@@ -383,7 +384,8 @@ final class LanguageServer extends Dispatcher
                 fwrite(STDERR, "Could not connect to language client. Error $errno\n$errstr" . PHP_EOL);
                 exit(1);
             }
-            $input = $output = $socket;
+            $input = $socket;
+            $output = $socket;
         }
 
         stream_set_blocking($input, false);

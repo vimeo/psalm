@@ -10,7 +10,6 @@ use Psalm\Plugin\RegistrationInterface;
 use Psalm\Tests\Config\Plugin\Hook\TemplateParameterProvider;
 use SimpleXMLElement;
 
-/** @psalm-suppress UnusedClass */
 final class TemplateParameterPlugin implements PluginEntryPointInterface
 {
     #[Override]

@@ -403,6 +403,12 @@ final class CloneAnalyzer
             );
         }
 
+        if ($clone_type->isNever()) {
+            ExpressionAnalyzer::reportNoValue($statements_analyzer, $clone_type, $stmt, 'clone');
+
+            return null;
+        }
+
         if ($invalid_clone !== null) {
             $message = 'Cannot clone ' . $invalid_clone;
 
@@ -483,6 +489,17 @@ final class CloneAnalyzer
             || $with_properties_type->hasTemplate()
         ) {
             return true;
+        }
+
+        if ($with_properties_type->isNever()) {
+            ExpressionAnalyzer::reportNoValue(
+                $statements_analyzer,
+                $with_properties_type,
+                $with_properties_arg->value,
+                'argument',
+            );
+
+            return false;
         }
 
         IssueBuffer::maybeAdd(

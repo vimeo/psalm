@@ -19,8 +19,6 @@ use function ltrim;
 
 /**
  * Gives forwardToCallable($callable, ...$args) the parameters of the callable its first argument names.
- *
- * @psalm-suppress UnusedClass registered as a plugin via test config, instantiated by reflection
  */
 final class CallableArgParamsProvider implements FunctionParamsProviderInterface
 {
