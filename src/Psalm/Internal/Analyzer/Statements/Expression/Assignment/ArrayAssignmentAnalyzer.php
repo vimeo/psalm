@@ -3469,6 +3469,8 @@ final class ArrayAssignmentAnalyzer
             return false;
         }
 
+        InstancePropertyAssignmentAnalyzer::markPossiblyInitialized($statements_analyzer, $root_array_expr, $context);
+
         $object_type = $statements_analyzer->node_data->getType($root_array_expr->var);
 
         if ($object_type !== null) {
