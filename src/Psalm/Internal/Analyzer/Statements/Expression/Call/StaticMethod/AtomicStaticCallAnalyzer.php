@@ -127,6 +127,7 @@ final class AtomicStaticCallAnalyzer
                             && count($stmt->class->getParts()) === 1
                             && in_array(strtolower($stmt->class->toString()), ['self', 'static'], true),
                         context: $context,
+                        of_a_value: !$stmt->class instanceof PhpParser\Node\Name,
                     ),
                 )) !== true
             ) {
