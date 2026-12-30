@@ -28,6 +28,7 @@ use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\DataFlowNodeData;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Codebase\HardcodedSecretSearch;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\IssueBuffer;
@@ -656,7 +657,7 @@ final class TaintTest extends TestCase
         $this->addFile($file_path, $code);
         $this->project_analyzer->trackTaintedInputs();
         $graph = $this->project_analyzer->getCodebase()->taint_flow_graph;
-        self::assertNotNull($graph);
+        self::assertInstanceOf(TaintFlowGraph::class, $graph);
         $graph->keep_edges = true;
         $this->analyzeFile($file_path, new Context(), false);
 
@@ -734,7 +735,7 @@ final class TaintTest extends TestCase
         $this->project_analyzer->trackTaintedInputs();
 
         $graph = $this->project_analyzer->getCodebase()->taint_flow_graph;
-        $this->assertNotNull($graph);
+        $this->assertInstanceOf(TaintFlowGraph::class, $graph);
         $graph->keep_edges = $keep_edges;
 
         $this->analyzeFile($file_path, new Context(), false);
@@ -861,7 +862,7 @@ final class TaintTest extends TestCase
         // the ids of the nodes keep the temporary variable: the code of a receiver may hold what the graph reads in ids
         $codebase = $this->project_analyzer->getCodebase();
         $graph = $codebase->taint_flow_graph;
-        $this->assertNotNull($graph);
+        $this->assertInstanceOf(TaintFlowGraph::class, $graph);
 
         $contents = $codebase->getFileContents($file_path);
 
@@ -6109,7 +6110,7 @@ final class TaintTest extends TestCase
         $this->project_analyzer->trackTaintedInputs();
 
         $graph = $this->project_analyzer->getCodebase()->taint_flow_graph;
-        $this->assertNotNull($graph);
+        $this->assertInstanceOf(TaintFlowGraph::class, $graph);
         $graph->keep_edges = true;
 
         $this->analyzeFile($file_path, new Context(), false);

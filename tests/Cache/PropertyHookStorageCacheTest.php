@@ -86,7 +86,7 @@ final class PropertyHookStorageCacheTest extends TestCase
                 'array<array-key, mixed>|string',
                 $classes->getLatestFromCache('contract', $path, $code)?->properties['value']->hook_set?->param_type?->getId(),
             );
-            self::assertNotNull($files->getLatestFromCache($path, $code));
+            self::assertInstanceOf(FileStorage::class, $files->getLatestFromCache($path, $code));
         } finally {
             unset($classes, $files, $old_classes, $old_files);
             Config::removeCacheDirectory($cache_directory);

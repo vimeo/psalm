@@ -951,7 +951,7 @@ function checkDirRegression(): int
             ),
         );
 
-        $this->assertNotNull($this->project_analyzer->stdout_report_options);
+        $this->assertInstanceOf(ReportOptions::class, $this->project_analyzer->stdout_report_options);
 
         $this->project_analyzer->stdout_report_options->format = Report::TYPE_JSON;
 
@@ -995,7 +995,7 @@ function checkDirRegression(): int
             ),
         );
 
-        $this->assertNotNull($this->project_analyzer->stdout_report_options);
+        $this->assertInstanceOf(ReportOptions::class, $this->project_analyzer->stdout_report_options);
 
         $this->project_analyzer->stdout_report_options->format = Report::TYPE_JSON;
 

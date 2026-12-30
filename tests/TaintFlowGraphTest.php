@@ -852,7 +852,7 @@ final class TaintFlowGraphTest extends TestCase
             $source = DataFlowNode::getForTaint('source', $location, TaintKind::INPUT_HTML | TaintKind::INPUT_SQL);
             $worker->addSource($source);
             $sink = $codebase->addTaintSink('sink', $location, $taints);
-            self::assertNotNull($sink);
+            self::assertInstanceOf(DataFlowNode::class, $sink);
             $worker->addPath($source, $sink, '=');
 
             /** @var TaintFlowGraph $unserialized */
@@ -905,7 +905,7 @@ final class TaintFlowGraphTest extends TestCase
             $source = DataFlowNode::getForTaint('source', $location, TaintKind::INPUT_HTML | TaintKind::INPUT_SQL);
             $worker->addSource($source);
             $sink = $codebase->addTaintSink('sink', $location, $taints, $message);
-            self::assertNotNull($sink);
+            self::assertInstanceOf(DataFlowNode::class, $sink);
             $worker->addPath($source, $sink, '=');
 
             /** @var TaintFlowGraph $unserialized */

@@ -3179,7 +3179,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         foreach ($existing_var_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TBool
-                || ($assertion_type && self::canBeLooselyEqualToObject($codebase, $atomic_type, $assertion_type))
+                || self::canBeLooselyEqualToObject($codebase, $atomic_type, $assertion_type)
             ) {
                 $kept_types[] = $atomic_type;
             } elseif ($atomic_type instanceof TTemplateParam
