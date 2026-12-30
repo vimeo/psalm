@@ -68,7 +68,16 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
         foreach ($call_args as $call_arg) {
             $arg_type = $statements_source->node_data->getType($call_arg->value);
 
-            if ($arg_type === null || !$arg_type->isArray()) {
+            if ($arg_type === null) {
+                return null;
+            }
+
+            // reached in the first pass over a loop, whose other passes give the argument a type
+            if ($arg_type->isNever()) {
+                return Type::getNever();
+            }
+
+            if (!$arg_type->isArray()) {
                 return null;
             }
 

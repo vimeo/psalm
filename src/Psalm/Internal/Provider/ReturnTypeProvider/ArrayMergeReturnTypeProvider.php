@@ -65,6 +65,11 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                 return $function_id === 'array_merge_recursive' ? null : Type::getArray();
             }
 
+            // reached in the first pass over a loop, whose other passes give the argument a type
+            if ($call_arg_type->isNever()) {
+                return Type::getNever();
+            }
+
             // a template is merged, or unpacked, as its bound
             $args[] = [ArrayAnalyzer::getUnpackedType($codebase, $call_arg_type), $call_arg->unpack];
         }
