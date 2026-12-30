@@ -42,6 +42,8 @@ final class MutableUnion implements TypeNode
      */
     private array $types;
 
+    private const HOLDS_ONLY_TYPE = false;
+
     /**
      * The flags of the type: a bit of each of the constants of Union, packed in one property as there are millions
      * of unions
