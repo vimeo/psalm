@@ -17,7 +17,7 @@ use function gc_disable;
 
 /**
  * Psalm's own CLI runs with the cycle collector off. Its runs inside an analysis walk the big live heap of the codebase
- * again and again, so the garbage of a test is collected once, when the test finishes.
+ * again and again, so the garbage of the tests is collected only when every tenth one finishes.
  *
  * @psalm-api phpunit.xml.dist registers it
  */
@@ -28,10 +28,16 @@ final class CollectCyclesExtension implements Extension
     {
         gc_disable();
         $facade->registerSubscriber(new class implements FinishedSubscriber {
+            private int $finished_tests = 0;
+
             #[Override]
             public function notify(Finished $event): void
             {
-                gc_collect_cycles();
+                $this->finished_tests++;
+
+                if ($this->finished_tests % 10 === 0) {
+                    gc_collect_cycles();
+                }
             }
         });
     }
