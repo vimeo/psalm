@@ -1945,6 +1945,59 @@ final class TryCatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'catchChecksThatAVariableOfTheTryWithADocblockTypeIsNotSetOrAnotherCondition' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return positive-int */
+                    function parse() { return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            if (!isset($input) || $input > 3) {
+                                echo 'not parsed or too big';
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'catchChecksWhetherAPropertyOfAnObjectOfTheTryIsSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Input {
+                        /** @var positive-int */
+                        public $size = 1;
+                    }
+
+                    function parse(): Input { return new Input(); }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            echo $input->size ?? 'not parsed';
+                        }
+                    }
+                    PHP,
+            ],
+            'catchChecksWhetherABooleanOfTheTryIsEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function parse(): bool { return true; }
+
+                    function convert(): void {
+                        try {
+                            $done = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            echo empty($done) ? 'not done' : 'done';
+                        }
+                    }
+                    PHP,
+            ],
             'catchReadsAVariableOfTheTryThatIsNotSetAsNull' => [
                 'code' => <<<'PHP'
                     <?php
