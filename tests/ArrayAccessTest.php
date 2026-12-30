@@ -3019,9 +3019,9 @@ final class ArrayAccessTest extends TestCase
                     /** @param array{0: int, name: string, ...<string, float>} $p */
                     function stringFallback(array $p, int $i): void {
                         $w = $p[$i] ?? null;
-                        /** @psalm-check-type-exact $w = int|null */;
+                        /** @psalm-check-type-exact $w = float|int|null */;
                         $v = $p[$i];
-                        /** @psalm-check-type-exact $v = int */;
+                        /** @psalm-check-type-exact $v = float|int */;
                     }
 
                     /** @param array{\'0\': int, name: string} $p */
@@ -3047,6 +3047,56 @@ final class ArrayAccessTest extends TestCase
                             $q = $p[$n];
                             /** @psalm-check-type-exact $q = bool|int */;
                         }
+                    }',
+            ],
+            'intOffsetOfAShapeReadsTheIntKeysAFallbackOfStringKeysMayHide' => [
+                'code' => '<?php
+                    /** @param array{0: string, ...<string, int>} $s */
+                    function isIntValue(array $s, int $i): bool {
+                        $v = $s[$i] ?? null;
+                        /** @psalm-check-type-exact $v = int|null|string */;
+                        return is_int($v);
+                    }
+
+                    /** @param array{0: string, ...<string, int>} $s */
+                    function issetOffset(array $s, int $i): void {
+                        if (isset($s[$i])) {
+                            $v = $s[$i];
+                            /** @psalm-check-type-exact $v = int|string */;
+                        }
+                    }
+
+                    /**
+                     * @template K of string
+                     * @param array{0: string, ...<K, int>} $s
+                     */
+                    function templateKey(array $s, int $i): void {
+                        $v = $s[$i] ?? null;
+                        /** @psalm-check-type-exact $v = int|null|string */;
+                    }
+
+                    /** @param array{0: string, ...<non-decimal-int-string, int>} $s */
+                    function neverAnIntKey(array $s, int $i): void {
+                        $v = $s[$i] ?? null;
+                        /** @psalm-check-type-exact $v = null|string */;
+                    }
+
+                    /** @param array{0: string, ...<class-string, int>} $s */
+                    function classStringKey(array $s, int $i): void {
+                        $v = $s[$i] ?? null;
+                        /** @psalm-check-type-exact $v = null|string */;
+                    }
+
+                    /**
+                     * @param array{0: string, 1: string, ...<string, int>} $s
+                     * @param int<0, 1> $listed
+                     * @param int<0, 2> $partly_listed
+                     */
+                    function rangeOfKeys(array $s, int $listed, int $partly_listed): void {
+                        $v = $s[$listed];
+                        /** @psalm-check-type-exact $v = string */;
+                        $w = $s[$partly_listed] ?? null;
+                        /** @psalm-check-type-exact $w = int|null|string */;
                     }',
             ],
             'intOffsetOfAShapeDoesNotReadItsStringKeys' => [
