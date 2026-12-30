@@ -345,7 +345,9 @@ trait UnionTrait
     {
         if ($exact && $this->exact_id) {
             return $this->exact_id;
-        } elseif (!$exact && $this->id) {
+        }
+
+        if (!$exact && $this->id) {
             return $this->id;
         }
 

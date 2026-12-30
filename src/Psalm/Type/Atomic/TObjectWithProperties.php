@@ -67,6 +67,27 @@ final class TObjectWithProperties extends TObject
         return $this->getCallableMember() !== null;
     }
 
+    /** @internal */
+    public function getIntersectionWithClassFirst(bool $allow_template = false): TNamedObject|TTemplateParam|null
+    {
+        $extra_types = $this->extra_types;
+
+        foreach ($extra_types as $key => $extra_type) {
+            if ($extra_type instanceof TNamedObject || ($allow_template && $extra_type instanceof TTemplateParam)) {
+                unset($extra_types[$key]);
+                $shape = $this->setIntersectionTypes([]);
+
+                return $extra_type->setIntersectionTypes([
+                    ...$extra_type->getIntersectionTypes(),
+                    $shape->getKey() => $shape,
+                    ...$extra_types,
+                ]);
+            }
+        }
+
+        return null;
+    }
+
     /**
      * @param array<string|int, Union> $properties
      */

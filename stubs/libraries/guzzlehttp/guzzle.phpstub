@@ -1,6 +1,7 @@
 <?php
 
-// The taints guzzlehttp/guzzle 7 passes along: the URIs it sends requests to are SSRF sinks, and what the server
+// @psalm-package-version ^7 || ^8
+// The taints guzzlehttp/guzzle 7 and 8 pass along: the URIs it sends requests to are SSRF sinks, and what the server
 // answers is input. Loaded when the analysed code uses the package, refining its classes (see
 // Config::visitStubFiles()).
 
@@ -30,6 +31,7 @@ namespace GuzzleHttp
          * @param string              $method  HTTP method.
          * @param string|UriInterface $uri     URI object or string.
          * @param array               $options Request options to apply.
+         * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-sink ssrf $uri
          * @psalm-taint-source input
@@ -47,6 +49,7 @@ namespace GuzzleHttp
 
         /**
          * @param array $options Request options to apply.
+         * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-source input
          */
@@ -137,6 +140,7 @@ namespace GuzzleHttp
          * @param string              $method  HTTP method.
          * @param string|UriInterface $uri     URI object or string.
          * @param array               $options Request options to apply.
+         * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-sink ssrf $uri
          * @psalm-taint-source input
@@ -146,6 +150,7 @@ namespace GuzzleHttp
         /**
          * @param string|UriInterface $uri     URI object or string.
          * @param array               $options Request options to apply.
+         * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-sink ssrf $uri
          * @psalm-taint-source input
@@ -155,6 +160,7 @@ namespace GuzzleHttp
         /**
          * @param string|UriInterface $uri     URI object or string.
          * @param array               $options Request options to apply.
+         * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-sink ssrf $uri
          * @psalm-taint-source input
@@ -164,6 +170,7 @@ namespace GuzzleHttp
         /**
          * @param string|UriInterface $uri     URI object or string.
          * @param array               $options Request options to apply.
+         * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-sink ssrf $uri
          * @psalm-taint-source input
@@ -173,6 +180,7 @@ namespace GuzzleHttp
         /**
          * @param string|UriInterface $uri     URI object or string.
          * @param array               $options Request options to apply.
+         * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-sink ssrf $uri
          * @psalm-taint-source input
@@ -182,6 +190,7 @@ namespace GuzzleHttp
         /**
          * @param string|UriInterface $uri     URI object or string.
          * @param array               $options Request options to apply.
+         * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-sink ssrf $uri
          * @psalm-taint-source input
@@ -191,6 +200,7 @@ namespace GuzzleHttp
         /**
          * @param string|UriInterface $uri     URI object or string.
          * @param array               $options Request options to apply.
+         * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-sink ssrf $uri
          * @psalm-taint-source input
@@ -209,6 +219,7 @@ namespace GuzzleHttp
          * @param string              $method  HTTP method.
          * @param string|UriInterface $uri     URI object or string.
          * @param array               $options Request options to apply.
+         * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-sink ssrf $uri
          * @psalm-taint-source input
@@ -229,6 +240,7 @@ namespace GuzzleHttp
 
         /**
          * @param array $options Request options to apply.
+         * @return PromiseInterface<ResponseInterface, mixed>
          *
          * @psalm-taint-source input
          */

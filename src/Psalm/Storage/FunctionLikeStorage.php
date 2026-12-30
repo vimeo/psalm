@@ -241,7 +241,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     {
         $groups = [];
 
-        foreach ($this->throws ?: [] as $exception_name => $_) {
+        foreach ($this->throws as $exception_name => $_) {
             if (!isset($this->throw_intersections[$exception_name])) {
                 $groups[] = [$exception_name];
 

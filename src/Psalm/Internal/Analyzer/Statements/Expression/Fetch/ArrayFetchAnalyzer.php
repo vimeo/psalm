@@ -3125,9 +3125,9 @@ final class ArrayFetchAnalyzer
                 }
             }
 
-            // the offset of a key the shape has gives its value, the missing ones are reported
+            // the offset of a key the shape has gives its value, the missing ones are reported (as null in isset())
             if ($is_key_missing && $array_access_type === null) {
-                $array_access_type = Type::getMixed();
+                $array_access_type = $context->inside_isset ? Type::getNull() : Type::getMixed();
             }
 
             // a read leaves the shape as it is
