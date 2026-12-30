@@ -2292,7 +2292,7 @@ final class FunctionLikeDocblockScanner
         CodeLocation $location,
         string $param_name,
     ): ?string {
-        if (preg_match('/^(\w+)\[\$(\w+)\]$/', $param_name, $matches) !== 1 || !isset($matches[1], $matches[2])) {
+        if (preg_match('/^(\w+)\[\$(\w+)\]$/', $param_name, $matches) !== 1) {
             return null;
         }
 
