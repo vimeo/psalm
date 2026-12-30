@@ -2040,6 +2040,19 @@ final class ArrayFunctionCallTest extends TestCase
                     '$b===' => 'list{1, 2}',
                 ],
             ],
+            'arrayPopAndShiftKeepTheIgnoredFalseOfAnInternalFunction' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        $parts = preg_split("/,/", $s);
+                        while (count($parts) > 0) {
+                            array_shift($parts);
+                        }
+
+                        $parts = preg_split("/,/", $s);
+                        array_pop($parts);
+                        array_pop($parts);
+                    }',
+            ],
             'arrayPopOfAListWithAnOptionalLastItem' => [
                 'code' => <<<'PHP'
                     <?php
@@ -14045,6 +14058,20 @@ final class ArrayFunctionCallTest extends TestCase
                         });
                     }',
                 'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34',
+            ],
+            'arrayShiftKeepsTheFalseOfAUserFunction' => [
+                'code' => '<?php
+                    /** @return list<string>|false */
+                    function parts() {
+                        return false;
+                    }
+
+                    function f(): void {
+                        $parts = parts();
+                        array_shift($parts);
+                        array_shift($parts);
+                    }',
+                'error_message' => 'PossiblyFalseArgument',
             ],
         ];
     }

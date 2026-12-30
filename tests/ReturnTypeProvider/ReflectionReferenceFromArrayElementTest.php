@@ -152,6 +152,59 @@ final class ReflectionReferenceFromArrayElementTest extends TestCase
             'php_version' => '8.0',
         ];
 
+        yield 'byRefElementOfAnotherMethodInATraitMayBeWritten' => [
+            'code' => '<?php
+                final class Writer {
+                    /** @param array<int> $array */
+                    public static function fromArrayElement(array $array, int $key): void {
+                        foreach ($array as &$item) {
+                            $item = $key;
+                        }
+                    }
+                }
+
+                trait T {
+                    public function run(): void {
+                        $x = 1;
+                        $this->maker()::fromArrayElement([&$x], 5);
+
+                        if ($this->isWritten($x)) {
+                            echo "written";
+                        }
+                    }
+                }
+
+                final class A {
+                    use T;
+
+                    /** @return class-string<ReflectionReference> */
+                    private function maker(): string {
+                        return ReflectionReference::class;
+                    }
+
+                    private function isWritten(int $x): bool {
+                        return $x === 5;
+                    }
+                }
+
+                final class B {
+                    use T;
+
+                    private function maker(): Writer {
+                        return new Writer();
+                    }
+
+                    /** @param 5 $x */
+                    private function isWritten(int $x): bool {
+                        return $x > 0;
+                    }
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['MixedArgument'],
+            'php_version' => '8.0',
+        ];
+
         yield 'laterDuplicateKeyByRef' => [
             'code' => '<?php
                 $a = 1;

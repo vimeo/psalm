@@ -57,6 +57,7 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -1722,6 +1723,8 @@ final class AtomicStaticCallAnalyzer
             return;
         }
 
+        $lhs_type_part = NewAnalyzer::getStringPart($lhs_type_part);
+
         if ($lhs_type_part instanceof TString) {
             NewAnalyzer::checkStringNamesClass($statements_analyzer, $stmt, $lhs_type_part);
 
@@ -1731,6 +1734,22 @@ final class AtomicStaticCallAnalyzer
         if ($lhs_type_part instanceof TNull
             && $ignore_nullable_issues
         ) {
+            return;
+        }
+
+        if ($lhs_type_part instanceof TNever) {
+            // `static` is the class of $this
+            $lhs_type = $stmt->class instanceof PhpParser\Node\Expr
+                ? $statements_analyzer->node_data->getType($stmt->class)
+                : $context->vars_in_scope['$this'] ?? null;
+
+            ExpressionAnalyzer::reportNoValue(
+                $statements_analyzer,
+                $lhs_type ?? Type::getNever(),
+                $stmt,
+                'class name',
+            );
+
             return;
         }
 

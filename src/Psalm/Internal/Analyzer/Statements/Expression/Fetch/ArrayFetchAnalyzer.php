@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollect
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
@@ -158,14 +159,14 @@ final class ArrayFetchAnalyzer
         PhpParser\Node\Expr\ArrayDimFetch $stmt,
     ): string {
         if ($extended_var_id !== null) {
-            return $extended_var_id;
+            return NullsafeAnalyzer::getDisplayName($extended_var_id, $statements_analyzer->getFilePath());
         }
 
         // an item under a computed offset, named as a write names it (`$a[int]`)
         if ($stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch
             && ($array_var_id = self::getItemVarId($statements_analyzer, $stmt->var)) !== null
         ) {
-            return $array_var_id;
+            return NullsafeAnalyzer::getDisplayName($array_var_id, $statements_analyzer->getFilePath());
         }
 
         if ($stmt->var instanceof PhpParser\Node\Expr\ConstFetch) {
@@ -227,6 +228,7 @@ final class ArrayFetchAnalyzer
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
         );
+        $offset_id = NullsafeAnalyzer::getDisplayName($offset_id, $statements_analyzer->getFilePath());
 
         if ($offset_id === null) {
             return $type === null ? '' : ' ' . $type;
@@ -563,7 +565,13 @@ final class ArrayFetchAnalyzer
                     || IssueBuffer::acceptsOrRecords(
                         new PossiblyUndefinedArrayOffset(
                             'Possibly undefined array key '
-                                . ExpressionIdentifier::getNameForMessage($keyed_array_var_id, $stmt)
+                                . ExpressionIdentifier::getNameForMessage(
+                                    NullsafeAnalyzer::getDisplayName(
+                                        $keyed_array_var_id,
+                                        $statements_analyzer->getFilePath(),
+                                    ),
+                                    $stmt,
+                                )
                                 . ' on ' . $stmt_var_type->getId(),
                             new CodeLocation($statements_analyzer, $stmt),
                         ),
@@ -1384,6 +1392,24 @@ final class ArrayFetchAnalyzer
                 continue;
             }
 
+            // next to an object or a string that may have the offset, the empty array only lacks it
+            if ($type instanceof TArray
+                && $type->isEmptyArray()
+                && !$in_assignment
+                && !$context->inside_unset
+                && !$context->inside_by_ref_offset
+                && self::hasOffsetsOutsideArrays($codebase, $array_type, $offset_type)
+            ) {
+                $has_array_access = true;
+                $has_valid_expected_offset = true;
+                $array_access_type = Type::combineUnionTypes(
+                    $array_access_type,
+                    Type::getNever()->setPossiblyUndefined(true),
+                );
+
+                continue;
+            }
+
             if ($type instanceof TArray
                 || $type instanceof TKeyedArray
                 || $type instanceof TClassStringMap
@@ -1577,7 +1603,13 @@ final class ArrayFetchAnalyzer
         } else {
             $statements_analyzer->countMixed($context, false);
 
-            if ($expected_offset_types !== []) {
+            if ($expected_offset_types !== [] && $offset_type->isNever()) {
+                if (!$offset_reported) {
+                    $statements_analyzer->node_data->markOffsetChecked($stmt);
+
+                    ExpressionAnalyzer::reportNoValue($statements_analyzer, $offset_type, $stmt, 'offset');
+                }
+            } elseif ($expected_offset_types !== []) {
                 $invalid_offset_type = $expected_offset_types[0];
 
                 $offset_name = self::describeOffset($statements_analyzer, $stmt);
@@ -2091,6 +2123,23 @@ final class ArrayFetchAnalyzer
     }
 
     /**
+     * Whether the offset can be read from an object or a string the type may be
+     */
+    private static function hasOffsetsOutsideArrays(Codebase $codebase, Union $array_type, Union $offset_type): bool
+    {
+        $offset_type = self::replaceTemplatesWithBounds($offset_type);
+
+        // the offsets of a string are integers
+        $may_be_in_string = $offset_type->hasInt() || $offset_type->hasMixed();
+
+        return array_any(
+            self::replaceTemplatesWithBounds($array_type)->getAtomicTypes(),
+            static fn(Atomic $type): bool => ($type instanceof TString && $may_be_in_string)
+                || ($type instanceof TNamedObject && self::isIndexableObject($codebase, $type, true)),
+        );
+    }
+
+    /**
      * @param list<string> $expected_offset_types
      * @param TArray|TKeyedArray|TClassStringMap $type
      * @param-out TArray|TKeyedArray|TClassStringMap $type
@@ -2321,7 +2370,8 @@ final class ArrayFetchAnalyzer
                 )
                     // isset() of a string that is numeric looks for the int key it reads as
                     || ($context->inside_isset
-                        && self::mayReadAsAnIntKey($codebase, $offset_type, $expected_offset_type));
+                        && self::mayReadAsAnIntKey($codebase, $offset_type, $expected_offset_type))
+                    || self::mayBeAHiddenIntKey($codebase, $context, $stmt, $offset_type, $expected_offset_type);
 
                 if ($offset_type_contained_by_expected) {
                     $offset_possibly_missing = self::checkLiteralArrayOffset(
@@ -2521,6 +2571,37 @@ final class ArrayFetchAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * Whether isset() or unset() of an int offset can find an item of an array with string keys: PHP turns the key
+     * `'5'` into 5
+     */
+    private static function mayBeAHiddenIntKey(
+        Codebase $codebase,
+        Context $context,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Union $offset_type,
+        Union $key_type,
+    ): bool {
+        if (!$context->inside_isset && !UnsetAnalyzer::isOnTargetChain($context, $stmt)) {
+            return false;
+        }
+
+        $offset_type = self::replaceTemplatesWithBounds($offset_type);
+
+        return $offset_type->hasInt()
+            && array_any(
+                self::replaceTemplatesWithBounds($key_type)->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => ArrayAnalyzer::mayHideIntKey(new Union([$atomic])),
+            )
+            && UnionTypeComparator::isContainedBy(
+                $codebase,
+                $offset_type,
+                $key_type->getBuilder()->addType(new TInt())->freeze(),
+                true,
+                $offset_type->ignore_falsable_issues,
+            );
     }
 
     /**
@@ -2994,7 +3075,9 @@ final class ArrayFetchAnalyzer
                             $rest_key_type,
                         );
 
-                        if ($creates_missing_offset) {
+                        if (self::mayBeAHiddenIntKey($codebase, $context, $stmt, $key_type, $rest_key_type)) {
+                            $may_be_a_key = true;
+                        } elseif ($creates_missing_offset) {
                             // PHP creates the missing offset, as null
                             $item_type = Type::combineUnionTypes($may_be_a_key ? $item_type : null, Type::getNull());
                         } else {
@@ -3042,9 +3125,9 @@ final class ArrayFetchAnalyzer
                 }
             }
 
-            // the offset of a key the shape has gives its value, the missing ones are reported
+            // the offset of a key the shape has gives its value, the missing ones are reported (as null in isset())
             if ($is_key_missing && $array_access_type === null) {
-                $array_access_type = Type::getMixed();
+                $array_access_type = $context->inside_isset ? Type::getNull() : Type::getMixed();
             }
 
             // a read leaves the shape as it is
@@ -3079,6 +3162,9 @@ final class ArrayFetchAnalyzer
                     // a string that is numeric is the int key it reads as
                     || self::mayReadAsAnIntKey($codebase, $offset_type, $key_type);
             }
+
+            $is_contained = $is_contained
+                || self::mayBeAHiddenIntKey($codebase, $context, $stmt, $offset_type, $key_type);
 
             if (($is_contained
                     || $union_comparison_results->type_coerced_from_scalar
@@ -3241,7 +3327,7 @@ final class ArrayFetchAnalyzer
             return;
         }
 
-        foreach ($array_type->getAtomicTypes() as $t) {
+        foreach (self::replaceTemplatesWithBounds($array_type)->getAtomicTypes() as $t) {
             if ($t instanceof TKeyedArray) {
                 return;
             }

@@ -744,6 +744,15 @@ final class UnionTypeComparator
             $merged->type_coerced_from_mixed = true;
         }
 
+        // a mixed whose offset is checked may be an array: where one fits, the object it may be too is as little known
+        if ($input_type_part instanceof TNamedObject
+            && $input_type_part->from_checked_offset
+            && isset($input_type->getAtomicTypes()['array'])
+        ) {
+            $merged->type_coerced = true;
+            $merged->type_coerced_from_mixed = true;
+        }
+
         return $merged;
     }
 
