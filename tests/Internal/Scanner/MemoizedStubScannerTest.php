@@ -24,6 +24,7 @@ use SplFileInfo;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
+use function count;
 use function dirname;
 use function file_get_contents;
 use function getenv;
@@ -35,6 +36,7 @@ use function mkdir;
 use function putenv;
 use function rmdir;
 use function serialize;
+use function str_contains;
 use function sys_get_temp_dir;
 use function uniqid;
 use function unlink;
@@ -160,27 +162,110 @@ final class MemoizedStubScannerTest extends TestCase
 
     public function testAScanIsReusedFromAnotherProcess(): void
     {
-        $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-stub-scans-', true);
-        mkdir($directory);
-        $earlier_directory = getenv('PSALM_STUB_SCANS_DIR');
-        putenv('PSALM_STUB_SCANS_DIR=' . $directory);
-
-        try {
-            MemoizedStubScanner::forgetScans();
+        $this->shareScans(function (string $directory): void {
             $scanned = $this->getScannedStub('SPL.phpstub', '<?php echo 1;', null, true);
-            $paths = (array) glob($directory . DIRECTORY_SEPARATOR . '*');
+            $paths = self::getSharedScans($directory);
             self::assertNotSame([], $paths);
 
             MemoizedStubScanner::forgetScans();
             $restored_scans = MemoizedStubScanner::$restored_scans;
             self::assertSame($scanned, $this->getScannedStub('SPL.phpstub', '<?php echo 1;', null, true));
             self::assertGreaterThan($restored_scans, MemoizedStubScanner::$restored_scans);
-            self::assertSame($paths, glob($directory . DIRECTORY_SEPARATOR . '*'));
+            self::assertSame($paths, self::getSharedScans($directory));
+        });
+    }
+
+    public function testAScanIsNotReusedFromAnotherProcessWithoutADirectory(): void
+    {
+        $this->shareScans(function (string $directory): void {
+            putenv('PSALM_STUB_SCANS_DIR');
+            $scanned = $this->getScannedStub('SPL.phpstub', '<?php echo 1;', null, true);
+            self::assertSame([], self::getSharedScans($directory));
+
+            MemoizedStubScanner::forgetScans();
+            $restored_scans = MemoizedStubScanner::$restored_scans;
+            self::assertSame($scanned, $this->getScannedStub('SPL.phpstub', '<?php echo 1;', null, true));
+            self::assertSame($restored_scans, MemoizedStubScanner::$restored_scans);
+        });
+    }
+
+    public function testAScanIsNotReusedFromAnotherStateOfAnotherProcess(): void
+    {
+        // SplFileObject::fseek(int $offset, int $whence = SEEK_SET)
+        $prepare = static function (Codebase $codebase): void {
+            $codebase->addGlobalConstantType('SEEK_SET', Type::getString('a'));
+        };
+        $expected = $this->getScannedStub('SPL.phpstub', '<?php echo 1;', $prepare, false);
+
+        $this->shareScans(function (string $directory) use ($prepare, $expected): void {
+            $this->getScannedStub('SPL.phpstub', '<?php echo 1;', null, true);
+            $paths = self::getSharedScans($directory);
+
+            MemoizedStubScanner::forgetScans();
+            self::assertTrue($expected === $this->getScannedStub('SPL.phpstub', '<?php echo 1;', $prepare, true));
+            self::assertGreaterThan(count($paths), count(self::getSharedScans($directory)));
+        });
+    }
+
+    /**
+     * A type that is marked as checked is not checked again, so its issues would be missing in the next process
+     */
+    public function testASharedScanHoldsNoCheckedType(): void
+    {
+        $this->shareScans(function (string $directory): void {
+            // the scan of the stub uses the same object
+            $type = Type::getEmptyArray();
+            $checked = $type->checked;
+            /** @psalm-suppress InaccessibleProperty as TypeChecker does */
+            $type->checked = true;
+
+            try {
+                $this->getScannedStub('Reflection.phpstub', '<?php echo 1;', null, true);
+            } finally {
+                /** @psalm-suppress InaccessibleProperty as TypeChecker does */
+                $type->checked = $checked;
+            }
+
+            $paths = self::getSharedScans($directory);
+            self::assertNotSame([], $paths);
+
+            foreach ($paths as $path) {
+                $has_checked_type = str_contains((string) file_get_contents($path), 's:7:"checked";b:1;');
+                self::assertFalse($has_checked_type, $path);
+            }
+        });
+    }
+
+    /**
+     * Runs the test with an empty directory of shared scans, as the first process of a CI job
+     *
+     * @param Closure(string): void $test
+     */
+    private function shareScans(Closure $test): void
+    {
+        $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-stub-scans-', true);
+        mkdir($directory);
+        $earlier_directory = getenv('PSALM_STUB_SCANS_DIR');
+        putenv('PSALM_STUB_SCANS_DIR=' . $directory);
+        MemoizedStubScanner::forgetScans();
+
+        try {
+            $test($directory);
         } finally {
             putenv('PSALM_STUB_SCANS_DIR' . ($earlier_directory === false ? '' : '=' . $earlier_directory));
-            array_map(unlink(...), (array) glob($directory . DIRECTORY_SEPARATOR . '*'));
+            array_map(unlink(...), self::getSharedScans($directory));
             rmdir($directory);
         }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function getSharedScans(string $directory): array
+    {
+        $paths = glob($directory . DIRECTORY_SEPARATOR . '*');
+
+        return $paths === false ? [] : $paths;
     }
 
     /**
