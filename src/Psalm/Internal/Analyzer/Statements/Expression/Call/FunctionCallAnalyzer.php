@@ -1561,43 +1561,29 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $template_result = new TemplateResult([], $class_template_params);
         $template_result->receiver_bindings = $class_template_params;
 
-        if ($method_storage !== null && $method_storage->template_types !== null) {
-            $template_result->template_types += $template_result->bindReceiverTemplatesInBounds(
-                $method_storage->template_types,
-                $codebase,
-            );
-        }
-
         if ($names_class) {
             $template_result->static_class_type = $method_id->fq_class_name;
             $template_result->static_class_is_final = true;
+            $static_receiver = null;
         } elseif ($object !== null && $object === $receiver && $siblings === []) {
-            // a static method has no instance: its `static` is the class of the receiver, as for a method call
-            $static_type = $method_storage?->is_static === true
-                ? MethodCallReturnTypeFetcher::getStaticMethodReceiver($object)
-                : $object;
-
-            if (self::isStaticOfTraitUser(
-                $statements_analyzer,
-                $context,
-                $static_type->value,
-                $static_type->is_static,
-            )) {
-                $template_result->trait_user_static_type = $static_type;
-            } else {
-                $template_result->static_class_type = $static_type;
-            }
-
-            $template_result->static_class_is_final = $class_storage->final;
+            $static_receiver = $object;
+        } else {
+            $static_receiver = null;
         }
 
-        // what is written to a `*` receiver is never, as for a method call
-        ClassTemplateParamCollector::markStarBindings(
-            $template_result,
+        $overload = self::prepareMethodCallArgs(
+            $statements_analyzer,
             $codebase,
+            $context,
+            $method_id,
             $class_storage,
-            $object,
+            $method_storage,
+            $template_result,
             $class_template_params,
+            $object,
+            $static_receiver,
+            $class_storage->final,
+            $args,
         );
 
         $intersection_method_ids = AtomicMethodCallAnalyzer::getIntersectionMethodIds($codebase, $method_id, $siblings);
@@ -1610,18 +1596,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $code_location,
             $statements_analyzer,
             $names_class && $method_storage?->is_static === true,
-            $method_storage !== null && $method_storage->overloads !== []
-                ? OverloadSelector::selectOrReal(
-                    $statements_analyzer,
-                    $codebase,
-                    $args,
-                    $context,
-                    $method_storage->overloads,
-                    $method_storage,
-                    $template_result->static_class_type ?? $method_id->fq_class_name,
-                    $template_result->static_class_is_final,
-                )
-                : null,
+            $overload,
             $intersection_method_ids,
         )) {
             return false;

@@ -448,8 +448,12 @@ final class Methods
             $this->classlikes->getUnAliasedName($fq_class_name),
         );
 
-        if (isset($class_storage->pseudo_static_methods[$method_name])) {
-            return $class_storage->pseudo_static_methods[$method_name]->params;
+        $pseudo_method = $class_storage->pseudo_methods[$method_name]
+            ?? $class_storage->pseudo_static_methods[$method_name]
+            ?? null;
+
+        if ($pseudo_method !== null) {
+            return $pseudo_method->params;
         }
 
         throw new UnexpectedValueException('Cannot get method params for ' . $method_id);

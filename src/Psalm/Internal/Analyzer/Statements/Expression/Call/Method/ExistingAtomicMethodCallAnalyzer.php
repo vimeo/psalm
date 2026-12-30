@@ -16,7 +16,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\BuiltinCallArguments;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -265,72 +264,44 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         if ($inferred_template_result) {
             $template_result->addMissingLowerBounds($inferred_template_result->lower_bounds);
         }
-        if ($method_storage && $method_storage->template_types) {
-            $template_result->template_types += $template_result->bindReceiverTemplatesInBounds(
-                $method_storage->template_types,
-                $codebase,
-            );
-        }
-
-        // a template (or intersection) receiver keeps `static` as declared, which the return type expansion resolves;
-        // so does one the method is not of (a `@mixin` user), as the arguments are checked with the method's class,
-        // and the class using a trait the call is in, whose closures every class using it shares
-        if ($static_type instanceof TNamedObject
-            && !$static_type->extra_types
-            && (strtolower($static_type->value) === strtolower($method_id->fq_class_name)
-                || $codebase->classExtendsOrImplements($static_type->value, $method_id->fq_class_name))
-        ) {
-            $static_class_is_final = $codebase->classlike_storage_provider->get($static_type->value)->final;
-
-            // a static method has no instance: its `static` is the class of the receiver, as for the return type
-            if ($method_storage !== null && $method_storage->is_static) {
-                $static_type = MethodCallReturnTypeFetcher::getStaticMethodReceiver($static_type);
-            }
-
-            if (self::isStaticOfTraitUser(
-                $statements_analyzer,
-                $context,
-                $static_type->value,
-                $static_type->is_static,
-            )) {
-                $template_result->trait_user_static_type = $static_type;
-            } else {
-                $template_result->static_class_type = $static_type;
-            }
-
-            $template_result->static_class_is_final = $static_class_is_final;
-        }
-
-        // what is read from a `*` receiver is as unknown as the receiver, and what is written to it is never
-        ClassTemplateParamCollector::markStarBindings(
-            $template_result,
-            $codebase,
-            $class_storage,
-            $lhs_type_part,
-            $class_template_params,
-        );
-
         $is_first_class_callable = $stmt->isFirstClassCallable();
 
         if ($is_first_class_callable) {
             $codebase->analyzer->addMethodCallable($codebase, $method_id);
         }
 
-        $overload = null;
+        // a template (or intersection) receiver keeps `static` as declared, which the return type expansion resolves;
+        // so does one the method is not of (a `@mixin` user), as the arguments are checked with the method's class,
+        // and the class using a trait the call is in, whose closures every class using it shares
+        $static_receiver = null;
+        $static_receiver_is_final = false;
+        if ($static_type instanceof TNamedObject
+            && !$static_type->extra_types
+            && (strtolower($static_type->value) === strtolower($method_id->fq_class_name)
+                || $codebase->classExtendsOrImplements($static_type->value, $method_id->fq_class_name))
+        ) {
+            $static_receiver = $static_type;
+            $static_receiver_is_final = $codebase->classlike_storage_provider->get($static_type->value)->final;
+        }
 
-        if ($method_storage && $method_storage->overloads !== [] && !$is_first_class_callable) {
-            $overload = OverloadSelector::selectOrReal(
-                $statements_analyzer,
-                $codebase,
-                $args,
-                $context,
-                $method_storage->overloads,
-                $method_storage,
-                $template_result->static_class_type ?? $method_id->fq_class_name,
-                $template_result->static_class_type !== null
-                    ? $template_result->static_class_is_final
-                    : $class_storage->final,
-            );
+        $overload = self::prepareMethodCallArgs(
+            $statements_analyzer,
+            $codebase,
+            $context,
+            $method_id,
+            $class_storage,
+            $method_storage,
+            $template_result,
+            $class_template_params,
+            $lhs_type_part,
+            $static_receiver,
+            $static_receiver_is_final,
+            $args,
+            !$is_first_class_callable,
+        );
+
+        if ($static_receiver !== null) {
+            $static_type = $static_receiver;
         }
 
         $args_checked = $is_first_class_callable || self::checkMethodArgs(
