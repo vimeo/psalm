@@ -1732,10 +1732,12 @@ final class MethodCallReturnTypeFetcher
         $codebase = $statements_analyzer->codebase;
 
         $secondary_return_type_location = null;
+        $location_storage = null;
 
         $return_type_location = $codebase->methods->getMethodReturnTypeLocation(
             $method_id,
             $secondary_return_type_location,
+            $location_storage,
         );
 
         if ($secondary_return_type_location) {
@@ -1748,6 +1750,15 @@ final class MethodCallReturnTypeFetcher
 
         $issue_group = IssueBuffer::setIssueGroup(
             $return_type_location->file_path . ':' . $return_type_location->raw_file_start,
+        );
+        // the caller can't fix the return type, so the issues say where it is written, naming the method it belongs to
+        // and not the one called: that would report the issue once per class inheriting it
+        $issue_note = IssueBuffer::setIssueNote(
+            static fn(): string => 'the return type of '
+                . ($location_storage?->defining_fqcln !== null && $location_storage->cased_name !== null
+                    ? $location_storage->defining_fqcln . '::' . $location_storage->cased_name
+                    : $codebase->methods->getCasedMethodId($method_id))
+                . '(), declared in ' . $return_type_location->getShortSummary(),
         );
 
         try {
@@ -1764,6 +1775,7 @@ final class MethodCallReturnTypeFetcher
             );
         } finally {
             IssueBuffer::setIssueGroup($issue_group);
+            IssueBuffer::setIssueNote($issue_note);
         }
     }
 
