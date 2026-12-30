@@ -882,6 +882,7 @@ final class PreloaderList {
         \Psalm\Internal\Codebase\WrittenCode::class,
         \Psalm\Internal\Codebase\WrittenExpr::class,
         \Psalm\Internal\Composer::class,
+        \Psalm\Internal\ConfigEditor::class,
         \Psalm\Internal\Crash\CrashContext::class,
         \Psalm\Internal\Crash\CrashContextException::class,
         \Psalm\Internal\Crash\CrashReport::class,
