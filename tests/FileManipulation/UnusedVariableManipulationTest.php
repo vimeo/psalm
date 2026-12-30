@@ -602,6 +602,20 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
 
                     function method(Fails $o): void { $x = $o->fail(); }
                     function named(): void { $x = fail(); }
+                    final class FailsToRead {
+                        /**
+                         * @psalm-mutation-free
+                         * @return string
+                         */
+                        public function read(): never { throw new LogicException(); }
+                    }
+                    /**
+                     * @psalm-pure
+                     * @return string
+                     */
+                    function failToRead(): never { throw new LogicException(); }
+                    function neverInSignature(FailsToRead $o): void { $x = $o->read(); }
+                    function neverInFunctionSignature(): void { $x = failToRead(); }
                     interface Checks {
                         /**
                          * @psalm-mutation-free
@@ -672,6 +686,20 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
 
                     function method(Fails $o): void { $o->fail(); }
                     function named(): void { fail(); }
+                    final class FailsToRead {
+                        /**
+                         * @psalm-mutation-free
+                         * @return string
+                         */
+                        public function read(): never { throw new LogicException(); }
+                    }
+                    /**
+                     * @psalm-pure
+                     * @return string
+                     */
+                    function failToRead(): never { throw new LogicException(); }
+                    function neverInSignature(FailsToRead $o): void { $o->read(); }
+                    function neverInFunctionSignature(): void { failToRead(); }
                     interface Checks {
                         /**
                          * @psalm-mutation-free
