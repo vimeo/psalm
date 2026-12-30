@@ -60,6 +60,8 @@ final class BitwiseNotAnalyzer
             $statements_analyzer->node_data->setType($stmt, new Union([new TInt(), new TString()]));
         } elseif ($stmt_expr_type->isMixed()) {
             $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+        } elseif ($stmt_expr_type->isNever()) {
+            $statements_analyzer->node_data->setType($stmt, CastAnalyzer::getNeverFrom($stmt_expr_type));
         } else {
             $acceptable_types = [];
             $unacceptable_type = null;
