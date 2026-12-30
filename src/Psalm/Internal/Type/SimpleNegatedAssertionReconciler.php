@@ -600,11 +600,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             }
 
             // an iterable intersected with a class is only a Traversable
-            $remaining_type = count($parts) === 1 ? $parts[0] : $type;
-
-            $remaining_types[] = $kind instanceof TArray && !$is_equality && $remaining_type instanceof TNamedObject
-                ? $remaining_type->setFromCheckedOffset(false)
-                : $remaining_type;
+            $remaining_types[] = count($parts) === 1 ? $parts[0] : $type;
         }
 
         return self::finishReconciliation(
