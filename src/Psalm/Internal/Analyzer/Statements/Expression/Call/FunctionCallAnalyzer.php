@@ -3668,19 +3668,21 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         $function_call_info->function_storage->return_type->isNever()
                     )
                 ) {
-                    IssueBuffer::maybeAdd(
-                        new UnusedFunctionCall(
-                            'The call to ' . $function_call_info->function_id . (
-                                // the #[NoDiscard] check reports the same text, so that both reports are one
-                                $function_call_info->function_storage?->no_discard
-                                    ? ' is not used'
-                                    : ' seems to have no effect, its result is not used'
-                            ),
-                            new CodeLocation($statements_analyzer, $function_name),
-                            $function_call_info->function_id,
+                    $issue = new UnusedFunctionCall(
+                        'The call to ' . $function_call_info->function_id . (
+                            // the #[NoDiscard] check reports the same text, so that both reports are one
+                            $function_call_info->function_storage?->no_discard
+                                ? ' is not used'
+                                : ' seems to have no effect, its result is not used'
                         ),
-                        $statements_analyzer->getSuppressedIssues(),
+                        new CodeLocation($statements_analyzer, $function_name),
+                        $function_call_info->function_id,
                     );
+                    $storage = $function_call_info->function_storage;
+                    $issue->only_unused_code = !$storage
+                        || !NoDiscardAnalyzer::isDiscardReported($context, $storage, false);
+
+                    IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
                 } else {
                     $stmt->setAttribute('pure', true);
                 }

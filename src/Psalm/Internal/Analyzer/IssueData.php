@@ -39,6 +39,13 @@ final class IssueData
     public ?string $headline_outline = null;
 
     /**
+     * Whether only findUnusedCode reports the issue, for a type that is also reported without it
+     *
+     * @internal
+     */
+    public bool $only_unused_code = false;
+
+    /**
      * @internal
      * @param self::SEVERITY_* $severity
      * @param ?list<DataFlowNodeData|array{label: string, entry_path_type: string}> $taint_trace
@@ -101,6 +108,7 @@ final class IssueData
             $fields['is_fixable'],
             $fields['headline'],
             $fields['headline_outline'],
+            $fields['only_unused_code'],
         );
 
         return $fields;

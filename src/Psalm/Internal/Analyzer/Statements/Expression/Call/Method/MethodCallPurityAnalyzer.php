@@ -603,6 +603,13 @@ final class MethodCallPurityAnalyzer
             $call_is_mutation_free,
         );
 
+        $is_discard_reported = NoDiscardAnalyzer::isDiscardReported(
+            $context,
+            $method_storage,
+            $stmt->isFirstClassCallable(),
+            $class_storage,
+        );
+
         if (!$context->inside_unset
             && $method_storage->isMutationFree()
             && $call_is_mutation_free
@@ -621,31 +628,26 @@ final class MethodCallPurityAnalyzer
                     && !self::isCalledForItsTemplatesEffects($method_storage)
                     && !AssertionsFromInheritanceResolver::hasAny($codebase, $method_storage, $class_storage)
                 ) {
-                    IssueBuffer::maybeAdd(
-                        new UnusedMethodCall(
-                            'The call to ' . $cased_method_id . (
-                                // the #[NoDiscard] check reports the same text, so that both reports are one
-                                $method_storage->no_discard
-                                    ? ' is not used'
-                                    : ' seems to have no effect, its result is not used'
-                            ),
-                            new CodeLocation($statements_analyzer, $stmt->name),
-                            (string) $method_id,
+                    $issue = new UnusedMethodCall(
+                        'The call to ' . $cased_method_id . (
+                            // the #[NoDiscard] check reports the same text, so that both reports are one
+                            $method_storage->no_discard
+                                ? ' is not used'
+                                : ' seems to have no effect, its result is not used'
                         ),
-                        $statements_analyzer->getSuppressedIssues(),
+                        new CodeLocation($statements_analyzer, $stmt->name),
+                        (string) $method_id,
                     );
+                    $issue->only_unused_code = !$is_discard_reported;
+
+                    IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
                 } elseif (!$method_storage->mutation_free_assumed) {
                     $stmt->setAttribute('pure', true);
                 }
             }
         }
 
-        if (NoDiscardAnalyzer::isDiscardReported(
-            $context,
-            $method_storage,
-            $stmt->isFirstClassCallable(),
-            $class_storage,
-        )) {
+        if ($is_discard_reported) {
             IssueBuffer::maybeAdd(
                 new UnusedMethodCall(
                     'The call to ' . $cased_method_id . ' is not used',

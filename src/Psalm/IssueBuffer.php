@@ -604,6 +604,7 @@ final class IssueBuffer
     {
         $issue_data = $e->toIssueData($severity);
         $issue_data->is_fixable = $is_fixable;
+        $issue_data->only_unused_code = $e->only_unused_code;
         [$issue_data->headline, $issue_data->headline_outline] = self::$headlines[$e] ?? [null, null];
 
         return $issue_data;
