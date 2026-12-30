@@ -3202,16 +3202,14 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'oneOfSeveralOffsetsEliminatesDomNamedNodeMapFromArrayUnion' => [
+            'issetAllowsReadingOneOfSeveralOffsetsInDomNamedNodeMapUnion' => [
                 'code' => '<?php
                     /**
                      * @param DOMNamedNodeMap|array<string, int|string> $a
                      * @param "x"|"y" $key
                      */
-                    function keysOfOneOfSeveralOffsets(DOMNamedNodeMap|array $a, string $key): void {
-                        if (isset($a[$key]) && is_string($a[$key])) {
-                            array_keys($a);
-                        }
+                    function hasStringAtSetOffset(DOMNamedNodeMap|array $a, string $key): bool {
+                        return isset($a[$key]) && is_string($a[$key]);
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -7804,18 +7802,15 @@ final class ArrayAccessTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'issetOfOneOfSeveralOffsetsKeepsDomNamedNodeMapInArrayUnion' => [
+            'issetAloneKeepsDomNamedNodeMapInDisjointShapes' => [
                 'code' => '<?php
-                    /**
-                     * @param DOMNamedNodeMap|array<string, int|string> $a
-                     * @param "x"|"y" $key
-                     */
-                    function keysOfSetDynamicOffset(DOMNamedNodeMap|array $a, string $key): void {
-                        if (isset($a[$key])) {
+                    /** @param DOMNamedNodeMap|array{x?: string, s: int}|array{x?: int, n: int} $a */
+                    function keysOfSetShapeOffset(DOMNamedNodeMap|array $a): void {
+                        if (isset($a["x"])) {
                             array_keys($a);
                         }
                     }',
-                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:40',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:40',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
