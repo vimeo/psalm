@@ -22,7 +22,7 @@ Updating code is inherently risky, doing so automatically is even more so. I've 
 
 - To see what changes Psalter will make ahead of time, you can run it with `--dry-run`.
 - You can target particular versions of PHP via `--php-version`, so that (for example) you don't add nullable typehints to PHP 7.0 code, or any typehints at all to PHP 5.6 code. `--php-version` defaults to `phpVersion` in `psalm.xml`, else to `require.php` in `composer.json`, else to the PHP version Psalm runs on.
-- it has a `--safe-types` mode that will only update PHP 7 return typehints with information Psalm has gathered from non-docblock sources of type information (e.g. typehinted params, `instanceof` checks, other return typehints etc.)
+- it has a `--safe-types` mode that will only update PHP 7 return typehints with information Psalm has gathered from non-docblock sources of type information (e.g. typehinted params, `instanceof` checks, other return typehints etc.). It also makes [LooseEqualityComparison](#looseequalitycomparison) keep the comparisons of docblock types
 - using `--allow-backwards-incompatible-changes=false` you can make sure to not create backwards incompatible changes
 
 
@@ -739,5 +739,38 @@ gives
 
 function f(int $i, string $s, string $t, float $f): bool {
     return $i === 0 || $s !== 'abc' || $t == '10' || $f == 1.0;
+}
+```
+
+By default Psalter trusts docblock types too. PHP doesn't check them, so both operators give the same result only if the
+docblocks are right. With `--safe-types` Psalter keeps the comparison if the type of an operand comes from a docblock:
+
+```php
+<?php
+
+final class User {
+    public int $id = 0;
+    /** @var int */
+    public $verified = 0;
+}
+
+/**
+ * @param int $doc
+ * @param int $wide
+ * @param User $docUser
+ */
+function g(User $user, string $s, $doc, int|string $wide, $docUser): void {
+    if ($user->id == 1) {}            // becomes $user->id === 1
+    if ($user->verified == 1) {}      // stays
+    if ($doc == 1) {}                 // stays
+    if ((int) $doc == 1) {}           // becomes (int) $doc === 1
+    if (strlen($s) == 0) {}           // stays, Psalm types strlen() with a docblock
+    if ($wide == 1) {}                // becomes $wide === 1, though only the docblock rules out a string
+    if ($docUser->id == 1) {}         // becomes $docUser->id === 1, though only the docblock says it is a User
+    if (is_int($doc) && $doc == 1) {} // becomes $doc === 1
+    if (!is_int($doc)) {
+        error_log('not an int');
+    }
+    if ($doc == 1) {}                 // becomes $doc === 1, though $doc may still not be an int
 }
 ```

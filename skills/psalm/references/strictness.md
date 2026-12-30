@@ -56,14 +56,16 @@ Psalter fixes part of what a level adds. Pass the types the report shows that
 
 ```bash
 vendor/bin/psalter --issues=MissingReturnType,MissingPropertyType,MissingClosureReturnType,InvalidReturnType,\
-LessSpecificReturnType,MismatchingDocblockReturnType,RedundantCast,UnnecessaryVarAnnotation,LegacySyntax,\
-LooseEqualityComparison \
+LessSpecificReturnType,MismatchingDocblockReturnType,RedundantCast,UnnecessaryVarAnnotation,LegacySyntax \
   --php-version=<phpv> --dry-run
+vendor/bin/psalter --issues=LooseEqualityComparison --safe-types --php-version=<phpv> --dry-run
 ```
 
 1. Read the diff (exit code `2` only means it would change files), then run it without `--dry-run`.
-2. `MissingParamType` takes its types from today's callers: run it on its own and review each type.
-3. Fixes that delete code (`Unused*`, `PossiblyUnused*`) and `ClassMustBeFinal` follow the unused-code rule
+2. `--safe-types` keeps the `==` of docblock types, where `===` changes what the code does if the docblock is wrong.
+   Replace those by hand after checking what the value really is.
+3. `MissingParamType` takes its types from today's callers: run it on its own and review each type.
+4. Fixes that delete code (`Unused*`, `PossiblyUnused*`) and `ClassMustBeFinal` follow the unused-code rule
    in SKILL.md, not Psalter.
 
 `MissingOverrideAttribute` (`ensureOverrideAttribute`, on by default): `--issues=MissingOverrideAttribute` adds
