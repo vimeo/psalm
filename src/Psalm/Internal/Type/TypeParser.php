@@ -1485,7 +1485,9 @@ final class TypeParser
                 throw new TypeParseTreeException(
                     'Invalid reference passed to int-mask-of',
                 );
-            } elseif ($param_type instanceof TClassConstant
+            }
+
+            if ($param_type instanceof TClassConstant
                 && !str_contains($param_type->const_name, '*')
             ) {
                 throw new TypeParseTreeException(

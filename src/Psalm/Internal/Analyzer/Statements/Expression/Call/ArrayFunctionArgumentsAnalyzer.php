@@ -1190,7 +1190,9 @@ final class ArrayFunctionArgumentsAnalyzer
                         $array_atomic_types []= $array_atomic_type->setNextKey(null)->setProperties($array_properties);
                     }
                     continue;
-                } elseif (!$is_array_shift && $array_atomic_type->is_list
+                }
+
+                if (!$is_array_shift && $array_atomic_type->is_list
                     && !$array_atomic_type->fallback_params
                     && !$context->inside_loop
                 ) {
