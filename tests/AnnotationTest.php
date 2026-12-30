@@ -2776,6 +2776,25 @@ final class AnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'variadicAnnotationWithAnArrayOfClassStringsAndAnotherTypeBindsTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param array-key|class-string<T>[] $values
+                     * @return T
+                     */
+                    function make(int|string ...$values): object {
+                        throw new Exception((string) count($values));
+                    }
+
+                    $exception = make(Exception::class);
+                    echo $exception->getMessage();',
+                'assertions' => [
+                    '$exception===' => 'Exception',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'variadicListAnnotationSuppressed' => [
                 'code' => '<?php
                     /**
