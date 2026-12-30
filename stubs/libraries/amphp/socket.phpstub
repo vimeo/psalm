@@ -1,5 +1,6 @@
 <?php
 
+// @psalm-package-version ^2
 // The taints amphp/socket 2 passes along: what a socket reads, and the datagrams a UDP socket receives, come from
 // whoever is at the other end of the connection, like those of the network streams PHP opens (see
 // dictionaries/InternalTaintSourceMap.php). Loaded when the analysed code uses the package, refining its classes (see
