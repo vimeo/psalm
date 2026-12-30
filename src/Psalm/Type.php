@@ -779,8 +779,7 @@ abstract class Type
             return $type->setProperties([
                 'parent_nodes' => [...$type->parent_nodes, ...$failed_type->parent_nodes],
                 'possibly_undefined' => $possibly_undefined ?? $type->possibly_undefined,
-                'excludes_by_docblock' => $type->excludes_by_docblock
-                    || ($failed_type->excludes_by_docblock && ProjectAnalyzer::tracksDocblockExclusions()),
+                'excludes_by_docblock' => $type->excludes_by_docblock || $failed_type->excludes_by_docblock,
             ]);
         } elseif (($type_1 instanceof RecursiveUnion || $type_2 instanceof RecursiveUnion)
             && !($overwrite_empty_array && $overwrite_array_values)
