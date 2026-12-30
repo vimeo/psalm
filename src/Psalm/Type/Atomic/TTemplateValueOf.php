@@ -62,29 +62,6 @@ final class TTemplateValueOf extends Atomic
     }
 
     /**
-     * @param array<lowercase-string, string> $aliased_classes
-     * @psalm-pure
-     */
-    #[Override]
-    public function toPhpString(
-        ?string $namespace,
-        array $aliased_classes,
-        ?string $this_class,
-        int $analysis_php_version_id,
-    ): ?string {
-        return null;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
-    {
-        return false;
-    }
-
-    /**
      * @return static|TMixed
      */
     #[Override]
@@ -104,7 +81,7 @@ final class TTemplateValueOf extends Atomic
         if ($as === $this->as) {
             return $this;
         }
-        return new static(
+        return new self(
             $this->param_name,
             $this->defining_class,
             $as,

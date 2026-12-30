@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
@@ -27,10 +28,12 @@ use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
+use Psalm\Internal\Scanner\TemplateTag;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\PurityWildcard;
 use Psalm\Internal\Type\TemplateDefaults;
+use Psalm\Internal\Type\TemplateLowerBoundDeclaration;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeParser;
@@ -81,10 +84,12 @@ use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
+use function array_find;
 use function array_map;
 use function array_merge;
 use function array_values;
 use function count;
+use function explode;
 use function implode;
 use function in_array;
 use function is_string;
@@ -97,6 +102,7 @@ use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
 use function strlen;
+use function strrpos;
 use function strtolower;
 use function substr;
 use function substr_replace;
@@ -180,6 +186,21 @@ final class FunctionLikeDocblockScanner
             } catch (TypeParseTreeException $e) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     $e->getMessage() . ' in docblock for ' . $cased_function_id,
+                    $throw_location,
+                );
+
+                continue;
+            }
+
+            // as an array key, the `404` of `@throws 404 Not Found` would become an int
+            $number = array_find(
+                array_merge(...$throw_names),
+                static fn(string $name): bool => preg_match('/^-?\d/', $name) === 1,
+            );
+
+            if ($number !== null) {
+                $storage->docblock_issues[] = new InvalidDocblock(
+                    '@throws expects a class, ' . $number . ' given, in docblock for ' . $cased_function_id,
                     $throw_location,
                 );
 
@@ -1434,7 +1455,7 @@ final class FunctionLikeDocblockScanner
                 || ($storage->template_types && $new_param_type->getTemplateTypes() !== [])
             ) {
                 if ($storage_param->is_nullable
-                    && !$new_param_type->isNullable()
+                    && !UnionTypeComparator::allowsNull($new_param_type)
                     && !$new_param_type->hasTemplate()
                 ) {
                     $new_param_type = $new_param_type->getBuilder()->addType(new TNull())->freeze();
@@ -1484,7 +1505,7 @@ final class FunctionLikeDocblockScanner
 
             $new_param_type = TypeHintResolver::markNativeParts($storage_param->type, $new_param_type);
 
-            if ($storage_param->is_nullable && !$new_param_type->isNullable()) {
+            if ($storage_param->is_nullable && !UnionTypeComparator::allowsNull($new_param_type)) {
                 $new_param_type = $new_param_type->getBuilder()->addType(new TNull())->freeze();
             }
 
@@ -1562,7 +1583,7 @@ final class FunctionLikeDocblockScanner
                 $storage->has_docblock_return_type = true;
 
                 // the type of `$this` is `static`, but the annotation also promises the receiver itself
-                if ($docblock_return_type === '$this' && !$fake_method && !$storage->is_static) {
+                if ($docblock_return_type === '$this' && !$storage->is_static) {
                     $storage->returns_this = true;
                 }
 
@@ -2137,6 +2158,20 @@ final class FunctionLikeDocblockScanner
         $assertions = [];
 
         foreach ($docblock_assertions as $assertion) {
+            // only a call on `$this` given arguments is supported: another one is reported where it is applied
+            if (str_ends_with($assertion['param_name'], ')')
+                && !str_ends_with($assertion['param_name'], '()')
+                && preg_match('/^\$?this->/', $assertion['param_name']) === 1
+            ) {
+                $call_target = self::getCallTargetWithArgumentOffsets($storage, $location, $assertion['param_name']);
+
+                if ($call_target === null) {
+                    continue;
+                }
+
+                $assertion['param_name'] = $call_target;
+            }
+
             $assertion_type_parts = self::getAssertionParts(
                 $codebase,
                 $file_storage,
@@ -2195,6 +2230,47 @@ final class FunctionLikeDocblockScanner
     }
 
     /**
+     * The target `$this->get($key, 'a')` of an assertion on what a method returns for some arguments, with `#<offset>`
+     * in place of each parameter among them, so a call can put its arguments there
+     * ({@see CallAnalyzer::getAssertionWithArguments()}), and each literal written as the id of a call writes it
+     */
+    private static function getCallTargetWithArgumentOffsets(
+        FunctionLikeStorage $storage,
+        CodeLocation $location,
+        string $target,
+    ): ?string {
+        $call_start = (int) strrpos($target, '(');
+        $arguments = [];
+
+        foreach (explode(',', substr($target, $call_start + 1, -1)) as $argument) {
+            $argument = trim($argument);
+
+            if (preg_match('/^\$(\w+)$/', $argument, $matches) === 1
+                && ($offset = $storage->getParamOffset($matches[1])) !== null
+            ) {
+                $arguments[] = '#' . $offset;
+            } elseif (preg_match('/^\d+$/', $argument) === 1) {
+                $arguments[] = (string) (int) $argument;
+            } elseif (preg_match('/^([\'"])(.*)\1$/s', $argument, $matches) === 1
+                && ($string_id = ExpressionIdentifier::getMethodCallStringArgumentId($matches[2])) !== null
+            ) {
+                $arguments[] = $string_id;
+            } elseif (in_array(strtolower($argument), ['true', 'false', 'null'], true)) {
+                $arguments[] = strtolower($argument);
+            } else {
+                $storage->docblock_issues[] = new InvalidDocblock(
+                    'Assertion on $' . $target . ' needs each argument to be a parameter or a literal',
+                    $location,
+                );
+
+                return null;
+            }
+        }
+
+        return substr($target, 0, $call_start) . '(' . implode(', ', $arguments) . ')';
+    }
+
+    /**
      * An assertion on a literal offset of a parameter. A variadic parameter's offsets are the collected arguments, and
      * an offset given by a variable is handled by {@see getArrayOffsetTarget()}.
      *
@@ -2216,7 +2292,7 @@ final class FunctionLikeDocblockScanner
         CodeLocation $location,
         string $param_name,
     ): ?string {
-        if (preg_match('/^(\w+)\[\$(\w+)\]$/', $param_name, $matches) !== 1 || !isset($matches[1], $matches[2])) {
+        if (preg_match('/^(\w+)\[\$(\w+)\]$/', $param_name, $matches) !== 1) {
             return null;
         }
 
@@ -2419,24 +2495,36 @@ final class FunctionLikeDocblockScanner
         $storage->template_types = [];
 
         $defining_id = 'fn-' . strtolower($cased_function_id);
-        $template_names = array_column($docblock_info->templates, 0);
+
+        // several files may declare the function, each conditionally and with a lower bound of its own
+        if ($storage instanceof FunctionStorage
+            && !str_ends_with($cased_function_id, ':closure')
+            && array_any(
+                $docblock_info->templates,
+                static fn(TemplateTag $template): bool => $template->lower_bound !== null,
+            )
+        ) {
+            $defining_id .= '@' . $codebase->config->shortenFileName($file_storage->file_path);
+        }
+
+        $template_names = array_column($docblock_info->templates, 'name');
         // a bound may name a template declared after it
         $declared_template_types = array_fill_keys($template_names, [$defining_id => Type::getMixed()]);
         $dependent_bounds = [];
 
-        foreach ($docblock_info->templates as $template_map) {
-            $template_name = $template_map[0];
+        foreach ($docblock_info->templates as $template) {
+            $template_name = $template->name;
             $template_type = Type::getMixed();
 
-            if ($template_map[1] !== null && $template_map[2] !== null) {
-                if (!trim($template_map[2])) {
+            if ($template->upper_bound !== null) {
+                if (trim($template->upper_bound) === '') {
                     $storage->docblock_issues[] = new InvalidDocblock(
                         'Template ' . $template_name . ' missing as type',
                         $location,
                     );
                 } else {
                     try {
-                        $type_string = ClassLikeDocblockParser::getTagType($template_map[2]);
+                        $type_string = ClassLikeDocblockParser::getTagType($template->upper_bound);
                         $other_templates = array_map(
                             preg_quote(...),
                             array_diff($template_names, [$template_name]),
@@ -2523,7 +2611,7 @@ final class FunctionLikeDocblockScanner
 
         [$storage->template_defaults, $storage->template_default_locations, $default_issues]
             = TemplateDefaults::parseDefaults(
-                $docblock_info->template_defaults,
+                $docblock_info->templates,
                 $storage->template_types,
                 $storage->template_types + $template_types,
                 array_fill_keys($docblock_info->purity_templates, true),
@@ -2536,6 +2624,21 @@ final class FunctionLikeDocblockScanner
                 new TypeScanner($codebase->scanner, $file_storage, $storage->template_types),
             );
         $storage->docblock_issues = [...$storage->docblock_issues, ...$default_issues];
+
+        // a stub declaring the templates of a function-like it overrides replaces their lower bounds too
+        [$storage->type_template_lower_bounds, $lower_bound_issues] = TemplateLowerBoundDeclaration::parse(
+            $docblock_info->templates,
+            $storage->template_types,
+            $storage->template_types + $template_types,
+            $aliases,
+            $type_aliases,
+            $classlike_storage && !$classlike_storage->is_trait ? $classlike_storage->name : null,
+            $classlike_storage?->parent_class,
+            $location,
+            $cased_function_id,
+            new TypeScanner($codebase->scanner, $file_storage, $storage->template_types),
+        );
+        $storage->docblock_issues = [...$storage->docblock_issues, ...$lower_bound_issues];
 
         return array_merge($template_types, $storage->template_types);
     }
@@ -2598,10 +2701,12 @@ final class FunctionLikeDocblockScanner
             ? $signature_return_type
             : null;
 
-        foreach ($template_types as $template_name => $bounds) {
-            if (!isset($bounds[$defining_id])
-                || !$bounds[$defining_id]->isVanillaMixed()
-                || isset($docblock_info->template_defaults[$template_name])
+        foreach ($docblock_info->templates as $template) {
+            $template_name = $template->name;
+
+            if ($template->default !== null
+                || !isset($template_types[$template_name][$defining_id])
+                || !$template_types[$template_name][$defining_id]->isVanillaMixed()
             ) {
                 continue;
             }

@@ -14,6 +14,7 @@ use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\IncludedBodies;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
@@ -202,7 +203,7 @@ final class ObjectHandOffAnalyzer
             return 0;
         }
 
-        $file_key = $statements_analyzer->getRootFilePath() . "\0" . $statements_analyzer->getFilePath();
+        $file_key = IncludedBodies::getMemoKey($statements_analyzer);
 
         if (self::$callee_hand_offs === null || self::$callee_hand_offs_file !== $file_key) {
             /** @var WeakMap<FunctionLikeStorage, int> */
@@ -270,7 +271,7 @@ final class ObjectHandOffAnalyzer
             [],
         );
 
-        GlobalAnalyzer::forgetGlobalsWhileSuspended($statements_analyzer, $context);
+        GlobalAnalyzer::forgetGlobals($statements_analyzer, $context);
     }
 
     /** @psalm-capabilities read-props */
@@ -505,7 +506,7 @@ final class ObjectHandOffAnalyzer
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node */
-            $sub_node = $node->$name;
+            $sub_node = $node->{$name};
 
             /** @var mixed $item */
             foreach (is_array($sub_node) ? $sub_node : [$sub_node] as $item) {

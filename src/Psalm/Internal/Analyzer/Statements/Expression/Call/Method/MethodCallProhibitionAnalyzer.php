@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\PhpDeprecations;
@@ -93,7 +94,9 @@ final class MethodCallProhibitionAnalyzer
         $codebase_methods = $statements_analyzer->codebase->methods;
         $declaring_method_id = $codebase_methods->getDeclaringMethodId($method_id);
 
-        if ($declaring_method_id !== null && $codebase_methods->getStorage($declaring_method_id)->deprecated) {
+        if ($declaring_method_id !== null && $codebase_methods->hasStorage($declaring_method_id)
+            && $codebase_methods->getStorage($declaring_method_id)->deprecated
+        ) {
             IssueBuffer::maybeAdd(
                 new DeprecatedMethod(
                     'The method ' . $codebase_methods->getCasedMethodId($declaring_method_id) .
@@ -217,11 +220,12 @@ final class MethodCallProhibitionAnalyzer
         array $args,
         CodeLocation $code_location,
     ): void {
+        $method_id = strtolower((string) $declaring_method_id);
         $types = [];
 
-        foreach ($args as $arg) {
-            // a named or unpacked argument has no known position
-            if ($arg->name !== null || $arg->unpack) {
+        foreach (ArgumentsAnalyzer::getCallMapArgs($method_id, $args) as $offset => $arg) {
+            // an unpacked argument has no known position, nor has a named one after a parameter that isn't given
+            if ($arg->unpack || $offset !== count($types)) {
                 return;
             }
 
@@ -229,7 +233,6 @@ final class MethodCallProhibitionAnalyzer
         }
 
         $count = count($types);
-        $method_id = strtolower((string) $declaring_method_id);
 
         [$subject, $since, $replacement] = match (true) {
             $method_id === 'intlcalendar::roll' && ($types[1] ?? null)?->hasBool() === true
@@ -272,9 +275,10 @@ final class MethodCallProhibitionAnalyzer
                 => ['The mode argument of mysqli::store_result()', 8_04_00, null],
             $method_id === 'finfo::buffer' && $count > 2
                 => ['The context argument of finfo::buffer()', 8_05_00, null],
-            ($method_id === 'arrayobject::__construct'
-                || $method_id === 'arrayiterator::__construct'
-                || $method_id === 'arrayobject::exchangearray'
+            in_array(
+                $method_id,
+                ['arrayobject::__construct', 'arrayiterator::__construct', 'arrayobject::exchangearray'],
+                true,
             ) && ($types[0] ?? null)?->hasObjectType() === true
                 => ['Wrapping an object in ArrayObject or ArrayIterator', 8_05_00, 'get_object_vars()'],
             $method_id === 'mysqli_stmt::__construct' && $count === 1

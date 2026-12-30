@@ -57,7 +57,9 @@ final class StorageByPatternResolver
             }
 
             return [];
-        } elseif ($pattern === '*') {
+        }
+
+        if ($pattern === '*') {
             return $items;
         }
 

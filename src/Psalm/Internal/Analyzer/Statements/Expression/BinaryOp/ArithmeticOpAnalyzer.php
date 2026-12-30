@@ -32,11 +32,13 @@ use Psalm\Issue\StringIncrement;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualMinus;
 use Psalm\Node\Expr\BinaryOp\VirtualPlus;
+use Psalm\NodeTypeProvider;
 use Psalm\StatementsSource;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
@@ -56,6 +58,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_diff_key;
 use function array_values;
 use function count;
@@ -157,6 +160,9 @@ final class ArithmeticOpAnalyzer
             );
 
             $config = Config::getInstance();
+            // the string of an array key is left out, as it would add a float: a bitwise operation gives an int anyway
+            $is_left_key = !self::isBitwiseOperator($parent) && self::isArrayKey($left_type);
+            $is_right_key = !self::isBitwiseOperator($parent) && self::isArrayKey($right_type);
             $literal_results = [];
             $computes_literal_pairs = null;
 
@@ -172,6 +178,8 @@ final class ArithmeticOpAnalyzer
                         $parent,
                         $left_type_part,
                         $right_type_part,
+                        $is_left_key,
+                        $is_right_key,
                         $invalid_left_message,
                         $invalid_right_message,
                         $has_valid_left_operand,
@@ -281,6 +289,28 @@ final class ArithmeticOpAnalyzer
         return $part instanceof TString
             && !$part instanceof TClassString
             && (!$part instanceof TLiteralString || is_numeric($part->value));
+    }
+
+    /**
+     * Whether the type is the one of an array key: an `array-key`, or an int other than a literal and a string
+     *
+     * @psalm-pure
+     */
+    private static function isArrayKey(Union $type): bool
+    {
+        if ($type->hasArrayKey()) {
+            return true;
+        }
+
+        $has_int = false;
+        $has_string = false;
+
+        foreach ($type->getAtomicTypes() as $part) {
+            $has_int = $has_int || ($part instanceof TInt && !$part instanceof TLiteralInt);
+            $has_string = $has_string || $part instanceof TString;
+        }
+
+        return $has_int && $has_string;
     }
 
     /**
@@ -514,7 +544,8 @@ final class ArithmeticOpAnalyzer
             return $parts;
         }
 
-        $min = $max = null;
+        $min = null;
+        $max = null;
         foreach ($ints as $i => $int) {
             $range = TIntRange::convertToIntRange($int);
             $min = $i === 0 ? $range->min_bound : TIntRange::getNewLowestBound($min, $range->min_bound);
@@ -681,6 +712,8 @@ final class ArithmeticOpAnalyzer
         PhpParser\Node $parent,
         Atomic $left_type_part,
         Atomic $right_type_part,
+        bool $is_left_key,
+        bool $is_right_key,
         ?string &$invalid_left_message,
         ?string &$invalid_right_message,
         bool &$has_valid_left_operand,
@@ -1026,11 +1059,14 @@ final class ArithmeticOpAnalyzer
                     );
                 }
 
-                $new_result_type = match (true) {
-                    self::isIntegerOperator($parent) => Type::getInt(),
-                    $has_float => Type::getFloat(),
-                    default => new Union([new TInt(), new TFloat()]),
-                };
+                $new_result_type = self::getResultOfNumbers(
+                    $context,
+                    $left,
+                    $right,
+                    $parent,
+                    $left_type_part,
+                    $right_type_part,
+                );
             }
 
             $result_type = Type::combineUnionTypes($new_result_type, $result_type);
@@ -1038,21 +1074,29 @@ final class ArithmeticOpAnalyzer
             return false;
         }
 
+        // a string that may be numeric gives a number too. The string of an array key is left out: PHP turns the
+        // integer-like keys into ints
+        if (($left_type_part->isNumericType() || (!$is_left_key && self::mayBeNumericString($left_type_part)))
+            && ($right_type_part->isNumericType() || (!$is_right_key && self::mayBeNumericString($right_type_part)))
+        ) {
+            $result_type = Type::combineUnionTypes(
+                self::getResultOfNumbers(
+                    $context,
+                    $left,
+                    $right,
+                    $parent,
+                    $left_type_part,
+                    $right_type_part,
+                ),
+                $result_type,
+            );
+        }
+
         if (!$left_type_part->isNumericType() && !$right_type_part->isNumericType()) {
             $invalid_left_message ??= 'Cannot perform a numeric operation with non-numeric types ' . $left_type_part
                 . ' and ' . $right_type_part;
 
             return false;
-        }
-
-        // a bitwise operation on an int or a float and a string that may be numeric gives an int
-        if (self::isBitwiseOperator($parent)
-            && ((($left_type_part instanceof TInt || $left_type_part instanceof TFloat)
-                    && self::mayBeNumericString($right_type_part))
-                || (($right_type_part instanceof TInt || $right_type_part instanceof TFloat)
-                    && self::mayBeNumericString($left_type_part)))
-        ) {
-            $result_type = Type::combineUnionTypes(Type::getInt(), $result_type);
         }
 
         if ($right_type_part->isNumericType()) {
@@ -1193,6 +1237,32 @@ final class ArithmeticOpAnalyzer
             Type::combineUnionTypes($left[0], $right[0]),
             Type::combineUnionTypes($left[1], $right[1]),
         ];
+    }
+
+    /**
+     * The result for two numbers that are not both ints: at least one is a float or a string that may be numeric
+     */
+    private static function getResultOfNumbers(
+        ?Context $context,
+        PhpParser\Node\Expr $left,
+        PhpParser\Node\Expr $right,
+        PhpParser\Node $parent,
+        Atomic $left_type_part,
+        Atomic $right_type_part,
+    ): Union {
+        return match (true) {
+            self::isBitwiseOperator($parent) => Type::getInt(),
+            self::isIntegerOperator($parent) => self::getResultOfInts(
+                $context,
+                $left,
+                $right,
+                $parent,
+                $left_type_part instanceof TInt ? $left_type_part : new TInt(),
+                $right_type_part instanceof TInt ? $right_type_part : new TInt(),
+            ),
+            $left_type_part instanceof TFloat || $right_type_part instanceof TFloat => Type::getFloat(),
+            default => new Union([new TInt(), new TFloat()]),
+        };
     }
 
     private static function getResultOfInts(
@@ -1353,6 +1423,81 @@ final class ArithmeticOpAnalyzer
         }
 
         return $step > 0 ? new TIntRange($bound, null) : new TIntRange(null, $bound);
+    }
+
+    /**
+     * Marks the result of an operation when only a docblock says what kind of value it is: `$a | $b` is a string if
+     * both operands are strings, and `$a + $b` a float if one of them is
+     *
+     * @param ?PhpParser\Node $operation null for pow()
+     */
+    public static function withKindFromDocblock(
+        Union $result_type,
+        NodeTypeProvider $nodes,
+        PhpParser\Node\Expr $left,
+        PhpParser\Node\Expr $right,
+        ?PhpParser\Node $operation = null,
+    ): Union {
+        $is_bitwise = $operation !== null && self::isBitwiseOperator($operation);
+
+        if (!$is_bitwise && $operation !== null && self::isIntegerOperator($operation)) {
+            return $result_type;
+        }
+
+        $from_docblock = false;
+
+        foreach ([$left, $right] as $operand) {
+            $operand_type = $nodes->getType($operand);
+
+            if ($operand_type === null) {
+                continue;
+            }
+
+            // a division by zero never gives a value, whatever a docblock says of the operands
+            if ($result_type->isNever() && !$operand_type->isNever()) {
+                continue;
+            }
+
+            if (self::isKindFromDocblock($operand, $operand_type)) {
+                $from_docblock = true;
+            } elseif (self::settlesKind($operand_type, $is_bitwise)) {
+                return $result_type;
+            }
+        }
+
+        return $from_docblock ? $result_type->setProperties(['kind_from_docblock' => true]) : $result_type;
+    }
+
+    /**
+     * Whether only a docblock says what kind of value an operand is: PHP guarantees that of a cast
+     *
+     * @psalm-pure
+     */
+    public static function isKindFromDocblock(PhpParser\Node\Expr $operand, Union $type): bool
+    {
+        if ($type->isNever()) {
+            return $type->kind_from_docblock;
+        }
+
+        return !$operand instanceof PhpParser\Node\Expr\Cast && ($type->from_docblock || $type->kind_from_docblock);
+    }
+
+    /**
+     * Whether an operand gives the kind of the result whatever the other one is: a bitwise operation on a number is
+     * an int, and arithmetic on a float is a float
+     *
+     * @psalm-pure
+     */
+    private static function settlesKind(Union $operand_type, bool $is_bitwise): bool
+    {
+        return array_all(
+            $operand_type->getAtomicTypes(),
+            static fn(Atomic $part): bool => $part instanceof TNamedObject
+                || $part instanceof TFloat
+                || ($is_bitwise
+                    ? $part instanceof TInt || $part instanceof TBool || $part instanceof TNull
+                    : $part instanceof TArray || $part instanceof TKeyedArray),
+        );
     }
 
     /**
@@ -1658,7 +1803,7 @@ final class ArithmeticOpAnalyzer
                 }
 
                 /** @var mixed $sub_nodes */
-                $sub_nodes = $expr->$sub_node_name;
+                $sub_nodes = $expr->{$sub_node_name};
 
                 /** @var mixed $sub_node */
                 foreach (is_array($sub_nodes) ? $sub_nodes : [$sub_nodes] as $sub_node) {

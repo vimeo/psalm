@@ -32,9 +32,11 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -71,6 +73,8 @@ final class UnsetAnalyzer
 
     /**
      * Whether unset() fetches $stmt to remove something from it, so that its being null is not an error
+     *
+     * @psalm-capabilities read-props
      */
     public static function isOnTargetChain(Context $context, PhpParser\Node\Expr $stmt): bool
     {
@@ -81,6 +85,8 @@ final class UnsetAnalyzer
      * Whether unsetting writes the property the expression fetches: when it's the expression unset() removes, or
      * holds the array an element is removed from. An element of an object (an ArrayAccess) is removed by its
      * offsetUnset(), charged as that call, and the property keeps holding the same object
+     *
+     * @psalm-capabilities read-props
      */
     public static function writesFetchedProperty(Context $context, PhpParser\Node\Expr $stmt, ?Union $type): bool
     {
@@ -227,6 +233,23 @@ final class UnsetAnalyzer
             // "possibly assigned" also stands for "possibly unset": either way it differs from the outer scope
             $context->possibly_assigned_var_ids[$var_id] = true;
             unset($context->references_possibly_from_confusing_scope[$var_id]);
+
+            if ($var instanceof PhpParser\Node\Expr\PropertyFetch
+                && ($property_name = self::getPropertyName($statements_analyzer, $var)) !== null
+            ) {
+                $object_var_id = ExpressionIdentifier::getExtendedVarId(
+                    $var->var,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                );
+
+                if ($object_var_id !== null && isset($context->vars_in_scope[$object_var_id])) {
+                    $context->vars_in_scope[$object_var_id] = self::markShapePropertyUnset(
+                        $context->vars_in_scope[$object_var_id],
+                        $property_name,
+                    );
+                }
+            }
         } elseif ($var instanceof PhpParser\Node\Expr\PropertyFetch) {
             $object_var_id = ExpressionIdentifier::getExtendedVarId(
                 $var->var,
@@ -239,6 +262,86 @@ final class UnsetAnalyzer
                 $context->forgetFoundProperty($object_var_id . '->{}');
             }
         }
+    }
+
+    /**
+     * The name of the property, also when it is given by an expression of a single literal string
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getPropertyName(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $var,
+    ): ?string {
+        if ($var->name instanceof PhpParser\Node\Identifier) {
+            return $var->name->name;
+        }
+
+        $name_type = $statements_analyzer->node_data->getType($var->name);
+
+        return $name_type !== null && $name_type->isSingleStringLiteral()
+            ? $name_type->getSingleStringLiteral()->value
+            : null;
+    }
+
+    /**
+     * An object shape records that a property it has is unset: the property is no longer set, and a value assigned to
+     * it later is still a property of the shape
+     *
+     * @psalm-pure
+     */
+    private static function markShapePropertyUnset(Union $object_type, string $property_name): Union
+    {
+        $atomic_types = [];
+        $changed = false;
+
+        foreach ($object_type->getAtomicTypes() as $atomic_type) {
+            $new_atomic_type = self::markShapePropertyUnsetInAtomic($atomic_type, $property_name);
+            $changed = $changed || $new_atomic_type !== $atomic_type;
+            $atomic_types[] = $new_atomic_type;
+        }
+
+        return $changed ? $object_type->setTypes($atomic_types) : $object_type;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function markShapePropertyUnsetInAtomic(Atomic $atomic_type, string $property_name): Atomic
+    {
+        if ($atomic_type instanceof TObjectWithProperties) {
+            return self::markPropertyOfShapeUnset($atomic_type, $property_name);
+        }
+
+        if (!$atomic_type instanceof TNamedObject || $atomic_type->extra_types === []) {
+            return $atomic_type;
+        }
+
+        $extra_types = [];
+        foreach ($atomic_type->extra_types as $key => $extra_type) {
+            $extra_types[$key] = $extra_type instanceof TObjectWithProperties
+                ? self::markPropertyOfShapeUnset($extra_type, $property_name)
+                : $extra_type;
+        }
+
+        return $atomic_type->setIntersectionTypes($extra_types);
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function markPropertyOfShapeUnset(
+        TObjectWithProperties $shape,
+        string $property_name,
+    ): TObjectWithProperties {
+        if (!isset($shape->properties[$property_name])) {
+            return $shape;
+        }
+
+        $properties = $shape->properties;
+        $properties[$property_name] = Type::getNever()->setPossiblyUndefined(true);
+
+        return $shape->setProperties($properties);
     }
 
     /**
@@ -727,7 +830,9 @@ final class UnsetAnalyzer
                     $atomic_types[] = $shape;
                 }
                 continue;
-            } elseif ($atomic_type instanceof TKeyedArray) {
+            }
+
+            if ($atomic_type instanceof TKeyedArray) {
                 $changed = true;
                 $atomic_type = self::replaceItem($codebase, $atomic_type, $key_type, $key, $element_type, $path);
             } elseif ($atomic_type instanceof TArray && !$atomic_type->type_params[1]->isNever()) {

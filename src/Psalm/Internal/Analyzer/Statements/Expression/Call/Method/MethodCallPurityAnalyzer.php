@@ -82,6 +82,8 @@ final class MethodCallPurityAnalyzer
      * Whether mutations of the receiver's own state are fine for the caller: the receiver is
      * pure-compatible or external-mutation-free, so nobody else can see it change. `$this` never
      * is, even where its type is reference-free: mutating it mutates the caller's own instance.
+     *
+     * @psalm-capabilities read-props
      */
     public static function receiverAllowsInternalMutations(
         StatementsAnalyzer $statements_analyzer,
@@ -116,6 +118,7 @@ final class MethodCallPurityAnalyzer
      * with $receiver_is_fresh.
      *
      * @return CapabilitySet
+     * @psalm-capabilities read-props
      */
     public static function getMethodCapabilities(
         StatementsAnalyzer $statements_analyzer,
@@ -422,6 +425,7 @@ final class MethodCallPurityAnalyzer
      *
      * @param CapabilitySet $method_capabilities
      * @return CapabilitySet
+     * @psalm-capabilities read-props
      */
     public static function getReceiverCallCapabilities(
         StatementsAnalyzer $statements_analyzer,
@@ -643,7 +647,6 @@ final class MethodCallPurityAnalyzer
             $context,
             $method_storage,
             $stmt->isFirstClassCallable(),
-            $class_storage,
         )) {
             IssueBuffer::maybeAdd(
                 new UnusedMethodCall(
@@ -1007,6 +1010,7 @@ final class MethodCallPurityAnalyzer
                 && !$method_storage->assertions
                 && !$method_storage->if_true_assertions
                 && !$result->has_unmemoizable_call
+                && ExpressionIdentifier::getRememberedMethodCallArgumentsId($stmt, $context, $codebase) !== null
             ) {
                 $stmt->setAttribute('memoizable', true);
 
@@ -1545,6 +1549,10 @@ final class MethodCallPurityAnalyzer
             // a private property of a parent class, declared there or in a trait it uses, which a method of the parent
             // class writes
             foreach ($class_storage->parent_classes as $parent_class) {
+                if (!$codebase->classlike_storage_provider->has($parent_class)) {
+                    continue;
+                }
+
                 $parent_storage = $codebase->classlike_storage_provider->get($parent_class);
 
                 if (isset($parent_storage->declaring_property_ids[$name])) {
@@ -1615,7 +1623,7 @@ final class MethodCallPurityAnalyzer
             }
         }
 
-        return $kept_types ? new Union($kept_types) : $declared_type;
+        return $kept_types !== [] ? new Union($kept_types) : $declared_type;
     }
 
     /**

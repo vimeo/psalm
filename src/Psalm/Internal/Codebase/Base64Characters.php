@@ -10,6 +10,7 @@ use PhpParser\Node\Expr\Array_;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Name;
 use PhpParser\Node\Scalar\String_;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Type\TaintKind;
@@ -41,7 +42,10 @@ final class Base64Characters
         | TaintKind::INPUT_HAS_QUOTES
         | TaintKind::INPUT_HTML_ATTRIBUTE
         | TaintKind::INPUT_URL_SCHEME
-        | TaintKind::INPUT_URL_PATH;
+        | TaintKind::INPUT_URL_PATH
+        | TaintKind::INPUT_HEADER
+        | TaintKind::INPUT_SQL
+        | TaintKind::INPUT_SHELL;
 
     /**
      * The taints a call of strtr(), str_replace(), rtrim() or trim() removes from the base64 it is given, keeping the
@@ -62,7 +66,9 @@ final class Base64Characters
             return [0, 0];
         }
 
-        $taints = PatternCharacters::getTaintsNotIn($characters[0]);
+        $taints = PatternCharacters::getTaintsOfTextNotIn($characters[0])
+            | PatternCharacters::getTaintsNotIn($characters[0])
+            | (PatternCharacters::isShellArgument($characters[0]) ? TaintKind::INPUT_SHELL : 0);
 
         return [
             (($taints & TaintKind::INPUT_FILE) !== 0 ? TaintKind::INPUT_FILE | TaintKind::SHADOW_FILE : 0)
@@ -83,19 +89,15 @@ final class Base64Characters
         string $function_id,
         array $args,
     ): ?array {
-        if (array_any($args, static fn(Arg $arg): bool => $arg->unpack || $arg->name !== null)) {
+        if (array_any($args, static fn(Arg $arg): bool => $arg->unpack)) {
             return null;
         }
 
-        $values = [];
-        foreach ($args as $arg) {
-            $values[] = $arg->value;
-        }
-
-        $count = count($values);
-        $first = $values[0] ?? null;
-        $second = $values[1] ?? null;
-        $third = $values[2] ?? null;
+        $count = count($args);
+        $args = ArgumentsAnalyzer::getCallMapArgs($function_id, $args);
+        $first = ($args[0] ?? null)?->value;
+        $second = ($args[1] ?? null)?->value;
+        $third = ($args[2] ?? null)?->value;
 
         if ($first === null || $second === null) {
             return null;

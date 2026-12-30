@@ -8,7 +8,9 @@ use PhpParser;
 use PhpParser\NodeFinder;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\NodeTypeProvider;
+use Psalm\Type\Union;
 
+use function array_any;
 use function array_intersect_key;
 use function array_key_last;
 use function array_keys;
@@ -77,6 +79,7 @@ final class ScopeAnalyzer
      *                          switches always match is not known, or is what an earlier analysis said (another pass
      *                          of a loop around them, another class using the trait)
      * @return list<string> the ACTION_* constants
+     * @psalm-capabilities read-props
      */
     public static function getControlActions(
         array $stmts,
@@ -148,6 +151,7 @@ final class ScopeAnalyzer
      *
      * @param array<PhpParser\Node> $stmts
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getActions(
         array $stmts,
@@ -221,7 +225,7 @@ final class ScopeAnalyzer
 
         // a call of a function that always exits is an exit itself
         $exits = $stmt->expr instanceof PhpParser\Node\Expr\Throw_
-            || $nodes?->getType($stmt->expr)?->isNever();
+            || self::neverReturns($nodes?->getType($stmt->expr));
 
         return [$exits ? self::ACTION_END : self::ACTION_NONE => true];
     }
@@ -233,7 +237,7 @@ final class ScopeAnalyzer
     private static function getReturnActions(PhpParser\Node\Stmt\Return_ $stmt, ?NodeDataProvider $nodes): array
     {
         // don't consider a return if the expression never returns (e.g. a throw inside a short closure)
-        $exits = $stmt->expr && $nodes?->getType($stmt->expr)?->isNever();
+        $exits = $stmt->expr && self::neverReturns($nodes?->getType($stmt->expr));
 
         return [$exits ? self::ACTION_END : self::ACTION_RETURN => true];
     }
@@ -259,6 +263,7 @@ final class ScopeAnalyzer
 
     /**
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getIfActions(
         PhpParser\Node\Stmt\If_ $stmt,
@@ -288,6 +293,7 @@ final class ScopeAnalyzer
 
     /**
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getSwitchActions(
         PhpParser\Node\Stmt\Switch_ $stmt,
@@ -329,6 +335,7 @@ final class ScopeAnalyzer
 
     /**
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getLoopActions(
         PhpParser\Node\Stmt\Foreach_|PhpParser\Node\Stmt\For_|PhpParser\Node\Stmt\While_|PhpParser\Node\Stmt\Do_ $stmt,
@@ -388,6 +395,7 @@ final class ScopeAnalyzer
 
     /**
      * @return array<string, true>
+     * @psalm-capabilities read-props
      */
     private static function getTryActions(
         PhpParser\Node\Stmt\TryCatch $stmt,
@@ -429,17 +437,23 @@ final class ScopeAnalyzer
      */
     public static function onlyThrowsOrExits(NodeTypeProvider $type_provider, array $stmts): bool
     {
-        foreach ($stmts as $stmt) {
-            if ($stmt instanceof PhpParser\Node\Stmt\Expression
+        return array_any(
+            $stmts,
+            static fn(PhpParser\Node $stmt): bool => $stmt instanceof PhpParser\Node\Stmt\Expression
                 && ($stmt->expr instanceof PhpParser\Node\Expr\Exit_
                     || $stmt->expr instanceof PhpParser\Node\Expr\Throw_
-                    || $type_provider->getType($stmt->expr)?->isNever())
-            ) {
-                return true;
-            }
-        }
+                    || self::neverReturns($type_provider->getType($stmt->expr))),
+        );
+    }
 
-        return false;
+    /**
+     * Whether an expression of the type never returns: PHP doesn't check what only a docblock says has no value
+     *
+     * @psalm-pure
+     */
+    public static function neverReturns(?Union $type): bool
+    {
+        return $type !== null && $type->isNever() && !$type->kind_from_docblock;
     }
 
     /**

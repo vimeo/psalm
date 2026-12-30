@@ -12,6 +12,7 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentMapPopulator;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\BuiltinCallArguments;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
@@ -24,7 +25,7 @@ use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
-use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -56,7 +57,8 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
-use function array_slice;
+use function array_filter;
+use function array_values;
 use function count;
 use function explode;
 use function in_array;
@@ -152,9 +154,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         if ($fq_class_name === 'Closure'
             && $method_name_lc === 'call'
             && !$stmt->isFirstClassCallable()
-            && isset($args[0])
-            && !$args[0]->unpack
-            && $args[0]->name === null
+            && ($new_this_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'newThis')) !== null
+            // it is analysed first
+            && ($new_this_arg === ($args[0] ?? null)
+                || !BuiltinCallArguments::dependOnTheirOrder($statements_analyzer, $args))
         ) {
             MethodCallProhibitionAnalyzer::checkForbidden(
                 $statements_analyzer,
@@ -163,7 +166,16 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
 
-            return self::analyzeClosureCall($statements_analyzer, $stmt, $args, $context);
+            return self::analyzeClosureCall(
+                $statements_analyzer,
+                $stmt,
+                $new_this_arg->value,
+                array_values(array_filter(
+                    $args,
+                    static fn(PhpParser\Node\Arg $arg): bool => $arg !== $new_this_arg,
+                )),
+                $context,
+            );
         }
 
         $source = $statements_analyzer->getSource();
@@ -258,9 +270,8 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             );
         }
 
-        // a template (or intersection) receiver keeps `static` as declared, which the return type expansion resolves;
-        // so does one the method is not of (a `@mixin` user), as the arguments are checked with the method's class,
-        // and the class using a trait the call is in, whose closures every class using it shares
+        // a template (or intersection) receiver keeps `static` as declared, which the return type expansion resolves,
+        // and so does the class using a trait the call is in, whose closures every class using it shares
         if ($static_type instanceof TNamedObject
             && !$static_type->extra_types
             && (strtolower($static_type->value) === strtolower($method_id->fq_class_name)
@@ -285,6 +296,11 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             }
 
             $template_result->static_class_is_final = $static_class_is_final;
+        } elseif ($mixin_user_class !== null) {
+            // what a closure argument is given is an object of the mixin, whether __call() forwards the call to one or
+            // the object runs the method as the mixin
+            $template_result->static_class_type = $lhs_type_part;
+            $template_result->static_class_is_final = $class_storage->final;
         }
 
         // what is read from a `*` receiver is as unknown as the receiver, and what is written to it is never
@@ -395,7 +411,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $return_type_candidate = $return_type_candidate->setProperties(['reference_free' => true]);
         }
 
-        $in_call_map = InternalCallMapHandler::inCallMap((string) ($declaring_method_id ?? $method_id));
+        $in_call_map = Methods::isInCallMap($codebase->classlike_storage_provider, $declaring_method_id ?? $method_id);
 
         // a closure of the method (`$o->m(...)`) gives the same access to it as a call
         if ($in_call_map) {
@@ -405,6 +421,12 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $name_location,
                 $statements_analyzer->getSuppressedIssues(),
                 $stmt_name->name,
+            );
+            MethodCallProhibitionAnalyzer::checkDeprecated(
+                $statements_analyzer,
+                $method_id,
+                $name_location,
+                $statements_analyzer->getSuppressedIssues(),
             );
             MethodCallProhibitionAnalyzer::checkForbidden(
                 $statements_analyzer,
@@ -430,7 +452,12 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         if ($method_storage) {
-            GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
+            GlobalAnalyzer::readGlobalsWrittenBy(
+                $statements_analyzer,
+                $context,
+                $method_storage,
+                $stmt->getArgs(),
+            );
         }
 
         if (!$in_call_map) {
@@ -999,22 +1026,21 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
      * like `$closure(...$args)`, and what the closure writes to its `$this` is written to `$newThis`,
      * which costs what writing it as a receiver would.
      *
-     * @param non-empty-list<PhpParser\Node\Arg> $args
+     * @param list<PhpParser\Node\Arg> $args those after $newThis
      */
     private static function analyzeClosureCall(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\MethodCall $stmt,
+        PhpParser\Node\Expr $new_this,
         array $args,
         Context $context,
     ): Union {
-        $new_this = $args[0]->value;
-
         $was_inside_call = $context->inside_call;
         $context->inside_call = true;
         ExpressionAnalyzer::analyze($statements_analyzer, $new_this, $context);
         $context->inside_call = $was_inside_call;
 
-        $return_type = self::analyzeAsFunctionCall($statements_analyzer, $stmt, array_slice($args, 1), $context);
+        $return_type = self::analyzeAsFunctionCall($statements_analyzer, $stmt, $args, $context);
 
         $closure_type = $statements_analyzer->node_data->getType($stmt->var);
 

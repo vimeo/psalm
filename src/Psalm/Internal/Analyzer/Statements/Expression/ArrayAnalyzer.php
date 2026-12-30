@@ -8,11 +8,13 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
+use Psalm\Internal\Codebase\InterpreterArguments;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -58,6 +60,7 @@ use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_filter;
 use function array_map;
 use function array_push;
@@ -69,6 +72,7 @@ use function ctype_digit;
 use function filter_var;
 use function is_int;
 use function is_string;
+use function preg_match;
 use function substr;
 
 use const FILTER_VALIDATE_INT;
@@ -83,6 +87,8 @@ final class ArrayAnalyzer
      * How many arrays are built at most, one for each shape kept apart in the arrays unpacked
      */
     public const MAX_SHAPE_COMBINATIONS = 64;
+
+    public const READ_ONLY_REF_ARRAY_ATTRIBUTE = 'psalm_read_only_ref_array';
 
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -100,12 +106,23 @@ final class ArrayAnalyzer
 
         $array_creation_info = new ArrayCreationInfo();
         $array_creation_info->is_command = $stmt->hasAttribute(ShellCommandTaints::COMMAND_ATTRIBUTE);
+        $array_creation_info->is_read_only_ref_array =
+            $stmt->getAttribute(self::READ_ONLY_REF_ARRAY_ATTRIBUTE) === true;
 
         // the array built with each shape kept apart in the arrays unpacked, once one has such shapes
         $shape_creation_infos = null;
 
-        foreach ($stmt->items as $item) {
+        foreach ($stmt->items as $offset => $item) {
             if ($item->unpack) {
+                if ($offset > 1 && isset($stmt->items[1]) && !$array_creation_info->is_command) {
+                    $array_creation_info->is_command = self::runsScript(
+                        $statements_analyzer,
+                        $array_creation_info,
+                        $stmt->items[0],
+                        $stmt->items[1],
+                    );
+                }
+
                 $shape_creation_infos = self::analyzeUnpackedArrayItem(
                     $statements_analyzer,
                     $context,
@@ -141,6 +158,39 @@ final class ArrayAnalyzer
         );
 
         return true;
+    }
+
+    /**
+     * Whether the array is the command of an interpreter running a script, given to a call or not: its next arguments
+     * aren't run
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function runsScript(
+        StatementsAnalyzer $statements_analyzer,
+        ArrayCreationInfo $array_creation_info,
+        PhpParser\Node\ArrayItem $program,
+        PhpParser\Node\ArrayItem $script,
+    ): bool {
+        $items = $array_creation_info->property_types;
+
+        if (!$statements_analyzer->getTaintFlowGraphWithSuppressed()
+            || $program->unpack
+            || $program->key
+            || $script->unpack
+            || $script->key
+            || !isset($items[0], $items[1])
+            || array_any(
+                ConcatAnalyzer::getLiteralPrefixes($statements_analyzer, $script->value),
+                static fn(string $prefix): bool => preg_match('/^[-+]/', $prefix) === 1,
+            )
+        ) {
+            return false;
+        }
+
+        $list = TKeyedArray::make($items, null, [Type::getInt(), Type::getMixed()]);
+
+        return $list instanceof TKeyedArray && InterpreterArguments::runsScript($list);
     }
 
     /**
@@ -263,6 +313,11 @@ final class ArrayAnalyzer
                     || $atomic_key_type instanceof TTypeVariable
                     || self::isArrayKey($atomic_key_type, $codebase)
                 ) {
+                    continue;
+                }
+
+                if ($atomic_key_type instanceof TNever) {
+                    ExpressionAnalyzer::reportNoValue($statements_analyzer, $written_key_type, $stmt, 'offset');
                     continue;
                 }
 
@@ -609,7 +664,8 @@ final class ArrayAnalyzer
         if ($statements_analyzer->data_flow_graph) {
             $array_creation_info->unpacked_nodes[] = [
                 DataFlowNode::getForAssignment(
-                    'array',
+                    // a literal analyzed more than once, as in a `finally`, has a node for each lowest key
+                    $min_int_key !== null ? 'array[' . DataFlowGraph::getIntKeyFrom($min_int_key) . ']' : 'array',
                     new CodeLocation($statements_analyzer, $item->value),
                 ),
                 $unpacked_array_type->parent_nodes,
@@ -619,6 +675,25 @@ final class ArrayAnalyzer
         }
 
         return $next_shape_creation_infos;
+    }
+
+    /**
+     * Taking a reference to a variable creates it as null where it isn't defined
+     */
+    private static function defineReferencedVariable(Context $context, string $var_id): void
+    {
+        $type = $context->vars_in_scope[$var_id] ?? null;
+
+        if ($type === null) {
+            $context->vars_in_scope[$var_id] = isset($context->vars_possibly_in_scope[$var_id])
+                ? Type::getMixed()
+                : Type::getNull();
+        } elseif ($type->possibly_undefined || $type->possibly_undefined_from_try) {
+            $context->vars_in_scope[$var_id] = $context->check_variables
+                ? Type::combineUnionTypes($type->setPossiblyUndefined(false, false), Type::getNull())
+                // extract() or the including scope may have defined it
+                : Type::getMixed()->setParentNodes($type->parent_nodes);
+        }
     }
 
     /**
@@ -727,16 +802,22 @@ final class ArrayAnalyzer
             );
 
             if ($var_id) {
-                if (isset($context->vars_in_scope[$var_id])) {
-                    $context->removeDescendents(
-                        $var_id,
-                        $context->vars_in_scope[$var_id],
-                        null,
-                        $statements_analyzer,
-                    );
-                }
+                if ($array_creation_info->is_read_only_ref_array) {
+                    if ($item->value instanceof PhpParser\Node\Expr\Variable) {
+                        self::defineReferencedVariable($context, $var_id);
+                    }
+                } else {
+                    if (isset($context->vars_in_scope[$var_id])) {
+                        $context->removeDescendents(
+                            $var_id,
+                            $context->vars_in_scope[$var_id],
+                            null,
+                            $statements_analyzer,
+                        );
+                    }
 
-                $context->vars_in_scope[$var_id] = Type::getMixed();
+                    $context->vars_in_scope[$var_id] = Type::getMixed();
+                }
             }
         }
 
@@ -808,7 +889,8 @@ final class ArrayAnalyzer
             $graph->addPath($parent_node, $item_node, $path_type, $added_taints, $removed_taints);
         }
 
-        $array_creation_info->parent_taint_nodes += [$item_node->id => $item_node];
+        // `+=` would copy the nodes of all the items before this one
+        $array_creation_info->parent_taint_nodes[$item_node->id] ??= $item_node;
     }
 
     /**
@@ -1354,18 +1436,27 @@ final class ArrayAnalyzer
             }
 
             if (!$unpacked_atomic_type->isIterable($codebase)) {
-                IssueBuffer::maybeAdd(
-                    $iterable_part_count !== 0
-                        ? new PossiblyInvalidOperand(
-                            "Cannot use spread operator on possibly non-iterable type {$unpacked_array_type->getId()}",
-                            new CodeLocation($statements_analyzer, $item->value),
-                        )
-                        : new InvalidOperand(
-                            "Cannot use spread operator on non-iterable type {$unpacked_array_type->getId()}",
-                            new CodeLocation($statements_analyzer, $item->value),
-                        ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
+                if ($unpacked_atomic_type instanceof TNever) {
+                    ExpressionAnalyzer::reportNoValue(
+                        $statements_analyzer,
+                        $unpacked_array_type,
+                        $item->value,
+                        'spread',
+                    );
+                } else {
+                    $type_id = $unpacked_array_type->getId();
+                    $location = new CodeLocation($statements_analyzer, $item->value);
+
+                    IssueBuffer::maybeAdd(
+                        $iterable_part_count !== 0
+                            ? new PossiblyInvalidOperand(
+                                "Cannot use spread operator on possibly non-iterable type $type_id",
+                                $location,
+                            )
+                            : new InvalidOperand("Cannot use spread operator on non-iterable type $type_id", $location),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
 
                 // a value whose type rules out a Traversable throws: it overwrites no key and moves no offset
                 if (!$unpacked_atomic_type instanceof TMixed
@@ -1415,7 +1506,7 @@ final class ArrayAnalyzer
                         }
                     }
 
-                    if (!$array_key_types) {
+                    if ($array_key_types === []) {
                         continue;
                     }
 
@@ -1446,7 +1537,7 @@ final class ArrayAnalyzer
                         }
                     }
 
-                    if (!$int_key_types) {
+                    if ($int_key_types === []) {
                         continue;
                     }
 
