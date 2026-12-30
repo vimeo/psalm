@@ -223,6 +223,14 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         if ($assertion instanceof ArrayKeyExists) {
+            // as for isset(), an item that an array the loop fills doesn't have yet is unknown, not impossible
+            if ($inside_loop && $existing_var_type->hasType('never')) {
+                $existing_var_type = $existing_var_type->getBuilder();
+                $existing_var_type->removeType('never');
+                $existing_var_type->addType(new TMixed(true));
+                $existing_var_type = $existing_var_type->freeze();
+            }
+
             return $existing_var_type->setPossiblyUndefined(false);
         }
 
