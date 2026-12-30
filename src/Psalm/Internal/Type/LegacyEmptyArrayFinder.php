@@ -63,7 +63,9 @@ final class LegacyEmptyArrayFinder
                 }
 
                 continue;
-            } elseif ($tag_name === 'type' || str_contains($tag_name, 'template')) {
+            }
+
+            if ($tag_name === 'type' || str_contains($tag_name, 'template')) {
                 // the type follows the name of the alias or template, and `=`, `of`, `as` or `super`
                 $name = self::matchAt('/[\w\\\\]+\s*(?:(?:=|of\s|as\s|super\s)\s*)?/A', $docblock, $offset);
 
