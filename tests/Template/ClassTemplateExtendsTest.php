@@ -4441,6 +4441,47 @@ final class ClassTemplateExtendsTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'propertyTheClassDeclaresWrittenOnAnObjectWithoutTypeArgumentsTakesTheBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        public array $items = [];
+                    }
+
+                    function write(Box $box): void {
+                        $box->items = [1, "a"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTypeArguments'],
+                'php_version' => '8.0',
+            ],
+            'propertyReadBackAfterAWriteThroughASetHookOnAnObjectWithoutTypeArgumentsTakesTheBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Hooked {
+                        /** @var list<T> */
+                        public array $data = [] {
+                            set(array $value) {
+                                /** @var list<T> $value */
+                                $this->data = $value;
+                            }
+                        }
+                    }
+
+                    function make(): Hooked {
+                        return new Hooked();
+                    }
+
+                    $p = make();
+                    $p->data = [1];
+                    $y = $p->data;',
+                'assertions' => [
+                    '$y===' => 'list<mixed>',
+                ],
+                'ignored_issues' => ['MissingTypeArguments'],
+                'php_version' => '8.4',
+            ],
             'composedParentArgumentBindsInheritedProperty' => [
                 'code' => '<?php
                     /** @template T */
@@ -10482,6 +10523,26 @@ final class ClassTemplateExtendsTest extends TestCase
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:45',
                 'error_levels' => [],
+            ],
+            'templateOfTheClassWrittenOnThisInAPropertyHookIsStillChecked' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var T */
+                        public mixed $value {
+                            set(mixed $value) {
+                                $this->value = 1;
+                            }
+                        }
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->value = $value;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:48',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'templateOfTheClassWrittenInsideAnArgumentOfATemplateBoundedByAnotherTemplateIsStillChecked' => [
                 'code' => '<?php

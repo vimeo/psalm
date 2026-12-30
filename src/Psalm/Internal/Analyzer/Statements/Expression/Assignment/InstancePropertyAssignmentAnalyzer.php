@@ -2645,11 +2645,12 @@ final class InstancePropertyAssignmentAnalyzer
                 $class_storage->final,
             );
             $read_type = Methods::localizeType($codebase, $read_type, $fq_class_name, $declaring_property_class);
-            if ($lhs_type_part instanceof TGenericObject) {
+            $read_type_part = self::withTypeArguments($lhs_type_part, $class_storage);
+            if ($read_type_part !== null) {
                 $read_type = AtomicPropertyFetchAnalyzer::localizePropertyType(
                     $codebase,
                     $read_type,
-                    $lhs_type_part,
+                    $read_type_part,
                     $class_storage,
                     $declaring_class_storage,
                     null,
@@ -3056,12 +3057,23 @@ final class InstancePropertyAssignmentAnalyzer
             }
         }
 
+        return self::withTypeArguments($lhs_type_part, $class_storage);
+    }
+
+    /**
+     * The object with its type arguments: an object without them has the bounds of its own class's templates, in terms
+     * of which it extends the class declaring the property
+     *
+     * @psalm-pure
+     */
+    private static function withTypeArguments(
+        TNamedObject $lhs_type_part,
+        ClassLikeStorage $class_storage,
+    ): ?TGenericObject {
         if ($lhs_type_part instanceof TGenericObject) {
             return $lhs_type_part;
         }
 
-        // an object without type arguments has the bounds of its own class's templates, in terms of which it extends
-        // the class declaring the property
         $template_types = $class_storage->getClassTemplateTypes();
 
         return $template_types !== [] ? new TGenericObject($lhs_type_part->value, $template_types) : null;
