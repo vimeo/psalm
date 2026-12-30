@@ -64,10 +64,10 @@ abstract class PsalmMcpEndToEndTestCase extends PsalmEndToEndTestCase
     PHP;
 
     /** @var resource|null */
-    protected $process = null;
+    protected $process;
 
     /** @var resource|closed-resource|null */
-    protected $stdin = null;
+    protected $stdin;
 
     /** @var array{1?: resource} */
     protected array $pipes = [];
