@@ -782,12 +782,7 @@ abstract class Type
             ]);
         } elseif (($type_1 instanceof RecursiveUnion || $type_2 instanceof RecursiveUnion)
             && !($overwrite_empty_array && $overwrite_array_values)
-            && ($recursive_union = TypeCombiner::combineRecursive(
-                $type_1,
-                $type_2,
-                $codebase,
-                $allow_mixed_union,
-            )) !== null
+            && ($recursive_union = TypeCombiner::combineRecursive($type_1, $type_2, $codebase)) !== null
         ) {
             $combined_type = $recursive_union;
         } elseif (self::holdsLiteral($type_1, $type_2, $literal_limit)

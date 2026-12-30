@@ -506,7 +506,7 @@ final class TypeExpander
                 'from_docblock' => $return_type->from_docblock,
                 'possibly_undefined' => $return_type->possibly_undefined,
                 'parent_nodes' => $return_type->parent_nodes,
-            ], !Union::holdMixed($recursive_parts));
+            ]);
         }
 
         $recursive_type = $this->evaluate_class_constants && self::$expanding_aliases !== []

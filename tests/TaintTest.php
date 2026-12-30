@@ -18102,21 +18102,6 @@ final class TaintTest extends TestCase
                     Runner::run(Runner::get(), (string) $_GET['a']);
                     PHP,
             ],
-            'recursiveTypeAliasBesideMixedPassedToMixed' => [
-                'code' => <<<'PHP'
-                    <?php
-                    /** @psalm-type Tuple = array{0: string, 1?: array<string, mixed>, 2?: array<Tuple>} */
-                    final class A {
-                        /** @param Tuple $tuple */
-                        public function f(array $tuple): void {
-                            g($tuple);
-                        }
-                    }
-                    function g(mixed $value): void {
-                        echo gettype($value);
-                    }
-                    PHP,
-            ],
             'untaintedRecursiveFunction' => [
                 'code' => '<?php
                     function f(string $s, int $depth): string {

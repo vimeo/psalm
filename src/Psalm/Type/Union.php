@@ -17,7 +17,6 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TTypeAlias;
 
-use function array_any;
 use function array_keys;
 use function array_values;
 use function implode;
@@ -67,20 +66,19 @@ class Union implements TypeNode
 
     /**
      * A union of recursive aliases, and possibly other types, that is unfolded when its atomic types are read. With a
-     * mixed part, or only never ones, it is the union of that part, so a recursive union is neither. Without
-     * $mixed_absorbs, the mixed part stays next to the others, as in a union of values.
+     * mixed part, or only never ones, it is the union of that part, so a recursive union is neither.
      *
      * @internal
      * @param non-empty-list<Atomic> $parts
      * @param TProperties $properties
      * @psalm-pure
      */
-    public static function makeRecursive(array $parts, array $properties = [], bool $mixed_absorbs = true): self
+    public static function makeRecursive(array $parts, array $properties = []): self
     {
         $parts_by_id = [];
 
         foreach ($parts as $part) {
-            if ($mixed_absorbs && $part instanceof TMixed) {
+            if ($part instanceof TMixed) {
                 return new self([$part], $properties);
             }
 
@@ -115,29 +113,13 @@ class Union implements TypeNode
     }
 
     /**
-     * Whether a recursive union of these parts was made without $mixed_absorbs: so is the one its parts are replaced in
-     *
-     * @internal
-     * @param list<Atomic> $parts
-     * @psalm-pure
-     */
-    public static function holdMixed(array $parts): bool
-    {
-        return array_any($parts, static fn(Atomic $part): bool => $part instanceof TMixed);
-    }
-
-    /**
      * @internal
      * @param non-empty-list<Atomic> $parts
      * @psalm-mutation-free
      */
     public function setRecursiveParts(array $parts): self
     {
-        return self::makeRecursive(
-            $parts,
-            $this->getNonDefaultProperties(),
-            !self::holdMixed($this->getRecursiveParts() ?? []),
-        );
+        return self::makeRecursive($parts, $this->getNonDefaultProperties());
     }
 
     /**

@@ -2462,64 +2462,6 @@ final class TypeAnnotationTest extends TestCase
                     (new Item())->add(['item' => new Special(), 'next' => ['item' => new Item()]]);
                     PHP,
             ],
-            'recursiveTypeAliasBesideMixedIsUnfoldedOneLevelAtATime' => [
-                'code' => <<<'PHP'
-                    <?php
-                    /** @psalm-type Tree = array{a: array<string, mixed>, b?: array<string, Tree>} */
-                    final class Trees {
-                        /** @return Tree */
-                        public static function get(): array { return ['a' => []]; }
-                    }
-                    $values = [];
-                    foreach (Trees::get() as $values) {}
-                    $value = $values['c'] ?? null;
-                    PHP,
-                'assertions' => [
-                    '$values===' => 'array<string, Trees::Tree|mixed>',
-                    '$value===' => 'array{a: array<string, mixed>, b?: array<string, Trees::Tree>}|mixed|null',
-                ],
-                'ignored_issues' => ['MixedAssignment'],
-            ],
-            'mixedAbsorbsARecursiveTypeAliasInAColumnOfDifferentRows' => [
-                'code' => <<<'PHP'
-                    <?php
-                    /** @psalm-type Tree = array{node?: Tree} */
-                    final class Row {
-                        public mixed $node = null;
-                        /** @return Tree */
-                        public static function tree(): array { return []; }
-                    }
-                    $nodes = array_column([Row::tree(), new Row()], 'node');
-                    PHP,
-                'assertions' => ['$nodes===' => 'list<mixed>'],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
-            'recursiveTypeAliasBesideMixedIsKeptWhenTheTypesNextToItAreReplaced' => [
-                'code' => <<<'PHP'
-                    <?php
-                    /** @psalm-type Tree = array{node?: Tree} */
-                    final class Trees {
-                        /** @return Tree */
-                        public static function get(): array { return []; }
-                    }
-                    /**
-                     * @template T
-                     * @param T $value
-                     * @return T
-                     */
-                    function same($value) { return $value; }
-                    /** @var mixed $mixed */
-                    $mixed = 1;
-                    $nodes = array_column([Trees::get(), ['node' => $mixed], ['node' => [new Trees()]]], 'node');
-                    $same = same($nodes);
-                    PHP,
-                'assertions' => [
-                    '$nodes===' => 'list<Trees::Tree|list{Trees}|mixed>',
-                    '$same===' => 'list<Trees::Tree|list{Trees}|mixed>',
-                ],
-                'ignored_issues' => ['MixedAssignment'],
-            ],
             'recursiveTypeAliasRefusedForStaticIsMixed' => [
                 'code' => <<<'PHP'
                     <?php
