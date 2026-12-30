@@ -1678,7 +1678,7 @@ final class HardcodedSecretSearch
         $value = (string) preg_replace_callback(
             '/' . self::FIELD_LABEL . '(?=' . self::FORMAT_SPECIFIER . ($is_followed ? '|\z' : '') . ')/u',
             static function (array $matches): string {
-                $label = $matches[0] ?? '';
+                $label = $matches[0];
 
                 return preg_match(self::BASE64_KEY_END, $label) === 1 ? $label : '';
             },
