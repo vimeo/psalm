@@ -18,6 +18,7 @@ use Psalm\Internal\Codebase\InterpreterArguments;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -790,6 +791,7 @@ final class ArrayAnalyzer
         if ($item->byRef) {
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $item->value);
             AssignmentAnalyzer::checkGlobalsWrite($statements_analyzer, $item->value);
+            PropertyWrites::record($statements_analyzer, $context, $item->value);
 
             if ($item->value instanceof PhpParser\Node\Expr\PropertyFetch) {
                 ArgumentsAnalyzer::handleByRefPropertyFetch($statements_analyzer, $context, $item->value);

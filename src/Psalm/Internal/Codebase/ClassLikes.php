@@ -84,6 +84,8 @@ use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_pop;
+use function array_push;
 use function array_values;
 use function count;
 use function explode;
@@ -3596,6 +3598,30 @@ final class ClassLikes
         } catch (InvalidArgumentException) {
             return null;
         }
+    }
+
+    /**
+     * The class-likes extending or implementing the class-like, directly or through others
+     *
+     * @return array<lowercase-string, ClassLikeStorage>
+     * @psalm-mutation-free
+     */
+    public function getDescendants(string $fq_class_name): array
+    {
+        $descendants = [];
+        $names = array_keys($this->getStorageFor($fq_class_name)->dependent_classlikes ?? []);
+
+        while ($names !== []) {
+            $name = array_pop($names);
+            $storage = isset($descendants[$name]) ? null : $this->getStorageFor($name);
+
+            if ($storage !== null) {
+                $descendants[$name] = $storage;
+                array_push($names, ...array_keys($storage->dependent_classlikes));
+            }
+        }
+
+        return $descendants;
     }
 
     /**

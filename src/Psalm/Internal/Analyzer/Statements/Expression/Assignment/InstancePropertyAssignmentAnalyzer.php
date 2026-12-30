@@ -36,6 +36,7 @@ use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
@@ -1843,6 +1844,8 @@ final class InstancePropertyAssignmentAnalyzer
 
             $context->inside_general_use = $was_inside_general_use;
         }
+
+        PropertyWrites::record($statements_analyzer, $context, $stmt, $assignment_value_type, $prop_name);
 
         $lhs_type = $statements_analyzer->node_data->getType($stmt->var);
 
