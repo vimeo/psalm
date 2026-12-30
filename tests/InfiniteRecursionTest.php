@@ -510,6 +510,50 @@ final class InfiniteRecursionTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'callInTheOperandOfAThrow' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public function loop(): never { throw $this->loop(); }
+                    }
+                    PHP,
+                'error_message' => 'InfiniteRecursion - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:43',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callInTheOperandOfAnExit' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public function loop(): int { exit($this->loop()); }
+                    }
+                    PHP,
+                'error_message' => 'InfiniteRecursion - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:40',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callOnTheLeftOfAnOrWithAThrowOnTheRight' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public function loop(): bool { return $this->loop() || throw new Exception(); }
+                    }
+                    PHP,
+                'error_message' => 'InfiniteRecursion - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:43',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callOnTheLeftOfACoalesceWithAThrowOnTheRight' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public function loop(): ?int { return $this->loop() ?? throw new Exception(); }
+                    }
+                    PHP,
+                'error_message' => 'InfiniteRecursion - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:43',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'callAfterAClosureThatThrows' => [
                 'code' => <<<'PHP'
                     <?php

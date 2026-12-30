@@ -176,7 +176,32 @@ final class InfiniteRecursionAnalyzer
         bool $caught,
         ?Expr $call,
     ): bool {
+        return self::stopsOrReachesCall($statements_analyzer, $node, $caught, $call) === true;
+    }
+
+    /**
+     * Whether the node, evaluated in PHP's order, may stop before the call (true), reaches the call first (false), or
+     * does neither (null). The operands of a throw, an exit or a call run before it.
+     */
+    private static function stopsOrReachesCall(
+        StatementsAnalyzer $statements_analyzer,
+        Node $node,
+        bool $caught,
+        ?Expr $call,
+    ): ?bool {
         if ($node instanceof Node\FunctionLike || $node instanceof Stmt\ClassLike) {
+            return null;
+        }
+
+        foreach (self::getSubNodes($node) as $sub_node) {
+            $result = self::stopsOrReachesCall($statements_analyzer, $sub_node, $caught, $call);
+
+            if ($result !== null) {
+                return $result;
+            }
+        }
+
+        if ($node === $call) {
             return false;
         }
 
@@ -184,19 +209,12 @@ final class InfiniteRecursionAnalyzer
             || $node instanceof Expr\Exit_
             || ($caught && $node instanceof Expr\Include_)
             || ($node instanceof Expr\CallLike
-                && $node !== $call
                 && ($caught || $statements_analyzer->node_data->getType($node)?->isNever() === true))
         ) {
             return true;
         }
 
-        foreach (self::getSubNodes($node) as $sub_node) {
-            if (self::mayStop($statements_analyzer, $sub_node, $caught, $call)) {
-                return true;
-            }
-        }
-
-        return false;
+        return null;
     }
 
     /**
