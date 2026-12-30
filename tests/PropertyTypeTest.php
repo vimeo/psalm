@@ -9956,6 +9956,29 @@ final class PropertyTypeTest extends TestCase
                     '$a->b' => 'string',
                 ],
             ],
+            'propertyOfATemplateWithoutBound' => [
+                'code' => '<?php
+                    final class Row {
+                        public int $id = 0;
+                    }
+
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param T $a
+                     * @param U $b
+                     * @param T&Row $c
+                     * @param T|Row $d
+                     */
+                    function set($a, $b, $c, $d): void {
+                        $a->id = 1;
+                        $b->id = 1;
+                        $c->id = 1;
+                        $d->id = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedPropertyAssignment'],
+            ],
             'getPropertiesOfSimpleXmlElement' => [
                 'code' => '<?php
                     $a = new SimpleXMLElement("<person><child role=\"son\"></child></person>");
@@ -16855,6 +16878,46 @@ final class PropertyTypeTest extends TestCase
                     $a = "hello";
                     $a->foo = "bar";',
                 'error_message' => 'InvalidPropertyAssignment',
+            ],
+            'propertyOfATemplateWithoutBoundOrAnInt' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|int $a
+                     */
+                    function set($a): void {
+                        $a->id = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyAssignment',
+                'error_levels' => ['MixedPropertyAssignment'],
+            ],
+            'propertyOfATemplateWithoutBoundOrNull' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|null $a
+                     */
+                    function set($a): void {
+                        $a->id = 1;
+                    }',
+                'error_message' => 'PossiblyNullPropertyAssignment',
+                'error_levels' => ['MixedPropertyAssignment'],
+            ],
+            'wrongValueForAPropertyOfATemplateWithoutBoundOrAClass' => [
+                'code' => '<?php
+                    final class Row {
+                        public int $id = 0;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T|Row $a
+                     */
+                    function set($a): void {
+                        $a->id = "x";
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+                'error_levels' => ['MixedPropertyAssignment'],
             ],
             'badFetch' => [
                 'code' => '<?php
