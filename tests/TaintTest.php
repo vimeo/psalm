@@ -12985,6 +12985,14 @@ final class TaintTest extends TestCase
                         exec("convert page" . $page . ".png");
                     }',
             ],
+            'anchoredPatternMatchedWithItsGroupsComparedToOne' => [
+                'code' => '<?php
+                    $name = (string) $_GET["name"];
+                    if (preg_match("/^([a-z]+)$/D", $name, $matches) !== 1) {
+                        exit;
+                    }
+                    echo $name;',
+            ],
             'anchoredPatternMatchedWithArgumentsGivenByName' => [
                 'code' => '<?php
                     $name = (string) $_GET["name"];
