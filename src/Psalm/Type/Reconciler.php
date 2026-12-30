@@ -2834,7 +2834,8 @@ class Reconciler
 
                             // the object's offset is unknown, only its array alternatives are narrowed; for the
                             // offset of a path that goes on, what the object gives has to be indexable as well
-                            $has_object_array_access = $has_object_part = true;
+                            $has_object_array_access = true;
+                            $has_object_part = true;
 
                             if ($key_parts === []) {
                                 $declared_offset_type = ArrayFetchAnalyzer::getDeclaredOffsetGetType(

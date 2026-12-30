@@ -100,7 +100,8 @@ class Union implements TypeNode
         ksort($parts_by_id);
 
         $union = new RecursiveUnion(array_values($parts_by_id), $properties);
-        $union->id = $union->exact_id = implode('|', array_keys($parts_by_id));
+        $union->id = implode('|', array_keys($parts_by_id));
+        $union->exact_id = $union->id;
         // RecursiveUnion::__get() gives them
         unset(
             $union->types,

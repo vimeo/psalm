@@ -219,7 +219,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     ) {
         $this->file_path = $file_scanner->file_path;
         $this->scan_deep = $file_scanner->will_analyze;
-        $this->aliases = $this->file_storage->aliases = new Aliases();
+        $this->aliases = new Aliases();
+        $this->file_storage->aliases = $this->aliases;
         $this->eventDispatcher = $this->codebase->config->eventDispatcher;
         $this->scan_string_starts = $this->codebase->mayRunTaintAnalysis();
         $this->closure_doc_comments = new SplObjectStorage();

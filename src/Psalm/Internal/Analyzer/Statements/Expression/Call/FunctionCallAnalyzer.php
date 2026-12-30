@@ -1831,10 +1831,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $function_call_info->defined_constants = $dynamic_function_storage->defined_constants;
         } elseif (!$function_call_info->in_call_map || $function_call_info->is_stubbed) {
             try {
-                $function_call_info->function_storage = $function_storage = $codebase_functions->getStorage(
+                $function_call_info->function_storage = $codebase_functions->getStorage(
                     $statements_analyzer,
                     strtolower($function_call_info->function_id),
                 );
+                $function_storage = $function_call_info->function_storage;
 
                 if ($function_storage->overloads !== [] && !$is_first_class_callable) {
                     // when no overload accepts the arguments but the real signature does, the call is the real one
@@ -1848,8 +1849,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     );
 
                     if ($selected_overload !== null) {
-                        $function_call_info->function_storage = $function_storage
-                            = $function_storage->withOverload($selected_overload);
+                        $function_call_info->function_storage = $function_storage->withOverload($selected_overload);
+                        $function_storage = $function_call_info->function_storage;
                     }
                 }
 

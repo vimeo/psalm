@@ -131,7 +131,8 @@ final class PipeAnalyzer
 
                 $placeholders++;
             } elseif ($arg->name !== null) {
-                $has_named = $has_named_or_unpacked = true;
+                $has_named = true;
+                $has_named_or_unpacked = true;
 
                 if ($arg instanceof ArgPlaceholder) {
                     $placeholders++;
