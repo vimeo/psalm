@@ -96,14 +96,7 @@ final class ClassLikeDocblockComment
     public ?string $yield = null;
 
     /**
-     * @var list<array{
-     *     name: string,
-     *     type: string,
-     *     tag: 'property'|'property-read'|'property-write',
-     *     type_start: int,
-     *     type_end: int,
-     *     line_number: int
-     * }>
+     * @var list<array{name: string, type: string, tag: 'property'|'property-read'|'property-write'}>
      */
     public array $properties = [];
 
