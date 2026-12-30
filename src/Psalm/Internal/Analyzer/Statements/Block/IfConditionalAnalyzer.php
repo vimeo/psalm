@@ -16,6 +16,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ConditionIssueFactory;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -1069,7 +1070,11 @@ final class IfConditionalAnalyzer
             )) !== null
         ) {
             $message = ($type->from_docblock ? 'Docblock-defined type ' : 'Type ') . $operand_type->getId()
-                . ' for ' . $operand_id
+                . ' for '
+                . CoalesceAnalyzer::getDisplayName(
+                    $operand_id,
+                    new CodeLocation($statements_analyzer, $compared_stmt),
+                )
                 . ' is ' . ($operand_type->isAlwaysFalsy() ? 'always' : 'never') . ' falsy';
             $dupe_key = $operand_type->getId() . ' falsy';
 
