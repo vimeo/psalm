@@ -82,7 +82,7 @@ final class PowReturnTypeProvider implements FunctionReturnTypeProviderInterface
      */
     private static function getAtomicTypes(?Union $type): array
     {
-        return $type === null || $type->isUnionEmpty() ? [null] : array_values($type->getAtomics());
+        return $type === null || $type->isUnionEmpty() ? [null] : array_values($type->getAtomicTypes());
     }
 
     /**

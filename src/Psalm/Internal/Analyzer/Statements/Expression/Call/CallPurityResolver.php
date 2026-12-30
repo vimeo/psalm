@@ -223,7 +223,7 @@ final class CallPurityResolver
      */
     private static function recordUsedTemplates(Union $purity, array $exempt, FunctionLikeAnalyzer $source): void
     {
-        foreach ($purity->getAtomics() as $atomic) {
+        foreach ($purity->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TTemplateParam) {
                 if (in_array($atomic->param_name, $exempt, true)) {
                     $source->used_purity_templates[$atomic->param_name] = $atomic;
@@ -416,7 +416,7 @@ final class CallPurityResolver
     {
         $capabilities = Capabilities::NONE;
 
-        foreach ($purity->getAtomics() as $atomic) {
+        foreach ($purity->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TCapabilities) {
                 $capabilities |= $atomic->capabilities;
             } elseif ($atomic instanceof TTemplateParam) {
@@ -469,7 +469,7 @@ final class CallPurityResolver
 
                         // the call requires what every position the template is inferred from
                         // requires: unlike the template's type, no bound is dropped for a deeper one
-                        foreach ($type->getAtomics() as $atomic) {
+                        foreach ($type->getAtomicTypes() as $atomic) {
                             $atomics[] = $atomic;
                         }
                     }
@@ -534,7 +534,7 @@ final class CallPurityResolver
     {
         $resolved = [];
 
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             $resolved[] = $atomic instanceof TTemplateParam
                 && isset($class_template_params[$atomic->param_name][$atomic->defining_class])
                 ? $class_template_params[$atomic->param_name][$atomic->defining_class]

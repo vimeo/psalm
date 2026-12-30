@@ -54,7 +54,7 @@ final class StringTypeComparator
         if ($container instanceof TDependentGetClass) {
             // get_class() of a union of classes is the name of any of them
             if (!$container->as_type->isSingleAtomic()) {
-                foreach ($container->as_type->getAtomics() as $class_type) {
+                foreach ($container->as_type->getAtomicTypes() as $class_type) {
                     if (self::isContainedBy(
                         $codebase,
                         $input,

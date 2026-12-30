@@ -362,11 +362,11 @@ final class DynamicPropertyTaints
     private static function getObjectTypes(Union $object_type): array
     {
         $object_types = [];
-        $queue = array_values($object_type->getAtomics());
+        $queue = array_values($object_type->getAtomicTypes());
 
         while (($atomic = array_pop($queue)) !== null) {
             if ($atomic instanceof TTemplateParam) {
-                $queue = [...$queue, ...array_values($atomic->as->getAtomics())];
+                $queue = [...$queue, ...array_values($atomic->as->getAtomicTypes())];
             } elseif ($atomic instanceof TMixed
                 || $atomic instanceof TObject
                 || $atomic instanceof TNamedObject

@@ -135,7 +135,7 @@ final class NewAnalyzer extends CallAnalyzer
 
         foreach ($template_extended_params ?? [] as $extended_class_name => $type_map) {
             foreach ($type_map as $extended_template_name => $extended_type) {
-                foreach ($extended_type->getAtomics() as $atomic_type) {
+                foreach ($extended_type->getAtomicTypes() as $atomic_type) {
                     if ($atomic_type instanceof TTemplateParam
                         && $atomic_type->param_name === $template_name
                         && $atomic_type->defining_class === $fq_class_name
@@ -1934,7 +1934,7 @@ final class NewAnalyzer extends CallAnalyzer
 
         $stmt_class_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $stmt_class_type);
 
-        foreach ($stmt_class_type->getAtomics() as $class_type) {
+        foreach ($stmt_class_type->getAtomicTypes() as $class_type) {
             $class_type = self::getStringPart($class_type);
 
             if ($class_type instanceof TObjectWithProperties) {
@@ -2076,7 +2076,7 @@ final class NewAnalyzer extends CallAnalyzer
                 continue;
             }
 
-            foreach ($param->type->getAtomics() as $param_atomic_type) {
+            foreach ($param->type->getAtomicTypes() as $param_atomic_type) {
                 if ($param_atomic_type instanceof TTemplateParamClass
                     && in_array([$param_atomic_type->defining_class, $param_atomic_type->param_name], $templates, true)
                 ) {
@@ -2262,7 +2262,7 @@ final class NewAnalyzer extends CallAnalyzer
     {
         $atomics = [];
 
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             $atomics = $atomic instanceof TConditional
                 ? [
                     ...$atomics,

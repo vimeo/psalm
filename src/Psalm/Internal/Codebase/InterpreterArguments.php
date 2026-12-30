@@ -125,7 +125,7 @@ final class InterpreterArguments
         $names = $program ? self::getProgramNames($program) : [];
 
         return $program
-            && count($names) === count($program->getAtomics())
+            && count($names) === count($program->getAtomicTypes())
             && array_all(
                 $names,
                 // `bun x` and `R CMD` run the next argument
@@ -177,7 +177,7 @@ final class InterpreterArguments
     private static function getProgramNames(Union $element): array
     {
         $names = [];
-        foreach ($element->getAtomics() as $atomic) {
+        foreach ($element->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TLiteralString) {
                 $names[] = (string) preg_replace(
                     '~^.*[/\\\\]|\.exe$|[-.]?\d+(\.\d+)*(\.exe)?$~',
@@ -209,7 +209,7 @@ final class InterpreterArguments
     private static function mayMatch(TKeyedArray $list, int $offset, string $pattern): bool
     {
         return isset($list->properties[$offset]) && array_any(
-            $list->properties[$offset]->getAtomics(),
+            $list->properties[$offset]->getAtomicTypes(),
             static fn($atomic): bool => $atomic instanceof TLiteralString
                 && preg_match($pattern, $atomic->value) === 1,
         );

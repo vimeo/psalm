@@ -123,7 +123,7 @@ final class ArrayType
     {
         $refined = false;
         $types = [];
-        foreach ($key_type->getAtomics() as $cat) {
+        foreach ($key_type->getAtomicTypes() as $cat) {
             if ($cat instanceof TTemplateParam) {
                 $as = self::refineKeyTypeInner($cat->as);
                 if ($as) {

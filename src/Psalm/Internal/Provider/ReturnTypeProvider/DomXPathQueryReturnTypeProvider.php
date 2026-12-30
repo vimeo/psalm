@@ -50,7 +50,7 @@ final class DomXPathQueryReturnTypeProvider implements MethodReturnTypeProviderI
             return null;
         }
 
-        foreach ($expression_type->getAtomics() as $atomic_type) {
+        foreach ($expression_type->getAtomicTypes() as $atomic_type) {
             // the namespace axis, which XPath lets have whitespace before `::`, not `namespace-uri()`
             if (!$atomic_type instanceof TLiteralString || preg_match('/namespace\s*::/', $atomic_type->value) === 1) {
                 return null;

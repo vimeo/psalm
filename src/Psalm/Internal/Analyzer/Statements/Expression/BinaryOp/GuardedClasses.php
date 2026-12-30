@@ -242,7 +242,7 @@ final class GuardedClasses
 
         $functions = [];
 
-        foreach ($first_type->getAtomics() as $type) {
+        foreach ($first_type->getAtomicTypes() as $type) {
             if ($type instanceof TLiteralString) {
                 $functions += str_contains($type->value, '::')
                     ? self::getMethods(new Union([$type]), false)

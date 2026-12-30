@@ -1578,7 +1578,7 @@ final class AtomicPropertyFetchAnalyzer
         $enum_name = strtolower($class_storage->name);
         $case_names = [];
 
-        foreach ($stmt_var_type->getAtomics() as $atomic_type) {
+        foreach ($stmt_var_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TNamedObject || strtolower($atomic_type->value) !== $enum_name) {
                 continue;
             }

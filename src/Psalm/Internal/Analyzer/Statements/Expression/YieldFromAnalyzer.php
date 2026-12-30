@@ -85,7 +85,7 @@ final class YieldFromAnalyzer
 
             $yield_from_type = null;
 
-            foreach ($stmt_expr_type->getAtomics() as $atomic_type) {
+            foreach ($stmt_expr_type->getAtomicTypes() as $atomic_type) {
                 if ($yield_from_type === null) {
                     if ($atomic_type instanceof TGenericObject
                         && strtolower($atomic_type->value) === 'generator'
@@ -172,7 +172,7 @@ final class YieldFromAnalyzer
         $codebase = $statements_analyzer->codebase;
         $outer_send_type = YieldAnalyzer::expandSendType($codebase, $context, $outer_send_type);
 
-        foreach ($delegated_type->getAtomics() as $delegated_atomic_type) {
+        foreach ($delegated_type->getAtomicTypes() as $delegated_atomic_type) {
             if (!$delegated_atomic_type instanceof TGenericObject
                 || strtolower($delegated_atomic_type->value) !== 'generator'
                 || !isset($delegated_atomic_type->type_params[2])

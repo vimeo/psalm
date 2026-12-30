@@ -715,7 +715,7 @@ final class TaintFlowGraph extends DataFlowGraph
         $added = false;
 
         // what a recursive alias names holds no data flow
-        foreach ($type->getRecursiveParts() ?? $type->getAtomics() as $atomic_type) {
+        foreach ($type->getRecursiveParts() ?? $type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray) {
                 foreach ($atomic_type->properties as $key => $property_type) {
                     $added = $this->addPathsFromParentNodes(

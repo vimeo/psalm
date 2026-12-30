@@ -644,7 +644,7 @@ final class ArrayAssignmentAnalyzer
         PhpParser\Node\Expr\ArrayDimFetch $append_stmt,
         Union $array_type,
     ): Union {
-        $array = $array_type->getAtomicType('array');
+        $array = $array_type->getAtomicTypes()['array'] ?? null;
 
         if ((!$array instanceof TKeyedArray && !$array instanceof TArray) || $array->next_key === null) {
             return $array_type;
@@ -861,7 +861,7 @@ final class ArrayAssignmentAnalyzer
      */
     private static function keepItemsPossiblyEmpty(Union $array_type, Union $item_type, Codebase $codebase): Union
     {
-        $array = $array_type->getAtomicType('array');
+        $array = $array_type->getAtomicTypes()['array'] ?? null;
 
         // an item a sealed shape doesn't list can only be the one the write added
         $items_type = $array instanceof TKeyedArray
@@ -880,8 +880,8 @@ final class ArrayAssignmentAnalyzer
             return $written_type;
         }
 
-        $array = $type->getAtomicType('array');
-        $written_array = $written_type->getAtomicType('array');
+        $array = $type->getAtomicTypes()['array'] ?? null;
+        $written_array = $written_type->getAtomicTypes()['array'] ?? null;
 
         if ((!$array instanceof TArray && !$array instanceof TKeyedArray)
             || (!$written_array instanceof TArray && !$written_array instanceof TKeyedArray)
@@ -1049,7 +1049,7 @@ final class ArrayAssignmentAnalyzer
      */
     private static function holdsAnItemUnder(Union $array_type, int|string|null $offset): bool
     {
-        foreach ($array_type->getAtomics() as $atomic_type) {
+        foreach ($array_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TArray && !$atomic_type->type_params[1]->isNever()) {
                 return true;
             }
@@ -1094,7 +1094,7 @@ final class ArrayAssignmentAnalyzer
 
             $array_type = $context->vars_in_scope[$array_id];
 
-            foreach ($array_type->getAtomics() as $atomic_type) {
+            foreach ($array_type->getAtomicTypes() as $atomic_type) {
                 if (!$atomic_type instanceof TKeyedArray && !$atomic_type instanceof TArray) {
                     return;
                 }
@@ -1131,7 +1131,7 @@ final class ArrayAssignmentAnalyzer
                 // as for an assignment, an item under any of the keys that may be anything is mixed
                 $holds_mixed = $item_type->hasMixed();
 
-                foreach ($array_type->getAtomics() as $atomic_type) {
+                foreach ($array_type->getAtomicTypes() as $atomic_type) {
                     if ($atomic_type instanceof TKeyedArray) {
                         $holds_mixed = $holds_mixed || $atomic_type->getGenericValueType()->hasMixed();
                     } elseif ($atomic_type instanceof TArray) {
@@ -1247,7 +1247,7 @@ final class ArrayAssignmentAnalyzer
         $atomic_types = [];
         $holds_item = false;
 
-        foreach ($array_type->getAtomics() as $atomic_type) {
+        foreach ($array_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray && $atomic_type->hasDisjointMembers()) {
                 $members = [];
 
@@ -1255,12 +1255,12 @@ final class ArrayAssignmentAnalyzer
                     $member_type = new Union([$member]);
                     $new_member_type = self::addToItemsUnderKeys($member_type, $all_keys, $type, $codebase, $replaces);
                     $holds_item = $holds_item || $new_member_type !== null;
-                    $members = [...$members, ...array_values(($new_member_type ?? $member_type)->getAtomics())];
+                    $members = [...$members, ...array_values(($new_member_type ?? $member_type)->getAtomicTypes())];
                 }
 
                 $atomic_types = [
                     ...$atomic_types,
-                    ...array_values(TypeCombiner::combine($members, $codebase)->getAtomics()),
+                    ...array_values(TypeCombiner::combine($members, $codebase)->getAtomicTypes()),
                 ];
 
                 continue;
@@ -1348,7 +1348,7 @@ final class ArrayAssignmentAnalyzer
         $item_type = $item_type->setPossiblyUndefined(false);
         $atomic_types = [];
 
-        foreach ($array_type->getAtomics() as $atomic_type) {
+        foreach ($array_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray) {
                 if ($atomic_type->is_list && !isset($atomic_type->properties[$key])) {
                     // which keys the list holds then depends on the ones before
@@ -1650,7 +1650,7 @@ final class ArrayAssignmentAnalyzer
         $is_literal_value = true;
         $is_lowercase_value = true;
 
-        foreach ($value->getAtomics() as $atomic) {
+        foreach ($value->getAtomicTypes() as $atomic) {
             if (!$atomic instanceof TLiteralString && !$atomic instanceof TNonspecificLiteralString) {
                 $is_literal_value = false;
             }
@@ -1758,7 +1758,7 @@ final class ArrayAssignmentAnalyzer
 
         $has_string = false;
 
-        foreach ($root_type->getAtomics() as $type) {
+        foreach ($root_type->getAtomicTypes() as $type) {
             if ($type instanceof TTemplateParam && $type->as->isSingleAtomic()) {
                 $type = $type->as->getSingleAtomic();
             }
@@ -1814,7 +1814,7 @@ final class ArrayAssignmentAnalyzer
         // an item that may be missing becomes, like null, an array holding only the assigned offset
         $had_null = $item_may_be_missing;
         $types = [];
-        foreach ($child_stmt_type->getAtomics() as $type) {
+        foreach ($child_stmt_type->getAtomicTypes() as $type) {
             $old_type = $type;
             if ($type instanceof TNull) {
                 // null becomes an array holding only the assigned offset, unless it is one to ignore
@@ -2136,7 +2136,7 @@ final class ArrayAssignmentAnalyzer
      */
     public static function hasElementsOfItsOwn(Union $type): bool
     {
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TArray
                 && !$atomic_type instanceof TKeyedArray
                 && !$atomic_type instanceof TMixed
@@ -2736,7 +2736,7 @@ final class ArrayAssignmentAnalyzer
             && $current->name instanceof PhpParser\Node\Identifier
             && ($object_type = $statements_analyzer->node_data->getType($current->var))
         ) {
-            foreach ($object_type->getAtomics() as $atomic) {
+            foreach ($object_type->getAtomicTypes() as $atomic) {
                 if (!$atomic instanceof TNamedObject) {
                     continue;
                 }
@@ -2824,7 +2824,7 @@ final class ArrayAssignmentAnalyzer
             return '=';
         }
 
-        foreach ($array_type->getAtomics() as $atomic_type) {
+        foreach ($array_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TArray
                 && !$atomic_type instanceof TKeyedArray
                 && !$atomic_type instanceof TNull
@@ -2844,7 +2844,7 @@ final class ArrayAssignmentAnalyzer
     {
         if ($atomic instanceof TTemplateParam) {
             return array_any(
-                $atomic->as->getAtomics(),
+                $atomic->as->getAtomicTypes(),
                 static fn(Atomic $bound): bool => self::takesOffsetWrites($codebase, $bound),
             );
         }
@@ -3039,7 +3039,7 @@ final class ArrayAssignmentAnalyzer
 
         // an append: $value_type is the appended item
         if ($array_atomic_type === null && !$current_dim && !$context->inside_loop) {
-            $atomic_root_type_array = $root_type->getAtomicType('array');
+            $atomic_root_type_array = $root_type->getAtomicTypes()['array'] ?? null;
 
             if ($atomic_root_type_array instanceof TKeyedArray
                 && $atomic_root_type_array->is_list
@@ -3083,7 +3083,7 @@ final class ArrayAssignmentAnalyzer
         }
 
         if ($array_atomic_type === null && !$current_dim) {
-            $atomic_root_type_array = $root_type->getAtomicType('array');
+            $atomic_root_type_array = $root_type->getAtomicTypes()['array'] ?? null;
 
             // Items are appended to a list (any number of them in a loop) past the items it surely has, which
             // keep their values: only the items it may not have yet and the rest of it can be appended ones.
@@ -3141,7 +3141,7 @@ final class ArrayAssignmentAnalyzer
         bool $key_exists,
         bool $holds_nested_write = false,
     ): ?TKeyedArray {
-        $root_array_type = $root_type->getAtomicType('array');
+        $root_array_type = $root_type->getAtomicTypes()['array'] ?? null;
 
         if (!$root_array_type instanceof TKeyedArray) {
             return null;
@@ -3587,7 +3587,7 @@ final class ArrayAssignmentAnalyzer
             return true;
         }
 
-        foreach ($offset_type->getAtomics() as $atomic_type) {
+        foreach ($offset_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TInt
                 || $atomic_type instanceof TMixed
                 || $atomic_type instanceof TArrayKey
@@ -3961,7 +3961,7 @@ final class ArrayAssignmentAnalyzer
         $holds_any_key = false;
         $types = [];
 
-        foreach ($written_type->getAtomics() as $atomic) {
+        foreach ($written_type->getAtomicTypes() as $atomic) {
             // a shape that takes the written key in its other keys holds that array once its keys may be missing
             if ($atomic instanceof TKeyedArray && !$atomic->is_list && $atomic->fallback_params !== null) {
                 $holds_any_key = true;
@@ -4349,7 +4349,7 @@ final class ArrayAssignmentAnalyzer
             ArrayFetchAnalyzer::replaceOffsetTypeWithInts(new Union($atomic_types)),
         );
 
-        foreach ($key_type->getAtomics() as $atomic_type) {
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TString && !$atomic_type instanceof TLiteralString) {
                 return Type::combineUnionTypes($key_type, Type::getInt());
             }
@@ -4368,7 +4368,7 @@ final class ArrayAssignmentAnalyzer
     {
         $atomic_types = [];
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam) {
                 $atomic_types = [...$atomic_types, ...self::getAtomicTypesOfBounds($atomic_type->as)];
             } else {
@@ -4408,7 +4408,7 @@ final class ArrayAssignmentAnalyzer
     {
         $atomic_types = $key_type->getAtomicTypes();
 
-        foreach ($key_type->getAtomics() as $atomic_type) {
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TLiteralInt) {
                 $offsets = $atomic_type->value < 0 ? new TIntRange(0, null) : new TIntRange(null, -1);
             } elseif ($atomic_type instanceof TInt) {
@@ -4582,7 +4582,7 @@ final class ArrayAssignmentAnalyzer
         $keys = [];
         $may_be_unlisted = false;
 
-        foreach ($array_type->getAtomics() as $atomic_type) {
+        foreach ($array_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TKeyedArray) {
                 $may_be_unlisted = true;
                 continue;

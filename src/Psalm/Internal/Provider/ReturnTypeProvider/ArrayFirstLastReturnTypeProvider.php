@@ -114,7 +114,7 @@ final class ArrayFirstLastReturnTypeProvider implements FunctionReturnTypeProvid
         while ($atomic_type = array_shift($atomic_types)) {
             if ($atomic_type instanceof TTemplateParam) {
                 // bound atomics share keys such as "array", so append them as a list
-                $atomic_types = [...$atomic_types, ...array_values($atomic_type->as->getAtomics())];
+                $atomic_types = [...$atomic_types, ...array_values($atomic_type->as->getAtomicTypes())];
                 continue;
             }
 

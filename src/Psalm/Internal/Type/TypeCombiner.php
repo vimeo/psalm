@@ -129,8 +129,8 @@ final class TypeCombiner
         $others = [];
 
         foreach ([
-            ...($parts_1 ?? array_values($type_1->getAtomics())),
-            ...($parts_2 ?? array_values($type_2->getAtomics())),
+            ...($parts_1 ?? array_values($type_1->getAtomicTypes())),
+            ...($parts_2 ?? array_values($type_2->getAtomicTypes())),
         ] as $part) {
             if ($part instanceof TTypeAlias) {
                 $aliases[] = $part;
@@ -140,7 +140,7 @@ final class TypeCombiner
         }
 
         if ($others !== []) {
-            $others = array_values(self::combine($others, $codebase)->getAtomics());
+            $others = array_values(self::combine($others, $codebase)->getAtomicTypes());
         }
 
         $parts = [...$aliases, ...$others];
@@ -267,7 +267,7 @@ final class TypeCombiner
 
         $combined = [];
         foreach ($types_by_key as $types_of_key) {
-            foreach (self::combine($types_of_key, $codebase)->getAtomics() as $type) {
+            foreach (self::combine($types_of_key, $codebase)->getAtomicTypes() as $type) {
                 $combined[] = $type;
             }
         }
@@ -748,7 +748,7 @@ final class TypeCombiner
      */
     private static function setNextKey(Union $combined, array $types): Union
     {
-        $array = $combined->getAtomicType('array');
+        $array = $combined->getAtomicTypes()['array'] ?? null;
 
         if (!$array instanceof TKeyedArray && !$array instanceof TArray) {
             return $combined;
@@ -867,13 +867,13 @@ final class TypeCombiner
 
             if (($gathering
                     || ($entry->getRecursiveParts() === null
-                        && count($entry->getAtomics()) >= self::GATHERED_ENTRY_MIN_LITERALS
+                        && count($entry->getAtomicTypes()) >= self::GATHERED_ENTRY_MIN_LITERALS
                         && self::gatherLiterals($literals, $entry)))
                 && self::gatherLiterals($literals, $type)
             ) {
                 if (!$gathering) {
                     $from_docblock = false;
-                    foreach ($entry->getAtomics() as $atomic) {
+                    foreach ($entry->getAtomicTypes() as $atomic) {
                         $from_docblock = $from_docblock || $atomic->from_docblock;
                     }
 
@@ -2199,7 +2199,7 @@ final class TypeCombiner
 
         $members = [];
         $result_keys = [];
-        foreach ($object_type->getAtomics() as $object_atomic_type) {
+        foreach ($object_type->getAtomicTypes() as $object_atomic_type) {
             if ($object_atomic_type instanceof TNamedObject) {
                 $kind_key = self::getClassStringBoundKey($object_atomic_type);
             } elseif ($object_atomic_type instanceof TObject) {
@@ -3211,9 +3211,9 @@ final class TypeCombiner
         // comparing would read the types inside a recursive alias, which are not known yet
         if (TypeExpander::isUnfoldingAny()) {
             return array_all(
-                $input->getRecursiveParts() ?? $input->getAtomics(),
+                $input->getRecursiveParts() ?? $input->getAtomicTypes(),
                 static fn(Atomic $part): bool => array_any(
-                    $container->getRecursiveParts() ?? $container->getAtomics(),
+                    $container->getRecursiveParts() ?? $container->getAtomicTypes(),
                     static fn(Atomic $held): bool => $held->getId() === $part->getId(),
                 ),
             );

@@ -19,7 +19,7 @@ final class ClosedInheritanceToUnion
         $new_types = [];
         $meet_inheritors = false;
 
-        foreach ($input->getAtomics() as $atomic_type) {
+        foreach ($input->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TNamedObject) {
                 $storage = $codebase->classlikes->getStorageFor($atomic_type->value);
 
@@ -41,7 +41,7 @@ final class ClosedInheritanceToUnion
                     $new_types[] = $atomic_type;
                 }
 
-                foreach ($replaced_inheritors->getAtomics() as $replaced_atomic_type) {
+                foreach ($replaced_inheritors->getAtomicTypes() as $replaced_atomic_type) {
                     // an inheritor listed without its type arguments has those its `@implements` passes on
                     if ($atomic_type instanceof TGenericObject
                         && $replaced_atomic_type::class === TNamedObject::class

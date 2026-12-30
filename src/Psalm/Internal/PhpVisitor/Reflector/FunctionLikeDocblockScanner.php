@@ -356,7 +356,7 @@ final class FunctionLikeDocblockScanner
     {
         $classes = [];
 
-        foreach ($bound->getAtomics() as $atomic) {
+        foreach ($bound->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TTemplateParam) {
                 $classes = [...$classes, ...self::getClassesOfThrownTemplateBound($atomic->as)];
             } elseif ($atomic instanceof TNamedObject) {
@@ -1259,7 +1259,7 @@ final class FunctionLikeDocblockScanner
         }
 
         if (($is_negation || $is_loose_equality || $is_strict_equality)
-            && count($namespaced_type->getAtomics()) > 1
+            && count($namespaced_type->getAtomicTypes()) > 1
         ) {
             $storage->docblock_issues[] = new InvalidDocblock(
                 'Docblock assertions cannot contain | characters together with a prefix',
@@ -1276,7 +1276,7 @@ final class FunctionLikeDocblockScanner
 
         // an equality assertion holds one way: `=5` where the call returns true doesn't make it something else than 5
         // where it returns false
-        foreach ($namespaced_type->getAtomics() as $namespaced_type_part) {
+        foreach ($namespaced_type->getAtomicTypes() as $namespaced_type_part) {
             if ($is_negation) {
                 if ($is_strict_equality) {
                     $assertion_type_parts[] = new IsNotIdentical($namespaced_type_part, is_negatable: false);
@@ -1452,7 +1452,7 @@ final class FunctionLikeDocblockScanner
                 }
 
                 if (array_all(
-                    $key_type->getAtomics(),
+                    $key_type->getAtomicTypes(),
                     static fn(Atomic $atomic_key_type): bool => $atomic_key_type instanceof TInt,
                 )) {
                     $storage_param->int_keyed_docblock_type = $array_type->getId();
@@ -1460,7 +1460,7 @@ final class FunctionLikeDocblockScanner
 
                 if ($other_types !== []) {
                     $new_param_type = TypeCombiner::combineDeclared([
-                        ...array_values($new_param_type->getAtomics()),
+                        ...array_values($new_param_type->getAtomicTypes()),
                         ...array_values($other_types),
                     ]);
                 }
@@ -1490,8 +1490,8 @@ final class FunctionLikeDocblockScanner
                 ) {
                     $new_param_type = Type::combineUnionTypes($new_param_type, $storage_param->default_type)
                         ->setTypes(TypeCombiner::combineDeclared([
-                            ...array_values($new_param_type->getAtomics()),
-                            ...array_values($storage_param->default_type->getAtomics()),
+                            ...array_values($new_param_type->getAtomicTypes()),
+                            ...array_values($storage_param->default_type->getAtomicTypes()),
                         ])->getAtomicTypes());
                 }
 
@@ -1512,8 +1512,8 @@ final class FunctionLikeDocblockScanner
                 continue;
             }
 
-            $native_array = $storage_param->type->getAtomicType('array');
-            $docblock_array = $new_param_type->getAtomicType('array');
+            $native_array = $storage_param->type->getAtomicTypes()['array'] ?? null;
+            $docblock_array = $new_param_type->getAtomicTypes()['array'] ?? null;
 
             if ($native_array instanceof TArray
                 && $docblock_array instanceof TArray
@@ -1775,7 +1775,7 @@ final class FunctionLikeDocblockScanner
             return true;
         }
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if (TypeParser::hasUnresolvedReference($atomic_type)) {
                 return true;
             }
@@ -2140,7 +2140,7 @@ final class FunctionLikeDocblockScanner
         $is_types = [];
         $is_not_types = [];
 
-        foreach ($conditional->conditional_type->getAtomics() as $atomic) {
+        foreach ($conditional->conditional_type->getAtomicTypes() as $atomic) {
             $is_types[] = new IsType($atomic);
             $is_not_types[] = new Possibilities($offset, [new IsNotType($atomic)]);
         }

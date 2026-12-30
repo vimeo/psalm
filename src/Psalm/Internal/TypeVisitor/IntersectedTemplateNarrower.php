@@ -45,7 +45,7 @@ final class IntersectedTemplateNarrower extends MutableTypeVisitor
         $changed = false;
         $read_offset = false;
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             // an intersection is deferred with an offset access until the access is read
             if ($atomic_type instanceof TIndexedAccess
                 || ($atomic_type instanceof TIntersection

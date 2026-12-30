@@ -118,7 +118,7 @@ final class IntMaskComparisonAnalyzer
             return;
         }
 
-        foreach ($haystack_type->getAtomics() as $atomic) {
+        foreach ($haystack_type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TKeyedArray) {
                 $value_type = $atomic->getGenericValueType();
             } elseif ($atomic instanceof TArray) {
@@ -154,7 +154,7 @@ final class IntMaskComparisonAnalyzer
             return false;
         }
 
-        foreach ($other_type->getAtomics() as $atomic) {
+        foreach ($other_type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TLiteralInt) {
                 if ($atomic->value !== 0 && (!$allow_full || $atomic->value !== $mask_type->int_mask_bits)) {
                     return true;

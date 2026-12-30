@@ -87,7 +87,7 @@ final class LeafTypes
      */
     public static function isLeafUnion(Union|MutableUnion $type): bool
     {
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if (!isset(self::LEAF_CLASSES[$atomic_type::class])
                 && !($atomic_type instanceof TNamedObject
                     && $atomic_type::class === TNamedObject::class

@@ -513,7 +513,7 @@ final class SimpleAssertionReconciler extends Reconciler
             && $assertion_type::class === TFloat::class
             && (($assertion instanceof IsType
                     && array_all(
-                        $existing_var_type->getAtomics(),
+                        $existing_var_type->getAtomicTypes(),
                         static fn(Atomic $type): bool => $type instanceof TFloat,
                     ))
                 || (!$assertion instanceof IsLooselyEqual && $existing_var_type->hasTemplate()))
@@ -546,7 +546,7 @@ final class SimpleAssertionReconciler extends Reconciler
             $types = $existing_var_type->getAtomicTypes();
             foreach ($types as $k => $atomic_type) {
                 if ($atomic_type instanceof TTemplateParam && $assertion_type) {
-                    $object_bound = $atomic_type->as->getAtomicType('object');
+                    $object_bound = $atomic_type->as->getAtomicTypes()['object'] ?? null;
 
                     // an object shape says more than the asserted class
                     if ($atomic_type->as->hasMixed()
@@ -627,7 +627,7 @@ final class SimpleAssertionReconciler extends Reconciler
             $redundant = false;
         }
 
-        foreach ($existing_var_type->getAtomics() as $atomic_type) {
+        foreach ($existing_var_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam && $atomic_type->canBeNull()) {
                 $as = $atomic_type->as->getBuilder();
                 $as->removeType('null');
@@ -847,7 +847,7 @@ final class SimpleAssertionReconciler extends Reconciler
     ): Union {
         $old_var_type = $existing_var_type;
         $existing_var_type = $existing_var_type->getBuilder();
-        $has_other_types = count($existing_var_type->getAtomics()) > 1;
+        $has_other_types = count($existing_var_type->getAtomicTypes()) > 1;
 
         if ($existing_var_type->hasType('array')) {
             $array_atomic_type = $existing_var_type->getArray();
@@ -1337,7 +1337,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $checked_type = $kind instanceof TNumeric ? self::withNumericString($existing_var_type) : $existing_var_type;
 
-        foreach ($checked_type->getAtomics() as $type) {
+        foreach ($checked_type->getAtomicTypes() as $type) {
             if ($type instanceof TTemplateParam) {
                 // the bound narrowed as the variable is; a bound that holds no value of the kind drops the template
                 $bound_failed_reconciliation = Reconciler::RECONCILIATION_OK;
@@ -1457,7 +1457,7 @@ final class SimpleAssertionReconciler extends Reconciler
             return $type;
         }
 
-        $string_type = $type->getAtomicType('string');
+        $string_type = $type->getAtomicTypes()['string'] ?? null;
         $refinements = $string_type instanceof TString ? StringRefinement::get($string_type) : null;
         $numeric_refinements = $refinements !== null ? $refinements | StringRefinement::NUMERIC : null;
         $types = $type->getBuilder();
@@ -1680,7 +1680,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 );
 
                 if (!$countable_parts->isNever()) {
-                    $iterable_types = [...$iterable_types, ...array_values($countable_parts->getAtomics())];
+                    $iterable_types = [...$iterable_types, ...array_values($countable_parts->getAtomicTypes())];
                 }
 
                 $redundant = false;
@@ -1761,7 +1761,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 );
 
                 if (!$iterable_parts->isNever()) {
-                    $iterable_types = [...$iterable_types, ...array_values($iterable_parts->getAtomics())];
+                    $iterable_types = [...$iterable_types, ...array_values($iterable_parts->getAtomicTypes())];
                 }
 
                 $redundant = false;
@@ -1899,7 +1899,7 @@ final class SimpleAssertionReconciler extends Reconciler
     {
         $atomic_types = [];
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam
                 && !$atomic_type->extra_types
                 && !$atomic_type->as->isMixed()
@@ -2210,7 +2210,7 @@ final class SimpleAssertionReconciler extends Reconciler
             return true;
         }
 
-        foreach ($key_type->getAtomics() as $key_atomic) {
+        foreach ($key_type->getAtomicTypes() as $key_atomic) {
             if ($key_atomic instanceof TTemplateParam && self::keyCanBeInt($key_atomic->as)) {
                 return true;
             }
@@ -2511,9 +2511,9 @@ final class SimpleAssertionReconciler extends Reconciler
             return $type->setProperties(['possibly_filled_by_include' => true]);
         }
 
-        $array = $type->getAtomicType('array');
+        $array = $type->getAtomicTypes()['array'] ?? null;
 
-        if (!$array instanceof TArray || !$array->isEmptyArray() || count($type->getAtomics()) === 1) {
+        if (!$array instanceof TArray || !$array->isEmptyArray() || count($type->getAtomicTypes()) === 1) {
             return $type;
         }
 
@@ -2687,7 +2687,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 );
 
                 if (!$callable_parts->isNever()) {
-                    $callable_types = [...$callable_types, ...array_values($callable_parts->getAtomics())];
+                    $callable_types = [...$callable_types, ...array_values($callable_parts->getAtomicTypes())];
                 }
 
                 $redundant = false;
@@ -3067,7 +3067,7 @@ final class SimpleAssertionReconciler extends Reconciler
         $reconciled_types = [];
 
         // For now, only enums are supported here
-        foreach ($assertion_type->type->getAtomics() as $atomic_type) {
+        foreach ($assertion_type->type->getAtomicTypes() as $atomic_type) {
             $enum_case_to_assert = null;
             if ($atomic_type instanceof TClassConstant) {
                 $class_name = $atomic_type->fq_classlike_name;
@@ -3210,7 +3210,7 @@ final class SimpleAssertionReconciler extends Reconciler
         $kept_types = [];
         $other_types = [];
 
-        foreach ($existing_var_type->getAtomics() as $atomic_type) {
+        foreach ($existing_var_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TBool
                 || self::canBeLooselyEqualToObject($codebase, $atomic_type, $assertion_type)
             ) {
@@ -3259,7 +3259,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         return new Union($other_type->isNever()
             ? $kept_types
-            : [...$kept_types, ...array_values($other_type->getAtomics())]);
+            : [...$kept_types, ...array_values($other_type->getAtomicTypes())]);
     }
 
     /**
@@ -3480,12 +3480,12 @@ final class SimpleAssertionReconciler extends Reconciler
             $seen[$pair] = true;
         }
 
-        foreach ($existing_values->getAtomics() as $existing_value) {
+        foreach ($existing_values->getAtomicTypes() as $existing_value) {
             if ($existing_value instanceof TMixed || $existing_value instanceof TScalar) {
                 return true;
             }
 
-            foreach ($new_values->getAtomics() as $new_value) {
+            foreach ($new_values->getAtomicTypes() as $new_value) {
                 if (($existing_value instanceof TArray || $existing_value instanceof TKeyedArray)
                     && ($new_value instanceof TArray || $new_value instanceof TKeyedArray)
                 ) {
@@ -3533,9 +3533,9 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $atomic_types = [];
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam) {
-                foreach (self::getTemplateBound($atomic_type)->getAtomics() as $bound_atomic_type) {
+                foreach (self::getTemplateBound($atomic_type)->getAtomicTypes() as $bound_atomic_type) {
                     $atomic_types[] = $bound_atomic_type;
                 }
             } else {
@@ -3554,7 +3554,7 @@ final class SimpleAssertionReconciler extends Reconciler
      */
     private static function hasNestedTemplate(Union $type): bool
     {
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TTemplateParam && (new Union([$atomic_type]))->hasTemplate()) {
                 return true;
             }
@@ -3574,11 +3574,11 @@ final class SimpleAssertionReconciler extends Reconciler
         $parts = [];
         $has_template = false;
 
-        foreach ($template->as->getAtomics() as $atomic) {
+        foreach ($template->as->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TTemplateParam && $depth < 8) {
                 $has_template = true;
 
-                foreach (self::getTemplateBound($atomic, $depth + 1)->getAtomics() as $part) {
+                foreach (self::getTemplateBound($atomic, $depth + 1)->getAtomicTypes() as $part) {
                     $parts[] = $part;
                 }
             } else {

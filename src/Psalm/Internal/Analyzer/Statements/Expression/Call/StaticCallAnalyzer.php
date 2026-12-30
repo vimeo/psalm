@@ -142,7 +142,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 ? null
                 : ClassLikeAnalyzer::getFQCLNFromNameObject($stmt->class, $statements_analyzer->getAliases());
 
-            foreach ($context->vars_in_scope['$this']->getAtomics() as $this_atomic) {
+            foreach ($context->vars_in_scope['$this']->getAtomicTypes() as $this_atomic) {
                 if ($this_atomic instanceof TNamedObject
                     && ($named_class === null
                         || strtolower($named_class) === strtolower($this_atomic->value)

@@ -113,7 +113,7 @@ final class ArrayFunctionArgumentsAnalyzer
         $codebase = $statements_analyzer->codebase;
         $out_type = null;
 
-        foreach ($callback_type->getAtomics() as $callback_atomic) {
+        foreach ($callback_type->getAtomicTypes() as $callback_atomic) {
             $callable = self::getArrayWalkCallable($statements_analyzer, $context, $callback_atomic);
 
             // Any alternative that cannot be analysed makes the whole result unknown: skipping it
@@ -179,7 +179,7 @@ final class ArrayFunctionArgumentsAnalyzer
 
         $types = [];
 
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TArray) {
                 $value_type = self::getArrayWalkType(
                     $atomic->type_params[1],
@@ -239,14 +239,14 @@ final class ArrayFunctionArgumentsAnalyzer
                     $atomic->from_docblock,
                 );
             } elseif (AtomicKind::isNeverArray($atomic)) {
-                $types = [...$types, ...array_values($value_out_type->getAtomics())];
+                $types = [...$types, ...array_values($value_out_type->getAtomicTypes())];
             } else {
                 // An unresolved value may contain arrays that the recursive walk would descend into.
                 return null;
             }
         }
 
-        return $type->setTypes(array_values(TypeCombiner::combine($types, $codebase)->getAtomics()));
+        return $type->setTypes(array_values(TypeCombiner::combine($types, $codebase)->getAtomicTypes()));
     }
 
     /**
@@ -304,7 +304,7 @@ final class ArrayFunctionArgumentsAnalyzer
         };
 
         $new = [];
-        foreach ($closure_arg_type->getAtomics() as $closure_type) {
+        foreach ($closure_arg_type->getAtomicTypes() as $closure_type) {
             // a generic callback alone is called with the elements of one array, else with its templates at their
             // bounds
             if (($closure_type instanceof TClosure || $closure_type instanceof TCallable)
@@ -347,7 +347,7 @@ final class ArrayFunctionArgumentsAnalyzer
     {
         $value_type = null;
 
-        foreach ($arg_type->getAtomics() as $atomic_type) {
+        foreach ($arg_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray) {
                 $atomic_type = $atomic_type->getGenericArrayType();
             }
@@ -878,7 +878,7 @@ final class ArrayFunctionArgumentsAnalyzer
 
         if ($removes_all
             && (!$replacement_type || array_all(
-                $replacement_type->getAtomics(),
+                $replacement_type->getAtomicTypes(),
                 static fn(Atomic $atomic): bool => $atomic instanceof TArray && $atomic->isEmptyArray(),
             ))
         ) {
@@ -915,7 +915,7 @@ final class ArrayFunctionArgumentsAnalyzer
     {
         $value_type = null;
 
-        foreach (ArrayAnalyzer::getUnpackedType($codebase, $replacement_type)->getAtomics() as $atomic) {
+        foreach (ArrayAnalyzer::getUnpackedType($codebase, $replacement_type)->getAtomicTypes() as $atomic) {
             $atomic_value_type = match (true) {
                 $atomic instanceof TString => new Union([$atomic]),
                 $atomic instanceof TArray,
@@ -947,10 +947,10 @@ final class ArrayFunctionArgumentsAnalyzer
         $length_type = $length_arg ? $statements_analyzer->node_data->getType($length_arg->value) : null;
 
         return ($offset_type && array_all(
-            $offset_type->getAtomics(),
+            $offset_type->getAtomicTypes(),
             static fn(Atomic $offset): bool => (self::getLiteralInt($offset) ?? 0) > 0,
         )) || ($length_type && array_all(
-            $length_type->getAtomics(),
+            $length_type->getAtomicTypes(),
             static fn(Atomic $length): bool => self::getLiteralInt($length) === 0,
         ));
     }
@@ -976,7 +976,7 @@ final class ArrayFunctionArgumentsAnalyzer
 
         if (!$offset_type
             || !array_all(
-                $offset_type->getAtomics(),
+                $offset_type->getAtomicTypes(),
                 static fn(Atomic $offset): bool => self::getLiteralInt($offset) === 0,
             )
         ) {
@@ -996,7 +996,7 @@ final class ArrayFunctionArgumentsAnalyzer
         $null_is_no_length = $statements_analyzer->codebase->analysis_php_version_id >= 8_00_00;
 
         return $length_type && array_all(
-            $length_type->getAtomics(),
+            $length_type->getAtomicTypes(),
             static fn(Atomic $length): bool => ($length instanceof TNull && $null_is_no_length)
                 || ($array_size !== null
                     && ($literal_length = self::getLiteralInt($length)) !== null
@@ -1116,12 +1116,12 @@ final class ArrayFunctionArgumentsAnalyzer
                     || ($key instanceof TLiteralInt && $key->value === 0),
             );
 
-            return count($other_key_types) === count($key_type->getAtomics())
+            return count($other_key_types) === count($key_type->getAtomicTypes())
                 ? $type
                 : $type->setTypeParams([
                     TypeCombiner::combine([
                         ...array_values($other_key_types),
-                        ...array_values(Type::getListKey()->getAtomics()),
+                        ...array_values(Type::getListKey()->getAtomicTypes()),
                     ]),
                     $type->type_params[1],
                 ]);
@@ -1158,7 +1158,7 @@ final class ArrayFunctionArgumentsAnalyzer
         Codebase $codebase,
     ): Union {
         $array_atomic_types = [];
-        $var_atomic_types = array_values($array_type->getAtomics());
+        $var_atomic_types = array_values($array_type->getAtomicTypes());
 
         while ($array_atomic_type = array_shift($var_atomic_types)) {
             // once an element is removed, the array is no longer of the template type, only of its bound
@@ -1168,7 +1168,7 @@ final class ArrayFunctionArgumentsAnalyzer
             ) {
                 $var_atomic_types = [
                     ...$var_atomic_types,
-                    ...array_values($array_atomic_type->as->getAtomics()),
+                    ...array_values($array_atomic_type->as->getAtomicTypes()),
                 ];
                 continue;
             }
@@ -1715,7 +1715,7 @@ final class ArrayFunctionArgumentsAnalyzer
             $input_types[] = $extra_arg_type;
         }
 
-        foreach ($callback_type->getAtomics() as $callback_atomic) {
+        foreach ($callback_type->getAtomicTypes() as $callback_atomic) {
             $callable = self::getArrayWalkCallable($statements_analyzer, $context, $callback_atomic);
 
             if ($callable === null || $callable->params === null) {
@@ -1888,7 +1888,7 @@ final class ArrayFunctionArgumentsAnalyzer
         $key_types = [];
         $value_types = [];
 
-        foreach ($array_type->getAtomics() as $atomic) {
+        foreach ($array_type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TKeyedArray && !$recursive) {
                 $atomic = $atomic->getGenericArrayType();
             }
@@ -1931,7 +1931,7 @@ final class ArrayFunctionArgumentsAnalyzer
                     $seen[$entry_id] = true;
                 }
 
-                foreach ($entry_value_type->getAtomics() as $value_atomic) {
+                foreach ($entry_value_type->getAtomicTypes() as $value_atomic) {
                     if (!$recursive) {
                         $value_types[] = $value_atomic;
                     } elseif ($value_atomic instanceof TNever) {
@@ -1958,7 +1958,7 @@ final class ArrayFunctionArgumentsAnalyzer
                 }
 
                 if ($passes_key) {
-                    $key_types = [...$key_types, ...array_values($entry_key_type->getAtomics())];
+                    $key_types = [...$key_types, ...array_values($entry_key_type->getAtomicTypes())];
                 }
             }
         }

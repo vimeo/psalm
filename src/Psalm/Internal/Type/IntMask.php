@@ -65,7 +65,7 @@ final class IntMask
      */
     public static function fits(Union $type, int $bits): bool
     {
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TLiteralInt) {
                 if (($atomic->value & ~$bits) !== 0) {
                     return false;
@@ -179,7 +179,7 @@ final class IntMask
      */
     public static function isTooCostlyPairwise(Union $left_type, Union $right_type): bool
     {
-        if (count($left_type->getAtomics()) * count($right_type->getAtomics()) > self::MAX_LITERAL_PAIRS) {
+        if (count($left_type->getAtomicTypes()) * count($right_type->getAtomicTypes()) > self::MAX_LITERAL_PAIRS) {
             Perf\Collector::cap('int_mask.literal_pairs');
 
             return true;
@@ -251,7 +251,7 @@ final class IntMask
      */
     public static function getPossibleBits(Union $type): ?int
     {
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             if (!$atomic instanceof TInt) {
                 return null;
             }
@@ -261,6 +261,6 @@ final class IntMask
             return $type->int_mask_bits;
         }
 
-        return self::getExpandedBits(array_values($type->getAtomics()));
+        return self::getExpandedBits(array_values($type->getAtomicTypes()));
     }
 }

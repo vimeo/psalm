@@ -286,7 +286,7 @@ final class InstancePropertyFetchAnalyzer
 
         if ($prop_names === [] || $prop_names === ['']) {
             if ($stmt_var_type->hasObjectType() && !$context->ignore_variable_property) {
-                foreach ($stmt_var_type->getAtomics() as $type) {
+                foreach ($stmt_var_type->getAtomicTypes() as $type) {
                     if ($type instanceof TNamedObject) {
                         $codebase->analyzer->addMixedMemberName(
                             strtolower($type->value) . '::$',
@@ -488,7 +488,7 @@ final class InstancePropertyFetchAnalyzer
     public static function getObjects(Union $type): array
     {
         $objects = [];
-        $atomic_types = array_values($type->getAtomics());
+        $atomic_types = array_values($type->getAtomicTypes());
 
         while ($atomic_type = array_shift($atomic_types)) {
             if ($atomic_type instanceof TTemplateParam) {
@@ -563,7 +563,7 @@ final class InstancePropertyFetchAnalyzer
         Union $object_type,
         string $property_name,
     ): bool {
-        foreach ($object_type->getAtomics() as $atomic_type) {
+        foreach ($object_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TNamedObject
                 && self::isUndeclaredInterfacePropertyOf($codebase, $atomic_type, $property_name)
             ) {
@@ -627,7 +627,7 @@ final class InstancePropertyFetchAnalyzer
         $array_types = [];
         $changed = false;
 
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TArray || $atomic instanceof TKeyedArray || $atomic instanceof TClassStringMap) {
                 $array_types[] = $atomic;
             } elseif ($atomic instanceof TIterable) {

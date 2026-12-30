@@ -58,7 +58,7 @@ final class TriggerErrorReturnTypeProvider implements FunctionReturnTypeProvider
             && ($array_arg_type = $statements_source->getNodeTypeProvider()->getType($call_args[1]->value))
         ) {
             $return_types = [];
-            foreach ($array_arg_type->getAtomics() as $atomicType) {
+            foreach ($array_arg_type->getAtomicTypes() as $atomicType) {
                 if ($atomicType instanceof TLiteralInt) {
                     if (in_array($atomicType->value, [E_USER_WARNING, E_USER_DEPRECATED, E_USER_NOTICE], true)) {
                         $return_types[] = new TTrue();

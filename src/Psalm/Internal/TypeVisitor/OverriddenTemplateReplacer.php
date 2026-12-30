@@ -106,7 +106,7 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
                 $type = new Union([$asserted_type]);
                 $names_template = $names_template || $this->namesTemplate($type, $this->overridden_storage);
 
-                foreach ($this->replace($this->localize($type))->getAtomics() as $atomic_type) {
+                foreach ($this->replace($this->localize($type))->getAtomicTypes() as $atomic_type) {
                     $rule[] = $assertion->setAtomicType($atomic_type);
                 }
             }

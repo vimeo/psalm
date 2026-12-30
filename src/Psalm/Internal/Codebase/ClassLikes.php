@@ -3737,7 +3737,7 @@ final class ClassLikes
                 }
 
                 $resolved_atomics = [];
-                foreach ($resolved_type->getAtomics() as $resolved_atomic) {
+                foreach ($resolved_type->getAtomicTypes() as $resolved_atomic) {
                     $resolved_atomics[] = $this->convertIntForFloatConstant(
                         $resolved_atomic,
                         $constant_storage->signature_type,
@@ -3777,7 +3777,7 @@ final class ClassLikes
                 $constant_type = $constant_type->replaceClassLike('parent', $declaring_storage->parent_class);
             }
 
-            foreach ($constant_type->getAtomics() as $atomic_type) {
+            foreach ($constant_type->getAtomicTypes() as $atomic_type) {
                 $new_atomic_types[] = $atomic_type;
             }
             $from_calculation = $from_calculation || ($constant_type->flags & Union::FROM_CALCULATION) !== 0;

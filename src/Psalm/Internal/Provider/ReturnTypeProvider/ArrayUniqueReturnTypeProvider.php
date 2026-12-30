@@ -104,7 +104,7 @@ final class ArrayUniqueReturnTypeProvider implements FunctionReturnTypeProviderI
         $codebase = $statements_source->getCodebase();
         $bad_values = [];
         $other_values = false;
-        foreach ($array_type->getAtomics() as $array_atomic) {
+        foreach ($array_type->getAtomicTypes() as $array_atomic) {
             // nothing is compared with another value in an array of at most one known value
             if ($array_atomic instanceof TKeyedArray
                 && $array_atomic->fallback_params === null
@@ -121,7 +121,7 @@ final class ArrayUniqueReturnTypeProvider implements FunctionReturnTypeProviderI
                 continue;
             }
 
-            foreach ($array->value->getAtomics() as $value_atomic) {
+            foreach ($array->value->getAtomicTypes() as $value_atomic) {
                 if (self::isObjectWithoutToString($codebase, $value_atomic)) {
                     $bad_values[] = $value_atomic->getId();
                 } else {

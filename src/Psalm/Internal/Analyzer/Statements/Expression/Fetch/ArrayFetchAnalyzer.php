@@ -718,7 +718,7 @@ final class ArrayFetchAnalyzer
 
         if ($count < 2
             || $count > ArrayAssignmentAnalyzer::MAX_KEY_VALUES
-            || $count !== count($offset_type->getAtomics())
+            || $count !== count($offset_type->getAtomicTypes())
         ) {
             return null;
         }
@@ -1143,7 +1143,7 @@ final class ArrayFetchAnalyzer
 
         // only read for a null offset
         $only_array_access_objects = $offset_type->isNullable() && array_all(
-            $array_type->getAtomics(),
+            $array_type->getAtomicTypes(),
             static fn(Atomic $atomic): bool => $atomic->hasArrayAccessInterface($codebase),
         );
 
@@ -1335,7 +1335,7 @@ final class ArrayFetchAnalyzer
                         if ($invalid_offset_types !== []) {
                             $expected_offset_types[] = 'array-key';
 
-                            if (count($invalid_offset_types) < count($offset_type->getAtomics())) {
+                            if (count($invalid_offset_types) < count($offset_type->getAtomicTypes())) {
                                 $has_valid_expected_offset = true;
                             }
                         }
@@ -1681,7 +1681,7 @@ final class ArrayFetchAnalyzer
             } elseif (!$context->inside_isset
                 && $array_type->isArray()
                 && ($offset_type->flags & Union::IGNORE_FALSABLE_ISSUES) === 0
-                && $offset_type->hasType('false')
+                && isset($offset_type->getAtomicTypes()['false'])
                 && !$offset_reported
             ) {
                 // PHP turns a false offset of an array into 0, and `false` alone is already an invalid offset
@@ -1792,7 +1792,7 @@ final class ArrayFetchAnalyzer
             }
         }
 
-        foreach ($offset_type->getAtomics() as $atomic_type) {
+        foreach ($offset_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam
                 && $atomic_type->as->hasMixed()
                 && !isset($key_templates[$atomic_type->param_name][$atomic_type->defining_class])
@@ -1837,7 +1837,7 @@ final class ArrayFetchAnalyzer
     private static function hasNonLiteralInt(Union $offset_type): bool
     {
         return array_any(
-            $offset_type->getAtomics(),
+            $offset_type->getAtomicTypes(),
             static fn(Atomic $atomic): bool => $atomic instanceof TInt && !$atomic instanceof TLiteralInt,
         );
     }
@@ -1951,7 +1951,7 @@ final class ArrayFetchAnalyzer
         $atomic_types = [];
         $changed = false;
 
-        foreach ($offset_type->getAtomics() as $atomic_type) {
+        foreach ($offset_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TLiteralFloat) {
                 $int = LiteralCast::toInt($atomic_type->value);
                 $atomic_type = $int === null
@@ -2109,7 +2109,7 @@ final class ArrayFetchAnalyzer
         }
 
         $keys = [];
-        foreach ($offset_type->getAtomics() as $key) {
+        foreach ($offset_type->getAtomicTypes() as $key) {
             if ($key instanceof TNull) {
                 continue;
             }
@@ -2150,7 +2150,7 @@ final class ArrayFetchAnalyzer
         $may_be_in_string = $offset_type->hasInt() || $offset_type->hasMixed();
 
         return array_any(
-            self::replaceTemplatesWithBounds($array_type)->getAtomics(),
+            self::replaceTemplatesWithBounds($array_type)->getAtomicTypes(),
             static fn(Atomic $type): bool => ($type instanceof TString && $may_be_in_string)
                 || ($type instanceof TNamedObject && self::isIndexableObject($codebase, $type, true)),
         );
@@ -2356,7 +2356,7 @@ final class ArrayFetchAnalyzer
             if ($invalid_offset_types !== []) {
                 $expected_offset_types[] = 'array-key';
 
-                if (count($invalid_offset_types) < count($offset_type->getAtomics())) {
+                if (count($invalid_offset_types) < count($offset_type->getAtomicTypes())) {
                     $has_valid_offset = true;
                 }
             } else {
@@ -2495,7 +2495,7 @@ final class ArrayFetchAnalyzer
         ?Union $replacement_type,
         ?Union &$array_access_type,
     ): void {
-        $offset_type_parts = array_values($offset_type->getAtomics());
+        $offset_type_parts = array_values($offset_type->getAtomicTypes());
 
         foreach ($offset_type_parts as $offset_type_part) {
             // `Foo::class` is the class-string of Foo
@@ -2609,7 +2609,7 @@ final class ArrayFetchAnalyzer
 
         return $offset_type->hasInt()
             && array_any(
-                self::replaceTemplatesWithBounds($key_type)->getAtomics(),
+                self::replaceTemplatesWithBounds($key_type)->getAtomicTypes(),
                 static fn(Atomic $atomic): bool => ArrayAnalyzer::mayHideIntKey(new Union([$atomic])),
             )
             && UnionTypeComparator::isContainedBy(
@@ -2633,7 +2633,7 @@ final class ArrayFetchAnalyzer
         $other_types = [];
         $has_string = false;
 
-        foreach ($offset_type->getAtomics() as $offset_atomic_type) {
+        foreach ($offset_type->getAtomicTypes() as $offset_atomic_type) {
             // a string Psalm knows stays a string key can never be read as an int one
             if ($offset_atomic_type instanceof TString
                 && !$offset_atomic_type instanceof TLiteralString
@@ -2840,7 +2840,7 @@ final class ArrayFetchAnalyzer
     {
         $keys = [];
 
-        foreach ($key_type->getAtomics() as $key_atomic_type) {
+        foreach ($key_type->getAtomicTypes() as $key_atomic_type) {
             if ($key_atomic_type instanceof TLiteralInt) {
                 $keys[] = $key_atomic_type->value;
             } elseif ($key_atomic_type instanceof TLiteralString) {
@@ -2882,7 +2882,7 @@ final class ArrayFetchAnalyzer
         $can_be_int = false;
         $can_be_string = false;
 
-        foreach ($key_type->getAtomics() as $key_atomic_type) {
+        foreach ($key_type->getAtomicTypes() as $key_atomic_type) {
             if ($key_atomic_type instanceof TTemplateParam) {
                 [$bound_can_be_int, $bound_can_be_string] = self::getKindsOfAWrittenKey($key_atomic_type->as);
                 $can_be_int = $can_be_int || $bound_can_be_int;
@@ -3317,7 +3317,7 @@ final class ArrayFetchAnalyzer
      */
     public static function mayBeAnUnlistedIntKey(TKeyedArray $type, Union $offset_type): bool
     {
-        foreach ($offset_type->getAtomics() as $atomic_type) {
+        foreach ($offset_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TInt) {
                 return true;
             }
@@ -3348,15 +3348,15 @@ final class ArrayFetchAnalyzer
      */
     private static function replaceTemplatesWithBounds(Union $type): Union
     {
-        if (!array_any($type->getAtomics(), static fn(Atomic $atomic): bool => $atomic instanceof TTemplateParam)) {
+        if (!array_any($type->getAtomicTypes(), static fn(Atomic $atomic): bool => $atomic instanceof TTemplateParam)) {
             return $type;
         }
 
         $atomic_types = [];
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam) {
-                foreach (self::replaceTemplatesWithBounds($atomic_type->as)->getAtomics() as $bound_type) {
+                foreach (self::replaceTemplatesWithBounds($atomic_type->as)->getAtomicTypes() as $bound_type) {
                     $atomic_types[] = $bound_type;
                 }
             } else {
@@ -3378,7 +3378,7 @@ final class ArrayFetchAnalyzer
             return;
         }
 
-        foreach (self::replaceTemplatesWithBounds($array_type)->getAtomics() as $t) {
+        foreach (self::replaceTemplatesWithBounds($array_type)->getAtomicTypes() as $t) {
             if ($t instanceof TKeyedArray) {
                 return;
             }
@@ -3415,7 +3415,7 @@ final class ArrayFetchAnalyzer
             $receiver_type = array_pop($receiver_types);
             $offset_call_receiver_type = false;
 
-            foreach ($receiver_type->getAtomics() as $type) {
+            foreach ($receiver_type->getAtomicTypes() as $type) {
                 if ($type instanceof TTemplateParam) {
                     $receiver_types[] = $type->as;
                 } elseif ($type instanceof TNamedObject && self::isIndexableObject($codebase, $type, $is_read)) {
@@ -3468,7 +3468,7 @@ final class ArrayFetchAnalyzer
             }
         }
 
-        if (!$receiver_types || count($receiver_types) === count($array_type->getAtomics())) {
+        if (!$receiver_types || count($receiver_types) === count($array_type->getAtomicTypes())) {
             return null;
         }
 
@@ -4029,7 +4029,7 @@ final class ArrayFetchAnalyzer
      */
     private static function hasOffsetTypeThatIsNotAKey(Union $offset_type, Codebase $codebase): bool
     {
-        foreach ($offset_type->getAtomics() as $atomic_offset_type) {
+        foreach ($offset_type->getAtomicTypes() as $atomic_offset_type) {
             // a bool is cast to an int, as when the offset is read, and null is reported on its own
             if ($atomic_offset_type instanceof TBool || $atomic_offset_type instanceof TNull) {
                 continue;
@@ -4139,7 +4139,7 @@ final class ArrayFetchAnalyzer
     {
         $good_types = [];
         $bad_types = [];
-        foreach ($offset_type->getAtomics() as $atomic_key_type) {
+        foreach ($offset_type->getAtomicTypes() as $atomic_key_type) {
             if (!$atomic_key_type instanceof TString
                 && !$atomic_key_type instanceof TInt
                 && !$atomic_key_type instanceof TArrayKey

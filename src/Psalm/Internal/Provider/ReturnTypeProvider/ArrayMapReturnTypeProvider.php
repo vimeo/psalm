@@ -243,7 +243,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                     && ($variable_type
                         = $statements_source->node_data->getType($function_call_arg->value->items[0]->value))
                 ) {
-                    foreach ($variable_type->getAtomics() as $variable_atomic_type) {
+                    foreach ($variable_type->getAtomicTypes() as $variable_atomic_type) {
                         if ($variable_atomic_type instanceof TTemplateParam
                             || $variable_atomic_type instanceof TTemplateParamClass
                         ) {
@@ -451,7 +451,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             $value_type = null;
             $array_non_empty = true;
 
-            foreach ($array_type->getAtomics() as $atomic) {
+            foreach ($array_type->getAtomicTypes() as $atomic) {
                 foreach ($atomic instanceof TTemplateParam ? $atomic->as->getAtomicTypes() : [$atomic] as $part) {
                     $array = ArrayType::infer($part);
 
@@ -540,7 +540,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
         $return_nodes = [];
         $callables = [];
-        foreach ($callable_type->getAtomics() as $atomic_type) {
+        foreach ($callable_type->getAtomicTypes() as $atomic_type) {
             $builtin_id = match (true) {
                 $atomic_type instanceof TClosure => $atomic_type->callable_id,
                 $atomic_type instanceof TLiteralString => strtolower(ltrim($atomic_type->value, '\\')),
@@ -1136,7 +1136,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
     {
         $element_type = null;
 
-        foreach (ArrayAnalyzer::getUnpackedType($codebase, $iterable_type)->getAtomics() as $atomic_type) {
+        foreach (ArrayAnalyzer::getUnpackedType($codebase, $iterable_type)->getAtomicTypes() as $atomic_type) {
             if ($atomic_type->isIterable($codebase)) {
                 $element_type = Type::combineUnionTypes(
                     $element_type,

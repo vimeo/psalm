@@ -386,12 +386,12 @@ final class ExpressionAnalyzer
                 }
             }
 
-            if (count($both_types->getAtomics()) > 0 && $has_truthy_or_falsy_exclusive_type) {
+            if (count($both_types->getAtomicTypes()) > 0 && $has_truthy_or_falsy_exclusive_type) {
                 $both_types = $both_types->freeze();
                 IssueBuffer::maybeAdd(
                     new RiskyTruthyFalsyComparison(
                         'Operand of type ' . $type->getId() . ' contains ' .
-                        'type' . (count($both_types->getAtomics()) > 1 ? 's' : '') . ' ' .
+                        'type' . (count($both_types->getAtomicTypes()) > 1 ? 's' : '') . ' ' .
                         $both_types->getId() . ', which can be falsy and truthy. ' .
                         'This can cause possibly unexpected behavior. Use strict comparison instead.',
                         new CodeLocation($statements_analyzer, $stmt),

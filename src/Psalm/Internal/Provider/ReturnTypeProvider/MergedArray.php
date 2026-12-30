@@ -323,7 +323,7 @@ final class MergedArray
             $this->rest_key_types[] = $atomic_type;
         }
 
-        foreach ($value_type->getAtomics() as $atomic_type) {
+        foreach ($value_type->getAtomicTypes() as $atomic_type) {
             $this->rest_value_types[] = $atomic_type;
         }
     }
@@ -338,7 +338,7 @@ final class MergedArray
      */
     public static function canHoldKey(Union $key_type, int|string $key): bool
     {
-        foreach ($key_type->getAtomics() as $atomic_type) {
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam) {
                 $holds_key = self::canHoldKey($atomic_type->as, $key);
             } elseif ($atomic_type instanceof TInt) {

@@ -172,7 +172,7 @@ final class TypeHintResolver
                     $is_closure,
                 );
 
-                foreach ($resolved_type->getAtomics() as $atomic_type) {
+                foreach ($resolved_type->getAtomicTypes() as $atomic_type) {
                     if (!$atomic_type instanceof TNamedObject) {
                         $file_storage->scan_issues[] = new ParseError(
                             $resolved_type->hasScalarType()
@@ -301,7 +301,7 @@ final class TypeHintResolver
 
         // what a shape or list adds to a native `array` is the docblock's (see Reconciler)
         if (($signature_atomic_types['array'] ?? null) instanceof TArray
-            && ($docblock_array = $docblock_type->getAtomicType('array')) instanceof TKeyedArray
+            && ($docblock_array = $docblock_type->getAtomicTypes()['array'] ?? null) instanceof TKeyedArray
         ) {
             return $docblock_type->getBuilder()
                 ->addType($docblock_array->setRefinesNativeArray(true))

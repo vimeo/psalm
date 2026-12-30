@@ -559,7 +559,7 @@ final class SimpleTypeInferer
 
             $new_types = [];
             $may_overflow = false;
-            foreach ($type_to_invert->getAtomics() as $type_part) {
+            foreach ($type_to_invert->getAtomicTypes() as $type_part) {
                 UnaryPlusMinusAnalyzer::addResultTypes(
                     $type_part,
                     $stmt instanceof PhpParser\Node\Expr\UnaryMinus,
@@ -608,7 +608,7 @@ final class SimpleTypeInferer
                         return null;
                     }
 
-                    foreach ($array_type->getAtomics() as $array_atomic_type) {
+                    foreach ($array_type->getAtomicTypes() as $array_atomic_type) {
                         if ($array_atomic_type instanceof TKeyedArray) {
                             return $array_atomic_type->properties[$dim_value] ?? null;
                         }
@@ -714,7 +714,7 @@ final class SimpleTypeInferer
     {
         $parts = [];
 
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic->isFalsy() || $atomic instanceof TNull) {
                 continue;
             }

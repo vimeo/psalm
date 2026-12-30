@@ -98,7 +98,7 @@ final class HtmlSpecialCharsReturnTypeProvider implements FunctionReturnTypeProv
 
         // ASCII is valid in every encoding htmlspecialchars() supports
         $is_ascii = true;
-        foreach ($string_type->getAtomics() as $atomic) {
+        foreach ($string_type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TNumericString) {
                 continue;
             }

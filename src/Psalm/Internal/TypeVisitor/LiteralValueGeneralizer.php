@@ -44,7 +44,7 @@ final class LiteralValueGeneralizer extends MutableTypeVisitor
         $atomic_types = [];
         $has_literal = false;
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             $generalized_type = match (true) {
                 $atomic_type instanceof TLiteralInt => new TInt(),
                 $atomic_type instanceof TLiteralFloat => new TFloat(),

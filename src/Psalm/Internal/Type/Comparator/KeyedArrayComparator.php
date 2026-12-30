@@ -618,7 +618,7 @@ final class KeyedArrayComparator
             ? new Union([TLiteralString::make($key)])
             : null;
 
-        foreach ($fallback_key_type->getAtomics() as $fallback_key_part) {
+        foreach ($fallback_key_type->getAtomicTypes() as $fallback_key_part) {
             $excludes_key = match (true) {
                 $fallback_key_part instanceof TLiteralInt => $fallback_key_part->value !== $key,
                 $fallback_key_part instanceof TIntRange => is_string($key) || !$fallback_key_part->contains($key),

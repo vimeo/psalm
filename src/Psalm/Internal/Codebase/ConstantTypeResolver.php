@@ -130,7 +130,7 @@ final class ConstantTypeResolver
                         $visited_constant_ids,
                     )->getAtomicTypes())];
                 } elseif (isset($file_storage->constants[$name])) {
-                    $types = [...$types, ...array_values($file_storage->constants[$name]->getAtomics())];
+                    $types = [...$types, ...array_values($file_storage->constants[$name]->getAtomicTypes())];
                 }
             }
 
@@ -356,8 +356,8 @@ final class ConstantTypeResolver
     {
         $value_types = [];
 
-        foreach ($array_type->getAtomics() as $array) {
-            foreach ($offset_type->getAtomics() as $offset) {
+        foreach ($array_type->getAtomicTypes() as $array) {
+            foreach ($offset_type->getAtomicTypes() as $offset) {
                 $value_type = $array instanceof TKeyedArray
                     && ($offset instanceof TLiteralInt || $offset instanceof TLiteralString)
                     ? $array->properties[$offset->value] ?? null
@@ -408,8 +408,8 @@ final class ConstantTypeResolver
                 // an operand of a union type gives the result of each of its types
                 $result_types = [];
 
-                foreach ($left_type->getAtomics() as $left) {
-                    foreach ($right_type->getAtomics() as $right) {
+                foreach ($left_type->getAtomicTypes() as $left) {
+                    foreach ($right_type->getAtomicTypes() as $right) {
                         $result_types[] = self::resolveConcat($left, $right);
                     }
                 }

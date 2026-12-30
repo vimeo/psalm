@@ -133,7 +133,7 @@ final class AlgebraAnalyzer
 
         // reconciling a type variable records bounds on it
         if (array_any(
-            $type->getAtomics(),
+            $type->getAtomicTypes(),
             static fn(Atomic $atomic): bool => $atomic instanceof TTypeVariable,
         )) {
             return true;

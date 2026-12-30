@@ -1084,7 +1084,7 @@ final class ReceiverPropertyTaints
         }
 
         $removed_taints = $input_taints;
-        foreach ($property_storage->type->getAtomics() as $atomic) {
+        foreach ($property_storage->type->getAtomicTypes() as $atomic) {
             $element_type = match (true) {
                 $atomic instanceof TKeyedArray => $atomic->properties[$key] ?? $atomic->fallback_params[1] ?? null,
                 $atomic instanceof TArray => $atomic->type_params[1],
@@ -1760,7 +1760,7 @@ final class ReceiverPropertyTaints
         $codebase = $statements_analyzer->codebase;
         $read_node = null;
 
-        foreach ($object_type->getAtomics() as $atomic) {
+        foreach ($object_type->getAtomicTypes() as $atomic) {
             if (!$atomic instanceof TNamedObject || !$codebase->classlike_storage_provider->has($atomic->value)) {
                 continue;
             }

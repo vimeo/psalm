@@ -126,7 +126,7 @@ final class LoopTypeWidener
 
         $start_values = [];
 
-        foreach ($start_type->getAtomics() as $atomic) {
+        foreach ($start_type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TLiteralString) {
                 $start_values[] = $atomic->value;
             }
@@ -141,7 +141,7 @@ final class LoopTypeWidener
         $non_empty = !in_array('', $start_values, true);
         $types = [];
 
-        foreach ($end_type->getAtomics() as $atomic) {
+        foreach ($end_type->getAtomicTypes() as $atomic) {
             if (!$atomic instanceof TLiteralString) {
                 $types[] = $atomic;
 
@@ -207,7 +207,7 @@ final class LoopTypeWidener
     {
         $longest_start_list = null;
 
-        foreach ($start_type->getAtomics() as $atomic) {
+        foreach ($start_type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TKeyedArray && $atomic->is_list) {
                 if (!$atomic->isSealed()) {
                     return $end_type;
@@ -227,7 +227,7 @@ final class LoopTypeWidener
         $other_types = [];
         $grows = false;
 
-        foreach ($end_type->getAtomics() as $atomic) {
+        foreach ($end_type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TKeyedArray && $atomic->is_list && !$atomic->is_callable) {
                 $lists[] = $atomic;
                 $grows = $grows || ($atomic->isSealed() && count($atomic->properties) > $longest_start_list);
@@ -357,7 +357,7 @@ final class LoopTypeWidener
             $values = array_intersect_key($values, $keys);
 
             if ($values === []
-                && !array_any($type->getAtomics(), static fn(Atomic $atomic): bool => $atomic instanceof TArray)
+                && !array_any($type->getAtomicTypes(), static fn(Atomic $atomic): bool => $atomic instanceof TArray)
             ) {
                 $depth = 0;
             }
@@ -390,7 +390,7 @@ final class LoopTypeWidener
     {
         $values = [];
 
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TKeyedArray) {
                 foreach ($atomic->properties as $key => $value) {
                     $values['k' . $key] = Type::combineUnionTypes($values['k' . $key] ?? null, $value);
@@ -450,11 +450,11 @@ final class LoopTypeWidener
     {
         $ids = [];
 
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             $ids[$atomic->getId()] = true;
         }
 
-        foreach ($held->getAtomics() as $atomic) {
+        foreach ($held->getAtomicTypes() as $atomic) {
             if (!isset($ids[$atomic->getId()])) {
                 return false;
             }
@@ -472,7 +472,7 @@ final class LoopTypeWidener
     {
         $types = [];
 
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TKeyedArray) {
                 $properties = [];
                 $holds_growing_key = false;
@@ -601,7 +601,7 @@ final class LoopTypeWidener
         // a range growing in a gap between the ints of the start type is merged with them
         $fill_gaps = false;
 
-        foreach ($end_type->getAtomics() as $atomic) {
+        foreach ($end_type->getAtomicTypes() as $atomic) {
             if (!$atomic instanceof TIntRange) {
                 continue;
             }
@@ -654,7 +654,7 @@ final class LoopTypeWidener
      */
     private static function isInOneIntOf(TIntRange $range, Union $type): bool
     {
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TInt
                 && IntegerRangeComparator::isContainedBy($range, TIntRange::convertToIntRange($atomic))
             ) {
@@ -786,7 +786,7 @@ final class LoopTypeWidener
     {
         $type_params = null;
 
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             if (!$atomic instanceof TGenericObject
                 || $atomic->value !== $object->value
                 || count($atomic->type_params) !== count($object->type_params)
@@ -824,7 +824,7 @@ final class LoopTypeWidener
         Union $widened_type_param,
         TypeVariableTracker $type_variable_tracker,
     ): ?Union {
-        foreach ($type_param->getAtomics() as $atomic) {
+        foreach ($type_param->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TTypeVariable) {
                 // the values of the iterations not analysed are only supposed: they aren't checked against the bounds
                 // of the variable
@@ -863,7 +863,7 @@ final class LoopTypeWidener
             return $end_type;
         }
 
-        foreach ($end_type->getAtomics() as $atomic) {
+        foreach ($end_type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TInt && !$atomic instanceof TLiteralInt) {
                 return $end_type;
             }
@@ -888,7 +888,7 @@ final class LoopTypeWidener
     {
         $value_type = null;
 
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TKeyedArray) {
                 if ($offset !== null && isset($atomic->properties[$offset])) {
                     $atomic_value_type = $atomic->properties[$offset];
@@ -940,7 +940,7 @@ final class LoopTypeWidener
     {
         $bounds = null;
 
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             if (!$atomic instanceof TInt) {
                 continue;
             }

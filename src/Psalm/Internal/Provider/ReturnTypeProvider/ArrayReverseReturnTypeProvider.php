@@ -97,8 +97,8 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
         $with_preserved_keys = self::reverseWithPreservingKeys($first_arg_array, $first_arg_type);
 
         $combined = TypeCombiner::combine([
-            ...array_values($without_preserved_keys->getAtomics()),
-            ...array_values($with_preserved_keys->getAtomics()),
+            ...array_values($without_preserved_keys->getAtomicTypes()),
+            ...array_values($with_preserved_keys->getAtomicTypes()),
         ]);
 
         $count = $first_arg_array instanceof TNonEmptyArray ? $first_arg_array->count : null;
@@ -109,7 +109,7 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
 
         // TypeCombiner drops the exact count, but the array holds as many items either way
         $atomics = [];
-        foreach ($combined->getAtomics() as $atomic) {
+        foreach ($combined->getAtomicTypes() as $atomic) {
             $atomics[] = $atomic instanceof TNonEmptyArray ? $atomic->setCount($count) : $atomic;
         }
 
@@ -137,8 +137,8 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
                 $j = $i - $num_undefined;
                 for (; $j < $i; ++$j) {
                     $reversed_array_items[$j] = TypeCombiner::combine([
-                        ...array_values($reversed_array_items[$j]->getAtomics()),
-                        ...array_values($array_item_type->getAtomics()),
+                        ...array_values($reversed_array_items[$j]->getAtomicTypes()),
+                        ...array_values($array_item_type->getAtomicTypes()),
                     ]);
                 }
                 if (($array_item_type->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
@@ -181,7 +181,7 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
 
         $new_key_atomics = [new TIntRange(0, null)];
         $has_int = false;
-        foreach ($key_type->getAtomics() as $atomic_key) {
+        foreach ($key_type->getAtomicTypes() as $atomic_key) {
             if ($atomic_key instanceof TInt
                 || ($atomic_key instanceof TTemplateParam && $atomic_key->as->isInt(true))
             ) {

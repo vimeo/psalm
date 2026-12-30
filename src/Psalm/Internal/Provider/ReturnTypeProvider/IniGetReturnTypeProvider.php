@@ -55,7 +55,7 @@ final class IniGetReturnTypeProvider implements FunctionReturnTypeProviderInterf
 
         $has_max_memory_limit = $statements_source->getCodebase()->analysis_php_version_id >= 8_05_00;
 
-        foreach ($setting_type->getAtomics() as $atomic_type) {
+        foreach ($setting_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TLiteralString) {
                 return null;
             }

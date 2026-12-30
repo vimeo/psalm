@@ -46,7 +46,7 @@ final class AmbiguousTemplateRemover extends MutableTypeVisitor
             return null;
         }
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TConditional
                 || $atomic_type instanceof TTemplateKeyOf
                 || $atomic_type instanceof TTemplateValueOf
@@ -54,7 +54,7 @@ final class AmbiguousTemplateRemover extends MutableTypeVisitor
                 || $atomic_type instanceof TTemplatePropertiesOf
                 || ($atomic_type instanceof TTemplateParam
                     && isset($this->template_types[$atomic_type->param_name][$atomic_type->defining_class])
-                    && (count($type->getAtomics()) > 1 || $atomic_type->extra_types !== []))
+                    && (count($type->getAtomicTypes()) > 1 || $atomic_type->extra_types !== []))
             ) {
                 $type = Type::getMixed();
 

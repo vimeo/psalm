@@ -118,7 +118,7 @@ final class ExpressionIdentifier
      */
     public static function getLiteralPropertyNames(Union $name_type): array
     {
-        if (count($name_type->getAtomics()) > self::MAX_LITERAL_PROPERTY_NAMES) {
+        if (count($name_type->getAtomicTypes()) > self::MAX_LITERAL_PROPERTY_NAMES) {
             Perf\Collector::cap('property_names.literals');
 
             return [];
@@ -126,7 +126,7 @@ final class ExpressionIdentifier
 
         $names = [];
 
-        foreach ($name_type->getAtomics() as $atomic_type) {
+        foreach ($name_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TLiteralString) {
                 return [];
             }
@@ -789,7 +789,7 @@ final class ExpressionIdentifier
                 return null;
             }
 
-            foreach ($operand_type->getAtomics() as $atomic_type) {
+            foreach ($operand_type->getAtomicTypes() as $atomic_type) {
                 if (!$atomic_type instanceof TInt
                     && !$atomic_type instanceof TBool
                     && !$atomic_type instanceof TNull

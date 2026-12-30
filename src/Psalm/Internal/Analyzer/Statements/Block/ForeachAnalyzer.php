@@ -1066,7 +1066,7 @@ final class ForeachAnalyzer
 
         $atomic_types = [];
 
-        foreach ($array_type->getAtomics() as $atomic_type) {
+        foreach ($array_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray) {
                 $properties = [];
 
@@ -1135,7 +1135,7 @@ final class ForeachAnalyzer
 
         $item_keys = [];
 
-        foreach ($item_type->getAtomics() as $item_atomic_type) {
+        foreach ($item_type->getAtomicTypes() as $item_atomic_type) {
             if ($item_atomic_type instanceof TNull) {
                 continue;
             }
@@ -1150,7 +1150,7 @@ final class ForeachAnalyzer
         $atomic_types = [];
         $changed = false;
 
-        foreach ($written_type->getAtomics() as $written_atomic_type) {
+        foreach ($written_type->getAtomicTypes() as $written_atomic_type) {
             if ($written_atomic_type instanceof TKeyedArray) {
                 $properties = array_filter(
                     $written_atomic_type->properties,
@@ -1597,7 +1597,7 @@ final class ForeachAnalyzer
             return [$key_type, $value_type];
         }
 
-        foreach ($aggregate_type->getAtomics() as $atomic_type) {
+        foreach ($aggregate_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TNamedObject
                 || !$codebase->classlikes->classOrInterfaceExists($atomic_type->value)
                 || !self::classLikeIs($codebase, $context, $atomic_type->value, 'IteratorAggregate')
@@ -1758,7 +1758,7 @@ final class ForeachAnalyzer
         $invalid_iterator_messages = [];
         $raw_object_types = [];
 
-        $remaining_atomic_types = array_values($iterator_type->getAtomics());
+        $remaining_atomic_types = array_values($iterator_type->getAtomicTypes());
 
         while ($remaining_atomic_types) {
             $iterator_atomic_type = array_shift($remaining_atomic_types);
@@ -2262,7 +2262,7 @@ final class ForeachAnalyzer
 
         $star_iterable = self::getStarIterable($codebase, $aggregate);
 
-        foreach ($iterator_class_type->getAtomics() as $array_atomic_type) {
+        foreach ($iterator_class_type->getAtomicTypes() as $array_atomic_type) {
             if ($array_atomic_type instanceof TArray
                 || $array_atomic_type instanceof TKeyedArray
             ) {
@@ -2429,7 +2429,7 @@ final class ForeachAnalyzer
         $atomic_types = [];
         $changed = false;
 
-        foreach ($key_type->getAtomics() as $atomic_type) {
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam && $atomic_type->as->hasMixed()) {
                 $atomic_type = $atomic_type->replaceAs(Type::getArrayKey());
                 $changed = true;
@@ -2757,7 +2757,7 @@ final class ForeachAnalyzer
                 $codebase,
             );
 
-            foreach ($iterator_type->getAtomics() as $returned_iterator_type) {
+            foreach ($iterator_type->getAtomicTypes() as $returned_iterator_type) {
                 $capabilities |= self::getIterationCapabilities(
                     $statements_analyzer,
                     $codebase,
@@ -3045,7 +3045,7 @@ final class ForeachAnalyzer
             // the templates in it at any depth (`T|null`, `list<T>`) are those of the classes on the way to the
             // calling class
             $collector = new TemplateTypeCollector(with_bounds: false);
-            $collector->traverseArray($extended_type->getAtomics());
+            $collector->traverseArray($extended_type->getAtomicTypes());
             $lower_bounds = [];
 
             foreach ($collector->getTemplateTypes() as $template) {
@@ -3066,7 +3066,7 @@ final class ForeachAnalyzer
             $template_result = new TemplateResult([], $lower_bounds);
             $return_type = null;
 
-            foreach ($extended_type->getAtomics() as $extended_atomic_type) {
+            foreach ($extended_type->getAtomicTypes() as $extended_atomic_type) {
                 if ($extended_atomic_type instanceof TTemplateParam) {
                     $candidate_type = $lower_bounds[$extended_atomic_type->param_name]
                         [$extended_atomic_type->defining_class] ?? null;

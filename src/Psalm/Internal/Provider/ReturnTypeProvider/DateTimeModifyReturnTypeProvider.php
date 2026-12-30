@@ -53,7 +53,7 @@ final class DateTimeModifyReturnTypeProvider implements MethodReturnTypeProvider
 
         $has_date_time = false;
         $has_false = false;
-        foreach ($first_arg_type->getAtomics() as $type_part) {
+        foreach ($first_arg_type->getAtomicTypes() as $type_part) {
             if (!$type_part instanceof TLiteralString) {
                 return null;
             }

@@ -81,7 +81,7 @@ final class IterationPurity
      */
     public static function getBoundPurity(Union $type): ?Union
     {
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TIterable && !$atomic_type->hasDefaultPurity()) {
                 return $atomic_type->purity;
             }
@@ -115,7 +115,7 @@ final class IterationPurity
         $atomic_types = [];
         $changed = false;
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             $bound_type = self::bindGenerator($atomic_type, $purity);
 
             if ($bound_type !== null) {

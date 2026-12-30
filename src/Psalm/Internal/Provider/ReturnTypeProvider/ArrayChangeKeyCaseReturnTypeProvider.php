@@ -210,7 +210,7 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
      */
     private static function mayBeKeyInOtherCase(Union $key_type, string $key, string $new_key, bool $lower_case): bool
     {
-        foreach ($key_type->getAtomics() as $atomic_type) {
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TLiteralString) {
                 if ($atomic_type->value !== $key && self::changeCase($atomic_type->value, $lower_case) === $new_key) {
                     return true;
@@ -236,7 +236,7 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
         bool $lower_case,
     ): ?array {
         $key_types = [];
-        foreach (self::changeCaseOfKeyType($fallback_params[0], [$lower_case])->getAtomics() as $atomic_type) {
+        foreach (self::changeCaseOfKeyType($fallback_params[0], [$lower_case])->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TLiteralString || !isset($properties[$atomic_type->value])) {
                 $key_types[] = $atomic_type;
             }
@@ -259,7 +259,7 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
     private static function changeCaseOfKeyType(Union $key_type, array $lower_cases): Union
     {
         $key_types = [];
-        foreach ($key_type->getAtomics() as $atomic_type) {
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
             // a lowercase string key has another case when the keys are not lowercased
             $refinements = $atomic_type instanceof TString && !$atomic_type instanceof TLiteralString
                 ? StringRefinement::get($atomic_type)

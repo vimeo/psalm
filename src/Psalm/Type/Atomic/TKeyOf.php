@@ -85,7 +85,7 @@ final class TKeyOf extends TArrayKey
      */
     public static function isViableTemplateType(Union $template_type): bool
     {
-        foreach ($template_type->getAtomics() as $type) {
+        foreach ($template_type->getAtomicTypes() as $type) {
             if (!$type instanceof TArray
                 && !$type instanceof TClassConstant
                 && !$type instanceof TKeyedArray
@@ -110,7 +110,7 @@ final class TKeyOf extends TArrayKey
     ): ?Union {
         $key_types = [];
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TArray) {
                 $array_key_atomics = $atomic_type->type_params[0];
             } elseif ($atomic_type instanceof TKeyedArray) {
@@ -136,7 +136,7 @@ final class TKeyOf extends TArrayKey
 
             $key_types = array_merge(
                 $key_types,
-                array_values($array_key_atomics->getAtomics()),
+                array_values($array_key_atomics->getAtomicTypes()),
             );
         }
 

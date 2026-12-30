@@ -126,7 +126,7 @@ final class ReplacedCharacters
     private static function mayKeepParts(?Union $type): bool
     {
         return $type === null || array_any(
-            $type->getAtomics(),
+            $type->getAtomicTypes(),
             static fn(Atomic $atomic): bool => match (true) {
                 $atomic instanceof TKeyedArray => ($atomic->fallback_params !== null
                         && !$atomic->fallback_params[0]->isInt())
@@ -146,7 +146,7 @@ final class ReplacedCharacters
     private static function mayBeArray(?Union $type): bool
     {
         return $type === null || array_any(
-            $type->getAtomics(),
+            $type->getAtomicTypes(),
             static fn(Atomic $atomic): bool => $atomic instanceof TTemplateParam
                 ? self::mayBeArray($atomic->as)
                 : !$atomic instanceof Scalar && !$atomic instanceof TNull,

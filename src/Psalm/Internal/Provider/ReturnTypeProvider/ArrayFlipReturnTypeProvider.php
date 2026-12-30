@@ -188,7 +188,7 @@ final class ArrayFlipReturnTypeProvider implements FunctionReturnTypeProviderInt
     {
         $ordinary = [];
         $flippable = null;
-        foreach ($value_type->getAtomics() as $atomic) {
+        foreach ($value_type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TTemplateParam) {
                 if (self::allValuesFlippable($atomic->as)) {
                     // every value of the template can flip, so the result keys
@@ -246,7 +246,7 @@ final class ArrayFlipReturnTypeProvider implements FunctionReturnTypeProviderInt
      */
     private static function allValuesFlippable(Union $value_type): bool
     {
-        foreach ($value_type->getAtomics() as $atomic) {
+        foreach ($value_type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TInt || $atomic instanceof TString || $atomic instanceof TArrayKey) {
                 continue;
             }

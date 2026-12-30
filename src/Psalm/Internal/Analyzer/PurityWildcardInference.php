@@ -268,7 +268,7 @@ final class PurityWildcardInference
      */
     public static function isDefaultPurity(Union $purity): bool
     {
-        foreach ($purity->getAtomics() as $atomic) {
+        foreach ($purity->getAtomicTypes() as $atomic) {
             if (!($atomic instanceof TCapabilities && $atomic->capabilities === Capabilities::ALL)
                 && $atomic::class !== TMixed::class
             ) {

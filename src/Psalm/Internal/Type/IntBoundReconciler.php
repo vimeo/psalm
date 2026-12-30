@@ -67,7 +67,7 @@ final class IntBoundReconciler extends Reconciler
             $existing_var_type->removeType('false');
         }
 
-        foreach ($existing_var_type->getAtomics() as $atomic_type) {
+        foreach ($existing_var_type->getAtomicTypes() as $atomic_type) {
             if ($is_unreachable && $atomic_type instanceof TInt) {
                 $redundant = false;
                 $existing_var_type->removeType($atomic_type->getKey());

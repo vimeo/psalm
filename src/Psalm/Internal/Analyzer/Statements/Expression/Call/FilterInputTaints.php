@@ -592,7 +592,7 @@ final readonly class FilterInputTaints
         // only what each of the types removes is
         $removed_taints = ~0;
 
-        foreach ($filter->getAtomics() as $atomic) {
+        foreach ($filter->getAtomicTypes() as $atomic) {
             $flags = $atomic instanceof TKeyedArray ? $atomic->properties['flags'] ?? null : null;
 
             $removed_taints &= $atomic instanceof TKeyedArray

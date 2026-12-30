@@ -302,7 +302,7 @@ final class BuiltinCallArguments
                 if ($param->by_ref
                     || $param->type === null
                     || !array_all(
-                        $param->type->getAtomics(),
+                        $param->type->getAtomicTypes(),
                         static fn(Atomic $atomic): bool => $atomic instanceof Scalar || $atomic instanceof TNull,
                     )
                 ) {

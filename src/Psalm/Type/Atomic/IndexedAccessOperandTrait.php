@@ -31,7 +31,7 @@ trait IndexedAccessOperandTrait
     {
         $keys = [];
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             $key = $atomic_type instanceof TLiteralString ? $atomic_type->getKey() : $atomic_type->getId();
             $keys[] = strlen($key) . ':' . $key;
         }
@@ -58,7 +58,7 @@ trait IndexedAccessOperandTrait
     ): string {
         $parts = [];
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             $template_collector = new TemplateTypeCollector(true);
             $template_collector->traverse($atomic_type);
 

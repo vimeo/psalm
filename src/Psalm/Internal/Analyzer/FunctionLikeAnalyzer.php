@@ -2545,7 +2545,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      */
     private static function hasTemplateWithoutBound(Union $param_type): bool
     {
-        foreach ($param_type->getAtomics() as $atomic_type) {
+        foreach ($param_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam && $atomic_type->as->isMixed()) {
                 return true;
             }
@@ -2816,7 +2816,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      */
     private static function isSelfOrStatic(Union $type): bool
     {
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TNamedObject
                 && ($atomic_type->is_static || in_array(strtolower($atomic_type->value), ['self', 'static'], true))
             ) {
@@ -3056,7 +3056,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $bound_atomic_types = [];
         $narrowed_atomic_types = [];
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam
                 && isset($declaring_storage->template_types[$atomic_type->param_name][$atomic_type->defining_class])
                 && !$atomic_type->as->equals(
@@ -4829,7 +4829,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                     // still the late static `$this`, narrowed
                     $this_types = [];
-                    foreach ($if_this_is_type->getAtomics() as $this_type) {
+                    foreach ($if_this_is_type->getAtomicTypes() as $this_type) {
                         $this_types[] = $this_type instanceof TNamedObject
                             ? $this_type->setIsStatic(!$storage->final, true)
                             : $this_type;

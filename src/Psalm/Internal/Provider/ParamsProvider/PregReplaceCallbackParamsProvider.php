@@ -104,7 +104,7 @@ final class PregReplaceCallbackParamsProvider implements FunctionParamsProviderI
             }
 
             $callback_types = [];
-            foreach ($param->type->getAtomics() as $atomic_type) {
+            foreach ($param->type->getAtomicTypes() as $atomic_type) {
                 if ($atomic_type instanceof TCallable && isset($atomic_type->params[0])) {
                     $callback_params = $atomic_type->params;
                     $callback_params[0] = $callback_params[0]->setType($matches);

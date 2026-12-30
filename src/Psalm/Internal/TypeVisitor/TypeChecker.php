@@ -210,7 +210,7 @@ final class TypeChecker extends TypeVisitor
         }
 
         if (!$type instanceof Atomic) {
-            foreach ($type->getAtomics() as $atomic_type) {
+            foreach ($type->getAtomicTypes() as $atomic_type) {
                 if ($atomic_type instanceof TNamedObject
                     && (ConstFetchAnalyzer::getDocblockConstant($this->source->getCodebase(), $atomic_type) !== null
                         || TypeExpander::getScalarOfDocblockName($this->source->getCodebase(), $atomic_type) !== null)
@@ -1107,7 +1107,7 @@ final class TypeChecker extends TypeVisitor
         ?Context $context = null,
     ): void {
         $collector = new DeferredIntersectionCollector();
-        $collector->traverseArray($type->getAtomics());
+        $collector->traverseArray($type->getAtomicTypes());
 
         foreach ($collector->getIntersections() as $intersection) {
             (new self($source, $code_location, $suppressed_issues, [], false, false, null, $context))
@@ -1147,7 +1147,7 @@ final class TypeChecker extends TypeVisitor
 
         try {
             $atomic_types = TypeParser::intersectTypes(
-                array_map(static fn(Union $type): array => array_values($type->getAtomics()), $types),
+                array_map(static fn(Union $type): array => array_values($type->getAtomicTypes()), $types),
                 $codebase,
                 $atomic->from_docblock,
             );

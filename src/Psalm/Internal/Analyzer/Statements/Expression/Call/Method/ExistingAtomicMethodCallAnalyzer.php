@@ -1049,7 +1049,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         if ($closure_type !== null) {
             $closure_capabilities = Capabilities::NONE;
 
-            foreach ($closure_type->getAtomics() as $atomic_type) {
+            foreach ($closure_type->getAtomicTypes() as $atomic_type) {
                 if ($atomic_type instanceof TClosure) {
                     $closure_capabilities |= CallPurityResolver::resolvePurity(
                         $atomic_type->purity,

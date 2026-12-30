@@ -230,7 +230,7 @@ final class TimingComparisonAnalyzer
      */
     private static function mayBeString(Union $type, bool $unknown): bool
     {
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             if (($atomic instanceof TString && (!$unknown || !$atomic instanceof TLiteralString))
                 || $atomic instanceof TMixed
                 || $atomic instanceof TScalar
@@ -255,7 +255,7 @@ final class TimingComparisonAnalyzer
     {
         $values = [];
 
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TKeyedArray) {
                 foreach ($atomic->properties as $property) {
                     $values[] = $property;

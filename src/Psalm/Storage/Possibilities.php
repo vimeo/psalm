@@ -77,7 +77,7 @@ final class Possibilities
                     break;
                 }
 
-                foreach ($union->getAtomics() as $atomic_type) {
+                foreach ($union->getAtomicTypes() as $atomic_type) {
                     $assertion = $assertion->setAtomicType($atomic_type);
                     $assertion_rules[] = $assertion;
                 }

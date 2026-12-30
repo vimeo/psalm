@@ -205,7 +205,7 @@ final class ConditionalTaintSinks
     {
         $taints = 0;
 
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TConditional) {
                 $taints |= self::getTaints($codebase, $atomic->if_type, $location);
                 $taints |= self::getTaints($codebase, $atomic->else_type, $location);

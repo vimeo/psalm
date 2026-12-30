@@ -89,7 +89,7 @@ final class CapabilitiesExpressionResolver
         $atomics = [new TCapabilities($capabilities)];
 
         foreach ($deferred as $type) {
-            foreach ($type->getAtomics() as $atomic) {
+            foreach ($type->getAtomicTypes() as $atomic) {
                 $atomics[] = $atomic;
             }
         }

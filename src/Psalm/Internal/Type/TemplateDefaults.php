@@ -335,7 +335,7 @@ final class TemplateDefaults
             }
 
             $collector = new TemplateTypeCollector(true, false);
-            $collector->traverseArray($type_map[$defining_id]->getAtomics());
+            $collector->traverseArray($type_map[$defining_id]->getAtomicTypes());
             $used_templates = [];
 
             foreach ($collector->getTemplateTypes() as $used_template) {
@@ -408,7 +408,7 @@ final class TemplateDefaults
     public static function getUsedTemplates(Union $default): array
     {
         $collector = new TemplateTypeCollector(true);
-        $collector->traverseArray($default->getAtomics());
+        $collector->traverseArray($default->getAtomicTypes());
 
         return $collector->getTemplateTypes();
     }
@@ -628,7 +628,7 @@ final class TemplateDefaults
 
         $parsed_type = FromDocblockSetter::markResources($parsed_type);
 
-        $type_scanner->traverseArray($parsed_type->getAtomics());
+        $type_scanner->traverseArray($parsed_type->getAtomicTypes());
 
         return $parsed_type;
     }

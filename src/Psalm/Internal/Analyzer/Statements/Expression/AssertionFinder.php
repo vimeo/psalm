@@ -944,7 +944,7 @@ final class AssertionFinder
         // a bool `$a['k'] ?? true` is truthy where it is true, so it says what `($a['k'] ?? true) === true` does
         if ($source instanceof StatementsAnalyzer
             && ($coalesce_type = $source->node_data->getType($conditional)) !== null
-            && array_all($coalesce_type->getAtomics(), static fn(Atomic $type): bool => $type instanceof TBool)
+            && array_all($coalesce_type->getAtomicTypes(), static fn(Atomic $type): bool => $type instanceof TBool)
             && ($coalesced_with_default = self::getCoalescedWithDefaultAssertions(
                 $conditional,
                 [new IsType(new TTrue())],
@@ -1227,7 +1227,7 @@ final class AssertionFinder
             } else {
                 $if_types[$var_id] = array_map(
                     static fn(Atomic $atomic): array => [new IsNotIdentical($atomic, $comparand, true)],
-                    array_values($intersection_type->getAtomics()),
+                    array_values($intersection_type->getAtomicTypes()),
                 );
             }
         }
@@ -1250,7 +1250,7 @@ final class AssertionFinder
     private static function isLiteralClassStringUnion(Union $type): bool
     {
         return !$type->isUnionEmpty() && array_all(
-            $type->getAtomics(),
+            $type->getAtomicTypes(),
             static fn(Atomic $atomic): bool => $atomic instanceof TLiteralClassString,
         );
     }
@@ -1293,7 +1293,7 @@ final class AssertionFinder
             return false;
         }
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTemplateParam) {
                 if (!self::isNeverJuggledToLiteral($atomic_type->as, $literal, $analysis_php_version_id)) {
                     return false;
@@ -1582,7 +1582,7 @@ final class AssertionFinder
         $codebase = $source->getCodebase();
         $is_declared = true;
 
-        foreach ($object_type->getAtomics() as $atomic_type) {
+        foreach ($object_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TNamedObject
                 || $atomic_type->extra_types
                 || !$codebase->classExists($atomic_type->value)
@@ -1787,7 +1787,7 @@ final class AssertionFinder
             if (($guarded_class = self::getLiteralClassName($args[0]->value)) !== null) {
                 $guarded_classes[] = $guarded_class;
             } elseif ($first_var_type !== null) {
-                foreach ($first_var_type->getAtomics() as $atomic) {
+                foreach ($first_var_type->getAtomicTypes() as $atomic) {
                     if ($atomic instanceof TNamedObject) {
                         $guarded_classes[] = $atomic->value;
                     }
@@ -1978,7 +1978,7 @@ final class AssertionFinder
         $array_types = [];
         $may_be_null = false;
 
-        foreach ($value_type->getAtomics() as $atomic_type) {
+        foreach ($value_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TNull || $atomic_type instanceof TFalse) {
                 $may_be_null = true;
             } elseif ($atomic_type instanceof TKeyedArray) {
@@ -2471,7 +2471,7 @@ final class AssertionFinder
                 $literal_class_strings = [];
                 $names_one_class = $stmt_class_type->isSingleAtomic();
 
-                foreach ($stmt_class_type->getAtomics() as $atomic_type) {
+                foreach ($stmt_class_type->getAtomicTypes() as $atomic_type) {
                     // instanceof throws for these
                     if ($atomic_type instanceof TNull || $atomic_type instanceof TFalse) {
                         continue;
@@ -2808,7 +2808,7 @@ final class AssertionFinder
         return $type !== null
             && ($type->isSingleAtomic() || self::isLiteralClassStringUnion($type))
             && array_any(
-                $type->getAtomics(),
+                $type->getAtomicTypes(),
                 static fn(Atomic $atomic): bool => $atomic instanceof TClassString
                     || $atomic instanceof TLiteralClassString,
             );
@@ -3159,7 +3159,7 @@ final class AssertionFinder
                 || $conditional->left instanceof PhpParser\Node\Expr\Variable
                 || $conditional->left instanceof PhpParser\Node\Expr\PropertyFetch
                 || $conditional->left instanceof PhpParser\Node\Expr\StaticPropertyFetch)
-            && count($right_type->getAtomics()) === 1
+            && count($right_type->getAtomicTypes()) === 1
             && !$right_type->hasMixed()
         ) {
             return self::ASSIGNMENT_TO_RIGHT;
@@ -3169,7 +3169,7 @@ final class AssertionFinder
             && !$conditional->left instanceof PhpParser\Node\Expr\Variable
             && !$conditional->left instanceof PhpParser\Node\Expr\PropertyFetch
             && !$conditional->left instanceof PhpParser\Node\Expr\StaticPropertyFetch
-            && count($left_type->getAtomics()) === 1
+            && count($left_type->getAtomicTypes()) === 1
             && !$left_type->hasMixed()
         ) {
             return self::ASSIGNMENT_TO_LEFT;
@@ -3748,7 +3748,7 @@ final class AssertionFinder
             && $source instanceof StatementsAnalyzer
             && ($array_type = $source->node_data->getType($receiver->var))
             && array_all(
-                $array_type->getAtomics(),
+                $array_type->getAtomicTypes(),
                 static fn(Atomic $atomic): bool => $atomic instanceof TArray
                     || $atomic instanceof TKeyedArray
                     || $atomic instanceof TNull,
@@ -3841,7 +3841,7 @@ final class AssertionFinder
 
         $receiver_atomic_types = [];
 
-        foreach ($receiver_type->getAtomics() as $atomic_type) {
+        foreach ($receiver_type->getAtomicTypes() as $atomic_type) {
             // a template stands for the types it is bounded by
             $receiver_atomic_types = [
                 ...$receiver_atomic_types,
@@ -4838,7 +4838,7 @@ final class AssertionFinder
                     $if_types[$var_name] = [$class_assertions];
                 }
             } elseif ($type && $var_name) {
-                foreach ($type->getAtomics() as $type_part) {
+                foreach ($type->getAtomicTypes() as $type_part) {
                     if ($type_part instanceof TTemplateParamClass) {
                         // compared with the class the operand holds: `!==` being false makes the object of it
                         $if_types[$var_name] = [[self::withPolarity(
@@ -4913,7 +4913,7 @@ final class AssertionFinder
             $var_type_operand_id = $other_var_name ?? ExpressionIdentifier::getPositionId($var_type_expr);
             $value_type = ArrayAnalyzer::addHiddenIntKeyComparedWith($var_type, $other_type);
 
-            foreach ($value_type->getAtomics() as $atomic_var_type) {
+            foreach ($value_type->getAtomicTypes() as $atomic_var_type) {
                 $comparand = self::getComparand($atomic_var_type, $var_type_operand_id);
 
                 $orred_types[] = self::withPolarity(
@@ -4931,7 +4931,7 @@ final class AssertionFinder
             && $other_var_name
             && $other_type
             && !$other_type->isMixed()
-            && count($other_type->getAtomics()) === 1
+            && count($other_type->getAtomicTypes()) === 1
             && $other_var_name[0] === '$' //don't try to assert on constant or other, it's too perf consuming
         ) {
             $atomic_other_type = $other_type->getSingleAtomic();
@@ -5157,9 +5157,9 @@ final class AssertionFinder
         $assertions = [];
 
         // of several values, the operand is only one: not being identical to it, the value may be any other one
-        $has_several_values = $may_be_outside || count($type->getAtomics()) > 1;
+        $has_several_values = $may_be_outside || count($type->getAtomicTypes()) > 1;
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             $assertions[] = new IsIdentical(
                 $atomic_type,
                 $has_several_values ? $operand_id : self::getComparand($atomic_type, $operand_id),
@@ -5709,7 +5709,7 @@ final class AssertionFinder
                 return null;
             }
 
-            foreach ($type->getAtomics() as $atomic) {
+            foreach ($type->getAtomicTypes() as $atomic) {
                 if (!$atomic instanceof Scalar && !$atomic instanceof TNull) {
                     return null;
                 }
@@ -5765,17 +5765,17 @@ final class AssertionFinder
             return null;
         }
 
-        foreach ($haystack_type->getAtomics() as $haystack) {
+        foreach ($haystack_type->getAtomicTypes() as $haystack) {
             if (!$haystack instanceof TKeyedArray || $haystack->fallback_params !== null) {
                 return null;
             }
 
-            foreach ($haystack->getGenericValueType()->getAtomics() as $value) {
+            foreach ($haystack->getGenericValueType()->getAtomicTypes() as $value) {
                 if (!$value instanceof TLiteralString) {
                     return null;
                 }
 
-                foreach ($needle_type->getAtomics() as $atomic) {
+                foreach ($needle_type->getAtomicTypes() as $atomic) {
                     if (self::mayBeNonStringWithStringForm($atomic, $value->value) !== false) {
                         return null;
                     }
@@ -5992,7 +5992,7 @@ final class AssertionFinder
             return false;
         }
 
-        foreach ($needle_type->getAtomics() as $needle_atomic) {
+        foreach ($needle_type->getAtomicTypes() as $needle_atomic) {
             if (!$needle_atomic instanceof TString
                 && !$needle_atomic instanceof TArray
                 && !$needle_atomic instanceof TKeyedArray
@@ -6001,7 +6001,7 @@ final class AssertionFinder
             }
         }
 
-        foreach ($haystack_type->getAtomics() as $haystack_atomic) {
+        foreach ($haystack_type->getAtomicTypes() as $haystack_atomic) {
             $value_type = match (true) {
                 $haystack_atomic instanceof TKeyedArray => $haystack_atomic->getGenericValueType(),
                 $haystack_atomic instanceof TArray => $haystack_atomic->type_params[1],
@@ -6038,7 +6038,7 @@ final class AssertionFinder
         $always_held_values = null;
         $has_only_shapes = true;
 
-        foreach ($haystack_type->getAtomics() as $atomic_type) {
+        foreach ($haystack_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray) {
                 $array_value_type = $atomic_type->getGenericValueType();
                 $has_only_shapes = $has_only_shapes && $atomic_type->fallback_params === null;
@@ -6088,7 +6088,7 @@ final class AssertionFinder
         $assertions = [];
         $needle_can_be_any_value = true;
 
-        foreach ($value_type->getAtomics() as $atomic_value_type) {
+        foreach ($value_type->getAtomicTypes() as $atomic_value_type) {
             if (!isset($always_held_values[IsType::getTypeKey($atomic_value_type)])) {
                 continue;
             }
@@ -6107,7 +6107,7 @@ final class AssertionFinder
         }
 
         // the negations of separate assertions are checked one by one: each has to be possible
-        return $needle_can_be_any_value && count($assertions) === count($value_type->getAtomics())
+        return $needle_can_be_any_value && count($assertions) === count($value_type->getAtomicTypes())
             ? $assertions
             : [new InArray($value_type, $haystack, $held_types !== [] ? new Union($held_types) : null)];
     }
@@ -6119,7 +6119,7 @@ final class AssertionFinder
      */
     private static function getInArraySingletonNeedle(Union $needle_type): ?Atomic
     {
-        if (count($needle_type->getAtomics()) !== 1) {
+        if (count($needle_type->getAtomicTypes()) !== 1) {
             return null;
         }
 
@@ -6138,7 +6138,7 @@ final class AssertionFinder
     {
         return $atomic_type instanceof TTemplateParam
             && array_all(
-                $atomic_type->as->getAtomics(),
+                $atomic_type->as->getAtomicTypes(),
                 static fn(Atomic $as): bool => $as instanceof TArray || $as instanceof TKeyedArray,
             );
     }
@@ -6155,7 +6155,7 @@ final class AssertionFinder
     {
         $int_key = (new TLiteralInt((int) $key->value))->setFromTypeVariable($key->from_type_variable);
 
-        foreach ($looked_up_type->getAtomics() as $atomic_type) {
+        foreach ($looked_up_type->getAtomicTypes() as $atomic_type) {
             $atomic_types = $atomic_type instanceof TTemplateParam
                 ? $atomic_type->as->getAtomicTypes()
                 : [$atomic_type];
@@ -6223,7 +6223,7 @@ final class AssertionFinder
     private static function canBeClassString(Union $type): bool
     {
         return array_any(
-            $type->getAtomics(),
+            $type->getAtomicTypes(),
             static fn(Atomic $atomic_type): bool => $atomic_type instanceof TClassString
                 || ($atomic_type instanceof TTemplateParam && self::canBeClassString($atomic_type->as)),
         );
@@ -6256,13 +6256,13 @@ final class AssertionFinder
         // like '5') is never a key of an array, which has the int instead
         if (Type::intersectUnionTypes($key_of_type, $key_type, $source->getCodebase()) === null
             || array_any(
-                $key_type->getAtomics(),
+                $key_type->getAtomicTypes(),
                 static fn(Atomic $key_atomic): bool => $key_atomic instanceof TDecimalIntString
                     || ($key_atomic instanceof TLiteralString
                         && ArrayAnalyzer::getLiteralArrayKeyInt($key_atomic->value) !== false),
             )
             || !array_all(
-                $key_type->getAtomics(),
+                $key_type->getAtomicTypes(),
                 static fn(Atomic $key_atomic): bool => $key_atomic instanceof TInt
                     || Type::intersectUnionTypes(
                         $key_of_type,
@@ -6321,7 +6321,7 @@ final class AssertionFinder
             && $source instanceof StatementsAnalyzer
             && ($second_var_type = $source->node_data->getType($args[1]->value))
         ) {
-            foreach ($second_var_type->getAtomics() as $atomic_type) {
+            foreach ($second_var_type->getAtomicTypes() as $atomic_type) {
                 if ($atomic_type instanceof TArray
                     || $atomic_type instanceof TKeyedArray
                 ) {
@@ -6740,7 +6740,7 @@ final class AssertionFinder
         }
 
         $bound = null;
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TLiteralInt) {
                 $atomic_bound = $atomic_type->value;
             } elseif ($atomic_type instanceof TIntRange) {
@@ -7042,7 +7042,7 @@ final class AssertionFinder
     {
         $atomic_types = [];
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TGenericObject) {
                 $atomic_type = new TNamedObject(
                     $atomic_type->value,
@@ -7181,7 +7181,7 @@ final class AssertionFinder
             return 'Cannot resolve a type of variable ' . $name;
         }
 
-        foreach ($type->getAtomics() as $type) {
+        foreach ($type->getAtomicTypes() as $type) {
             if ($type instanceof TObjectWithProperties) {
                 if (!isset($type->properties[$property])) {
                     return sprintf(

@@ -43,22 +43,6 @@ final class MutableUnion implements TypeNode
     private array $types;
 
     /**
-     * @param non-empty-array<Atomic> $types
-     * @return non-empty-array<string, Atomic>
-     * @psalm-pure
-     */
-    private static function packTypes(array $types): array
-    {
-        $keyed_types = [];
-
-        foreach ($types as $type) {
-            $keyed_types[$type->getKey()] = $type;
-        }
-
-        return $keyed_types;
-    }
-
-    /**
      * The flags of the type: a bit of each of the constants of Union, packed in one property as there are millions
      * of unions
      */

@@ -265,9 +265,9 @@ final class ArithmeticOpAnalyzer
     {
         $parts = [];
 
-        foreach ($type->getAtomics() as $part) {
+        foreach ($type->getAtomicTypes() as $part) {
             if ($part instanceof TTemplateParam && self::isNumeric($part->as)) {
-                foreach ($part->as->getAtomics() as $bound_part) {
+                foreach ($part->as->getAtomicTypes() as $bound_part) {
                     $parts[] = $bound_part;
                 }
             } elseif ($part instanceof TArrayKey) {
@@ -305,7 +305,7 @@ final class ArithmeticOpAnalyzer
         $has_int = false;
         $has_string = false;
 
-        foreach ($type->getAtomics() as $part) {
+        foreach ($type->getAtomicTypes() as $part) {
             $has_int = $has_int || ($part instanceof TInt && !$part instanceof TLiteralInt);
             $has_string = $has_string || $part instanceof TString;
         }
@@ -598,7 +598,7 @@ final class ArithmeticOpAnalyzer
             return false;
         }
 
-        foreach ($divisor->getAtomics() as $atomic) {
+        foreach ($divisor->getAtomicTypes() as $atomic) {
             $atomic = self::getLiteralNumber($atomic) ?? $atomic;
             $is_zero = match (true) {
                 $atomic instanceof TLiteralInt => $atomic->value === 0,
@@ -630,7 +630,7 @@ final class ArithmeticOpAnalyzer
             return false;
         }
 
-        foreach ($shift->getAtomics() as $atomic) {
+        foreach ($shift->getAtomicTypes() as $atomic) {
             $atomic = self::getLiteralNumber($atomic) ?? $atomic;
             $max = match (true) {
                 $atomic instanceof TLiteralInt => $atomic->value,
@@ -652,7 +652,7 @@ final class ArithmeticOpAnalyzer
      */
     private static function isNumeric(Union $type): bool
     {
-        foreach ($type->getAtomics() as $part) {
+        foreach ($type->getAtomicTypes() as $part) {
             if (!$part instanceof TInt && !$part instanceof TFloat) {
                 return false;
             }
@@ -879,7 +879,7 @@ final class ArithmeticOpAnalyzer
                 $right_type_part->as,
             );
 
-            $combined_atomic_types = array_values($combined_type->getAtomics());
+            $combined_atomic_types = array_values($combined_type->getAtomicTypes());
 
             if (count($combined_atomic_types) <= 2) {
                 $left_type_part = $combined_atomic_types[0];
@@ -1491,7 +1491,7 @@ final class ArithmeticOpAnalyzer
     private static function settlesKind(Union $operand_type, bool $is_bitwise): bool
     {
         return array_all(
-            $operand_type->getAtomics(),
+            $operand_type->getAtomicTypes(),
             static fn(Atomic $part): bool => $part instanceof TNamedObject
                 || $part instanceof TFloat
                 || ($is_bitwise
@@ -1744,7 +1744,7 @@ final class ArithmeticOpAnalyzer
         string $side,
         string $operation,
     ): void {
-        foreach ($operand_type->getAtomics() as $atomic_type) {
+        foreach ($operand_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TLiteralFloat && !self::isExactInt($atomic_type->value)) {
                 IssueBuffer::maybeAdd(
                     new ImplicitFloatToIntCast(
@@ -1896,7 +1896,7 @@ final class ArithmeticOpAnalyzer
     private static function getNonNegativeLiteralInts(Union $type): ?array
     {
         $values = [];
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             if (!$atomic instanceof TLiteralInt || $atomic->value < 0) {
                 return null;
             }

@@ -110,7 +110,7 @@ final class DateTimeFormatReturnTypeProvider implements MethodReturnTypeProvider
 
         $formatted_types = [];
 
-        foreach ($format_type->getAtomics() as $atomic_type) {
+        foreach ($format_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TLiteralString) {
                 return null;
             }

@@ -669,7 +669,7 @@ final class SwitchCaseAnalyzer
             return false;
         }
 
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             if (!AtomicKind::isSingleValue($atomic)) {
                 return false;
             }
@@ -1063,7 +1063,7 @@ final class SwitchCaseAnalyzer
     {
         $type_statements = [];
 
-        foreach ($switch_var_type->getAtomics() as $type) {
+        foreach ($switch_var_type->getAtomicTypes() as $type) {
             if ($type instanceof TDependentGetClass) {
                 $function_name = 'get_class';
             } elseif ($type instanceof TDependentGetType) {
@@ -1798,7 +1798,7 @@ final class SwitchCaseAnalyzer
         return $var_type !== null
             && $labels !== null
             && array_any(
-                $var_type->getAtomics(),
+                $var_type->getAtomicTypes(),
                 static fn(Type\Atomic $atomic_type): bool => $atomic_type instanceof TMixed
                     || $atomic_type::class === TString::class
                     || $atomic_type::class === TInt::class
@@ -1975,7 +1975,7 @@ final class SwitchCaseAnalyzer
         $possible_values = [];
         $possible_types = [];
 
-        foreach ($var_type->getAtomics() as $atomic_type) {
+        foreach ($var_type->getAtomicTypes() as $atomic_type) {
             $literal_key = self::getLiteralKey($atomic_type);
 
             if ($literal_key !== null) {
@@ -2463,7 +2463,7 @@ final class SwitchCaseAnalyzer
      */
     private static function getTypeOnceChanged(Type\Union $type, array $changed_var_ids): Type\Union
     {
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof DependentType && isset($changed_var_ids['#type ' . $atomic_type->getVarId()])) {
                 $type = Context::getTypeIndependentOf($type, $atomic_type->getVarId());
             }

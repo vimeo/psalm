@@ -61,7 +61,7 @@ final class ClosureReturnTypeProvider implements MethodReturnTypeProviderInterfa
             if (isset($call_args[0])
                 && ($input_type = $type_provider->getType($call_args[0]->value))
             ) {
-                foreach ($input_type->getAtomics() as $atomic_type) {
+                foreach ($input_type->getAtomicTypes() as $atomic_type) {
                     // the closure holds the object, whose `$this` its call takes
                     // (see FunctionCallReturnTypeFetcher::taintCallableReceiver())
                     $parent_nodes += match (true) {
@@ -130,7 +130,7 @@ final class ClosureReturnTypeProvider implements MethodReturnTypeProviderInterfa
 
             $closure_types = [];
 
-            foreach ($closure_type->getAtomics() as $atomic_type) {
+            foreach ($closure_type->getAtomicTypes() as $atomic_type) {
                 if (!$atomic_type instanceof TClosure) {
                     return null;
                 }

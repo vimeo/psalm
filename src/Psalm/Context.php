@@ -836,7 +836,7 @@ final class Context
                 // if the type changed within the block of statements, process the replacement
                 // also never allow ourselves to remove all types from a union
                 if ((!$new_type || !$old_type->equals($new_type))
-                    && ($new_type || count($existing_type->getAtomics()) > 1)
+                    && ($new_type || count($existing_type->getAtomicTypes()) > 1)
                 ) {
                     // the parts of the type are removed by the keys of their atomic types, which types of different
                     // values share (every string type is a `string`): the values of a wider part skipped the block
@@ -1526,7 +1526,7 @@ final class Context
         $atomic_types = [];
         $changed = false;
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TObjectWithProperties
                 && isset($atomic_type->narrowed_from[$property_name])
             ) {
@@ -1978,7 +1978,7 @@ final class Context
 
         $checked_at = null;
 
-        foreach ($check->getAtomics() as $stamp) {
+        foreach ($check->getAtomicTypes() as $stamp) {
             if (!$stamp instanceof TLiteralInt) {
                 return null;
             }
@@ -2815,7 +2815,7 @@ final class Context
     {
         $builder = null;
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof DependentType || $atomic_type->getVarId() !== $var_id) {
                 continue;
             }
@@ -2828,7 +2828,7 @@ final class Context
                 continue;
             }
 
-            foreach ($atomic_type->as_type->getAtomics() as $object_type) {
+            foreach ($atomic_type->as_type->getAtomicTypes() as $object_type) {
                 $builder->addType(
                     $object_type instanceof TNamedObject
                         // an instance created from the class has type parameters of its own
@@ -3096,7 +3096,7 @@ final class Context
             }
 
             // a shape can still have a property narrowed when nothing else is known of that property
-            $shape = $methods_only ? null : $type->getAtomicType('object');
+            $shape = $methods_only ? null : $type->getAtomicTypes()['object'] ?? null;
 
             if ($shape instanceof TObjectWithProperties) {
                 foreach ($shape->narrowed_from as $property_name => $_) {

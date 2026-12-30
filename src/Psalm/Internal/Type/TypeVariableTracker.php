@@ -357,7 +357,7 @@ final class TypeVariableTracker
     private static function doResolveTypeVariables(Union $type, ?Codebase $codebase, array $seen): Union
     {
         if (!array_any(
-            $type->getAtomics(),
+            $type->getAtomicTypes(),
             static fn(Atomic $atomic_type): bool => $atomic_type instanceof TTypeVariable,
         )) {
             return $type;
@@ -365,7 +365,7 @@ final class TypeVariableTracker
 
         $resolved_types = [];
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             $resolved = null;
 
             if ($atomic_type instanceof TTypeVariable && !isset($seen[$atomic_type->name])) {
@@ -385,7 +385,7 @@ final class TypeVariableTracker
             }
 
             if ($resolved) {
-                foreach ($resolved->getAtomics() as $resolved_atomic_type) {
+                foreach ($resolved->getAtomicTypes() as $resolved_atomic_type) {
                     $resolved_types[] = $resolved_atomic_type;
                 }
             } else {

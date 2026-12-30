@@ -265,7 +265,7 @@ final class ConcatAnalyzer
         $atomics = [];
         $expanded = false;
 
-        foreach ($type->getAtomics() as $atomic) {
+        foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TIntRange
                 && $atomic->min_bound !== null
                 && $atomic->max_bound !== null
@@ -546,7 +546,7 @@ final class ConcatAnalyzer
         }
 
         $type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $type);
-        $atomic_types = self::getAtomicTypesOfTemplatesWithABound(array_values($type->getAtomics()));
+        $atomic_types = self::getAtomicTypesOfTemplatesWithABound(array_values($type->getAtomicTypes()));
 
         // an array-key may be any string, but is contained by a union of int and any kind of string
         if (array_any($atomic_types, static fn(Atomic $atomic): bool => $atomic instanceof TArrayKey)) {
@@ -616,7 +616,7 @@ final class ConcatAnalyzer
 
         $shared_refinements = null;
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             $refinements = match (true) {
                 $atomic_type instanceof TLiteralString,
                 $atomic_type instanceof TLiteralInt => self::getLiteralRefinements((string) $atomic_type->value),
@@ -717,7 +717,7 @@ final class ConcatAnalyzer
     public static function hasNonStringTemplateParam(Union $type): bool
     {
         return array_any(
-            self::getAtomicTypesOfTemplatesWithABound(array_values($type->getAtomics())),
+            self::getAtomicTypesOfTemplatesWithABound(array_values($type->getAtomicTypes())),
             static fn(Atomic $atomic_type): bool => $atomic_type instanceof TTemplateParam
                 && !$atomic_type->as->isString(),
         );
@@ -879,7 +879,7 @@ final class ConcatAnalyzer
 
         // a callable is concatenated as the string it may be, not as the array or the object
         $operand_atomic_types = AtomicParts::splitCallables(self::getAtomicTypesOfTemplatesWithABound(
-            array_values($operand_type->getAtomics()),
+            array_values($operand_type->getAtomicTypes()),
         ));
 
         foreach ($operand_atomic_types as $operand_type_part) {

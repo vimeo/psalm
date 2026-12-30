@@ -159,7 +159,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         if ($assertion instanceof DoesNotHaveExactCount) {
             // a list has as many items as it has required ones or more: one more than that if it isn't that many
             if (array_all(
-                $existing_var_type->getAtomics(),
+                $existing_var_type->getAtomicTypes(),
                 static fn(Atomic $atomic): bool => $atomic instanceof TKeyedArray
                     && $atomic->is_list
                     && $atomic->getMinCount() === $assertion->count
@@ -181,7 +181,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
             // a list that can't have more items has fewer
             if (array_all(
-                $existing_var_type->getAtomics(),
+                $existing_var_type->getAtomicTypes(),
                 static fn(Atomic $atomic): bool => $atomic instanceof TKeyedArray
                     && $atomic->is_list
                     && $atomic->getMinCount() < $assertion->count
@@ -540,7 +540,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         $remaining_types = [];
         $redundant = !($may_have_overflowed && $kind instanceof TFloat && $existing_var_type->hasInt());
 
-        foreach ($existing_var_type->getAtomics() as $type) {
+        foreach ($existing_var_type->getAtomicTypes() as $type) {
             if ($type instanceof TTemplateParam) {
                 $type = self::reconcileTemplateBound(
                     $type,
@@ -925,7 +925,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         $redundant = !$possibly_undefined;
         $types = [];
 
-        foreach ($existing_var_type->getAtomics() as $type) {
+        foreach ($existing_var_type->getAtomicTypes() as $type) {
             //if any atomic in the union is always truthy, we remove it. If not always falsy, we mark the check
             //as not redundant.
             if (!$possibly_undefined && $type->isTruthy()) {
@@ -1089,7 +1089,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         $remaining_types = [];
         $found_class_with_method = false;
 
-        foreach ($existing_var_type->getAtomics() as $type) {
+        foreach ($existing_var_type->getAtomicTypes() as $type) {
             if ($type instanceof TNamedObject
                 && $codebase->classOrInterfaceOrEnumExists($type->value)
                 && self::isMethodAlwaysDeclared($codebase, $type->value, $assertion->method)

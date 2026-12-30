@@ -115,7 +115,7 @@ trait CallableTrait
      */
     public function hasFixedPurity(): bool
     {
-        foreach ($this->purity->getAtomics() as $atomic) {
+        foreach ($this->purity->getAtomicTypes() as $atomic) {
             if (!$atomic instanceof TCapabilities) {
                 return false;
             }
@@ -189,7 +189,7 @@ trait CallableTrait
         $recursive_parts = $this->return_type->getRecursiveParts();
         $return_type_multiple = $recursive_parts !== null
             ? count($recursive_parts) > 1
-            : count($this->return_type->getAtomics()) > 1 || $this->return_type->hasDisjointShapes();
+            : count($this->return_type->getAtomicTypes()) > 1 || $this->return_type->hasDisjointShapes();
 
         return ':' . ($return_type_multiple ? '(' . $type_string . ')' : $type_string);
     }

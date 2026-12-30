@@ -69,7 +69,7 @@ final class StrvalReturnTypeProvider implements FunctionReturnTypeProviderInterf
                     return null;
                 }
 
-                $strings = [...$strings, ...array_values($object_string->getAtomics())];
+                $strings = [...$strings, ...array_values($object_string->getAtomicTypes())];
 
                 continue;
             }

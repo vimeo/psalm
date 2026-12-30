@@ -60,7 +60,7 @@ final class DestructorAnalyzer
     ): void {
         $codebase = $statements_analyzer->codebase;
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TNamedObject) {
                 continue;
             }
@@ -187,7 +187,7 @@ final class DestructorAnalyzer
 
             $property_types = [];
 
-            foreach ($object_type->getAtomics() as $atomic_type) {
+            foreach ($object_type->getAtomicTypes() as $atomic_type) {
                 if ($atomic_type instanceof TNamedObject) {
                     $property_type = self::getDeclaredPropertyType(
                         $statements_analyzer,
@@ -218,7 +218,7 @@ final class DestructorAnalyzer
             $key = self::getLiteralKey($expr->dim);
             $value_types = [];
 
-            foreach ($array_type->getAtomics() as $atomic_type) {
+            foreach ($array_type->getAtomicTypes() as $atomic_type) {
                 if ($atomic_type instanceof TKeyedArray) {
                     if ($key === null) {
                         $value_types[] = $atomic_type->getGenericValueType();
@@ -308,7 +308,7 @@ final class DestructorAnalyzer
                 continue;
             }
 
-            foreach ($type->getAtomics() as $atomic_type) {
+            foreach ($type->getAtomicTypes() as $atomic_type) {
                 if ($atomic_type instanceof TNamedObject
                     && self::getDestructorId($codebase, $atomic_type->value) !== null
                 ) {

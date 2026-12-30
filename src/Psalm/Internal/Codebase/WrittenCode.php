@@ -695,7 +695,7 @@ final class WrittenCode
 
         $can_have_items = false;
         $can_be_string = false;
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             $can_have_items = $can_have_items
                 || !($atomic_type instanceof ScalarType
                     || $atomic_type instanceof TNull

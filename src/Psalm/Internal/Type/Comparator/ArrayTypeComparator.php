@@ -361,7 +361,7 @@ final class ArrayTypeComparator
 
         $properties = [];
 
-        foreach ($key_type->getAtomics() as $atomic_key_type) {
+        foreach ($key_type->getAtomicTypes() as $atomic_key_type) {
             if (!$atomic_key_type instanceof TLiteralString && !$atomic_key_type instanceof TLiteralInt) {
                 return null;
             }
@@ -565,6 +565,6 @@ final class ArrayTypeComparator
     {
         // comparing each value on its own is right in any case
         return $type->getRecursiveParts() !== null
-            || (new ContainsDisjointShapesVisitor())->isInAny($type->getAtomics());
+            || (new ContainsDisjointShapesVisitor())->isInAny($type->getAtomicTypes());
     }
 }

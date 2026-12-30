@@ -71,7 +71,7 @@ final class TemplateKeyOrValueOf
     public static function holdsPropertiesOfATemplate(Union $type): bool
     {
         return array_any(
-            $type->getAtomics(),
+            $type->getAtomicTypes(),
             static fn(Atomic $atomic): bool => $atomic instanceof TTemplatePropertiesOf,
         );
     }

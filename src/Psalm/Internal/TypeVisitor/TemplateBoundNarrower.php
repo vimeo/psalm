@@ -60,7 +60,7 @@ final class TemplateBoundNarrower extends MutableTypeVisitor
                 }
             }
 
-            if ($remaining_bound && count($remaining_bound) < count($type->as->getAtomics())) {
+            if ($remaining_bound && count($remaining_bound) < count($type->as->getAtomicTypes())) {
                 $type = $type->replaceAs(new Union($remaining_bound));
             }
 

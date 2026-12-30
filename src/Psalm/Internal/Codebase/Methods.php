@@ -486,7 +486,7 @@ final class Methods
             // classes that extend each other bind their templates to one another
             unset($extends[$atomic_type->defining_class][$atomic_type->param_name]);
 
-            foreach ($extended_param->getAtomics() as $extended_atomic_type) {
+            foreach ($extended_param->getAtomicTypes() as $extended_atomic_type) {
                 $extra_added_types = [
                     ...$extra_added_types,
                     ...$extended_atomic_type instanceof TTemplateParam
@@ -1055,7 +1055,7 @@ final class Methods
         if (!$strict_types) {
             $value_type = new Union(array_map(
                 static fn(Atomic $type): Atomic => self::coerceToEnumValue($type, $enum_storage->enum_type === 'int'),
-                array_values($value_type->getAtomics()),
+                array_values($value_type->getAtomicTypes()),
             ));
         }
 
@@ -1073,7 +1073,7 @@ final class Methods
         }
 
         $is_a_literal_case_value = true;
-        foreach ($value_type->getAtomics() as $atomic_type) {
+        foreach ($value_type->getAtomicTypes() as $atomic_type) {
             if (!($atomic_type instanceof TLiteralInt || $atomic_type instanceof TLiteralString)
                 || !isset($literal_case_values[$atomic_type->value])
             ) {
@@ -1116,7 +1116,7 @@ final class Methods
     {
         $atomic_types = [];
 
-        foreach ($type->getAtomics() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TTemplateIndexedAccess) {
                 $atomic_type = $atomic_type->getValueOf() ?? $atomic_type;
             }

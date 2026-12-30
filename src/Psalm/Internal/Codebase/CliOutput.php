@@ -326,7 +326,7 @@ final class CliOutput
             return false;
         }
 
-        foreach ($sapi_type->getAtomics() as $atomic) {
+        foreach ($sapi_type->getAtomicTypes() as $atomic) {
             if (!$atomic instanceof TLiteralString || !in_array($atomic->value, self::CLI_SAPIS, true)) {
                 return false;
             }
