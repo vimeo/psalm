@@ -1348,6 +1348,42 @@ final class ThrowsAnnotationTest extends TestCase
         );
     }
 
+    public function testThrowOfTheDefaultOfAMatchIsReportedOnlyWhereAValueGetsToIt(): void
+    {
+        $this->assertSame(
+            [
+                'TypeDoesNotContainType 14: Type \'b\' for $s is always \'b\', so its negation can never be true',
+                'MissingThrowsDocblock 20: LogicException is thrown but not caught - please either catch'
+                    . ' or add a @throws annotation',
+            ],
+            $this->analyzeThrows(
+                '<?php
+                enum Suit { case Hearts; case Spades; }
+
+                function everyCase(Suit $s): int {
+                    return match ($s) {
+                        Suit::Hearts => 1,
+                        Suit::Spades => 2,
+                        default => throw new LogicException(),
+                    };
+                }
+
+                function everyLiteral(bool $b): int {
+                    $s = $b ? "a" : "b";
+                    return match ($s) { "a" => 1, "b" => 2, default => throw new LogicException() };
+                }
+
+                function aCaseLeft(Suit $s): int {
+                    return match ($s) {
+                        Suit::Hearts => 1,
+                        default => throw new LogicException(),
+                    };
+                }',
+                '8.1',
+            ),
+        );
+    }
+
     public function testThrowInAFinallyIsReported(): void
     {
         $this->assertSame(
@@ -1966,11 +2002,11 @@ final class ThrowsAnnotationTest extends TestCase
     /**
      * @return list<string>
      */
-    private function analyzeThrows(string $code): array
+    private function analyzeThrows(string $code, string $php_version = '8.0'): array
     {
         Config::getInstance()->check_for_throws_docblock = true;
         $this->project_analyzer->getConfig()->throw_exception = false;
-        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
 
         $this->addFile('somefile.php', $code);
         $this->analyzeFile('somefile.php', new Context());
