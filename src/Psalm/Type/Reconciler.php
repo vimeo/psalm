@@ -422,6 +422,7 @@ class Reconciler
 
             $has_object_array_access = false;
             $object_offset_type = null;
+            $has_only_dom_object_offsets = false;
 
             $offsets_are_set = false;
 
@@ -438,6 +439,7 @@ class Reconciler
                 $inside_loop,
                 $has_object_array_access,
                 $object_offset_type,
+                $has_only_dom_object_offsets,
                 $offsets_are_set,
                 $types_before_reconciling,
                 $statements_analyzer,
@@ -1224,16 +1226,16 @@ class Reconciler
             if (!$has_object_array_access) {
                 $existing_types[$key] = $result_type;
             } elseif (!$did_type_exist) {
-                // the offset of an object isn't tracked: what a read of it gives is what its array alternatives give
-                // after isset() and what offsetGet() is declared to return
-                $offset_is_asserted_alone = true;
+                // A set property of a DOM item also shows that the offset exists.
+                $can_remember_object_offset = true;
 
                 foreach ($new_types as $new_key => $_) {
                     if (str_starts_with($new_key, $key . '[')
                         || str_starts_with($new_key, $key . '->')
                         || str_starts_with($new_key, $key . '::$')
                     ) {
-                        $offset_is_asserted_alone = false;
+                        $can_remember_object_offset = $has_only_dom_object_offsets
+                            && self::isAssertedSet($key, $old_new_types);
                         break;
                     }
                 }
@@ -1251,7 +1253,7 @@ class Reconciler
                     ),
                 ));
 
-                if ($offset_is_asserted_alone
+                if ($can_remember_object_offset
                     && $has_isset
                     && $value_checks === []
                     && !$has_inverted_isset
@@ -2655,6 +2657,7 @@ class Reconciler
         bool $inside_loop,
         bool &$has_object_array_access,
         ?Union &$object_offset_type,
+        bool &$has_only_dom_object_offsets,
         bool &$offsets_are_set,
         array $types_before_reconciling,
         ?StatementsAnalyzer $statements_analyzer = null,
@@ -2751,6 +2754,7 @@ class Reconciler
                     $has_array_part = false;
                     $has_array_access_part = false;
                     $has_unknown_object_part = false;
+                    $has_object_offset_in_prefix = $has_object_array_access;
                     $object_value_type = null;
 
                     // a variable holding literals is one of those literals as a key
@@ -3043,6 +3047,10 @@ class Reconciler
                             $codebase,
                         );
                     }
+
+                    $has_only_dom_object_offsets = $object_offset_type !== null
+                        && !$has_array_access_part
+                        && !$has_object_offset_in_prefix;
 
                     // next to an object, only what an array (or a string) gives is known of the offset:
                     // `null` alone, from a `?Foo` or `Foo|false`, is not, nor is the empty array of `Foo|array{}`
@@ -4867,8 +4875,7 @@ class Reconciler
                         }
 
                         if (count($array_key_offsets) === 1) {
-                            $types_without_offset = self::getTypesWithoutOffset($new_base_type, $result_type);
-                            foreach ($types_without_offset as $type_key) {
+                            foreach (self::getTypesWithoutOffset($new_base_type, $result_type) as $type_key) {
                                 $new_base_type_builder->removeType($type_key);
                             }
                         }
