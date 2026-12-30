@@ -8,6 +8,8 @@ use Override;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class InfiniteRecursionTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
@@ -194,6 +196,122 @@ final class InfiniteRecursionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callAfterAThrowOrAnExitInAnExpression' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class EndReached extends Exception {}
+
+                    final class Item {
+                        public ?Item $parent = null;
+                    }
+
+                    final class Walker {
+                        public function up(Item $item): never {
+                            $parent = $item->parent ?? throw new EndReached();
+                            $this->up($parent);
+                        }
+
+                        public function down(int $n): never {
+                            $n > 0 || throw new EndReached();
+                            $this->down($n - 1);
+                        }
+
+                        public function downOrExit(int $n): never {
+                            $n > 0 or exit(0);
+                            $this->downOrExit($n - 1);
+                        }
+
+                        public function downInATernary(int $n): never {
+                            $n > 0 ? null : throw new EndReached();
+                            $this->downInATernary($n - 1);
+                        }
+
+                        public function downInAMatch(int $n): never {
+                            match (true) {
+                                $n > 0 => null,
+                                default => throw new EndReached(),
+                            };
+                            $this->downInAMatch($n - 1);
+                        }
+
+                        public function downInAnArgument(?int $n): never {
+                            $this->downInAnArgument($n ?? throw new EndReached());
+                        }
+
+                        private function stop(): never {
+                            exit(0);
+                        }
+
+                        public function downOrACallThatNeverReturns(int $n): never {
+                            $n > 0 || $this->stop();
+                            $this->downOrACallThatNeverReturns($n - 1);
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callInATryWhoseCatchMayReturn' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class EndReached extends Exception {}
+
+                    final class Numbers {
+                        public function sum(int $sum): int {
+                            try {
+                                return $this->sum($sum + $this->next());
+                            } catch (EndReached) {
+                                return $sum;
+                            }
+                        }
+
+                        public function next(): int {
+                            throw new EndReached();
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callInTheRestOfANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Chain {
+                        public ?Chain $parent = null;
+
+                        public function self(): self {
+                            return $this;
+                        }
+
+                        public function merge(int $i): int {
+                            return $i;
+                        }
+
+                        public function m(): ?int {
+                            return $this->parent?->self()->merge($this->m() ?? 0);
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callSuppressedOnItsStatement' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public function loop(): never {
+                            /** @psalm-suppress InfiniteRecursion */
+                            $this->loop();
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callOfAGlobalFunctionWithTheNameOfANamespacedOne' => [
                 'code' => <<<'PHP'
                     <?php
@@ -361,6 +479,50 @@ final class InfiniteRecursionTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'InfiniteRecursion',
+            ],
+            'callInTheBodyOfADoWhile' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public function loop(): void {
+                            do {
+                                $this->loop();
+                            } while (false);
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InfiniteRecursion - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:13',
+            ],
+            'callInATryWithACatchThatNothingBeforeItMayThrowTo' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public function sum(int $sum): int {
+                            try {
+                                return $this->sum($sum + 1);
+                            } catch (Exception) {
+                                return $sum;
+                            }
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InfiniteRecursion - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:20',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callAfterAClosureThatThrows' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        public function loop(int $n): never {
+                            $f = fn(): never => throw new RuntimeException();
+                            $this->loop($n - 1);
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InfiniteRecursion - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:9',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'callInAnArgument' => [
                 'code' => <<<'PHP'

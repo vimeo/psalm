@@ -4,17 +4,22 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\FunctionLike;
 
+use PhpParser\Comment\Doc;
 use PhpParser\Node;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
+use Psalm\DocComment;
+use Psalm\Exception\DocblockParseException;
 use Psalm\Internal\Analyzer\FunctionAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Issue\InfiniteRecursion;
 use Psalm\IssueBuffer;
 
@@ -58,57 +63,140 @@ final class InfiniteRecursionAnalyzer
             return;
         }
 
-        $call = self::findCall($statements_analyzer, $stmts, $own_id, $context_self);
+        $found = self::findCall($statements_analyzer, $stmts, $own_id, $context_self, false);
 
-        if ($call !== null) {
-            IssueBuffer::maybeAdd(
-                new InfiniteRecursion(
-                    $name . '() calls itself on every path through it, so it never returns',
-                    new CodeLocation($statements_analyzer, $call),
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
+        if ($found === null) {
+            return;
         }
+
+        [$call, $stmts_with_call] = $found;
+
+        // the suppressions of the statements were removed after them
+        $suppressed_issues = self::getStatementSuppressions($stmts_with_call);
+
+        foreach ($statements_analyzer->getSuppressedIssues() as $key => $suppressed_issue) {
+            if (isset($suppressed_issues[$key])) {
+                $suppressed_issues[] = $suppressed_issue;
+            } else {
+                $suppressed_issues[$key] = $suppressed_issue;
+            }
+        }
+
+        IssueBuffer::maybeAdd(
+            new InfiniteRecursion(
+                $name . '() calls itself on every path through it, so it never returns',
+                new CodeLocation($statements_analyzer, $call),
+            ),
+            $suppressed_issues,
+        );
     }
 
     /**
+     * The call, with the statements it is in, from the outermost
+     *
      * @param array<Stmt> $stmts
+     * @param bool $caught whether the statements are in a try with a catch, so that what throws doesn't end the
+     *                     function
+     * @return array{Expr, non-empty-list<Stmt>}|null
      */
     private static function findCall(
         StatementsAnalyzer $statements_analyzer,
         array $stmts,
         string $own_id,
         ?string $context_self,
-    ): ?Expr {
+        bool $caught,
+    ): ?array {
         foreach ($stmts as $stmt) {
-            $call = match (true) {
-                $stmt instanceof Stmt\Block
-                    => self::findCall($statements_analyzer, $stmt->stmts, $own_id, $context_self),
+            $found = match (true) {
+                // the body of a do-while runs at least once
+                $stmt instanceof Stmt\Block,
+                $stmt instanceof Stmt\Do_
+                    => self::findCall($statements_analyzer, $stmt->stmts, $own_id, $context_self, $caught),
                 $stmt instanceof Stmt\TryCatch
-                    => self::findCall($statements_analyzer, $stmt->stmts, $own_id, $context_self)
-                        ?? ($stmt->finally !== null && !self::mayStopBeforeFinally($statements_analyzer, $stmt)
-                            ? self::findCall($statements_analyzer, $stmt->finally->stmts, $own_id, $context_self)
-                            : null),
-                default => self::findCallInExprs(
-                    $statements_analyzer,
-                    self::getEvaluatedExprs($stmt),
-                    $own_id,
-                    $context_self,
-                ),
+                    => self::findCall(
+                        $statements_analyzer,
+                        $stmt->stmts,
+                        $own_id,
+                        $context_self,
+                        $caught || $stmt->catches !== [],
+                    ) ?? ($stmt->finally !== null && !self::mayStopBeforeFinally($statements_analyzer, $stmt)
+                        ? self::findCall($statements_analyzer, $stmt->finally->stmts, $own_id, $context_self, $caught)
+                        : null),
+                default => self::findCallInStmt($statements_analyzer, $stmt, $own_id, $context_self, $caught),
             };
 
-            if ($call !== null) {
-                return $call;
+            if ($found !== null) {
+                return [$found[0], [$stmt, ...$found[1]]];
             }
 
             if (ScopeAnalyzer::getControlActions([$stmt], $statements_analyzer->node_data, [])
-                !== [ScopeAnalyzer::ACTION_NONE]
+                    !== [ScopeAnalyzer::ACTION_NONE]
+                || self::mayStop($statements_analyzer, $stmt, $caught, null)
             ) {
                 return null;
             }
         }
 
         return null;
+    }
+
+    /**
+     * @return array{Expr, list<Stmt>}|null
+     */
+    private static function findCallInStmt(
+        StatementsAnalyzer $statements_analyzer,
+        Stmt $stmt,
+        string $own_id,
+        ?string $context_self,
+        bool $caught,
+    ): ?array {
+        $exprs = self::getEvaluatedExprs($stmt);
+        $call = self::findCallInNodes($statements_analyzer, $exprs, $own_id, $context_self);
+
+        if ($call === null) {
+            return null;
+        }
+
+        foreach ($exprs as $expr) {
+            if (self::mayStop($statements_analyzer, $expr, $caught, $call)) {
+                return null;
+            }
+        }
+
+        return [$call, []];
+    }
+
+    /**
+     * Whether the node may end the function before the call: by a throw, an exit or a call that never returns, and in
+     * a try with a catch, by any other call, which may throw
+     */
+    private static function mayStop(
+        StatementsAnalyzer $statements_analyzer,
+        Node $node,
+        bool $caught,
+        ?Expr $call,
+    ): bool {
+        if ($node instanceof Node\FunctionLike || $node instanceof Stmt\ClassLike) {
+            return false;
+        }
+
+        if ($node instanceof Expr\Throw_
+            || $node instanceof Expr\Exit_
+            || ($caught && $node instanceof Expr\Include_)
+            || ($node instanceof Expr\CallLike
+                && $node !== $call
+                && ($caught || $statements_analyzer->node_data->getType($node)?->isNever() === true))
+        ) {
+            return true;
+        }
+
+        foreach (self::getSubNodes($node) as $sub_node) {
+            if (self::mayStop($statements_analyzer, $sub_node, $caught, $call)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -160,22 +248,22 @@ final class InfiniteRecursionAnalyzer
     }
 
     /**
-     * @param array<Expr> $exprs
+     * @param array<Node> $nodes
      */
-    private static function findCallInExprs(
+    private static function findCallInNodes(
         StatementsAnalyzer $statements_analyzer,
-        array $exprs,
+        array $nodes,
         string $own_id,
         ?string $context_self,
     ): ?Expr {
-        foreach ($exprs as $expr) {
-            if (self::callsItself($statements_analyzer, $expr, $own_id, $context_self)) {
-                return $expr;
+        foreach ($nodes as $node) {
+            if ($node instanceof Expr && self::callsItself($statements_analyzer, $node, $own_id, $context_self)) {
+                return $node;
             }
 
-            $call = self::findCallInExprs(
+            $call = self::findCallInNodes(
                 $statements_analyzer,
-                self::getEvaluatedSubExprs($expr),
+                self::getEvaluatedSubNodes($node),
                 $own_id,
                 $context_self,
             );
@@ -189,62 +277,107 @@ final class InfiniteRecursionAnalyzer
     }
 
     /**
-     * The parts of an expression that run whenever it does: not the branches of a condition, nor a closure body
+     * The parts of a node that run whenever it does: not the branches of a condition, nor a closure body, nor the
+     * rest of a `?->` chain
      *
-     * @return list<Expr>
+     * @return list<Node>
      */
-    private static function getEvaluatedSubExprs(Expr $expr): array
+    private static function getEvaluatedSubNodes(Node $node): array
     {
-        if ($expr instanceof Expr\Ternary
-            || $expr instanceof Expr\Match_
-        ) {
-            return [$expr->cond];
-        }
-
-        if ($expr instanceof Expr\BinaryOp\BooleanAnd
-            || $expr instanceof Expr\BinaryOp\BooleanOr
-            || $expr instanceof Expr\BinaryOp\LogicalAnd
-            || $expr instanceof Expr\BinaryOp\LogicalOr
-            || $expr instanceof Expr\BinaryOp\Coalesce
-        ) {
-            return [$expr->left];
-        }
-
-        if ($expr instanceof Expr\NullsafeMethodCall
-            || $expr instanceof Expr\NullsafePropertyFetch
-            || $expr instanceof Expr\AssignOp\Coalesce
-        ) {
-            return [$expr->var];
-        }
-
-        if ($expr instanceof Expr\Closure
-            || $expr instanceof Expr\ArrowFunction
-            || $expr instanceof Expr\Isset_
+        if ($node instanceof Node\FunctionLike
+            || $node instanceof Stmt\ClassLike
+            || $node instanceof Expr\Isset_
         ) {
             return [];
         }
 
-        $sub_exprs = [];
+        $always_evaluated = ExpressionAnalyzer::getAlwaysEvaluatedOperand($node);
 
-        foreach ($expr->getSubNodeNames() as $name) {
+        if ($always_evaluated !== null) {
+            return [$always_evaluated];
+        }
+
+        if (($node instanceof Expr\MethodCall
+                || $node instanceof Expr\PropertyFetch
+                || $node instanceof Expr\ArrayDimFetch)
+            && self::isInANullsafeChain($node->var)
+        ) {
+            return [$node->var];
+        }
+
+        return self::getSubNodes($node);
+    }
+
+    /**
+     * Whether a `?->` in the expression may skip what is chained to it
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isInANullsafeChain(Expr $expr): bool
+    {
+        while (true) {
+            if ($expr instanceof Expr\NullsafeMethodCall || $expr instanceof Expr\NullsafePropertyFetch) {
+                return true;
+            }
+
+            if (!$expr instanceof Expr\MethodCall
+                && !$expr instanceof Expr\PropertyFetch
+                && !$expr instanceof Expr\ArrayDimFetch
+            ) {
+                return false;
+            }
+
+            $expr = $expr->var;
+        }
+    }
+
+    /**
+     * @return list<Node>
+     */
+    private static function getSubNodes(Node $node): array
+    {
+        $sub_nodes = [];
+
+        foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node */
-            $sub_node = $expr->$name;
+            $sub_node = $node->$name;
 
-            /** @var mixed $node */
-            foreach ($sub_node instanceof Node ? [$sub_node] : (is_array($sub_node) ? $sub_node : []) as $node) {
-                if ($node instanceof Expr) {
-                    $sub_exprs[] = $node;
-                } elseif ($node instanceof Node\Arg || $node instanceof Node\ArrayItem) {
-                    $sub_exprs[] = $node->value;
-
-                    if ($node instanceof Node\ArrayItem && $node->key !== null) {
-                        $sub_exprs[] = $node->key;
-                    }
+            /** @var mixed $item */
+            foreach (is_array($sub_node) ? $sub_node : [$sub_node] as $item) {
+                if ($item instanceof Node) {
+                    $sub_nodes[] = $item;
                 }
             }
         }
 
-        return $sub_exprs;
+        return $sub_nodes;
+    }
+
+    /**
+     * @param list<Stmt> $stmts
+     * @return array<int, string>
+     */
+    private static function getStatementSuppressions(array $stmts): array
+    {
+        $suppressed_issues = [];
+
+        foreach ($stmts as $stmt) {
+            foreach ($stmt->getComments() as $comment) {
+                if (!$comment instanceof Doc) {
+                    continue;
+                }
+
+                try {
+                    $docblock = DocComment::parsePreservingLength($comment);
+                } catch (DocblockParseException) {
+                    continue;
+                }
+
+                $suppressed_issues += DocblockParser::getSuppressedIssues($docblock->tags['psalm-suppress'] ?? []);
+            }
+        }
+
+        return $suppressed_issues;
     }
 
     private static function callsItself(

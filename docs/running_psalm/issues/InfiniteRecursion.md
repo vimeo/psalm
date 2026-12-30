@@ -21,3 +21,17 @@ function depth(int $n): int {
     return $n === 0 ? 0 : depth($n - 1);
 }
 ```
+
+Neither is a call in every branch of an `if`/`else` or `?:`:
+
+```php
+<?php
+
+function branches(int $n): int {
+    if ($n > 0) {
+        return branches($n - 1); // no issue
+    } else {
+        return branches($n + 1); // no issue
+    }
+}
+```
