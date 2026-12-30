@@ -1430,7 +1430,7 @@ final class Methods
 
     /**
      * The class `parent` names in the signature of a method: in a trait, the parent of the class using it. False when
-     * that class has no parent, null in a trait whose using class is not known.
+     * the class, or the class using the trait, has no parent, null in a trait whose using class is not known.
      *
      * @psalm-mutation-free
      */

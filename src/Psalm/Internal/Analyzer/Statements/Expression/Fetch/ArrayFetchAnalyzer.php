@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollect
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
@@ -37,6 +38,7 @@ use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
@@ -133,6 +135,7 @@ use function count;
 use function implode;
 use function in_array;
 use function is_int;
+use function is_string;
 use function max;
 use function preg_match;
 use function reset;
@@ -156,14 +159,14 @@ final class ArrayFetchAnalyzer
         PhpParser\Node\Expr\ArrayDimFetch $stmt,
     ): string {
         if ($extended_var_id !== null) {
-            return $extended_var_id;
+            return NullsafeAnalyzer::getDisplayName($extended_var_id, $statements_analyzer->getFilePath());
         }
 
         // an item under a computed offset, named as a write names it (`$a[int]`)
         if ($stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch
             && ($array_var_id = self::getItemVarId($statements_analyzer, $stmt->var)) !== null
         ) {
-            return $array_var_id;
+            return NullsafeAnalyzer::getDisplayName($array_var_id, $statements_analyzer->getFilePath());
         }
 
         if ($stmt->var instanceof PhpParser\Node\Expr\ConstFetch) {
@@ -225,6 +228,7 @@ final class ArrayFetchAnalyzer
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
         );
+        $offset_id = NullsafeAnalyzer::getDisplayName($offset_id, $statements_analyzer->getFilePath());
 
         if ($offset_id === null) {
             return $type === null ? '' : ' ' . $type;
@@ -314,6 +318,13 @@ final class ArrayFetchAnalyzer
             $statements_analyzer,
             $stmt->var,
             $context,
+            // PHP creates the array too, where the variable is not defined; a superglobal is, and another file may
+            // define a global variable
+            $was_inside_by_ref_offset
+                && $stmt->var instanceof PhpParser\Node\Expr\Variable
+                && is_string($stmt->var->name)
+                && !VariableFetchAnalyzer::isSuperGlobal('$' . $stmt->var->name)
+                && !$context->is_global,
         );
 
         $context->inside_by_ref_offset = $was_inside_by_ref_offset;
@@ -554,7 +565,13 @@ final class ArrayFetchAnalyzer
                     || IssueBuffer::acceptsOrRecords(
                         new PossiblyUndefinedArrayOffset(
                             'Possibly undefined array key '
-                                . ExpressionIdentifier::getNameForMessage($keyed_array_var_id, $stmt)
+                                . ExpressionIdentifier::getNameForMessage(
+                                    NullsafeAnalyzer::getDisplayName(
+                                        $keyed_array_var_id,
+                                        $statements_analyzer->getFilePath(),
+                                    ),
+                                    $stmt,
+                                )
                                 . ' on ' . $stmt_var_type->getId(),
                             new CodeLocation($statements_analyzer, $stmt),
                         ),
@@ -3947,6 +3964,8 @@ final class ArrayFetchAnalyzer
                 }
 
                 $held_types = $expanded_offset_type->getAtomicTypes();
+            } elseif (TemplateKeyOrValueOf::isOfPropertiesOfATemplate($offset_type)) {
+                $held_types = TemplateKeyOrValueOf::getBound($offset_type, $codebase)?->getAtomicTypes() ?? [];
             } else {
                 continue;
             }
@@ -4000,6 +4019,7 @@ final class ArrayFetchAnalyzer
                 && !$atomic_key_type instanceof TTemplateKeyOf
                 && !$atomic_key_type instanceof TTemplateValueOf
                 && !$atomic_key_type instanceof TTemplateIndexedAccess
+                && !TemplateKeyOrValueOf::isOfPropertiesOfATemplate($atomic_key_type)
                 && !(
                     $atomic_key_type instanceof TObjectWithProperties
                     && isset($atomic_key_type->methods['__tostring'])

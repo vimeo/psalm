@@ -5288,6 +5288,19 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testRedeclaredStubMethodKeepsItsDeprecatedParameter(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('DeprecatedParameter - src/somefile.php:3');
+
+        $this->analyzeWithRedeclaredStubMethod(
+            '<?php
+                function run(StubRedeclaringASinkHolder $holder): void {
+                    $holder->run("a");
+                }',
+        );
+    }
+
     private function analyzeWithRedeclaredStubMethod(string $code): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(

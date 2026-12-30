@@ -806,6 +806,11 @@ final class ArrayAssignmentAnalyzer
         $array_before_item_writes = self::getArrayBeforeItemWrites($context, $item_var_id, $root_type);
         $array_type = $array_before_item_writes ?? $root_type;
 
+        // the key a later write is under didn't exist in the array before the first one if a write added it
+        if ($array_before_item_writes !== null && $item_var_id !== null) {
+            $offset_already_existed = $offset_already_existed && !$context->arrays_before_item_writes[$item_var_id][4];
+        }
+
         // an append writes to an item of its own
         $fills_items = $array_before_item_writes === null && $is_nested_write && $current_dim !== null;
 
@@ -840,6 +845,7 @@ final class ArrayAssignmentAnalyzer
             ),
             $array_type,
             $new_child_type,
+            !$offset_already_existed,
         );
 
         return $new_child_type;
@@ -990,6 +996,7 @@ final class ArrayAssignmentAnalyzer
         ?string $array_var_id,
         Union $array_before_item_writes,
         Union $array_type,
+        bool $key_added,
     ): void {
         if ($item_var_id !== null && $array_var_id !== null) {
             $context->arrays_before_item_writes[$item_var_id] = [
@@ -997,6 +1004,7 @@ final class ArrayAssignmentAnalyzer
                 $array_type->getId(),
                 $array_var_id,
                 $context->parent_remove_vars,
+                $key_added,
             ];
         }
     }
@@ -2663,8 +2671,16 @@ final class ArrayAssignmentAnalyzer
                 $statements_analyzer,
             );
             $location = new CodeLocation($statements_analyzer, $fetch->var);
-            $array_node = DataFlowNode::getForAssignment($var_id ?? 'assignment', $location);
+            $assignment_node = DataFlowNode::getForAssignment($var_id ?? 'assignment', $location);
+            // a node of its own: the fetch may have created the variable, whose uses are those of the assignment node
+            $array_node = DataFlowNode::getForAssignment(
+                ($var_id ?? 'assignment') . ' bound by reference',
+                $location,
+                label: $assignment_node->label,
+            );
             $graph->addNode($array_node);
+            $graph->addNode($assignment_node);
+            $graph->addPath($array_node, $assignment_node, '=');
             $statements_analyzer->variable_use_graph?->addTaintOnlySource($array_node);
 
             if ($has_key_taint && $fetch->dim) {
@@ -3829,6 +3845,10 @@ final class ArrayAssignmentAnalyzer
         $array_before_item_writes = self::getArrayBeforeItemWrites($context, $item_var_id, $child_stmt_type);
         $array_type = $array_before_item_writes ?? $child_stmt_type;
 
+        if ($array_before_item_writes !== null && $item_var_id !== null) {
+            $offset_existed = $offset_existed && !$context->arrays_before_item_writes[$item_var_id][4];
+        }
+
         // the deepest array holds the written value, as the root of a write that is not nested does, and an append
         // writes to an item of its own
         $fills_items = $array_before_item_writes === null && $is_nested && $current_dim !== null;
@@ -3904,7 +3924,14 @@ final class ArrayAssignmentAnalyzer
             $new_child_type = self::gatherItemNodes($statements_analyzer, $child_stmt, $new_child_type);
         }
 
-        self::rememberArrayBeforeItemWrites($context, $item_var_id, $array_var_id, $array_type, $new_child_type);
+        self::rememberArrayBeforeItemWrites(
+            $context,
+            $item_var_id,
+            $array_var_id,
+            $array_type,
+            $new_child_type,
+            !$offset_existed,
+        );
 
         return $new_child_type;
     }

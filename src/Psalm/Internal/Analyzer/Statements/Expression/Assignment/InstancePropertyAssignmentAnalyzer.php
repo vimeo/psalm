@@ -24,6 +24,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\VariableOrigins;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -149,6 +150,18 @@ final class InstancePropertyAssignmentAnalyzer
         if ($assigned_var_id !== null) {
             $context->forgetNarrowedShapeProperty($assigned_var_id);
             $context->forgetPropertiesAliasedBy($assigned_var_id);
+
+            // an object shape of the object records the property as written
+            $lhs_var_id = ExpressionIdentifier::getExtendedVarId($stmt->var, $context->self, $statements_analyzer);
+
+            if ($lhs_var_id !== null && isset($context->vars_in_scope[$lhs_var_id])) {
+                $context->vars_in_scope[$lhs_var_id] = CallAnalyzer::replacePropertyInCreationShape(
+                    $codebase,
+                    $context->vars_in_scope[$lhs_var_id],
+                    $prop_name,
+                    $context->vars_in_scope[$assigned_var_id] ?? $assignment_value_type,
+                );
+            }
 
             self::addAssignedTypeToPossibleAliases(
                 $statements_analyzer,
@@ -369,7 +382,10 @@ final class InstancePropertyAssignmentAnalyzer
         $name_for_message = null;
 
         if (count($prop_names) > 1) {
-            $name_for_message = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer)
+            $name_for_message = NullsafeAnalyzer::getDisplayName(
+                ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer),
+                $statements_analyzer->getFilePath(),
+            )
                 ?? implode('|', array_unique(array_map(
                     static fn(AssignedProperty $property): string => $property->id,
                     $assigned_properties,
@@ -2742,15 +2758,6 @@ final class InstancePropertyAssignmentAnalyzer
                 $context->vars_in_scope[$var_id] = $assignment_value_type;
             } else {
                 $context->vars_in_scope[$var_id] = Type::getMixed();
-            }
-
-            if ($lhs_var_id !== null && isset($context->vars_in_scope[$lhs_var_id])) {
-                $context->vars_in_scope[$lhs_var_id] = CallAnalyzer::replacePropertyInCreationShape(
-                    $codebase,
-                    $context->vars_in_scope[$lhs_var_id],
-                    $prop_name,
-                    $context->vars_in_scope[$var_id],
-                );
             }
         }
 

@@ -1391,6 +1391,7 @@ final class PreloaderList {
         \Psalm\Issue\DeprecatedFunction::class,
         \Psalm\Issue\DeprecatedInterface::class,
         \Psalm\Issue\DeprecatedMethod::class,
+        \Psalm\Issue\DeprecatedParameter::class,
         \Psalm\Issue\DeprecatedProperty::class,
         \Psalm\Issue\DeprecatedSyntax::class,
         \Psalm\Issue\DeprecatedTrait::class,

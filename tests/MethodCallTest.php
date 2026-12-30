@@ -1871,6 +1871,221 @@ final class MethodCallTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testMessagesNameTheMethodOfAMemoizedCallAsItIsWritten(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @psalm-immutable */
+                final class A {
+                    public ?A $next = null;
+                    public int $count = 0;
+                    public static int $total = 0;
+
+                    public function getNext(): ?A { return null; }
+                    public function getNextOf(int $i): ?A { return null; }
+                    public function getSelf(): A { return $this; }
+                    public function getString(): string { return ""; }
+                    public function getText(int $i): string { return ""; }
+                    /** @psalm-assert !null $this->getNext() */
+                    public function assertNext(): void {}
+                    public function getInt(int $i): int { return $i; }
+                    /** @return mixed */
+                    public function getMixed() { return null; }
+                    public function getArray(): array { return []; }
+                }
+
+                function f(A $a, array $array): void {
+                    $a->getNext()->count;
+                    $a->getNextOf(1)->count;
+                    $a->getSelf()->getNext()->count;
+                    $a->getSelf()?->getNext()->count;
+                    $a->getMixed()->do();
+                    $a->getString()->do();
+                    $a->getArray()["a"]["b"];
+                    $array[$a->getMixed()];
+                    [$b] = $a->getMixed();
+                    [$c] = $a->getString();
+                    [$d] = $a->getNext();
+                    $a->getNext()::$total;
+                }
+
+                function g(A $a): void {
+                    if ($a->getInt(1) === "a") {}
+                }
+
+                function h(A $a): void {
+                    if ($a->getSelf()->count) {
+                        if (!$a->getSelf()->count) {}
+                    }
+                }
+
+                function i(A $a): void {
+                    if ($a->getSelf()->count) {
+                        if ($a->getSelf()->count) {}
+                    }
+                }
+
+                function j(A $a): void {
+                    while (rand(0, 1)) {
+                        $a->getNext()::$total;
+                    }
+                }
+
+                function k(A $a): void {
+                    if ($a->getNext()) {
+                        if (!$a->getNext()) {}
+                    }
+                }
+
+                function l(A $a, A $other, array $array): void {
+                    $other->GETNEXT();
+                    $a->GetSelf()->getSelf()->getNext()->count;
+                    $array["->getnext()"]["a"];
+                }
+
+                function m(A $a): void {
+                    if ($a->getText(1) === "it\'s" || $a->getSelf()->count) {
+                        if ($a->getText(1) !== "it\'s" && !$a->getSelf()->count) {}
+                    }
+                }
+
+                function n(A $asserted): void {
+                    $asserted->assertNext();
+                    $asserted->assertNext();
+                }
+
+                final class S { public static ?A $b = null; }
+
+                function o(A $b): void {
+                    $b->GETNEXT();
+                    if (S::$b) {
+                        S::$b->getNext()->count;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                '22: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                    . ' $a->getNext() of type A|null',
+                '23: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                    . ' $a->getNextOf(1) of type A|null',
+                '24: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                    . ' $a->getSelf()->getNext() of type A|null',
+                '25: TypeDoesNotContainNull: A does not contain null',
+                '25: RedundantCondition: Type A for $a->getSelf() is never null',
+                '25: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                    . ' $a->getSelf()?->getNext() of type A|null',
+                '26: MixedMethodCall: Cannot determine the type of $a->getMixed() when calling method do',
+                '27: InvalidMethodCall: Cannot call method on string variable $a->getString()',
+                '28: MixedArrayAccess: Cannot access array value on mixed variable $a->getArray()[\'a\']',
+                '29: MixedArrayOffset: Cannot access value on variable $array using mixed offset'
+                    . ' $a->getMixed()',
+                '30: MixedAssignment: Unable to determine the type of this assignment',
+                '30: MixedArrayAccess: Cannot access array value on mixed variable $a->getMixed()',
+                '31: InvalidArrayOffset: Cannot destructure non-array of type string',
+                '31: InvalidArrayAccess: Cannot access array value on non-array variable $a->getString()'
+                    . ' of type string',
+                '32: InvalidArrayOffset: Cannot destructure non-array of type A|null',
+                '32: InvalidArrayAccess: Cannot access array value on non-array variable $a->getNext()'
+                    . ' of type A',
+                '32: PossiblyNullArrayAccess: Cannot access array value on null variable $a->getNext()',
+                '33: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                    . ' $a->getNext() of type A|null',
+                '37: TypeDoesNotContainType: \'a\' cannot be identical to int',
+                '37: TypeDoesNotContainType: Type int for $a->getInt(1) is never \'a\'',
+                '42: ParadoxicalCondition: Condition (!$a->getSelf()->count) contradicts a'
+                    . ' previously-established condition ($a->getSelf()->count)',
+                '48: RedundantCondition: $a->getSelf()->count has already been asserted',
+                '54: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                    . ' $a->getNext() of type A|null',
+                '60: TypeDoesNotContainType: Type A for $a->getNext() is never falsy',
+                '66: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                    . ' $a->GetSelf()->getSelf()->getNext() of type A|null',
+                '67: MixedArrayAccess: Cannot access array value on mixed variable $array[\'->getnext()\']',
+                '72: ParadoxicalCondition: Condition ((!$a->getSelf()->count) && ($a->getText(1) is not'
+                    . ' string(it\'s))) contradicts a previously-established condition'
+                    . ' (($a->getSelf()->count) || ($a->getText(1) is string(it\'s)))',
+                '78: RedundantConditionGivenDocblockType: Docblock-defined type A for'
+                    . ' $asserted->getNext() is never null',
+                '86: PossiblyNullPropertyFetch: Cannot get property on possibly null variable'
+                    . ' S::$b->getNext() of type A|null',
+            ],
+            array_map(
+                static fn(IssueData $issue): string =>
+                    $issue->line_from . ': ' . $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testMessagesNameTheMethodOfACallAsItIsWrittenMemoize(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->memoize_method_calls = true;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    /** @var array{a?: int} */
+                    public array $shape = [];
+                    public int $count = 0;
+                    public int $total = 0;
+
+                    public function getSelf(): A { return $this; }
+                }
+
+                function f(A $a): void {
+                    $a->getSelf();
+                    $a->getSelf()->shape["a"];
+                }
+
+                function g(A $a): void {
+                    $a->getSelf();
+                    $b = &$a->getSelf()->shape["a"];
+                }
+
+                function h(A $a): void {
+                    $a->getSelf();
+                    $b = &$a->getSelf()->count;
+                    $b = "";
+                }
+
+                /** @param "count"|"total" $name */
+                function i(A $a, string $name): void {
+                    $a->getSelf();
+                    $a->getSelf()->{$name} = "";
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                '13: PossiblyUndefinedArrayOffset: Possibly undefined array key $a->getSelf()->shape[\'a\'] on array{a?: int}',
+                '18: PossiblyInvalidPropertyAssignmentValue: Binding a reference to $a->getSelf()->shape[\'a\'] creates it'
+                    . ' as null when it is not set, but it is declared as int',
+                '24: ReferenceConstraintViolation: Variable $b is limited to values of type int because it is a reference to'
+                    . ' $a->getSelf()->count, \'\' type found',
+                '30: InvalidPropertyAssignmentValue: $a->getSelf()->{$name} with declared type \'int\' cannot be assigned'
+                    . ' type \'\'\'\'',
+            ],
+            array_map(
+                static fn(IssueData $issue): string =>
+                    $issue->line_from . ': ' . $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testMessagesOfANullsafeOnACallNameTheCodeOfTheReceiver(): void
     {
         $this->project_analyzer->setPhpVersion('8.1', 'tests');
@@ -3366,6 +3581,56 @@ final class MethodCallTest extends TestCase
                         if ($entry?->self()->date->format($entry->format) !== null) {
                             /** @psalm-check-type-exact $entry = Entry */;
                         }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'memoizedResultOfACallGivenArgumentsIsNarrowed' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+                    }
+
+                    function getLocale(): string {
+                        return "en";
+                    }
+
+                    $t = new Translations(["en" => "Hello"]);
+                    $locale = getLocale();
+                    $en = $t->get("en") !== null ? $t->get("en") : "none";
+                    $de = $t->get("en") !== null ? $t->get("de") : "none";
+                    $any = $t->get($locale) !== null ? $t->get($locale) : "none";
+                    $get = $t->get(...);',
+                'assertions' => [
+                    '$en===' => 'string',
+                    '$de===' => 'null|string',
+                    '$any===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'memoizedResultOfACallGivenANarrowedArgumentIsNarrowedToo' => [
+                'code' => '<?php
+                    final class Lookup {
+                        /**
+                         * @psalm-mutation-free
+                         * @return ($key is int ? int : string)
+                         */
+                        public function get(int|string $key): int|string {
+                            return $key;
+                        }
+                    }
+
+                    function f(Lookup $lookup, int|string $key): int {
+                        $lookup->get($key);
+                        return is_int($key) ? $lookup->get($key) : 0;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -13558,6 +13823,33 @@ final class MethodCallTest extends TestCase
                     /** @psalm-suppress UndefinedClass */
                     new Missing($class_arg);',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'resultOfACallGivenAnObjectIsNotMemoized' => [
+                'code' => '<?php
+                    final class Key {
+                        public string $name = "";
+                    }
+
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(Key $key): ?string {
+                            return $this->translations[$key->name] ?? null;
+                        }
+                    }
+
+                    function f(Translations $t, Key $key): string {
+                        if ($t->get($key) !== null) {
+                            $key->name = "de";
+                            return $t->get($key);
+                        }
+                        return "none";
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'getterThatChangesOnTheSecondReceiverIsNotMemoized' => [
                 'code' => <<<'PHP'
