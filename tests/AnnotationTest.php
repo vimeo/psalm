@@ -1296,6 +1296,132 @@ final class AnnotationTest extends TestCase
                     '$all===' => 'list<non-empty-mixed>',
                 ],
             ],
+            'capitalizedScalarNamesNoClassHasAreTheScalars' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /**
+                     * @param Boolean $a
+                     * @param Integer|null $b
+                     * @param list<DOUBLE> $c
+                     * @param array<Integer, Real> $d
+                     */
+                    function f($a, $b, $c, $d): void {
+                        /** @psalm-check-type-exact $a = bool */
+                        /** @psalm-check-type-exact $b = int|null */
+                        /** @psalm-check-type-exact $c = list<float> */
+                        /** @psalm-check-type-exact $d = array<int, float> */
+                        echo $a ? "yes" : "no", (int) $b, count($c), count($d);
+                    }
+
+                    f(true, 1, [1.0], [1 => 2.0]);
+
+                    final class P {
+                        /** @var Integer */
+                        public $x = 1;
+
+                        /** @return Boolean */
+                        public function get() {
+                            return true;
+                        }
+                    }
+
+                    /** @psalm-assert Integer $v */
+                    function assertInt(mixed $v): void {
+                        if (!is_int($v)) {
+                            throw new \Exception();
+                        }
+                    }
+
+                    function useIt(mixed $v): int {
+                        assertInt($v);
+                        return $v;
+                    }
+
+                    $p = new P();
+                    $x = $p->x;
+                    $got = $p->get();
+                    echo $x, $got ? "yes" : "no";',
+                'assertions' => [
+                    '$x===' => 'int',
+                    '$got===' => 'bool',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'capitalizedScalarNameOfAClassIsTheClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Boolean {}
+
+                    /** @param Boolean $b */
+                    function f($b): void {
+                        /** @psalm-check-type-exact $b = Boolean */
+                        echo get_class($b);
+                    }
+
+                    f(new Boolean());',
+            ],
+            'capitalizedScalarNameAsATypeArgumentOfAnImplementedInterface' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Source {
+                        /** @return T */
+                        public function get();
+                    }
+
+                    /** @implements Source<Integer> */
+                    final class IntSource implements Source {
+                        /** @return int */
+                        public function get() {
+                            return 1;
+                        }
+                    }
+
+                    /** @param Source<Integer> $s */
+                    function takesInteger(Source $s): int {
+                        return $s->get();
+                    }
+
+                    takesInteger(new IntSource());',
+            ],
+            'capitalizedScalarNameAsAParamOfAPseudoMethod' => [
+                'code' => '<?php
+                    namespace Lib {
+                        final class Thing {}
+                    }
+
+                    namespace App {
+                        use Lib\Thing;
+
+                        /** @method void put(Integer $i, Thing $t) */
+                        final class Puts {
+                            /** @param list<mixed> $a */
+                            public function __call(string $n, array $a): void {}
+                        }
+
+                        (new Puts())->put(1, new Thing());
+                    }',
+            ],
+            'capitalizedScalarNameInTheConditionOfAConditionalReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @param Integer|string $x
+                     * @return ($x is Integer ? Integer : string)
+                     */
+                    function cond($x) {
+                        return $x;
+                    }
+
+                    $i = cond(1);
+                    $s = cond("a");
+                    echo $i, $s;',
+                'assertions' => [
+                    '$i===' => 'int',
+                    '$s===' => 'string',
+                ],
+            ],
             'spacesInTypesThatAreNotNames' => [
                 'code' => '<?php
                     class Foo {}
@@ -5392,6 +5518,64 @@ final class AnnotationTest extends TestCase
                      */
                     function f(): void {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21 - Badly-formatted @global in docblock for f',
+            ],
+            'argumentOfACapitalizedScalarNameIsChecked' => [
+                'code' => '<?php
+                    /** @param Integer $a */
+                    function f($a): void {
+                        echo $a;
+                    }
+
+                    f("x");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:23 - Argument 1 of f expects int, but \'x\' provided',
+            ],
+            'fullyQualifiedCapitalizedScalarNameIsAClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /** @param \Boolean $b */
+                    function f($b): void {}',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Docblock-defined class, interface or enum named Boolean does not exist',
+            ],
+            'importedCapitalizedScalarNameIsAClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use Foo\Integer;
+
+                    /** @param Integer $a */
+                    function f($a): void {}',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32 - Docblock-defined class, interface or enum named Foo\Integer does not exist',
+            ],
+            'capitalizedScalarNameOfAnImportedConstantIsTheConstant' => [
+                'code' => '<?php
+                    namespace Foo {
+                        const Integer = "x";
+                    }
+
+                    namespace App {
+                        use const Foo\Integer;
+
+                        /** @param Integer $a */
+                        function f($a): int {
+                            return $a;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36',
+            ],
+            'capitalizedIntKeyNameOfAnImportedConstantIsTheConstant' => [
+                'code' => '<?php
+                    namespace Foo {
+                        const Integer = "x";
+                    }
+
+                    namespace App {
+                        use const Foo\Integer;
+
+                        /** @param array<Integer, bool> $a */
+                        function f(array $a): void {}
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 - Invalid array key type App\Integer',
             ],
             'globalDocblockUndefinedClass' => [
                 'code' => '<?php
