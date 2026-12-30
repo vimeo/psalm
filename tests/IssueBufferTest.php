@@ -530,11 +530,15 @@ final class IssueBufferTest extends TestCase
 
         IssueBuffer::add($issue);
         IssueBuffer::remove('/path/a.php', 'UndefinedConstant', 0);
+        $issues_after_removal = IssueBuffer::getIssuesDataForFile('/path/a.php');
+        $error_count_after_removal = IssueBuffer::getErrorCount();
         IssueBuffer::add($issue);
         $issues = IssueBuffer::getIssuesDataForFile('/path/a.php');
         $error_count = IssueBuffer::getErrorCount();
         IssueBuffer::clearCache();
 
+        self::assertSame([], $issues_after_removal);
+        self::assertSame(0, $error_count_after_removal);
         self::assertCount(1, $issues);
         self::assertSame(1, $error_count);
     }

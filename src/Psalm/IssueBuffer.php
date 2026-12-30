@@ -804,8 +804,8 @@ final class IssueBuffer
 
     /**
      * Like remove(), but keeps what getIssuesSoFar() returned when the analysis started: another analysis of the same
-     * code added it. What one run inside this analysis adds is not kept (https://github.com/vimeo/psalm/issues/18870).
-     * What is removed can be added again.
+     * code added it. A matching issue that an analysis run inside this one added is not kept
+     * (https://github.com/vimeo/psalm/issues/18870). What is removed can be added again.
      *
      * @internal
      * @param array{list<IssueData>, array<int, array<int, CodeIssue>>} $issues_before
