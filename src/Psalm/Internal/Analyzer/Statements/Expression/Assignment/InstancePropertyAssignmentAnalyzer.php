@@ -77,6 +77,7 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
@@ -1791,6 +1792,30 @@ final class InstancePropertyAssignmentAnalyzer
         return $ancestors;
     }
 
+    private static function reportMixedObject(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PropertyFetch $stmt,
+        Context $context,
+        ?string $lhs_var_id,
+    ): void {
+        if ($stmt->name instanceof PhpParser\Node\Identifier) {
+            $codebase->analyzer->addMixedMemberName(
+                '$' . $stmt->name->name,
+                $context->calling_method_id ?: $statements_analyzer->getFileName(),
+            );
+        }
+
+        IssueBuffer::maybeAdd(
+            new MixedPropertyAssignment(
+                ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var)
+                    . ' of type mixed cannot be assigned to',
+                new CodeLocation($statements_analyzer, $stmt->var),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
     /**
      * @return list<AssignedProperty>
      */
@@ -1868,21 +1893,7 @@ final class InstancePropertyAssignmentAnalyzer
         if ($lhs_type->hasMixed()) {
             $statements_analyzer->countMixed($context, true);
 
-            if ($stmt->name instanceof PhpParser\Node\Identifier) {
-                $codebase->analyzer->addMixedMemberName(
-                    '$' . $stmt->name->name,
-                    $context->calling_method_id ?: $statements_analyzer->getFileName(),
-                );
-            }
-
-            IssueBuffer::maybeAdd(
-                new MixedPropertyAssignment(
-                    ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var)
-                        . ' of type mixed cannot be assigned to',
-                    new CodeLocation($statements_analyzer, $stmt->var),
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
+            self::reportMixedObject($statements_analyzer, $codebase, $stmt, $context, $lhs_var_id);
 
             return [];
         }
@@ -1940,6 +1951,15 @@ final class InstancePropertyAssignmentAnalyzer
                     $lhs_atomic_types,
                     $lhs_type_part->as->getAtomicTypes(),
                 );
+
+                continue;
+            }
+
+            // the bound of a template
+            if ($lhs_type_part instanceof TMixed) {
+                self::reportMixedObject($statements_analyzer, $codebase, $stmt, $context, $lhs_var_id);
+
+                $has_valid_assignment_type = true;
 
                 continue;
             }

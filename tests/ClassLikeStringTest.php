@@ -3568,6 +3568,34 @@ final class ClassLikeStringTest extends TestCase
                     test(C::class);',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:26 - Argument 1 of test expects class-string<A>|class-string<B>, but C::class provided',
             ],
+            'argumentsOfNewWithEmptyString' => [
+                'code' => '<?php
+                    $class = "";
+                    new $class(undefinedFunction());',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => ['InvalidStringClass'],
+            ],
+            'argumentsOfNewWithBackslashString' => [
+                'code' => '<?php
+                    $class = "\\\\";
+                    new $class(undefinedFunction());',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => ['InvalidStringClass'],
+            ],
+            'argumentsOfNewWithZeroString' => [
+                'code' => '<?php
+                    $class = "0";
+                    new $class(undefinedFunction());',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => ['InvalidStringClass', 'UndefinedClass'],
+            ],
+            'newWithZeroString' => [
+                'code' => '<?php
+                    $class = "0";
+                    new $class();',
+                'error_message' => 'UndefinedClass',
+                'error_levels' => ['InvalidStringClass'],
+            ],
             'numericStringIsNeverAClassString' => [
                 'code' => '<?php
                     /** @param class-string $x */
