@@ -209,9 +209,8 @@ final class ConfigEditor
 
         $content_end = (int) $element['content_end'];
         $root_children = $this->getChildren(0);
-        $root_child_indent = $root_children === []
-            ? null
-            : $this->getIndent($root_children[array_key_first($root_children)]['start']);
+        $root_child_start = $root_children === [] ? 0 : $root_children[array_key_first($root_children)]['start'];
+        $root_child_indent = $this->getIndent($root_child_start);
 
         if ($root_child_indent === null) {
             $this->replace($content_end, $content_end, $xml);
@@ -232,7 +231,8 @@ final class ConfigEditor
         $indent = ($last_child === null ? null : $this->getIndent($last_child['start']))
             ?? $element_indent . substr($root_child_indent, strlen($root_indent));
 
-        $line_end = str_contains($this->contents, "\r\n") ? "\r\n" : "\n";
+        $line_end_before = substr($this->contents, 0, $root_child_start - strlen($root_child_indent));
+        $line_end = str_ends_with($line_end_before, "\r\n") ? "\r\n" : "\n";
         $this->replace(
             strlen(rtrim(substr($this->contents, 0, $content_end))),
             $content_end,

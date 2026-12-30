@@ -208,6 +208,10 @@ final class ConfigFileTest extends DeferredAnalyzerTestCase
             "<psalm>\n  <projectFiles/>\n  <!-- <plugins></plugins> -->\n  <plugins>\n"
                 . "    <pluginClass class=\"a\\b\\c\"/>\n  </plugins>\n</psalm>",
         ];
+        yield 'another line ending at the end of the file' => [
+            "<psalm>\n  <projectFiles/>\n</psalm>\r",
+            "<psalm>\n  <projectFiles/>\n  <plugins>\n    <pluginClass class=\"a\\b\\c\"/>\n  </plugins>\n</psalm>\r",
+        ];
         yield 'an element of that name in the options of a plugin' => [
             "<psalm>\n  <plugins>\n    <pluginClass class=\"x\">\n      <plugins/>\n    </pluginClass>\n  </plugins>\n</psalm>",
             "<psalm>\n  <plugins>\n    <pluginClass class=\"x\">\n      <plugins/>\n    </pluginClass>\n"
