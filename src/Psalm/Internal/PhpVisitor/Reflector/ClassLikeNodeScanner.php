@@ -1975,6 +1975,7 @@ final class ClassLikeNodeScanner
             // the resolver can't express some values, like a concat of a cast: the inferred type is all
             $unresolved_node = $inferred_type
                 && !$this->hasOperationOfUnknownParts($const->value, $existing_constants, $fq_classlike_name)
+                && !($storage->is_trait && self::dependsOnUsingClass($const->value, $existing_constants))
                 ? null
                 : ExpressionResolver::getUnresolvedClassConstExpr(
                     $const->value,
@@ -2093,6 +2094,26 @@ final class ClassLikeNodeScanner
         }
 
         return false;
+    }
+
+    /**
+     * Whether the expression of a trait constant has a `self::class`, itself or in another constant of the trait: the
+     * class is only known where the trait is used
+     *
+     * @param array<string, ClassConstantStorage> $existing_constants
+     */
+    private static function dependsOnUsingClass(PhpParser\Node\Expr $expr, array $existing_constants): bool
+    {
+        return !ExpressionResolver::hasNoSubExpression($expr)
+            && (new NodeFinder())->findFirst(
+                $expr,
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\ClassConstFetch
+                    && $node->class instanceof PhpParser\Node\Name
+                    && $node->class->toString() === 'self'
+                    && $node->name instanceof PhpParser\Node\Identifier
+                    && ($node->name->toLowerString() === 'class'
+                        || ($existing_constants[$node->name->name] ?? null)?->unresolved_node !== null),
+            ) !== null;
     }
 
     private function visitEnumDeclaration(
