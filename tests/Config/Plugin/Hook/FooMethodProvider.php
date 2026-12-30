@@ -92,8 +92,8 @@ final class FooMethodProvider implements
         $method_name_lowercase = $event->getMethodNameLowercase();
         if ($method_name_lowercase === 'magicmethod') {
             return Type::getString();
-        } else {
-            return new Union([new TNamedObject('NS\\Foo2')]);
         }
+
+        return new Union([new TNamedObject('NS\\Foo2')]);
     }
 }
