@@ -53,6 +53,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
+use Psalm\Internal\TypeVisitor\CallableIdCollector;
 use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualFuncCall;
@@ -1621,7 +1622,7 @@ final class FunctionCallReturnTypeFetcher
      * The ids of the callables $atomic is, or holds as an array of them, given to a parameter of type $param_type:
      * callable strings and arrays and invokable objects (closures and typed callables have theirs)
      *
-     * @param array<string, true> $seen the types already read, by their id
+     * @param array<string, true> $seen the types already read, by their id and the callables they hold
      * @return list<non-empty-lowercase-string>
      */
     private static function getCallableIds(
@@ -1649,7 +1650,11 @@ final class FunctionCallReturnTypeFetcher
             $value_type = $atomic instanceof TArray ? $atomic->type_params[1] : $atomic->getGenericValueType();
 
             // a recursive type is not marked as one next to mixed, but its arrays hold it again without end
-            $id = $value_type->getId() . ' ' . ($param_value_type?->getId() ?? '');
+            $id = implode(' ', [
+                $value_type->getId(),
+                $param_value_type?->getId() ?? '',
+                ...CallableIdCollector::collect($value_type),
+            ]);
 
             if (isset($seen[$id])) {
                 return [];

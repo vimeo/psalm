@@ -2526,28 +2526,37 @@ final class TypeAnnotationTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
-            'recursiveTypeAliasUnfoldedWhileArraysOfItAreCombined' => [
+            'recursiveTypeAliasBeforeMixedInAnUnsealedShape' => [
                 'code' => <<<'PHP'
                     <?php
-                    /**
-                     * @psalm-type A = array{a?: array{a?: array{c?: A}, b?: array{c?: B}}, b?: array<string, B>}
-                     * @psalm-type B = array{a?: array<string, A>, b?: A}
-                     */
+                    /** @psalm-type Tree = array{a?: Tree, b?: mixed, ...<string, array<string, int>>} */
                     final class Trees {
-                        /**
-                         * @param A $a
-                         * @param B $b
-                         * @param array{b: A} $c
-                         */
-                        public function f(array $a, array $b, array $c, bool $flag): void {
-                            $either = $flag ? $a : $c;
-                            foreach ($either as $value) {}
-                            foreach ($b as $values) {
-                                foreach ($values as $value) {}
-                            }
-                        }
+                        /** @return Tree */
+                        public static function get(): array { return []; }
                     }
+                    $value = null;
+                    foreach (Trees::get() as $value) {}
                     PHP,
+                'assertions' => [
+                    '$value===' => 'array<string, array<string, int|mixed>|int|mixed>|mixed|null',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'recursiveTypeAliasAfterMixedInAnUnsealedShape' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-type Tree = array{b?: mixed, a?: Tree, ...<string, array<string, int>>} */
+                    final class Trees {
+                        /** @return Tree */
+                        public static function get(): array { return []; }
+                    }
+                    $value = null;
+                    foreach (Trees::get() as $value) {}
+                    PHP,
+                'assertions' => [
+                    '$value===' => 'array<string, array<string, int|mixed>|int|mixed>|mixed|null',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
             ],
             'narrowedMixedNextToARecursiveTypeAliasInAColumn' => [
                 'code' => <<<'PHP'
@@ -3700,6 +3709,30 @@ final class TypeAnnotationTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'recursiveTypeAliasUnfoldedWhileArraysOfItAreCombined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @psalm-type A = array{
+                     *     a?: A|array{a?: A, b?: array<string, array{b?: mixed}>},
+                     *     b?: A|array<string, array<string, A>>,
+                     * }
+                     */
+                    final class Trees {
+                        /**
+                         * @param A $a
+                         * @param array{b?: array<string, A>} $b
+                         */
+                        public function f(array $a, array $b, bool $flag): void {
+                            $either = $flag ? $a : $b;
+                            foreach ($either as $value) { strlen($value); }
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:46 - Argument 1 of'
+                    . ' strlen expects string, but Trees::A|array<string, Trees::A|array<string, Trees::A|array<string,'
+                    . ' array<string, Trees::A|array<string, mixed>>|mixed>>> provided',
             ],
             'mixedNextToARecursiveTypeAliasAfterALoopThatStartsWithoutAType' => [
                 'code' => <<<'PHP'

@@ -1217,6 +1217,7 @@ final class PreloaderList {
         \Psalm\Internal\Testing\TestRun::class,
         \Psalm\Internal\Testing\Witness::class,
         \Psalm\Internal\TypeVisitor\AmbiguousTemplateRemover::class,
+        \Psalm\Internal\TypeVisitor\CallableIdCollector::class,
         \Psalm\Internal\TypeVisitor\CallableTemplateNameCollector::class,
         \Psalm\Internal\TypeVisitor\CallableTemplateNumberer::class,
         \Psalm\Internal\TypeVisitor\CallerStaticResolver::class,

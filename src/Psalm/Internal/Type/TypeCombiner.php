@@ -949,9 +949,15 @@ final class TypeCombiner
     ): Union {
         $pair = null;
 
-        // only arrays have elements to combine
+        // only arrays have elements to combine, and a recursive alias is unfolded only next to mixed
         if ($type_1 !== null
             && $type_2 !== null
+            // the types of a recursive union can't be read while it is unfolded
+            && ($type_1->getRecursiveParts() !== null
+                || $type_2->getRecursiveParts() !== null
+                || $type_1->hasMixed()
+                || $type_2->hasMixed()
+            )
             && ($type_1->getRecursiveParts() !== null || $type_1->hasArray())
             && ($type_2->getRecursiveParts() !== null || $type_2->hasArray())
         ) {
@@ -3583,13 +3589,12 @@ final class TypeCombiner
             }
 
             if ($combination->objectlike_value_type && !$value_is_mixed) {
-                $objectlike_generic_type = Type::combineUnionTypes(
+                $objectlike_generic_type = self::combineElementTypes(
                     $combination->objectlike_value_type,
                     $objectlike_generic_type,
                     $codebase,
                     $overwrite_values,
                     true,
-                    self::LITERAL_LIMIT,
                     false,
                 );
             }
