@@ -642,7 +642,6 @@ final class MethodCallPurityAnalyzer
             $context,
             $method_storage,
             $stmt->isFirstClassCallable(),
-            $class_storage,
         )) {
             IssueBuffer::maybeAdd(
                 new UnusedMethodCall(
@@ -1370,6 +1369,10 @@ final class MethodCallPurityAnalyzer
             // a private property of a parent class, declared there or in a trait it uses, which a method of the parent
             // class writes
             foreach ($class_storage->parent_classes as $parent_class) {
+                if (!$codebase->classlike_storage_provider->has($parent_class)) {
+                    continue;
+                }
+
                 $parent_storage = $codebase->classlike_storage_provider->get($parent_class);
 
                 if (isset($parent_storage->declaring_property_ids[$name])) {
