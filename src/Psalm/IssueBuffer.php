@@ -746,7 +746,7 @@ final class IssueBuffer
         string $issue_type,
         int $file_offset,
         bool $enclosing_levels,
-        array $kept_issues = [],
+        array $kept_issues,
     ): void {
         // a loop around the one being analysed may have recorded the issue, as in the header of a nested foreach
         $lowest_level = $enclosing_levels ? 1 : self::$recording_level;
@@ -787,27 +787,7 @@ final class IssueBuffer
         int $file_offset,
         bool $enclosing_levels = true,
     ): void {
-        if (self::$recording_level > 0) {
-            self::removeRecordedIssue($file_path, $issue_type, $file_offset, $enclosing_levels);
-        }
-
-        if (!isset(self::$issues_data[$file_path])) {
-            return;
-        }
-
-        $filtered_issues = [];
-
-        foreach (self::$issues_data[$file_path] as $issue) {
-            if ($issue->type !== $issue_type || $issue->from !== $file_offset) {
-                $filtered_issues[] = $issue;
-            }
-        }
-
-        if ($filtered_issues === []) {
-            unset(self::$issues_data[$file_path]);
-        } else {
-            self::$issues_data[$file_path] = $filtered_issues;
-        }
+        self::removeSince([[], []], $file_path, $issue_type, $file_offset, $enclosing_levels);
     }
 
     /**
@@ -824,7 +804,8 @@ final class IssueBuffer
 
     /**
      * Like remove(), but keeps what getIssuesSoFar() returned when the analysis started: another analysis of the same
-     * code added it. What is removed can be added again.
+     * code added it. What one run inside this analysis adds is not kept (https://github.com/vimeo/psalm/issues/18870).
+     * What is removed can be added again.
      *
      * @internal
      * @param array{list<IssueData>, array<int, array<int, CodeIssue>>} $issues_before

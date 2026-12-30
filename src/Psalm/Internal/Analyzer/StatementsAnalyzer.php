@@ -200,7 +200,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     /**
      * The issues when this analyzer is built, which this analysis does not remove: a method is analysed again for
-     * each class using its trait, and for the constructors calling it and the classes inheriting it
+     * each class using its trait, and for the constructors calling it and the classes inheriting it. One analyzer is
+     * one analysis, so what is added later counts as its own, even if another analysis of the code, run inside it,
+     * adds and keeps it (https://github.com/vimeo/psalm/issues/18870)
      *
      * @var array{list<IssueData>, array<int, array<int, CodeIssue>>}
      */

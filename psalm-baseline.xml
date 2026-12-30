@@ -1240,6 +1240,7 @@
   <file src="src/Psalm/IssueBuffer.php">
     <ImpureMethodCall>
       <code><![CDATA[self::addIssueData($file_path, $issue)]]></code>
+      <code><![CDATA[self::removeSince([[], []], $file_path, $issue_type, $file_offset, $enclosing_levels)]]></code>
     </ImpureMethodCall>
     <ImpureStaticProperty>
       <code><![CDATA[self::$emitted]]></code>
@@ -1253,11 +1254,6 @@
       <code><![CDATA[self::$issues_data]]></code>
       <code><![CDATA[self::$issues_data]]></code>
       <code><![CDATA[self::$issues_data]]></code>
-      <code><![CDATA[self::$issues_data]]></code>
-      <code><![CDATA[self::$issues_data]]></code>
-      <code><![CDATA[self::$issues_data]]></code>
-      <code><![CDATA[self::$issues_data]]></code>
-      <code><![CDATA[self::$issues_data]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
@@ -1266,7 +1262,6 @@
       <code><![CDATA[self::$recorded_issues]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
       <code><![CDATA[self::$recorded_issues]]></code>
-      <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$recording_level]]></code>
       <code><![CDATA[self::$recording_level]]></code>
