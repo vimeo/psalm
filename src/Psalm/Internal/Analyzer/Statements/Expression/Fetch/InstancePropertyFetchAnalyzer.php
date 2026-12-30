@@ -1074,6 +1074,7 @@ final class InstancePropertyFetchAnalyzer
         if (($may_be_missing
                 || ($context->inside_isset
                     && ($stmt_var_type->possibly_undefined
+                        || $stmt_var_type->possibly_undefined_from_try
                         || ($may_be_null && $receiver_state === NullsafeChainState::None))))
             && $stmt_type
             && !$stmt_type->isNullable()
