@@ -3190,6 +3190,84 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'dynamicStringOffsetEliminatesDomNamedNodeMapFromArrayUnion' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap|array<string, int|string> $a */
+                    function keysOfDynamicStringOffset(DOMNamedNodeMap|array $a, string $key): void {
+                        if (isset($a[$key]) && is_string($a[$key])) {
+                            array_keys($a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'oneOfSeveralOffsetsEliminatesDomNamedNodeMapFromArrayUnion' => [
+                'code' => '<?php
+                    /**
+                     * @param DOMNamedNodeMap|array<string, int|string> $a
+                     * @param "x"|"y" $key
+                     */
+                    function keysOfOneOfSeveralOffsets(DOMNamedNodeMap|array $a, string $key): void {
+                        if (isset($a[$key]) && is_string($a[$key])) {
+                            array_keys($a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'positionalOrNamedOffsetEliminatesDomNamedNodeMapFromArrayUnion' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap|array<array-key, int|string> $a */
+                    function keysOfPositionalOrNamedOffset(DOMNamedNodeMap|array $a, int|string $key): void {
+                        if (isset($a[$key]) && is_string($a[$key])) {
+                            array_keys($a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'dynamicIntOffsetEliminatesModernDomNodeListFromArrayUnion' => [
+                'code' => '<?php
+                    /** @param Dom\NodeList|list<int|string> $a */
+                    function keysOfDynamicIntOffset(Dom\NodeList|array $a, int $key): void {
+                        if (isset($a[$key]) && is_string($a[$key])) {
+                            array_keys($a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'dynamicOffsetNarrowsTheDomCollectionTemplateBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of DOMNamedNodeMap|array<string, int|string>
+                     * @param T $a
+                     */
+                    function keysOfTemplateOffset(DOMNamedNodeMap|array $a, string $key): void {
+                        if (isset($a[$key]) && is_string($a[$key])) {
+                            array_keys($a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'dynamicOffsetNarrowsTheNestedDomCollectionUnion' => [
+                'code' => '<?php
+                    /** @param array{items: DOMNamedNodeMap|array<string, int|string>} $outer */
+                    function keysOfNestedOffset(array $outer, string $key): void {
+                        if (isset($outer["items"][$key]) && is_string($outer["items"][$key])) {
+                            array_keys($outer["items"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'stringOffsetEliminatesDomNamedNodeMapFromDisjointShapes' => [
                 'code' => '<?php
                     /** @param DOMNamedNodeMap|array{x: string, s: int}|array{x: int, n: int} $a */
@@ -3236,6 +3314,34 @@ final class ArrayAccessTest extends TestCase
                     /** @param DOMNamedNodeMap|array<string, int|string> $a */
                     function countItemsWithoutOffset(DOMNamedNodeMap|array $a): int {
                         if (!isset($a["x"])) {
+                            return $a instanceof DOMNamedNodeMap ? $a->length : count($a);
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'dynamicOffsetKeepsDomNamedNodeMapWhenItsItemCanMatch' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap|array<array-key, DOMNode|string> $a */
+                    function countWithCompatibleOffset(DOMNamedNodeMap|array $a, int|string $key): int {
+                        if (isset($a[$key]) && is_object($a[$key])) {
+                            return $a instanceof DOMNamedNodeMap ? $a->length : count($a);
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'missingDynamicOffsetKeepsDomNamedNodeMapInArrayUnion' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap|array<string, int|string> $a */
+                    function countWithoutDynamicOffset(DOMNamedNodeMap|array $a, string $key): int {
+                        if (!isset($a[$key])) {
                             return $a instanceof DOMNamedNodeMap ? $a->length : count($a);
                         }
 
@@ -7695,6 +7801,21 @@ final class ArrayAccessTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyInvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfOneOfSeveralOffsetsKeepsDomNamedNodeMapInArrayUnion' => [
+                'code' => '<?php
+                    /**
+                     * @param DOMNamedNodeMap|array<string, int|string> $a
+                     * @param "x"|"y" $key
+                     */
+                    function keysOfSetDynamicOffset(DOMNamedNodeMap|array $a, string $key): void {
+                        if (isset($a[$key])) {
+                            array_keys($a);
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:40',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
