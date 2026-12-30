@@ -108,7 +108,7 @@ use const ARRAY_FILTER_USE_BOTH;
 final class TypeCombiner
 {
     /**
-     * The pairs of types of elements being combined around this one, by their ids
+     * The pairs of types of elements being combined around this one, by their hashes
      *
      * @var array<string, true>
      */
@@ -961,7 +961,7 @@ final class TypeCombiner
             && ($type_1->getRecursiveParts() !== null || $type_1->hasArray())
             && ($type_2->getRecursiveParts() !== null || $type_2->hasArray())
         ) {
-            $pair = $type_1->getId() . '|' . $type_2->getId();
+            $pair = StructureHasher::hash($type_1) . StructureHasher::hash($type_2);
 
             if (isset(self::$combining_elements[$pair])) {
                 return new Union([new TMixed()], [
