@@ -231,7 +231,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 $existing_var_type = $existing_var_type->freeze();
             }
 
-            return $existing_var_type->setPossiblyUndefined(false);
+            return $existing_var_type->setPossiblyUndefined(false, false);
         }
 
         if ($assertion instanceof InArray) {
