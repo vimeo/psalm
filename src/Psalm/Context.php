@@ -3267,7 +3267,6 @@ final class Context
         $this->forgetWrittenVarsDependingOn($property_id);
 
         foreach ($this->getVarsBoundTo($property_id) as $bound_var_id) {
-            $this->removeVarFromConflictingClauses($bound_var_id);
             $this->forgetWrittenVarsDependingOn($bound_var_id);
         }
     }
