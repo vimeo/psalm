@@ -3509,6 +3509,22 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'issetOfADomNodeListItemPropertyInAnArrayUnionMakesTheItemNotNull' => [
+                'code' => '<?php
+                    /** @param DOMNodeList<DOMElement>|array<int, DOMElement> $nodes */
+                    function readTagName(DOMNodeList|array $nodes): void {
+                        if (isset($nodes[0]->nodeValue)) {
+                            echo $nodes[0]->tagName;
+                            $item = $nodes[0];
+                            $value = $nodes[0]->nodeValue;
+                            /** @psalm-check-type-exact $item = DOMElement */;
+                            /** @psalm-check-type-exact $value = string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'issetOfADynamicDomNodeListOffsetMakesTheItemNotNull' => [
                 'code' => '<?php
                     /** @return DOMNodeList<DOMNode>|array<int, DOMNode> */
@@ -3551,6 +3567,80 @@ final class ArrayAccessTest extends TestCase
                     function readAttributeName(DOMNamedNodeMap|array $attributes): void {
                         if (isset($attributes["href"])) {
                             echo $attributes["href"]->name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfADomNamedNodeMapItemPropertyMakesTheItemNotNull' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap<DOMAttr> $attributes */
+                    function readAttributeName(DOMNamedNodeMap $attributes): void {
+                        if (isset($attributes["href"]->nodeValue)) {
+                            echo $attributes["href"]->name;
+                            $item = $attributes["href"];
+                            $value = $attributes["href"]->nodeValue;
+                            /** @psalm-check-type-exact $item = DOMAttr */;
+                            /** @psalm-check-type-exact $value = string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfADomNamedNodeMapItemPropertyInAnArrayUnionMakesTheItemNotNull' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap<DOMAttr>|array<string, DOMAttr> $attributes */
+                    function readAttributeName(DOMNamedNodeMap|array $attributes): void {
+                        if (isset($attributes["href"]->nodeValue)) {
+                            echo $attributes["href"]->name;
+                            $item = $attributes["href"];
+                            $value = $attributes["href"]->nodeValue;
+                            /** @psalm-check-type-exact $item = DOMAttr */;
+                            /** @psalm-check-type-exact $value = string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedIssetOfADomNamedNodeMapItemPropertyLeavesTheItemNullable' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap<DOMAttr> $attributes */
+                    function readUncheckedAttribute(DOMNamedNodeMap $attributes): void {
+                        if (!isset($attributes["href"]->nodeValue)) {
+                            $item = $attributes["href"];
+                            /** @psalm-check-type-exact $item = DOMAttr|null */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfADomNamedNodeMapItemPropertyWithANullAlternativeLeavesTheItemNullable' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap<DOMAttr> $attributes */
+                    function readPossiblyMissingAttribute(DOMNamedNodeMap $attributes, bool $allowMissing): void {
+                        if (isset($attributes["href"]->nodeValue)
+                            || ($allowMissing && $attributes["href"]?->nodeValue === null)
+                        ) {
+                            $item = $attributes["href"];
+                            /** @psalm-check-type-exact $item = DOMAttr|null */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyExistsOnADomNamedNodeMapItemLeavesThePropertyNullable' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap<DOMAttr> $attributes */
+                    function readPossiblyNullNodeValue(DOMNamedNodeMap $attributes, bool $checkNodeValue): void {
+                        $name = $checkNodeValue ? "nodeValue" : "other";
+                        if (isset($attributes["href"]) && property_exists($attributes["href"], $name)) {
+                            $value = $attributes["href"]->nodeValue;
+                            /** @psalm-check-type-exact $value = null|string */;
                         }
                     }',
                 'assertions' => [],
