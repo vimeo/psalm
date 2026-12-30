@@ -484,6 +484,92 @@ final class ImmutableAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'unprefixedImmutable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @immutable
+                     */
+                    final class A {
+                        public string $s = 'a';
+
+                        public function get(): string {
+                            return $this->s;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function read(A $a): string {
+                        return $a->get() . $a->s;
+                    }
+                    PHP,
+            ],
+            'phpstanImmutable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @phpstan-immutable
+                     */
+                    final class A {
+                        public string $s = 'a';
+
+                        public function get(): string {
+                            return $this->s;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function read(A $a): string {
+                        return $a->get() . $a->s;
+                    }
+                    PHP,
+            ],
+            'psalmMutableWinsOverUnprefixedImmutable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @immutable
+                     * @psalm-mutable
+                     */
+                    final class Counter {
+                        public int $n = 0;
+                    }
+
+                    $counter = new Counter();
+                    $counter->n = 5;
+                    PHP,
+            ],
+            'psalmMutableWinsOverPhpstanImmutable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @phpstan-immutable
+                     * @psalm-mutable
+                     */
+                    final class Counter {
+                        public int $n = 0;
+                    }
+
+                    $counter = new Counter();
+                    $counter->n = 5;
+                    PHP,
+            ],
+            'psalmCapabilitiesWinOverUnprefixedImmutable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @immutable
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class Counter {
+                        private int $n = 0;
+
+                        public function increment(): int {
+                            return ++$this->n;
+                        }
+                    }
+                    PHP,
+            ],
             'callInternalClassMethod' => [
                 'code' => '<?php
                     /**
@@ -1209,6 +1295,79 @@ final class ImmutableAnnotationTest extends TestCase
 
                     $a->b = "goodbye";',
                 'error_message' => 'InaccessibleProperty',
+            ],
+            'unprefixedImmutablePropertyAssignmentExternally' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @immutable */
+                    final class A {
+                        public function __construct(public int $n) {}
+                    }
+
+                    $a = new A(4);
+                    $a->n = 5;
+                    PHP,
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:1',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'phpstanImmutablePropertyAssignmentExternally' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @phpstan-immutable */
+                    final class A {
+                        public function __construct(public int $n) {}
+                    }
+
+                    $a = new A(4);
+                    $a->n = 5;
+                    PHP,
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:1',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'unprefixedImmutableMethodWritingItsObject' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @immutable */
+                    final class Counter {
+                        public int $n = 0;
+
+                        public function increment(): void {
+                            $this->n = 1;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InaccessibleProperty',
+            ],
+            'mutableClassExtendingAnUnprefixedImmutableOne' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @immutable */
+                    abstract class Shape {}
+
+                    final class Square extends Shape {
+                        public int $side = 1;
+                    }
+                    PHP,
+                'error_message' => 'ImmutableDependency',
+            ],
+            'psalmPureWinsOverUnprefixedImmutable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @immutable
+                     * @psalm-pure
+                     */
+                    final class A {
+                        private string $s = 'a';
+
+                        public function get(): string {
+                            return $this->s;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'Property A::$s is declared in a pure class',
             ],
             'immutablePropertyAssignmentAfterNarrowingThis' => [
                 'code' => '<?php

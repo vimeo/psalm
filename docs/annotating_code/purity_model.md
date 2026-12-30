@@ -172,12 +172,13 @@ Every purity annotation is a name for a capability set:
 | none                            |                                  | `impure`                                           |
 
 `@pure`, `@phpstan-pure`, `#[Psalm\Pure]` and `#[JetBrains\PhpStorm\Pure]` mean the same as
-`@psalm-pure`; `#[Psalm\Immutable]` and `#[JetBrains\PhpStorm\Immutable]` the same as
-`@psalm-immutable`; `#[Psalm\ExternalMutationFree]` the same as `@psalm-external-mutation-free`.
+`@psalm-pure`; `@immutable`, `@phpstan-immutable`, `#[Psalm\Immutable]` and
+`#[JetBrains\PhpStorm\Immutable]` the same as `@psalm-immutable`; `#[Psalm\ExternalMutationFree]` the same as
+`@psalm-external-mutation-free`.
 A `@psalm-capabilities` or `@psalm-impure` tag wins over `@pure`, `@phpstan-pure` and
-`#[JetBrains\PhpStorm\Pure]` on the same function or method (and a class's purity tag over
-`#[JetBrains\PhpStorm\Immutable]`), so a library can declare `pure` for other tools and
-`read-props` for Psalm:
+`#[JetBrains\PhpStorm\Pure]` on the same function or method (and a class's `@psalm-` purity tag
+over `@immutable`, `@phpstan-immutable` and `#[JetBrains\PhpStorm\Immutable]`), so a library can
+declare `pure` for other tools and `read-props` for Psalm:
 
 ```php
 <?php
