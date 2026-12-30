@@ -423,7 +423,7 @@ final class NewAnalyzer extends CallAnalyzer
             );
         }
 
-        if ($fq_class_name) {
+        if ($fq_class_name !== null) {
             if ($codebase->alter_code
                 && $stmt->class instanceof PhpParser\Node\Name
                 && !in_array($stmt->class->toString(), ['parent', 'static'], true)
@@ -1677,7 +1677,12 @@ final class NewAnalyzer extends CallAnalyzer
             }
 
             // A class string is always fully qualified, so "\Foo" and "Foo" name the same class
-            return $statements_analyzer->codebase->classlikes->getUnAliasedName(ltrim($class_string->value, '\\'));
+            $class_name = ltrim($class_string->value, '\\');
+
+            // an empty string names no class
+            if ($class_name !== '') {
+                return $statements_analyzer->codebase->classlikes->getUnAliasedName($class_name);
+            }
         }
 
         if ($stmt_class_type !== null && $stmt_class_type->parent_nodes !== []) {
