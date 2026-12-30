@@ -5891,7 +5891,8 @@ final class ArgumentsAnalyzer
                 && !$read_as_set_superglobal
                 && $arg->value instanceof PhpParser\Node\Expr\Variable
                 && isset($context->vars_in_scope[$var_id])
-                && $context->vars_in_scope[$var_id]->possibly_undefined
+                && ($context->vars_in_scope[$var_id]->possibly_undefined
+                    || $context->vars_in_scope[$var_id]->possibly_undefined_from_try)
             ) {
                 $var_type = $context->vars_in_scope[$var_id]->setPossiblyUndefined(false, false);
 
