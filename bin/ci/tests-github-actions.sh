@@ -10,6 +10,10 @@ php bin/ci/generate_testsuites.php "$CHUNK_COUNT"
 
 mkdir -p build/phpunit
 
+# The workers share their scans of the stubs (see tests/Internal/Scanner/MemoizedStubScanner.php).
+PSALM_STUB_SCANS_DIR="$(mktemp -d)"
+export PSALM_STUB_SCANS_DIR
+
 # Runs the chunk's test files in parallel on every core, each in a fresh worker (--max-batch-size=1):
 # test files leave global state behind, such as the classes of the plugins they load.
 # --order-by=default keeps the longest-first order of the chunk, so no long file starts last; ParaTest's

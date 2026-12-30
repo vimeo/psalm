@@ -16,6 +16,7 @@ use Psalm\Internal\Scanner\UnresolvedConstant\ScalarValue;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
 use Psalm\Type;
+use Psalm\Type\Union;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
@@ -25,10 +26,18 @@ use function array_keys;
 use function array_map;
 use function dirname;
 use function file_get_contents;
+use function getenv;
+use function glob;
 use function is_array;
 use function is_object;
 use function ksort;
+use function mkdir;
+use function putenv;
+use function rmdir;
 use function serialize;
+use function sys_get_temp_dir;
+use function uniqid;
+use function unlink;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -146,6 +155,31 @@ final class MemoizedStubScannerTest extends TestCase
         foreach ($scanned as $part => $expected) {
             self::assertSame($expected, $recorded[$part], $part);
             self::assertSame($expected, $restored[$part], $part);
+        }
+    }
+
+    public function testAScanIsReusedFromAnotherProcess(): void
+    {
+        $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-stub-scans-', true);
+        mkdir($directory);
+        $earlier_directory = getenv('PSALM_STUB_SCANS_DIR');
+        putenv('PSALM_STUB_SCANS_DIR=' . $directory);
+
+        try {
+            MemoizedStubScanner::forgetScans();
+            $scanned = $this->getScannedStub('SPL.phpstub', '<?php echo 1;', null, true);
+            $paths = (array) glob($directory . DIRECTORY_SEPARATOR . '*');
+            self::assertNotSame([], $paths);
+
+            MemoizedStubScanner::forgetScans();
+            $restored_scans = MemoizedStubScanner::$restored_scans;
+            self::assertSame($scanned, $this->getScannedStub('SPL.phpstub', '<?php echo 1;', null, true));
+            self::assertGreaterThan($restored_scans, MemoizedStubScanner::$restored_scans);
+            self::assertSame($paths, glob($directory . DIRECTORY_SEPARATOR . '*'));
+        } finally {
+            putenv('PSALM_STUB_SCANS_DIR' . ($earlier_directory === false ? '' : '=' . $earlier_directory));
+            array_map(unlink(...), (array) glob($directory . DIRECTORY_SEPARATOR . '*'));
+            rmdir($directory);
         }
     }
 
@@ -437,7 +471,11 @@ final class MemoizedStubScannerTest extends TestCase
     private static function expandObjects(mixed $value): mixed
     {
         if (is_object($value)) {
-            return [$value::class, self::expandObjects((array) $value)];
+            $properties = (array) $value;
+            // a type keeps how it is printed, once that is computed
+            unset($properties["\0" . Union::class . "\0id"], $properties["\0" . Union::class . "\0exact_id"]);
+
+            return [$value::class, self::expandObjects($properties)];
         }
 
         return is_array($value) ? array_map(self::expandObjects(...), $value) : $value;

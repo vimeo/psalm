@@ -41,15 +41,21 @@ use function class_parents;
 use function dirname;
 use function enum_exists;
 use function explode;
+use function file_get_contents;
+use function file_put_contents;
 use function get_object_vars;
+use function getenv;
+use function getmypid;
 use function hash;
 use function in_array;
 use function interface_exists;
 use function is_array;
+use function is_file;
 use function is_object;
 use function is_resource;
 use function ksort;
 use function preg_match_all;
+use function rename;
 use function serialize;
 use function str_replace;
 use function str_starts_with;
@@ -57,9 +63,11 @@ use function strlen;
 use function strtolower;
 use function trait_exists;
 use function trim;
+use function unlink;
 use function unserialize;
 
 use const ARRAY_FILTER_USE_KEY;
+use const DIRECTORY_SEPARATOR;
 use const T_COMMENT;
 use const T_DOC_COMMENT;
 use const T_VARIABLE;
@@ -68,6 +76,9 @@ use const T_VARIABLE;
  * Scans each file of Psalm's `stubs` directory once per state of the codebase the scan depends on, and gives the
  * later scans from the same state what that one produced: every test case scans the same stubs again, which takes
  * most of its time.
+ *
+ * On CI, the processes of a test run share their scans through the directory PSALM_STUB_SCANS_DIR names: each test file
+ * runs in a process of its own. Use a new directory for each run, as the key doesn't hold the code of Psalm.
  *
  * What a scan produces is kept serialized, so no test case shares an object with another one. The key holds all that
  * the scan reads:
@@ -175,7 +186,7 @@ final class MemoizedStubScanner extends FileScanner
         $serialized_classlikes = array_map(self::serializeClassLike(...), $classlikes);
         $key = $this->getSettingsKey($codebase, $contents_hash)
             . self::getStateKey($codebase, $serialized_classlikes, $named_classlikes, $words);
-        $scan = self::$scans[$key] ?? null;
+        $scan = self::$scans[$key] ?? self::load($key);
 
         if ($scan !== null) {
             unset(self::$scans[$key]);
@@ -190,13 +201,80 @@ final class MemoizedStubScanner extends FileScanner
         $scan = $this->scanAndRecord($codebase, $file_storage, $progress, $serialized_classlikes);
 
         if ($scan !== null) {
-            self::$scans[$key] = $scan;
-            self::$size += strlen($scan['storages']);
-
-            while (self::$size > self::MAX_SIZE && ($oldest = array_shift(self::$scans)) !== null) {
-                self::$size -= strlen($oldest['storages']);
-            }
+            // the static caches share some types, which an earlier test case may have marked as checked
+            $scan['storages'] = str_replace('s:7:"checked";b:1;', 's:7:"checked";b:0;', $scan['storages']);
+            self::keep($key, $scan);
+            self::save($key, $scan);
         }
+    }
+
+    /**
+     * Forgets the scans of this process, not the shared ones
+     */
+    public static function forgetScans(): void
+    {
+        self::$scans = [];
+        self::$size = 0;
+    }
+
+    /**
+     * @param Scan $scan
+     */
+    private static function keep(string $key, array $scan): void
+    {
+        self::$scans[$key] = $scan;
+        self::$size += strlen($scan['storages']);
+
+        while (self::$size > self::MAX_SIZE && ($oldest = array_shift(self::$scans)) !== null) {
+            self::$size -= strlen($oldest['storages']);
+        }
+    }
+
+    /**
+     * @return Scan|null the scan another process shared
+     */
+    private static function load(string $key): ?array
+    {
+        $path = self::getSharedPath($key);
+
+        if ($path === null || !is_file($path)) {
+            return null;
+        }
+
+        /** @var Scan $scan */
+        $scan = unserialize((string) file_get_contents($path));
+        self::keep($key, $scan);
+
+        return $scan;
+    }
+
+    /**
+     * @param Scan $scan
+     */
+    private static function save(string $key, array $scan): void
+    {
+        $path = self::getSharedPath($key);
+
+        if ($path === null) {
+            return;
+        }
+
+        // renamed once complete, as another process may read it. Windows can't replace a file that is being read
+        $temporary_path = $path . '.' . (string) getmypid();
+        file_put_contents($temporary_path, serialize($scan));
+
+        if (is_file($path) || !@rename($temporary_path, $path)) {
+            @unlink($temporary_path);
+        }
+    }
+
+    private static function getSharedPath(string $key): ?string
+    {
+        $directory = getenv('PSALM_STUB_SCANS_DIR');
+
+        return $directory === false || $directory === ''
+            ? null
+            : $directory . DIRECTORY_SEPARATOR . 'stub-scan-' . $key;
     }
 
     /**
