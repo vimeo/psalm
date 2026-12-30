@@ -4153,17 +4153,6 @@ final class ReferenceTest extends TestCase
                                 echo "filled";
                             }
                         }
-
-                        public function referenceToTheItem(): void {
-                            $own = &$this->own;
-                            $own["ifd"] = [];
-                            $ifd = &$own["ifd"];
-                            $this->read();
-
-                            if ($ifd) {
-                                echo "filled";
-                            }
-                        }
                     }
 
                     $t = new T();
@@ -4193,6 +4182,36 @@ final class ReferenceTest extends TestCase
                             if ($own["ifd"]) {
                                 echo "filled";
                             }
+                        }
+                    }',
+            ],
+            'itemOfAReferenceToAPropertyStaysBoundToAnotherVariableAfterACall' => [
+                'code' => '<?php
+                    final class T {
+                        /** @var array<string, list<int>> */
+                        public array $own = [];
+
+                        public function read(): void {
+                            $this->own["ifd"][] = 1;
+                        }
+
+                        /** @return list<int> */
+                        public function variableBoundToTheItem(): array {
+                            $own = &$this->own;
+                            $own["ifd"] = [1];
+                            $ifd = &$own["ifd"];
+                            $this->read();
+
+                            return $ifd;
+                        }
+
+                        public function itemBoundToTheVariable(): void {
+                            $own = &$this->own;
+                            $bound = [];
+                            $own["x"] = &$bound;
+                            $this->read();
+                            $own["x"] = [2];
+                            /** @psalm-check-type-exact $bound = list{2} */;
                         }
                     }',
             ],
