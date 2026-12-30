@@ -1998,6 +1998,74 @@ final class TryCatchTest extends TestCase
                     }
                     PHP,
             ],
+            'catchChecksWhetherABooleanOffsetOfAnArrayOfTheTryIsEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function parse(): bool { return true; }
+
+                    function convert(): void {
+                        try {
+                            $row = ['done' => parse()];
+                            parse();
+                        } catch (Exception $_) {
+                            echo empty($row['done']) ? 'not done' : 'done';
+                        }
+                    }
+                    PHP,
+            ],
+            'catchChecksWhetherAnOffsetOfAnArrayOfTheTryWithADocblockTypeIsEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array{size: positive-int} */
+                    function parse() { return ['size' => 1]; }
+
+                    function convert(): void {
+                        try {
+                            $row = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            echo empty($row['size']) ? 'not parsed' : 'parsed';
+                        }
+                    }
+                    PHP,
+            ],
+            'catchPassesAVariableOfTheTryByReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param-out string $error */
+                    function parse(mixed &$error): int { $error = 'none'; return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse($_);
+                            parse($_);
+                        } catch (Exception $_) {
+                            parse($input);
+                            echo $input;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'catchExtractsAVariableOfTheTryThatMayNotBeSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function parse(): int { return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            extract(['input' => 'none'], EXTR_SKIP);
+                            /** @psalm-check-type-exact $input = 'none'|int */
+                            echo $input;
+                        }
+                    }
+                    PHP,
+            ],
             'catchReadsAVariableOfTheTryThatIsNotSetAsNull' => [
                 'code' => <<<'PHP'
                     <?php
@@ -5169,6 +5237,23 @@ final class TryCatchTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:14',
+            ],
+            'catchChecksWhetherABooleanOffsetOfAnArraySetBeforeTheTryIsEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function parse(): bool { return true; }
+
+                    function convert(): void {
+                        $row = ['done' => parse()];
+                        try {
+                            $row = ['done' => parse()];
+                            parse();
+                        } catch (Exception $_) {
+                            echo empty($row['done']) ? 'not done' : 'done';
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InvalidArgument',
             ],
             'catchChecksWhetherAVariableSetBeforeTheTryIsSet' => [
                 'code' => <<<'PHP'
