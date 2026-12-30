@@ -14366,6 +14366,17 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:49',
                 'error_levels' => [],
             ],
+            'methodWhoseNameStartsLikeTheDestructor' => [
+                'code' => '<?php
+                    class A {
+                        public int $count = 0;
+
+                        public function __destructAll(): void {
+                            $this->count = "none";
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
             'nullOfAValueDoesNotMakeItPossiblyValidForANullableTemplateProperty' => [
                 'code' => '<?php
                     final class Foo {}
