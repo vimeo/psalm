@@ -98,6 +98,11 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
             return self::getArrayType($key_type, $inner_type);
         }
 
+        // the callback is not called without elements
+        if ($array_arg_type?->isEmptyArray()) {
+            return $array_arg_type;
+        }
+
         if (!$callback_arg || $statements_source->node_data->getType($callback_arg->value)?->isNull()) {
             return self::getTypeWithoutFalsyValues($statements_source, $context, $array_atomic);
         }
