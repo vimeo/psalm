@@ -4205,9 +4205,34 @@ final class ArrayAccessTest extends TestCase
                         $values["a"] = 1;
 
                         return $values["b"];
+                    }
+
+                    /** @param ArrayObject<int, int>|array{a: 1} $values */
+                    function h(ArrayObject|array $values, int $key): int {
+                        return $values[$key];
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidArrayOffset', 'PossiblyNullArrayAssignment'],
+                'php_version' => '8.0',
+            ],
+            'offsetAnArrayMayHaveOrArrayAccessKeepsTheMixedValueOfTheArray' => [
+                'code' => '<?php
+                    /** @param array<int, mixed>|ArrayObject<array-key, int> $values */
+                    function f(ArrayObject|array $values, int|string $key): void {
+                        $value = $values[$key];
+                        /** @psalm-check-type-exact $value = int|mixed */;
+                    }
+
+                    /**
+                     * @param array{a: mixed}|ArrayObject<string, int> $values
+                     * @param "a"|"b" $key
+                     */
+                    function g(ArrayObject|array $values, string $key): void {
+                        $value = $values[$key];
+                        /** @psalm-check-type-exact $value = int|mixed */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset', 'MixedAssignment'],
                 'php_version' => '8.0',
             ],
             'itemOfAnObjectNotImplementingArrayAccessDoesNotLeakIntoTheItemOfAUnion' => [
