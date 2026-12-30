@@ -725,7 +725,7 @@ final class ExistingAtomicStaticCallAnalyzer
         ClassLikeStorage $class_storage,
         int $call_capabilities,
     ): void {
-        if (!NoDiscardAnalyzer::isDiscardReported($context, $method_storage, false, $class_storage)
+        if (!NoDiscardAnalyzer::isDiscardReported($context, $method_storage, false)
             && !self::isUnusedPureCall(
                 $statements_analyzer->codebase,
                 $context,
