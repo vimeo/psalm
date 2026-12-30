@@ -988,7 +988,7 @@ final class ArgumentAnalyzer
                     false,
                     $key_comparison_result,
                 )) {
-                    // keys of an unknown type are most often ints, which PHP takes
+                    // keys of an unknown type are most often ints, which PHP takes: they aren't reported as string keys
                     if ($key_comparison_result->type_coerced_from_mixed) {
                         $possibly_matches = true;
                     } else {
