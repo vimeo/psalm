@@ -1,6 +1,6 @@
 <?php // phpcs:ignoreFile
 
-return array (
+return [
   '_' => 'gettext',
   'abs' => 'standard',
   'acos' => 'standard',
@@ -8948,4 +8948,4 @@ return array (
   'zlib_decode' => 'zlib',
   'zlib_encode' => 'zlib',
   'zlib_get_coding_type' => 'zlib',
-);
+];

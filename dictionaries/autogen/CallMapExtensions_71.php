@@ -1,6 +1,6 @@
 <?php // phpcs:ignoreFile
 
-return array (
+return [
   '_' => 'gettext',
   'abs' => 'standard',
   'acos' => 'standard',
@@ -9778,4 +9778,4 @@ return array (
   'zookeepersessionexception::getprevious' => 'zookeeper',
   'zookeepersessionexception::gettrace' => 'zookeeper',
   'zookeepersessionexception::gettraceasstring' => 'zookeeper',
-);
+];

@@ -1,6 +1,6 @@
 <?php // phpcs:ignoreFile
 
-return array (
+return [
   'ARRAY_FILTER_USE_VALUE' => 80600,
   'CURLALTSVC_H1' => 80200,
   'CURLALTSVC_H2' => 80200,
@@ -223,4 +223,4 @@ return array (
   'X509_PURPOSE_TIMESTAMP_SIGN' => 80400,
   'XML_OPTION_PARSE_HUGE' => 80400,
   'ZEND_VM_KIND' => 80500,
-);
+];

@@ -1,173 +1,136 @@
 <?php // phpcs:ignoreFile
 
-return array (
-  'added' => 
-  array (
-    'array_find_key' => 
-    array (
+return [
+  'added' => [
+    'array_find_key' => [
       0 => 'array-key|null',
       'array' => 'array<array-key, mixed>',
       'callback' => 'callable[impure]',
-    ),
-    'reflectionproperty::gethooks' => 
-    array (
+    ],
+    'reflectionproperty::gethooks' => [
       0 => 'array{get?: ReflectionMethod, set?: ReflectionMethod}',
-    ),
-    'sodium_crypto_aead_aes256gcm_keygen' => 
-    array (
+    ],
+    'sodium_crypto_aead_aes256gcm_keygen' => [
       0 => 'non-empty-string',
-    ),
-  ),
-  'changed' => 
-  array (
-    'bind_textdomain_codeset' => 
-    array (
-      'old' => 
-      array (
+    ],
+  ],
+  'changed' => [
+    'bind_textdomain_codeset' => [
+      'old' => [
         0 => 'false|string',
         'domain' => 'string',
         'codeset' => 'null|string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|string',
         'domain' => 'string',
         'codeset=' => 'null|string',
-      ),
-    ),
-    'bindtextdomain' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'bindtextdomain' => [
+      'old' => [
         0 => 'false|string',
         'domain' => 'string',
         'directory' => 'null|string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|string',
         'domain' => 'string',
         'directory=' => 'null|string',
-      ),
-    ),
-    'collator::setstrength' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'collator::setstrength' => [
+      'old' => [
         0 => 'bool',
         'strength' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'strength' => 'int',
-      ),
-    ),
-    'collator_set_strength' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'collator_set_strength' => [
+      'old' => [
         0 => 'bool',
         'object' => 'collator',
         'strength' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'object' => 'collator',
         'strength' => 'int',
-      ),
-    ),
-    'dba_close' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'dba_close' => [
+      'old' => [
         0 => 'void',
         'dba' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'dba' => 'Dba\\Connection',
-      ),
-    ),
-    'dba_delete' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'dba_delete' => [
+      'old' => [
         0 => 'bool',
         'key' => 'array<array-key, mixed>|string',
         'dba' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
         'key' => 'array<array-key, mixed>|string',
         'dba' => 'Dba\\Connection',
-      ),
-    ),
-    'dba_exists' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'dba_exists' => [
+      'old' => [
         0 => 'bool',
         'key' => 'array<array-key, mixed>|string',
         'dba' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
         'key' => 'array<array-key, mixed>|string',
         'dba' => 'Dba\\Connection',
-      ),
-    ),
-    'dba_firstkey' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'dba_firstkey' => [
+      'old' => [
         0 => 'false|string',
         'dba' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|string',
         'dba' => 'Dba\\Connection',
-      ),
-    ),
-    'dba_insert' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'dba_insert' => [
+      'old' => [
         0 => 'bool',
         'key' => 'array<array-key, mixed>|string',
         'value' => 'string',
         'dba' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
         'key' => 'array<array-key, mixed>|string',
         'value' => 'string',
         'dba' => 'Dba\\Connection',
-      ),
-    ),
-    'dba_nextkey' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'dba_nextkey' => [
+      'old' => [
         0 => 'false|string',
         'dba' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|string',
         'dba' => 'Dba\\Connection',
-      ),
-    ),
-    'dba_open' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'dba_open' => [
+      'old' => [
         0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
@@ -175,9 +138,8 @@ return array (
         'permission=' => 'int',
         'map_size=' => 'int',
         'flags=' => 'int|null',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Dba\\Connection|false',
         'path' => 'string',
         'mode' => 'string',
@@ -185,25 +147,20 @@ return array (
         'permission=' => 'int',
         'map_size=' => 'int',
         'flags=' => 'int|null',
-      ),
-    ),
-    'dba_optimize' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'dba_optimize' => [
+      'old' => [
         0 => 'bool',
         'dba' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
         'dba' => 'Dba\\Connection',
-      ),
-    ),
-    'dba_popen' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'dba_popen' => [
+      'old' => [
         0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
@@ -211,9 +168,8 @@ return array (
         'permission=' => 'int',
         'map_size=' => 'int',
         'flags=' => 'int|null',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Dba\\Connection|false',
         'path' => 'string',
         'mode' => 'string',
@@ -221,225 +177,184 @@ return array (
         'permission=' => 'int',
         'map_size=' => 'int',
         'flags=' => 'int|null',
-      ),
-    ),
-    'dba_replace' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'dba_replace' => [
+      'old' => [
         0 => 'bool',
         'key' => 'array<array-key, mixed>|string',
         'value' => 'string',
         'dba' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
         'key' => 'array<array-key, mixed>|string',
         'value' => 'string',
         'dba' => 'Dba\\Connection',
-      ),
-    ),
-    'dba_sync' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'dba_sync' => [
+      'old' => [
         0 => 'bool',
         'dba' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
         'dba' => 'Dba\\Connection',
-      ),
-    ),
-    'domdocument::registernodeclass' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'domdocument::registernodeclass' => [
+      'old' => [
         0 => 'bool',
         'baseClass' => 'string',
         'extendedClass' => 'null|string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'baseClass' => 'string',
         'extendedClass' => 'null|string',
-      ),
-    ),
-    'domimplementation::createdocument' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'domimplementation::createdocument' => [
+      'old' => [
         0 => 'DOMDocument|false',
         'namespace=' => 'null|string',
         'qualifiedName=' => 'string',
         'doctype=' => 'DOMDocumentType|null',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'DOMDocument',
         'namespace=' => 'null|string',
         'qualifiedName=' => 'string',
         'doctype=' => 'DOMDocumentType|null',
-      ),
-    ),
-    'finfo::set_flags' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'finfo::set_flags' => [
+      'old' => [
         0 => 'bool',
         'flags' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'flags' => 'int',
-      ),
-    ),
-    'finfo_set_flags' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'finfo_set_flags' => [
+      'old' => [
         0 => 'bool',
         'finfo' => 'finfo',
         'flags' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'finfo' => 'finfo',
         'flags' => 'int',
-      ),
-    ),
-    'hash_update' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'hash_update' => [
+      'old' => [
         0 => 'bool',
         'context' => 'HashContext',
         'data' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'context' => 'HashContext',
         'data' => 'string',
-      ),
-    ),
-    'highlight_string' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'highlight_string' => [
+      'old' => [
         0 => 'bool|string',
         'string' => 'string',
         'return=' => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'string|true',
         'string' => 'string',
         'return=' => 'bool',
-      ),
-    ),
-    'idn_to_ascii' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'idn_to_ascii' => [
+      'old' => [
         0 => 'false|string',
         'domain' => 'string',
         'flags=' => 'int',
         'variant=' => 'int',
         '&w idna_info=' => 'array<array-key, mixed>',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|string',
         'domain' => 'non-empty-string',
         'flags=' => 'int',
         'variant=' => 'int',
         '&w idna_info=' => 'array<array-key, mixed>',
-      ),
-    ),
-    'idn_to_utf8' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'idn_to_utf8' => [
+      'old' => [
         0 => 'false|string',
         'domain' => 'string',
         'flags=' => 'int',
         'variant=' => 'int',
         '&w idna_info=' => 'array<array-key, mixed>',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|string',
         'domain' => 'non-empty-string',
         'flags=' => 'int',
         'variant=' => 'int',
         '&w idna_info=' => 'array<array-key, mixed>',
-      ),
-    ),
-    'imagick::similarityimage' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'imagick::similarityimage' => [
+      'old' => [
         0 => 'Imagick',
         'image' => 'Imagick',
         '&offset=' => 'array<array-key, mixed>|null',
         '&similarity=' => 'float|null',
         'threshold=' => 'float',
         'metric=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Imagick',
         'image' => 'Imagick',
         '&offset=' => 'array<array-key, mixed>',
         '&similarity=' => 'float',
         'threshold=' => 'float',
         'metric=' => 'int',
-      ),
-    ),
-    'imagick::subimagematch' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'imagick::subimagematch' => [
+      'old' => [
         0 => 'Imagick',
         'image' => 'Imagick',
         '&w offset=' => 'array<array-key, mixed>|null',
         '&w similarity=' => 'float|null',
         'threshold=' => 'float',
         'metric=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Imagick',
         'image' => 'Imagick',
         '&w offset=' => 'array<array-key, mixed>',
         '&w similarity=' => 'float',
         'threshold=' => 'float',
         'metric=' => 'int',
-      ),
-    ),
-    'intlcalendar::clear' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'intlcalendar::clear' => [
+      'old' => [
         0 => 'bool',
         'field=' => 'int|null',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'field=' => 'int|null',
-      ),
-    ),
-    'intlcalendar::set' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'intlcalendar::set' => [
+      'old' => [
         0 => 'bool',
         'year' => 'int',
         'month' => 'int',
@@ -447,9 +362,8 @@ return array (
         'hour=' => 'int',
         'minute=' => 'int',
         'second=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'year' => 'int',
         'month' => 'int',
@@ -457,51 +371,40 @@ return array (
         'hour=' => 'int',
         'minute=' => 'int',
         'second=' => 'int',
-      ),
-    ),
-    'intlcalendar::setfirstdayofweek' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'intlcalendar::setfirstdayofweek' => [
+      'old' => [
         0 => 'bool',
         'dayOfWeek' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'dayOfWeek' => 'int',
-      ),
-    ),
-    'intlcalendar::setminimaldaysinfirstweek' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'intlcalendar::setminimaldaysinfirstweek' => [
+      'old' => [
         0 => 'bool',
         'days' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'days' => 'int',
-      ),
-    ),
-    'intlgregoriancalendar::clear' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'intlgregoriancalendar::clear' => [
+      'old' => [
         0 => 'bool',
         'field=' => 'int|null',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'field=' => 'int|null',
-      ),
-    ),
-    'intlgregoriancalendar::set' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'intlgregoriancalendar::set' => [
+      'old' => [
         0 => 'bool',
         'year' => 'int',
         'month' => 'int',
@@ -509,9 +412,8 @@ return array (
         'hour=' => 'int',
         'minute=' => 'int',
         'second=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'year' => 'int',
         'month' => 'int',
@@ -519,445 +421,356 @@ return array (
         'hour=' => 'int',
         'minute=' => 'int',
         'second=' => 'int',
-      ),
-    ),
-    'intlgregoriancalendar::setfirstdayofweek' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'intlgregoriancalendar::setfirstdayofweek' => [
+      'old' => [
         0 => 'bool',
         'dayOfWeek' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'dayOfWeek' => 'int',
-      ),
-    ),
-    'intlgregoriancalendar::setminimaldaysinfirstweek' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'intlgregoriancalendar::setminimaldaysinfirstweek' => [
+      'old' => [
         0 => 'bool',
         'days' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'days' => 'int',
-      ),
-    ),
-    'locale::setdefault' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'locale::setdefault' => [
+      'old' => [
         0 => 'bool',
         'locale' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'locale' => 'string',
-      ),
-    ),
-    'locale_set_default' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'locale_set_default' => [
+      'old' => [
         0 => 'bool',
         'locale' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'locale' => 'string',
-      ),
-    ),
-    'mysqli_report' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'mysqli_report' => [
+      'old' => [
         0 => 'bool',
         'flags' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'flags' => 'int',
-      ),
-    ),
-    'odbc_autocommit' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_autocommit' => [
+      'old' => [
         0 => 'bool|int',
         'odbc' => 'resource',
         'enable=' => 'bool|null',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool|int',
         'odbc' => 'Odbc\\Connection',
         'enable=' => 'bool|null',
-      ),
-    ),
-    'odbc_binmode' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_binmode' => [
+      'old' => [
         0 => 'bool',
         'statement' => 'resource',
         'mode' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'statement' => 'Odbc\\Result',
         'mode' => 'int',
-      ),
-    ),
-    'odbc_close' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_close' => [
+      'old' => [
         0 => 'void',
         'odbc' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'odbc' => 'Odbc\\Connection',
-      ),
-    ),
-    'odbc_columnprivileges' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_columnprivileges' => [
+      'old' => [
         0 => 'false|resource',
         'odbc' => 'resource',
         'catalog' => 'null|string',
         'schema' => 'string',
         'table' => 'string',
         'column' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Odbc\\Result|false',
         'odbc' => 'Odbc\\Connection',
         'catalog' => 'null|string',
         'schema' => 'string',
         'table' => 'string',
         'column' => 'string',
-      ),
-    ),
-    'odbc_columns' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_columns' => [
+      'old' => [
         0 => 'false|resource',
         'odbc' => 'resource',
         'catalog=' => 'null|string',
         'schema=' => 'null|string',
         'table=' => 'null|string',
         'column=' => 'null|string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Odbc\\Result|false',
         'odbc' => 'Odbc\\Connection',
         'catalog=' => 'null|string',
         'schema=' => 'null|string',
         'table=' => 'null|string',
         'column=' => 'null|string',
-      ),
-    ),
-    'odbc_commit' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_commit' => [
+      'old' => [
         0 => 'bool',
         'odbc' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
         'odbc' => 'Odbc\\Connection',
-      ),
-    ),
-    'odbc_connect' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_connect' => [
+      'old' => [
         0 => 'false|resource',
         'dsn' => 'string',
         'user' => 'string',
         'password' => 'string',
         'cursor_option=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Odbc\\Connection|false',
         'dsn' => 'string',
         'user=' => 'null|string',
         'password=' => 'null|string',
         'cursor_option=' => 'int',
-      ),
-    ),
-    'odbc_cursor' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_cursor' => [
+      'old' => [
         0 => 'false|string',
         'statement' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|string',
         'statement' => 'Odbc\\Result',
-      ),
-    ),
-    'odbc_data_source' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_data_source' => [
+      'old' => [
         0 => 'array<array-key, mixed>|false|null',
         'odbc' => 'resource',
         'fetch_type' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'array<array-key, mixed>|false|null',
         'odbc' => 'Odbc\\Connection',
         'fetch_type' => 'int',
-      ),
-    ),
-    'odbc_do' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_do' => [
+      'old' => [
         0 => 'false|resource',
         'odbc' => 'resource',
         'query' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Odbc\\Result|false',
         'odbc' => 'Odbc\\Connection',
         'query' => 'string',
-      ),
-    ),
-    'odbc_error' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_error' => [
+      'old' => [
         0 => 'string',
         'odbc=' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'string',
         'odbc=' => 'Odbc\\Connection|null',
-      ),
-    ),
-    'odbc_errormsg' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_errormsg' => [
+      'old' => [
         0 => 'string',
         'odbc=' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'string',
         'odbc=' => 'Odbc\\Connection|null',
-      ),
-    ),
-    'odbc_exec' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_exec' => [
+      'old' => [
         0 => 'false|resource',
         'odbc' => 'resource',
         'query' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Odbc\\Result|false',
         'odbc' => 'Odbc\\Connection',
         'query' => 'string',
-      ),
-    ),
-    'odbc_execute' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_execute' => [
+      'old' => [
         0 => 'bool',
         'statement' => 'resource',
         'params=' => 'array<array-key, mixed>',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
         'statement' => 'Odbc\\Result',
         'params=' => 'array<array-key, mixed>',
-      ),
-    ),
-    'odbc_fetch_array' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_fetch_array' => [
+      'old' => [
         0 => 'array<array-key, mixed>|false',
         'statement' => 'resource',
         'row=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'array<array-key, mixed>|false',
         'statement' => 'Odbc\\Result',
         'row=' => 'int|null',
-      ),
-    ),
-    'odbc_fetch_into' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_fetch_into' => [
+      'old' => [
         0 => 'false|int',
         'statement' => 'resource',
         '&w array' => 'array<array-key, mixed>',
         'row=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|int',
         'statement' => 'Odbc\\Result',
         '&w array' => 'array<array-key, mixed>',
         'row=' => 'int|null',
-      ),
-    ),
-    'odbc_fetch_object' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_fetch_object' => [
+      'old' => [
         0 => 'false|stdClass',
         'statement' => 'resource',
         'row=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|stdClass',
         'statement' => 'Odbc\\Result',
         'row=' => 'int|null',
-      ),
-    ),
-    'odbc_fetch_row' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_fetch_row' => [
+      'old' => [
         0 => 'bool',
         'statement' => 'resource',
         'row=' => 'int|null',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
         'statement' => 'Odbc\\Result',
         'row=' => 'int|null',
-      ),
-    ),
-    'odbc_field_len' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_field_len' => [
+      'old' => [
         0 => 'false|int',
         'statement' => 'resource',
         'field' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|int',
         'statement' => 'Odbc\\Result',
         'field' => 'int',
-      ),
-    ),
-    'odbc_field_name' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_field_name' => [
+      'old' => [
         0 => 'false|string',
         'statement' => 'resource',
         'field' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|string',
         'statement' => 'Odbc\\Result',
         'field' => 'int',
-      ),
-    ),
-    'odbc_field_num' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_field_num' => [
+      'old' => [
         0 => 'false|int',
         'statement' => 'resource',
         'field' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|int',
         'statement' => 'Odbc\\Result',
         'field' => 'string',
-      ),
-    ),
-    'odbc_field_precision' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_field_precision' => [
+      'old' => [
         0 => 'false|int',
         'statement' => 'resource',
         'field' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|int',
         'statement' => 'Odbc\\Result',
         'field' => 'int',
-      ),
-    ),
-    'odbc_field_scale' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_field_scale' => [
+      'old' => [
         0 => 'false|int',
         'statement' => 'resource',
         'field' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|int',
         'statement' => 'Odbc\\Result',
         'field' => 'int',
-      ),
-    ),
-    'odbc_field_type' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_field_type' => [
+      'old' => [
         0 => 'false|string',
         'statement' => 'resource',
         'field' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|string',
         'statement' => 'Odbc\\Result',
         'field' => 'int',
-      ),
-    ),
-    'odbc_foreignkeys' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_foreignkeys' => [
+      'old' => [
         0 => 'false|resource',
         'odbc' => 'resource',
         'pk_catalog' => 'null|string',
@@ -966,9 +779,8 @@ return array (
         'fk_catalog' => 'string',
         'fk_schema' => 'string',
         'fk_table' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Odbc\\Result|false',
         'odbc' => 'Odbc\\Connection',
         'pk_catalog' => 'null|string',
@@ -977,249 +789,202 @@ return array (
         'fk_catalog' => 'string',
         'fk_schema' => 'string',
         'fk_table' => 'string',
-      ),
-    ),
-    'odbc_free_result' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_free_result' => [
+      'old' => [
         0 => 'bool',
         'statement' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'statement' => 'Odbc\\Result',
-      ),
-    ),
-    'odbc_gettypeinfo' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_gettypeinfo' => [
+      'old' => [
         0 => 'false|resource',
         'odbc' => 'resource',
         'data_type=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Odbc\\Result|false',
         'odbc' => 'Odbc\\Connection',
         'data_type=' => 'int',
-      ),
-    ),
-    'odbc_longreadlen' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_longreadlen' => [
+      'old' => [
         0 => 'bool',
         'statement' => 'resource',
         'length' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'statement' => 'Odbc\\Result',
         'length' => 'int',
-      ),
-    ),
-    'odbc_next_result' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_next_result' => [
+      'old' => [
         0 => 'bool',
         'statement' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
         'statement' => 'Odbc\\Result',
-      ),
-    ),
-    'odbc_num_fields' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_num_fields' => [
+      'old' => [
         0 => 'int',
         'statement' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'int',
         'statement' => 'Odbc\\Result',
-      ),
-    ),
-    'odbc_num_rows' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_num_rows' => [
+      'old' => [
         0 => 'int',
         'statement' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'int',
         'statement' => 'Odbc\\Result',
-      ),
-    ),
-    'odbc_pconnect' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_pconnect' => [
+      'old' => [
         0 => 'false|resource',
         'dsn' => 'string',
         'user' => 'string',
         'password' => 'string',
         'cursor_option=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Odbc\\Connection|false',
         'dsn' => 'string',
         'user=' => 'null|string',
         'password=' => 'null|string',
         'cursor_option=' => 'int',
-      ),
-    ),
-    'odbc_prepare' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_prepare' => [
+      'old' => [
         0 => 'false|resource',
         'odbc' => 'resource',
         'query' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Odbc\\Result|false',
         'odbc' => 'Odbc\\Connection',
         'query' => 'string',
-      ),
-    ),
-    'odbc_primarykeys' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_primarykeys' => [
+      'old' => [
         0 => 'false|resource',
         'odbc' => 'resource',
         'catalog' => 'null|string',
         'schema' => 'string',
         'table' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Odbc\\Result|false',
         'odbc' => 'Odbc\\Connection',
         'catalog' => 'null|string',
         'schema' => 'string',
         'table' => 'string',
-      ),
-    ),
-    'odbc_procedurecolumns' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_procedurecolumns' => [
+      'old' => [
         0 => 'false|resource',
         'odbc' => 'resource',
         'catalog=' => 'null|string',
         'schema=' => 'null|string',
         'procedure=' => 'null|string',
         'column=' => 'null|string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Odbc\\Result|false',
         'odbc' => 'Odbc\\Connection',
         'catalog=' => 'null|string',
         'schema=' => 'null|string',
         'procedure=' => 'null|string',
         'column=' => 'null|string',
-      ),
-    ),
-    'odbc_procedures' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_procedures' => [
+      'old' => [
         0 => 'false|resource',
         'odbc' => 'resource',
         'catalog=' => 'null|string',
         'schema=' => 'null|string',
         'procedure=' => 'null|string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Odbc\\Result|false',
         'odbc' => 'Odbc\\Connection',
         'catalog=' => 'null|string',
         'schema=' => 'null|string',
         'procedure=' => 'null|string',
-      ),
-    ),
-    'odbc_result' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_result' => [
+      'old' => [
         0 => 'bool|null|string',
         'statement' => 'resource',
         'field' => 'int|string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool|null|string',
         'statement' => 'Odbc\\Result',
         'field' => 'int|string',
-      ),
-    ),
-    'odbc_result_all' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_result_all' => [
+      'old' => [
         0 => 'false|int',
         'statement' => 'resource',
         'format=' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|int',
         'statement' => 'Odbc\\Result',
         'format=' => 'string',
-      ),
-    ),
-    'odbc_rollback' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_rollback' => [
+      'old' => [
         0 => 'bool',
         'odbc' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
         'odbc' => 'Odbc\\Connection',
-      ),
-    ),
-    'odbc_setoption' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_setoption' => [
+      'old' => [
         0 => 'bool',
         'odbc' => 'resource',
         'which' => 'int',
         'option' => 'int',
         'value' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
         'odbc' => 'Odbc\\Connection|Odbc\\Result',
         'which' => 'int',
         'option' => 'int',
         'value' => 'int',
-      ),
-    ),
-    'odbc_specialcolumns' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_specialcolumns' => [
+      'old' => [
         0 => 'false|resource',
         'odbc' => 'resource',
         'type' => 'int',
@@ -1228,9 +993,8 @@ return array (
         'table' => 'string',
         'scope' => 'int',
         'nullable' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Odbc\\Result|false',
         'odbc' => 'Odbc\\Connection',
         'type' => 'int',
@@ -1239,12 +1003,10 @@ return array (
         'table' => 'string',
         'scope' => 'int',
         'nullable' => 'int',
-      ),
-    ),
-    'odbc_statistics' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_statistics' => [
+      'old' => [
         0 => 'false|resource',
         'odbc' => 'resource',
         'catalog' => 'null|string',
@@ -1252,9 +1014,8 @@ return array (
         'table' => 'string',
         'unique' => 'int',
         'accuracy' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Odbc\\Result|false',
         'odbc' => 'Odbc\\Connection',
         'catalog' => 'null|string',
@@ -1262,52 +1023,44 @@ return array (
         'table' => 'string',
         'unique' => 'int',
         'accuracy' => 'int',
-      ),
-    ),
-    'odbc_tableprivileges' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_tableprivileges' => [
+      'old' => [
         0 => 'false|resource',
         'odbc' => 'resource',
         'catalog' => 'null|string',
         'schema' => 'string',
         'table' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Odbc\\Result|false',
         'odbc' => 'Odbc\\Connection',
         'catalog' => 'null|string',
         'schema' => 'string',
         'table' => 'string',
-      ),
-    ),
-    'odbc_tables' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'odbc_tables' => [
+      'old' => [
         0 => 'false|resource',
         'odbc' => 'resource',
         'catalog=' => 'null|string',
         'schema=' => 'null|string',
         'table=' => 'null|string',
         'types=' => 'null|string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Odbc\\Result|false',
         'odbc' => 'Odbc\\Connection',
         'catalog=' => 'null|string',
         'schema=' => 'null|string',
         'table=' => 'null|string',
         'types=' => 'null|string',
-      ),
-    ),
-    'openssl_csr_sign' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'openssl_csr_sign' => [
+      'old' => [
         0 => 'OpenSSLCertificate|false',
         'csr' => 'OpenSSLCertificateSigningRequest|string',
         'ca_certificate' => 'OpenSSLCertificate|null|string',
@@ -1315,9 +1068,8 @@ return array (
         'days' => 'int',
         'options=' => 'array<array-key, mixed>|null',
         'serial=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'OpenSSLCertificate|false',
         'csr' => 'OpenSSLCertificateSigningRequest|string',
         'ca_certificate' => 'OpenSSLCertificate|null|string',
@@ -1326,671 +1078,528 @@ return array (
         'options=' => 'array<array-key, mixed>|null',
         'serial=' => 'int',
         'serial_hex=' => 'null|string',
-      ),
-    ),
-    'pdostatement::setfetchmode' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'pdostatement::setfetchmode' => [
+      'old' => [
         0 => 'bool',
         'mode' => 'int',
         '...args=' => 'mixed',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'mode' => 'int',
         '...args=' => 'mixed',
-      ),
-    ),
-    'pg_select' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'pg_select' => [
+      'old' => [
         0 => 'array<array-key, mixed>|false|string',
         'connection' => 'PgSql\\Connection',
         'table_name' => 'string',
         'conditions' => 'array<array-key, mixed>',
         'flags=' => 'int',
         'mode=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'array<array-key, mixed>|false|string',
         'connection' => 'PgSql\\Connection',
         'table_name' => 'string',
         'conditions=' => 'array<array-key, mixed>',
         'flags=' => 'int',
         'mode=' => 'int',
-      ),
-    ),
-    'phar::copy' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'phar::copy' => [
+      'old' => [
         0 => 'bool',
         'from' => 'string',
         'to' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'from' => 'string',
         'to' => 'string',
-      ),
-    ),
-    'phar::decompressfiles' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'phar::decompressfiles' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
-      ),
-    ),
-    'phar::delete' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'phar::delete' => [
+      'old' => [
         0 => 'bool',
         'localName' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'localName' => 'string',
-      ),
-    ),
-    'phar::delmetadata' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'phar::delmetadata' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
-      ),
-    ),
-    'phar::setalias' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'phar::setalias' => [
+      'old' => [
         0 => 'bool',
         'alias' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'alias' => 'string',
-      ),
-    ),
-    'phar::setdefaultstub' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'phar::setdefaultstub' => [
+      'old' => [
         0 => 'bool',
         'index=' => 'null|string',
         'webIndex=' => 'null|string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'index=' => 'null|string',
         'webIndex=' => 'null|string',
-      ),
-    ),
-    'phar::setstub' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'phar::setstub' => [
+      'old' => [
         0 => 'bool',
         'stub' => 'string',
         'length=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'stub' => 'string',
         'length=' => 'int',
-      ),
-    ),
-    'phar::unlinkarchive' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'phar::unlinkarchive' => [
+      'old' => [
         0 => 'bool',
         'filename' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'filename' => 'string',
-      ),
-    ),
-    'phardata::copy' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'phardata::copy' => [
+      'old' => [
         0 => 'bool',
         'from' => 'string',
         'to' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'from' => 'string',
         'to' => 'string',
-      ),
-    ),
-    'phardata::decompressfiles' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'phardata::decompressfiles' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
-      ),
-    ),
-    'phardata::delete' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'phardata::delete' => [
+      'old' => [
         0 => 'bool',
         'localName' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'localName' => 'string',
-      ),
-    ),
-    'phardata::delmetadata' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'phardata::delmetadata' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
-      ),
-    ),
-    'phardata::setstub' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'phardata::setstub' => [
+      'old' => [
         0 => 'bool',
         'stub' => 'string',
         'length=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'stub' => 'string',
         'length=' => 'int',
-      ),
-    ),
-    'pharfileinfo::compress' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'pharfileinfo::compress' => [
+      'old' => [
         0 => 'bool',
         'compression' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'compression' => 'int',
-      ),
-    ),
-    'pharfileinfo::decompress' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'pharfileinfo::decompress' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
-      ),
-    ),
-    'pharfileinfo::delmetadata' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'pharfileinfo::delmetadata' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
-      ),
-    ),
-    'resourcebundle::get' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'resourcebundle::get' => [
+      'old' => [
         0 => 'mixed',
         'index' => 'int|string',
         'fallback=' => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'ResourceBundle|array<array-key, mixed>|int|null|string',
         'index' => 'int|string',
         'fallback=' => 'bool',
-      ),
-    ),
-    'resourcebundle_get' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'resourcebundle_get' => [
+      'old' => [
         0 => 'mixed|null',
         'bundle' => 'ResourceBundle',
         'index' => 'int|string',
         'fallback=' => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'ResourceBundle|array<array-key, mixed>|int|null|string',
         'bundle' => 'ResourceBundle',
         'index' => 'int|string',
         'fallback=' => 'bool',
-      ),
-    ),
-    'round' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'round' => [
+      'old' => [
         0 => 'float',
         'num' => 'float|int',
         'precision=' => 'int',
         'mode=' => 'int<1, 4>',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'float',
         'num' => 'float|int',
         'precision=' => 'int',
         'mode=' => 'RoundingMode|int<1, 4>',
-      ),
-    ),
-    'splfixedarray::setsize' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'splfixedarray::setsize' => [
+      'old' => [
         0 => 'bool',
         'size' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'size' => 'int',
-      ),
-    ),
-    'splheap::insert' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'splheap::insert' => [
+      'old' => [
         0 => 'bool',
         'value' => 'mixed',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'value' => 'mixed',
-      ),
-    ),
-    'splpriorityqueue::insert' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'splpriorityqueue::insert' => [
+      'old' => [
         0 => 'bool',
         'value' => 'mixed',
         'priority' => 'mixed',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'value' => 'mixed',
         'priority' => 'mixed',
-      ),
-    ),
-    'splpriorityqueue::recoverfromcorruption' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'splpriorityqueue::recoverfromcorruption' => [
+      'old' => [
         0 => 'void',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
-      ),
-    ),
-    'sqlite3result::finalize' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'sqlite3result::finalize' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
-      ),
-    ),
-    'sqlite3stmt::close' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'sqlite3stmt::close' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
-      ),
-    ),
-    'stream_bucket_append' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'stream_bucket_append' => [
+      'old' => [
         0 => 'void',
         'brigade' => 'resource',
         'bucket' => 'object',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'brigade' => 'resource',
         'bucket' => 'StreamBucket',
-      ),
-    ),
-    'stream_bucket_make_writeable' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'stream_bucket_make_writeable' => [
+      'old' => [
         0 => 'null|object',
         'brigade' => 'resource',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'StreamBucket|null',
         'brigade' => 'resource',
-      ),
-    ),
-    'stream_bucket_new' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'stream_bucket_new' => [
+      'old' => [
         0 => 'object',
         'stream' => 'resource',
         'buffer' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'StreamBucket',
         'stream' => 'resource',
         'buffer' => 'string',
-      ),
-    ),
-    'stream_bucket_prepend' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'stream_bucket_prepend' => [
+      'old' => [
         0 => 'void',
         'brigade' => 'resource',
         'bucket' => 'object',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'brigade' => 'resource',
         'bucket' => 'StreamBucket',
-      ),
-    ),
-    'stream_context_set_option' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'stream_context_set_option' => [
+      'old' => [
         0 => 'bool',
         'context' => 'mixed',
         'wrapper_or_options' => 'string',
         'option_name=' => 'null|string',
         'value=' => 'mixed',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'context' => 'mixed',
         'wrapper_or_options' => 'string',
         'option_name=' => 'null|string',
         'value=' => 'mixed',
-      ),
-    ),
-    'stream_context_set_params' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'stream_context_set_params' => [
+      'old' => [
         0 => 'bool',
         'context' => 'resource',
         'params' => 'array<array-key, mixed>',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'context' => 'resource',
         'params' => 'array<array-key, mixed>',
-      ),
-    ),
-    'textdomain' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'textdomain' => [
+      'old' => [
         0 => 'string',
         'domain' => 'null|string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'string',
         'domain=' => 'null|string',
-      ),
-    ),
-    'trigger_error' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'trigger_error' => [
+      'old' => [
         0 => 'bool',
         'message' => 'string',
         'error_level=' => '256|512|1024|16384',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'message' => 'string',
         'error_level=' => '256|512|1024|16384',
-      ),
-    ),
-    'user_error' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'user_error' => [
+      'old' => [
         0 => 'bool',
         'message' => 'string',
         'error_level=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'message' => 'string',
         'error_level=' => 'int',
-      ),
-    ),
-    'xml_set_character_data_handler' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'xml_set_character_data_handler' => [
+      'old' => [
         0 => 'true',
         'parser' => 'XMLParser',
         'handler' => 'callable[impure]',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'parser' => 'XMLParser',
         'handler' => 'callable[impure]|null',
-      ),
-    ),
-    'xml_set_default_handler' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'xml_set_default_handler' => [
+      'old' => [
         0 => 'true',
         'parser' => 'XMLParser',
         'handler' => 'callable[impure]',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'parser' => 'XMLParser',
         'handler' => 'callable[impure]|null',
-      ),
-    ),
-    'xml_set_element_handler' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'xml_set_element_handler' => [
+      'old' => [
         0 => 'true',
         'parser' => 'XMLParser',
         'start_handler' => 'callable[impure]',
         'end_handler' => 'callable[impure]',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'parser' => 'XMLParser',
         'start_handler' => 'callable[impure]|null',
         'end_handler' => 'callable[impure]|null',
-      ),
-    ),
-    'xml_set_end_namespace_decl_handler' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'xml_set_end_namespace_decl_handler' => [
+      'old' => [
         0 => 'true',
         'parser' => 'XMLParser',
         'handler' => 'callable[impure]',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'parser' => 'XMLParser',
         'handler' => 'callable[impure]|null',
-      ),
-    ),
-    'xml_set_external_entity_ref_handler' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'xml_set_external_entity_ref_handler' => [
+      'old' => [
         0 => 'true',
         'parser' => 'XMLParser',
         'handler' => 'callable[impure]',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'parser' => 'XMLParser',
         'handler' => 'callable[impure]|null',
-      ),
-    ),
-    'xml_set_notation_decl_handler' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'xml_set_notation_decl_handler' => [
+      'old' => [
         0 => 'true',
         'parser' => 'XMLParser',
         'handler' => 'callable[impure]',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'parser' => 'XMLParser',
         'handler' => 'callable[impure]|null',
-      ),
-    ),
-    'xml_set_processing_instruction_handler' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'xml_set_processing_instruction_handler' => [
+      'old' => [
         0 => 'true',
         'parser' => 'XMLParser',
         'handler' => 'callable[impure]',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'parser' => 'XMLParser',
         'handler' => 'callable[impure]|null',
-      ),
-    ),
-    'xml_set_start_namespace_decl_handler' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'xml_set_start_namespace_decl_handler' => [
+      'old' => [
         0 => 'true',
         'parser' => 'XMLParser',
         'handler' => 'callable[impure]',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'parser' => 'XMLParser',
         'handler' => 'callable[impure]|null',
-      ),
-    ),
-    'xml_set_unparsed_entity_decl_handler' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'xml_set_unparsed_entity_decl_handler' => [
+      'old' => [
         0 => 'true',
         'parser' => 'XMLParser',
         'handler' => 'callable[impure]',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'parser' => 'XMLParser',
         'handler' => 'callable[impure]|null',
-      ),
-    ),
-    'xmlreader::close' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'xmlreader::close' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
-      ),
-    ),
-    'xsltprocessor::setprofiling' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'xsltprocessor::setprofiling' => [
+      'old' => [
         0 => 'bool',
         'filename' => 'null|string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'true',
         'filename' => 'null|string',
-      ),
-    ),
-  ),
-  'removed' => 
-  array (
-  ),
-);
+      ],
+    ],
+  ],
+  'removed' => [],
+];

@@ -1,6 +1,6 @@
 <?php // phpcs:ignoreFile
 
-return array (
+return [
   '_array' => 71,
   '_mbstring' => 71,
   '_string' => 71,
@@ -4960,4 +4960,4 @@ return array (
   'ziparchive::setencryptionname' => 72,
   'ziparchive::setmtimeindex' => 80,
   'ziparchive::setmtimename' => 80,
-);
+];

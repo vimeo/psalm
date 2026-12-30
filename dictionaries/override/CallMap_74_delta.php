@@ -1,1356 +1,1037 @@
 <?php // phpcs:ignoreFile
 
-return array (
-  'added' => 
-  array (
-    'mb_str_split' => 
-    array (
+return [
+  'added' => [
+    'mb_str_split' => [
       0 => 'false|list<string>',
       'str' => 'string',
       'split_length=' => 'int<1, max>',
       'encoding=' => 'string',
-    ),
-    'openssl_x509_verify' => 
-    array (
+    ],
+    'openssl_x509_verify' => [
       0 => 'int',
       'cert' => 'resource|string',
       'key' => 'array<array-key, mixed>|resource|string',
-    ),
-    'password_algos' => 
-    array (
+    ],
+    'password_algos' => [
       0 => 'list<string>',
-    ),
-    'reflectionproperty::gettype' => 
-    array (
+    ],
+    'reflectionproperty::gettype' => [
       0 => 'ReflectionType|null',
-    ),
-    'reflectionproperty::hastype' => 
-    array (
+    ],
+    'reflectionproperty::hastype' => [
       0 => 'bool',
-    ),
-    'reflectionproperty::isinitialized' => 
-    array (
+    ],
+    'reflectionproperty::isinitialized' => [
       0 => 'bool',
       'object=' => 'object',
-    ),
-    'sapi_windows_generate_ctrl_event' => 
-    array (
+    ],
+    'sapi_windows_generate_ctrl_event' => [
       0 => 'bool',
       'event' => 'int',
       'pid=' => 'int',
-    ),
-    'sapi_windows_set_ctrl_handler' => 
-    array (
+    ],
+    'sapi_windows_set_ctrl_handler' => [
       0 => 'bool',
       'handler' => 'callable[impure]|null',
       'add=' => 'bool',
-    ),
-    'sqlite3stmt::getsql' => 
-    array (
+    ],
+    'sqlite3stmt::getsql' => [
       0 => 'false|string',
       'expanded=' => 'bool',
-    ),
-  ),
-  'changed' => 
-  array (
-    'amqpbasicproperties::getappid' => 
-    array (
-      'old' => 
-      array (
+    ],
+  ],
+  'changed' => [
+    'amqpbasicproperties::getappid' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpbasicproperties::getclusterid' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpbasicproperties::getclusterid' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpbasicproperties::getcontentencoding' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpbasicproperties::getcontentencoding' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpbasicproperties::getcontenttype' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpbasicproperties::getcontenttype' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpbasicproperties::getcorrelationid' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpbasicproperties::getcorrelationid' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpbasicproperties::getexpiration' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpbasicproperties::getexpiration' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpbasicproperties::getmessageid' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpbasicproperties::getmessageid' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpbasicproperties::getreplyto' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpbasicproperties::getreplyto' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpbasicproperties::gettimestamp' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpbasicproperties::gettimestamp' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'int|null',
-      ),
-    ),
-    'amqpbasicproperties::gettype' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpbasicproperties::gettype' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpbasicproperties::getuserid' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpbasicproperties::getuserid' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpchannel::basicrecover' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpchannel::basicrecover' => [
+      'old' => [
         0 => 'mixed',
         'requeue=' => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'requeue=' => 'bool',
-      ),
-    ),
-    'amqpchannel::committransaction' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpchannel::committransaction' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
-      ),
-    ),
-    'amqpchannel::qos' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpchannel::qos' => [
+      'old' => [
         0 => 'bool',
         'size' => 'int',
         'count' => 'int',
         'global=' => 'mixed',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'size' => 'int',
         'count' => 'int',
         'global=' => 'bool',
-      ),
-    ),
-    'amqpchannel::rollbacktransaction' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpchannel::rollbacktransaction' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
-      ),
-    ),
-    'amqpchannel::setconfirmcallback' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpchannel::setconfirmcallback' => [
+      'old' => [
         0 => 'mixed',
         'ack_callback' => 'callable[impure]|null',
         'nack_callback=' => 'callable[impure]|null',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'ackCallback' => 'callable[impure]|null',
         'nackCallback=' => 'callable[impure]|null',
-      ),
-    ),
-    'amqpchannel::setprefetchcount' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpchannel::setprefetchcount' => [
+      'old' => [
         0 => 'bool',
         'count' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'count' => 'int',
-      ),
-    ),
-    'amqpchannel::setprefetchsize' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpchannel::setprefetchsize' => [
+      'old' => [
         0 => 'bool',
         'size' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'size' => 'int',
-      ),
-    ),
-    'amqpchannel::setreturncallback' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpchannel::setreturncallback' => [
+      'old' => [
         0 => 'mixed',
         'return_callback' => 'callable[impure]|null',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'returnCallback' => 'callable[impure]|null',
-      ),
-    ),
-    'amqpchannel::starttransaction' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpchannel::starttransaction' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
-      ),
-    ),
-    'amqpchannel::waitforbasicreturn' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpchannel::waitforbasicreturn' => [
+      'old' => [
         0 => 'mixed',
         'timeout=' => 'float',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'timeout=' => 'float',
-      ),
-    ),
-    'amqpchannel::waitforconfirm' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpchannel::waitforconfirm' => [
+      'old' => [
         0 => 'mixed',
         'timeout=' => 'float',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'timeout=' => 'float',
-      ),
-    ),
-    'amqpconnection::connect' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::connect' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
-      ),
-    ),
-    'amqpconnection::disconnect' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::disconnect' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
-      ),
-    ),
-    'amqpconnection::getcacert' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::getcacert' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpconnection::getcert' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::getcert' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpconnection::getkey' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::getkey' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpconnection::getmaxchannels' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::getmaxchannels' => [
+      'old' => [
         0 => 'int|null',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'int',
-      ),
-    ),
-    'amqpconnection::ispersistent' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::ispersistent' => [
+      'old' => [
         0 => 'bool|null',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
-      ),
-    ),
-    'amqpconnection::pconnect' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::pconnect' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
-      ),
-    ),
-    'amqpconnection::pdisconnect' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::pdisconnect' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
-      ),
-    ),
-    'amqpconnection::preconnect' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::preconnect' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
-      ),
-    ),
-    'amqpconnection::reconnect' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::reconnect' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
-      ),
-    ),
-    'amqpconnection::setcacert' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::setcacert' => [
+      'old' => [
         0 => 'mixed',
         'cacert' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'cacert' => 'null|string',
-      ),
-    ),
-    'amqpconnection::setcert' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::setcert' => [
+      'old' => [
         0 => 'mixed',
         'cert' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'cert' => 'null|string',
-      ),
-    ),
-    'amqpconnection::sethost' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::sethost' => [
+      'old' => [
         0 => 'bool',
         'host' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'host' => 'string',
-      ),
-    ),
-    'amqpconnection::setkey' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::setkey' => [
+      'old' => [
         0 => 'mixed',
         'key' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'key' => 'null|string',
-      ),
-    ),
-    'amqpconnection::setlogin' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::setlogin' => [
+      'old' => [
         0 => 'bool',
         'login' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'login' => 'string',
-      ),
-    ),
-    'amqpconnection::setpassword' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::setpassword' => [
+      'old' => [
         0 => 'bool',
         'password' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'password' => 'string',
-      ),
-    ),
-    'amqpconnection::setport' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::setport' => [
+      'old' => [
         0 => 'bool',
         'port' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'port' => 'int',
-      ),
-    ),
-    'amqpconnection::setreadtimeout' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::setreadtimeout' => [
+      'old' => [
         0 => 'bool',
         'timeout' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'timeout' => 'float',
-      ),
-    ),
-    'amqpconnection::settimeout' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::settimeout' => [
+      'old' => [
         0 => 'bool',
         'timeout' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'timeout' => 'float',
-      ),
-    ),
-    'amqpconnection::setverify' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::setverify' => [
+      'old' => [
         0 => 'mixed',
         'verify' => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'verify' => 'bool',
-      ),
-    ),
-    'amqpconnection::setvhost' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::setvhost' => [
+      'old' => [
         0 => 'bool',
         'vhost' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'vhost' => 'string',
-      ),
-    ),
-    'amqpconnection::setwritetimeout' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpconnection::setwritetimeout' => [
+      'old' => [
         0 => 'bool',
         'timeout' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'timeout' => 'float',
-      ),
-    ),
-    'amqpenvelope::getappid' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpenvelope::getappid' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpenvelope::getclusterid' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpenvelope::getclusterid' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpenvelope::getconsumertag' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpenvelope::getconsumertag' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpenvelope::getcontentencoding' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpenvelope::getcontentencoding' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpenvelope::getcontenttype' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpenvelope::getcontenttype' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpenvelope::getcorrelationid' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpenvelope::getcorrelationid' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpenvelope::getdeliverytag' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpenvelope::getdeliverytag' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'int|null',
-      ),
-    ),
-    'amqpenvelope::getexchangename' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpenvelope::getexchangename' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpenvelope::getexpiration' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpenvelope::getexpiration' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpenvelope::getheader' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpenvelope::getheader' => [
+      'old' => [
         0 => 'false|string',
         'name' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|string',
         'headerName' => 'string',
-      ),
-    ),
-    'amqpenvelope::getmessageid' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpenvelope::getmessageid' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpenvelope::getreplyto' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpenvelope::getreplyto' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpenvelope::gettimestamp' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpenvelope::gettimestamp' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'int|null',
-      ),
-    ),
-    'amqpenvelope::gettype' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpenvelope::gettype' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpenvelope::getuserid' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpenvelope::getuserid' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpenvelope::hasheader' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpenvelope::hasheader' => [
+      'old' => [
         0 => 'bool',
         'name' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
         'headerName' => 'string',
-      ),
-    ),
-    'amqpexchange::bind' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpexchange::bind' => [
+      'old' => [
         0 => 'bool',
         'exchange_name' => 'string',
         'routing_key' => 'string',
         'flags=' => 'array<array-key, mixed>',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'exchangeName' => 'string',
         'routingKey=' => 'null|string',
         'arguments=' => 'array<array-key, mixed>',
-      ),
-    ),
-    'amqpexchange::declareexchange' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpexchange::declareexchange' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
-      ),
-    ),
-    'amqpexchange::delete' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpexchange::delete' => [
+      'old' => [
         0 => 'bool',
         'exchange_name=' => 'string',
         'flags=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'exchangeName=' => 'null|string',
         'flags=' => 'int|null',
-      ),
-    ),
-    'amqpexchange::getargument' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpexchange::getargument' => [
+      'old' => [
         0 => 'false|int|string',
         'argument' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|int|string',
         'argumentName' => 'string',
-      ),
-    ),
-    'amqpexchange::getname' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpexchange::getname' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpexchange::gettype' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpexchange::gettype' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpexchange::hasargument' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpexchange::hasargument' => [
+      'old' => [
         0 => 'bool',
         'argument' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
         'argumentName' => 'string',
-      ),
-    ),
-    'amqpexchange::publish' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpexchange::publish' => [
+      'old' => [
         0 => 'bool',
         'message' => 'string',
         'routing_key=' => 'string',
         'flags=' => 'int',
         'headers=' => 'array<array-key, mixed>',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'message' => 'string',
         'routingKey=' => 'null|string',
         'flags=' => 'int|null',
         'headers=' => 'array<array-key, mixed>',
-      ),
-    ),
-    'amqpexchange::setargument' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpexchange::setargument' => [
+      'old' => [
         0 => 'bool',
         'key' => 'string',
         'value' => 'int|string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'argumentName' => 'string',
         'argumentValue' => 'int|string',
-      ),
-    ),
-    'amqpexchange::setarguments' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpexchange::setarguments' => [
+      'old' => [
         0 => 'bool',
         'arguments' => 'array<array-key, mixed>',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'arguments' => 'array<array-key, mixed>',
-      ),
-    ),
-    'amqpexchange::setflags' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpexchange::setflags' => [
+      'old' => [
         0 => 'bool',
         'flags' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'flags' => 'int|null',
-      ),
-    ),
-    'amqpexchange::setname' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpexchange::setname' => [
+      'old' => [
         0 => 'bool',
         'exchange_name' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'exchangeName' => 'null|string',
-      ),
-    ),
-    'amqpexchange::settype' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpexchange::settype' => [
+      'old' => [
         0 => 'bool',
         'exchange_type' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'exchangeType' => 'null|string',
-      ),
-    ),
-    'amqpexchange::unbind' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpexchange::unbind' => [
+      'old' => [
         0 => 'bool',
         'exchange_name' => 'string',
         'routing_key' => 'string',
         'flags=' => 'array<array-key, mixed>',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'exchangeName' => 'string',
         'routingKey=' => 'null|string',
         'arguments=' => 'array<array-key, mixed>',
-      ),
-    ),
-    'amqpqueue::ack' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpqueue::ack' => [
+      'old' => [
         0 => 'bool',
         'delivery_tag' => 'string',
         'flags=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'deliveryTag' => 'int',
         'flags=' => 'int|null',
-      ),
-    ),
-    'amqpqueue::bind' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpqueue::bind' => [
+      'old' => [
         0 => 'bool',
         'exchange_name' => 'string',
         'routing_key=' => 'string',
         'arguments=' => 'array<array-key, mixed>',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'exchangeName' => 'string',
         'routingKey=' => 'null|string',
         'arguments=' => 'array<array-key, mixed>',
-      ),
-    ),
-    'amqpqueue::cancel' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpqueue::cancel' => [
+      'old' => [
         0 => 'bool',
         'consumer_tag=' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'consumerTag=' => 'string',
-      ),
-    ),
-    'amqpqueue::consume' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpqueue::consume' => [
+      'old' => [
         0 => 'void',
         'callback' => 'callable[impure]|null',
         'flags=' => 'int',
         'consumer_tag=' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'callback=' => 'callable[impure]|null',
         'flags=' => 'int|null',
         'consumerTag=' => 'null|string',
-      ),
-    ),
-    'amqpqueue::delete' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpqueue::delete' => [
+      'old' => [
         0 => 'int',
         'flags=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'int',
         'flags=' => 'int|null',
-      ),
-    ),
-    'amqpqueue::get' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpqueue::get' => [
+      'old' => [
         0 => 'AMQPEnvelope|false',
         'flags=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'AMQPEnvelope|null',
         'flags=' => 'int|null',
-      ),
-    ),
-    'amqpqueue::getargument' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpqueue::getargument' => [
+      'old' => [
         0 => 'false|int|string',
         'argument' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|int|string',
         'argumentName' => 'string',
-      ),
-    ),
-    'amqpqueue::getname' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpqueue::getname' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
-      ),
-    ),
-    'amqpqueue::hasargument' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpqueue::hasargument' => [
+      'old' => [
         0 => 'bool',
         'key' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
         'argumentName' => 'string',
-      ),
-    ),
-    'amqpqueue::nack' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpqueue::nack' => [
+      'old' => [
         0 => 'bool',
         'delivery_tag' => 'string',
         'flags=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'deliveryTag' => 'int',
         'flags=' => 'int|null',
-      ),
-    ),
-    'amqpqueue::purge' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpqueue::purge' => [
+      'old' => [
         0 => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'int',
-      ),
-    ),
-    'amqpqueue::reject' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpqueue::reject' => [
+      'old' => [
         0 => 'bool',
         'delivery_tag' => 'string',
         'flags=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'deliveryTag' => 'int',
         'flags=' => 'int|null',
-      ),
-    ),
-    'amqpqueue::setargument' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpqueue::setargument' => [
+      'old' => [
         0 => 'bool',
         'key' => 'string',
         'value' => 'mixed',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'argumentName' => 'string',
         'argumentValue' => 'mixed',
-      ),
-    ),
-    'amqpqueue::setarguments' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpqueue::setarguments' => [
+      'old' => [
         0 => 'bool',
         'arguments' => 'array<array-key, mixed>',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'arguments' => 'array<array-key, mixed>',
-      ),
-    ),
-    'amqpqueue::setflags' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpqueue::setflags' => [
+      'old' => [
         0 => 'bool',
         'flags' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'flags' => 'int|null',
-      ),
-    ),
-    'amqpqueue::setname' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpqueue::setname' => [
+      'old' => [
         0 => 'bool',
         'queue_name' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'name' => 'string',
-      ),
-    ),
-    'amqpqueue::unbind' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqpqueue::unbind' => [
+      'old' => [
         0 => 'bool',
         'exchange_name' => 'string',
         'routing_key=' => 'string',
         'arguments=' => 'array<array-key, mixed>',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'exchangeName' => 'string',
         'routingKey=' => 'null|string',
         'arguments=' => 'array<array-key, mixed>',
-      ),
-    ),
-    'amqptimestamp::__construct' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqptimestamp::__construct' => [
+      'old' => [
         0 => 'void',
         'timestamp=' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'timestamp' => 'float',
-      ),
-    ),
-    'amqptimestamp::gettimestamp' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'amqptimestamp::gettimestamp' => [
+      'old' => [
         0 => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'float',
-      ),
-    ),
-    'array_merge' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'array_merge' => [
+      'old' => [
         0 => 'array<array-key, mixed>',
         'arr1' => 'array<array-key, mixed>',
         '...arrays=' => 'array<array-key, mixed>',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'array<array-key, mixed>',
         '...arrays=' => 'array<array-key, mixed>',
-      ),
-    ),
-    'array_merge_recursive' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'array_merge_recursive' => [
+      'old' => [
         0 => 'array<array-key, mixed>',
         'arr1' => 'array<array-key, mixed>',
         '...arrays=' => 'array<array-key, mixed>',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'array<array-key, mixed>',
         '...arrays=' => 'array<array-key, mixed>',
-      ),
-    ),
-    'arrayiterator::__construct' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'arrayiterator::__construct' => [
+      'old' => [
         0 => 'void',
         'array=' => 'array<array-key, mixed>|object',
         'ar_flags=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'array=' => 'array<array-key, mixed>|object',
         'flags=' => 'int',
-      ),
-    ),
-    'arrayobject::exchangearray' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'arrayobject::exchangearray' => [
+      'old' => [
         0 => 'array<array-key, mixed>',
         'array' => 'array<array-key, mixed>|object',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'array<array-key, mixed>',
         'input' => 'array<array-key, mixed>|object',
-      ),
-    ),
-    'domdocument::createprocessinginstruction' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'domdocument::createprocessinginstruction' => [
+      'old' => [
         0 => 'DOMProcessingInstruction|false',
         'target' => 'string',
         'data' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'DOMProcessingInstruction|false',
         'target' => 'string',
         'data=' => 'string',
-      ),
-    ),
-    'domdocument::importnode' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'domdocument::importnode' => [
+      'old' => [
         0 => 'DOMNode|false',
         'importedNode' => 'DOMNode',
         'deep' => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'DOMNode|false',
         'importedNode' => 'DOMNode',
         'deep=' => 'bool',
-      ),
-    ),
-    'domimplementation::createdocument' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'domimplementation::createdocument' => [
+      'old' => [
         0 => 'DOMDocument|false',
         'namespaceURI' => 'string',
         'qualifiedName' => 'string',
         'docType' => 'DOMDocumentType',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'DOMDocument|false',
         'namespaceURI' => 'string',
         'qualifiedName' => 'string',
         'docType=' => 'DOMDocumentType',
-      ),
-    ),
-    'gzread' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'gzread' => [
+      'old' => [
         0 => '0|string',
         'fp' => 'resource',
         'length' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|string',
         'fp' => 'resource',
         'length' => 'int',
-      ),
-    ),
-    'imagecopymerge' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'imagecopymerge' => [
+      'old' => [
         0 => 'bool',
         'src_im' => 'resource',
         'dst_im' => 'resource',
@@ -1361,9 +1042,8 @@ return array (
         'src_w' => 'int',
         'src_h' => 'int',
         'pct' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
         'dst_im' => 'resource',
         'src_im' => 'resource',
@@ -1374,12 +1054,10 @@ return array (
         'src_w' => 'int',
         'src_h' => 'int',
         'pct' => 'int',
-      ),
-    ),
-    'imagecopymergegray' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'imagecopymergegray' => [
+      'old' => [
         0 => 'bool',
         'src_im' => 'resource',
         'dst_im' => 'resource',
@@ -1390,9 +1068,8 @@ return array (
         'src_w' => 'int',
         'src_h' => 'int',
         'pct' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
         'dst_im' => 'resource',
         'src_im' => 'resource',
@@ -1403,160 +1080,130 @@ return array (
         'src_w' => 'int',
         'src_h' => 'int',
         'pct' => 'int',
-      ),
-    ),
-    'locale::lookup' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'locale::lookup' => [
+      'old' => [
         0 => 'null|string',
         'langtag' => 'array<array-key, mixed>',
         'locale' => 'string',
         'canonicalize=' => 'bool',
         'default=' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
         'langtag' => 'array<array-key, mixed>',
         'locale' => 'string',
         'canonicalize=' => 'bool',
         'default=' => 'null|string',
-      ),
-    ),
-    'locale_lookup' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'locale_lookup' => [
+      'old' => [
         0 => 'null|string',
         'langtag' => 'array<array-key, mixed>',
         'locale' => 'string',
         'canonicalize=' => 'bool',
         'def=' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
         'langtag' => 'array<array-key, mixed>',
         'locale' => 'string',
         'canonicalize=' => 'bool',
         'def=' => 'null|string',
-      ),
-    ),
-    'mongodb\\driver\\cursor::getid' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'mongodb\\driver\\cursor::getid' => [
+      'old' => [
         0 => 'MongoDB\\Driver\\CursorId',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'MongoDB\\BSON\\Int64',
         'asInt64=' => 'bool',
-      ),
-    ),
-    'mysqli_get_client_version' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'mysqli_get_client_version' => [
+      'old' => [
         0 => 'int',
         'link' => 'mixed',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'int',
-      ),
-    ),
-    'openssl_random_pseudo_bytes' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'openssl_random_pseudo_bytes' => [
+      'old' => [
         0 => 'false|string',
         'length' => 'int',
         '&w result_is_strong=' => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'string',
         'length' => 'int',
         '&w result_is_strong=' => 'bool',
-      ),
-    ),
-    'pack' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'pack' => [
+      'old' => [
         0 => 'false|string',
         'format' => 'string',
         '...args' => 'mixed',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|string',
         'format' => 'string',
         '...args=' => 'mixed',
-      ),
-    ),
-    'password_get_info' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'password_get_info' => [
+      'old' => [
         0 => 'array{algo: int, algoName: string, options: array<string, mixed>}',
         'hash' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'array{algo: null|string, algoName: string, options: array<string, mixed>}',
         'hash' => 'string',
-      ),
-    ),
-    'password_hash' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'password_hash' => [
+      'old' => [
         0 => 'false|string',
         'password' => 'string',
         'algo' => 'int',
         'options=' => 'array<array-key, mixed>',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|string',
         'password' => 'string',
         'algo' => 'int|null|string',
         'options=' => 'array<array-key, mixed>',
-      ),
-    ),
-    'password_needs_rehash' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'password_needs_rehash' => [
+      'old' => [
         0 => 'bool',
         'hash' => 'string',
         'algo' => 'int',
         'options=' => 'array<array-key, mixed>',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
         'hash' => 'string',
         'algo' => 'int|null|string',
         'options=' => 'array<array-key, mixed>',
-      ),
-    ),
-    'preg_replace_callback' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'preg_replace_callback' => [
+      'old' => [
         0 => 'null|string',
         'regex' => 'array<array-key, mixed>|string',
         'callback' => 'callable[impure](array<array-key, string>):string',
         'subject' => 'string',
         'limit=' => 'int',
         '&w count=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
         'regex' => 'array<array-key, mixed>|string',
         'callback' => 'callable[impure](array<array-key, string>):string',
@@ -1564,21 +1211,18 @@ return array (
         'limit=' => 'int',
         '&w count=' => 'int',
         'flags=' => 'int',
-      ),
-    ),
-    'preg_replace_callback\'1' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'preg_replace_callback\'1' => [
+      'old' => [
         0 => 'array<array-key, string>|null',
         'pattern' => 'array<array-key, mixed>|string',
         'callback' => 'callable[impure](array<array-key, string>):string',
         'subject' => 'array<array-key, string>',
         'limit=' => 'int',
         '&w count=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'array<array-key, string>|null',
         'pattern' => 'array<array-key, mixed>|string',
         'callback' => 'callable[impure](array<array-key, string>):string',
@@ -1586,52 +1230,44 @@ return array (
         'limit=' => 'int',
         '&w count=' => 'int',
         'flags=' => 'int',
-      ),
-    ),
-    'preg_replace_callback_array' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'preg_replace_callback_array' => [
+      'old' => [
         0 => 'null|string',
         'pattern' => 'array<string, callable[impure](array<array-key, mixed>):string>',
         'subject' => 'string',
         'limit=' => 'int',
         '&w count=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|string',
         'pattern' => 'array<string, callable[impure](array<array-key, mixed>):string>',
         'subject' => 'string',
         'limit=' => 'int',
         '&w count=' => 'int',
         'flags=' => 'int',
-      ),
-    ),
-    'preg_replace_callback_array\'1' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'preg_replace_callback_array\'1' => [
+      'old' => [
         0 => 'array<array-key, string>|null',
         'pattern' => 'array<string, callable[impure](array<array-key, mixed>):string>',
         'subject' => 'array<array-key, string>',
         'limit=' => 'int',
         '&w count=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'array<array-key, string>|null',
         'pattern' => 'array<string, callable[impure](array<array-key, mixed>):string>',
         'subject' => 'array<array-key, string>',
         'limit=' => 'int',
         '&w count=' => 'int',
         'flags=' => 'int',
-      ),
-    ),
-    'proc_open' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'proc_open' => [
+      'old' => [
         0 => 'false|resource',
         'command' => 'string',
         'descriptorspec' => 'array<array-key, mixed>',
@@ -1639,9 +1275,8 @@ return array (
         'cwd=' => 'null|string',
         'env=' => 'array<array-key, mixed>|null',
         'other_options=' => 'array<array-key, mixed>|null',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|resource',
         'command' => 'array<array-key, mixed>|string',
         'descriptorspec' => 'array<array-key, mixed>',
@@ -1649,359 +1284,284 @@ return array (
         'cwd=' => 'null|string',
         'env=' => 'array<array-key, mixed>|null',
         'other_options=' => 'array<array-key, mixed>|null',
-      ),
-    ),
-    'recursivearrayiterator::__construct' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'recursivearrayiterator::__construct' => [
+      'old' => [
         0 => 'void',
         'array=' => 'array<array-key, mixed>|object',
         'ar_flags=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'array=' => 'array<array-key, mixed>|object',
         'flags=' => 'int',
-      ),
-    ),
-    'redis::hset' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'redis::hset' => [
+      'old' => [
         0 => 'false|int',
         'key' => 'string',
         'member' => 'string',
         'value' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|int',
         'key' => 'string',
         '...fields_and_vals=' => 'string',
-      ),
-    ),
-    'reflectionmethod::getclosure' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'reflectionmethod::getclosure' => [
+      'old' => [
         0 => 'Closure[impure]|null',
         'object' => 'object',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'Closure[impure]|null',
         'object=' => 'object',
-      ),
-    ),
-    'spldoublylinkedlist::setiteratormode' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'spldoublylinkedlist::setiteratormode' => [
+      'old' => [
         0 => 'int',
         'flags' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'int',
         'mode' => 'int',
-      ),
-    ),
-    'splfileobject::fwrite' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'splfileobject::fwrite' => [
+      'old' => [
         0 => 'int',
         'str' => 'string',
         'length=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|int',
         'str' => 'string',
         'length=' => 'int',
-      ),
-    ),
-    'splfixedarray::fromarray' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'splfixedarray::fromarray' => [
+      'old' => [
         0 => 'SplFixedArray',
         'data' => 'array<array-key, mixed>',
         'save_indexes=' => 'bool',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'SplFixedArray',
         'array' => 'array<array-key, mixed>',
         'save_indexes=' => 'bool',
-      ),
-    ),
-    'splmaxheap::compare' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'splmaxheap::compare' => [
+      'old' => [
         0 => 'int',
         'a' => 'mixed',
         'b' => 'mixed',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'int',
         'value1' => 'mixed',
         'value2' => 'mixed',
-      ),
-    ),
-    'splminheap::compare' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'splminheap::compare' => [
+      'old' => [
         0 => 'int',
         'a' => 'mixed',
         'b' => 'mixed',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'int',
         'value1' => 'mixed',
         'value2' => 'mixed',
-      ),
-    ),
-    'splobjectstorage::attach' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'splobjectstorage::attach' => [
+      'old' => [
         0 => 'void',
         'object' => 'object',
         'inf=' => 'mixed',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'object' => 'object',
         'data=' => 'mixed',
-      ),
-    ),
-    'splobjectstorage::offsetset' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'splobjectstorage::offsetset' => [
+      'old' => [
         0 => 'void',
         'object' => 'object',
         'inf=' => 'mixed',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'object' => 'object',
         'data=' => 'mixed',
-      ),
-    ),
-    'splobserver::update' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'splobserver::update' => [
+      'old' => [
         0 => 'void',
         'SplSubject' => 'SplSubject',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'subject' => 'SplSubject',
-      ),
-    ),
-    'splpriorityqueue::compare' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'splpriorityqueue::compare' => [
+      'old' => [
         0 => 'int',
         'a' => 'mixed',
         'b' => 'mixed',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'int',
         'value1' => 'mixed',
         'value2' => 'mixed',
-      ),
-    ),
-    'splqueue::setiteratormode' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'splqueue::setiteratormode' => [
+      'old' => [
         0 => 'int',
         'flags' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'int',
         'mode' => 'int',
-      ),
-    ),
-    'splstack::setiteratormode' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'splstack::setiteratormode' => [
+      'old' => [
         0 => 'int',
         'flags' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'int',
         'mode' => 'int',
-      ),
-    ),
-    'splsubject::attach' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'splsubject::attach' => [
+      'old' => [
         0 => 'void',
         'SplObserver' => 'SplObserver',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'observer' => 'SplObserver',
-      ),
-    ),
-    'splsubject::detach' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'splsubject::detach' => [
+      'old' => [
         0 => 'void',
         'SplObserver' => 'SplObserver',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'void',
         'observer' => 'SplObserver',
-      ),
-    ),
-    'spltempfileobject::fwrite' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'spltempfileobject::fwrite' => [
+      'old' => [
         0 => 'int',
         'str' => 'string',
         'length=' => 'int',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'false|int',
         'str' => 'string',
         'length=' => 'int',
-      ),
-    ),
-    'stream_context_set_option' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'stream_context_set_option' => [
+      'old' => [
         0 => 'bool',
         'stream_or_context' => 'mixed',
         'wrappername' => 'string',
         'optionname' => 'string',
         'value' => 'mixed',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool',
         'stream_or_context' => 'mixed',
         'wrappername' => 'string',
         'optionname=' => 'string',
         'value=' => 'mixed',
-      ),
-    ),
-    'strip_tags' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'strip_tags' => [
+      'old' => [
         0 => 'string',
         'str' => 'string',
         'allowable_tags=' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'string',
         'str' => 'string',
         'allowable_tags=' => 'list<non-empty-string>|string',
-      ),
-    ),
-    'tidy_get_head' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'tidy_get_head' => [
+      'old' => [
         0 => 'null|tidyNode',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|tidyNode',
         'object' => 'tidy',
-      ),
-    ),
-    'tidy_get_html' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'tidy_get_html' => [
+      'old' => [
         0 => 'null|tidyNode',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|tidyNode',
         'object' => 'tidy',
-      ),
-    ),
-    'tidy_get_root' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'tidy_get_root' => [
+      'old' => [
         0 => 'null|tidyNode',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'null|tidyNode',
         'object' => 'tidy',
-      ),
-    ),
-    'tidy_getopt' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'tidy_getopt' => [
+      'old' => [
         0 => 'bool|int|string',
         'option' => 'string',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'bool|int|string',
         'object' => 'tidy',
         'option' => 'string',
-      ),
-    ),
-    'unserialize' => 
-    array (
-      'old' => 
-      array (
+      ],
+    ],
+    'unserialize' => [
+      'old' => [
         0 => 'mixed',
         'variable_representation' => 'string',
         'allowed_classes=' => 'array{allowed_classes?: array<array-key, class-string>|bool}',
-      ),
-      'new' => 
-      array (
+      ],
+      'new' => [
         0 => 'mixed',
         'variable_representation' => 'string',
         'allowed_classes=' => 'array{allowed_classes?: array<array-key, class-string>|bool, max_depth?: int}',
-      ),
-    ),
-  ),
-  'removed' => 
-  array (
-    'reflectionfunctionabstract::export' => 
-    array (
+      ],
+    ],
+  ],
+  'removed' => [
+    'reflectionfunctionabstract::export' => [
       0 => 'null|string',
-    ),
-    'reflector::export' => 
-    array (
+    ],
+    'reflector::export' => [
       0 => 'null|string',
-    ),
-  ),
-);
+    ],
+  ],
+];
