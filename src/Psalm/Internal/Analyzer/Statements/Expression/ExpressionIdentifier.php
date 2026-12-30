@@ -40,6 +40,7 @@ use function is_string;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
+use function preg_replace_callback;
 use function str_contains;
 use function str_starts_with;
 use function stripslashes;
@@ -66,6 +67,13 @@ final class ExpressionIdentifier
     private const MAX_LITERAL_PROPERTY_NAMES = 8;
 
     private const CONTAINED_PREFIX = '#contained (';
+
+    /**
+     * The names of the methods called in a file, as they are written there, by the name in lowercase that ids use
+     *
+     * @var array<string, array<lowercase-string, string>>
+     */
+    private static array $method_names = [];
 
     /**
      * Whether the id is that of a variable, not of an offset, a property or a call
@@ -266,6 +274,44 @@ final class ExpressionIdentifier
             ' ',
             PrettyPrinter::printExpr($expr),
         );
+    }
+
+    /**
+     * The id of a remembered call has the method in lowercase: issue messages show it as the file writes it
+     */
+    public static function recordMethodName(string $method_name, string $file_path): void
+    {
+        self::$method_names[$file_path][strtolower($method_name)] = $method_name;
+    }
+
+    /**
+     * The id, or a text made of ids, with the methods named as the file writes them
+     */
+    public static function nameMethodsAsWritten(string $text, string $file_path): string
+    {
+        $method_names = self::$method_names[$file_path] ?? [];
+
+        if ($method_names === [] || !str_contains($text, '(')) {
+            return $text;
+        }
+
+        return (string) preg_replace_callback(
+            '/(?<=->)[\w\x80-\xff]++(?=\()/',
+            static function (array $match) use ($method_names): string {
+                $method_name = $match[0] ?? '';
+
+                return $method_names[$method_name] ?? $method_name;
+            },
+            $text,
+        );
+    }
+
+    /**
+     * Forgets the names of the methods called in the files analysed so far
+     */
+    public static function clearMethodNames(): void
+    {
+        self::$method_names = [];
     }
 
     /**
