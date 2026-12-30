@@ -31,9 +31,9 @@ use function array_fill_keys;
 use function array_filter;
 use function array_flip;
 use function array_intersect_key;
+use function array_key_first;
 use function array_keys;
 use function array_map;
-use function array_shift;
 use function array_values;
 use function class_exists;
 use function class_implements;
@@ -69,8 +69,8 @@ use const T_VARIABLE;
  * later scans from the same state what that one produced: every test case scans the same stubs again, which takes
  * most of its time.
  *
- * What a scan produces is kept serialized, so no test case shares an object with another one. The key holds all that
- * the scan reads:
+ * What a scan produces is kept serialized, and each test case gets its own copy of the storages: it shares only
+ * immutable objects with another one (see StorageCopier). The key holds all that the scan reads:
  *  - the contents and the path of the stub, the settings of the config and of the codebase;
  *  - the storages, as they are before the scan, of the classes the stub declares and of the parents and interfaces of
  *    those that reflection registers first. The scanned snippet, the classes it made reflected and the earlier stubs
@@ -140,6 +140,9 @@ final class MemoizedStubScanner extends FileScanner
 
     private static int $size = 0;
 
+    /** @var array<string, StorageCopier> by the key of the scan, for those reused at least once */
+    private static array $copiers = [];
+
     /** @var array<string, array{array<lowercase-string, list<lowercase-string>>, array<string, int>}> see readStub() */
     private static array $stubs = [];
 
@@ -181,7 +184,8 @@ final class MemoizedStubScanner extends FileScanner
             unset(self::$scans[$key]);
             self::$scans[$key] = $scan;
             $progress?->debug('Deep scanning ' . $this->file_path . "\n");
-            $this->restore($codebase, $file_storage, $scan);
+            $copier = self::$copiers[$key] ??= self::getCopier($scan);
+            $this->restore($codebase, $file_storage, $scan, $copier);
             self::$restored_scans++;
 
             return;
@@ -193,8 +197,9 @@ final class MemoizedStubScanner extends FileScanner
             self::$scans[$key] = $scan;
             self::$size += strlen($scan['storages']);
 
-            while (self::$size > self::MAX_SIZE && ($oldest = array_shift(self::$scans)) !== null) {
-                self::$size -= strlen($oldest['storages']);
+            while (self::$size > self::MAX_SIZE && ($oldest_key = array_key_first(self::$scans)) !== null) {
+                self::$size -= strlen(self::$scans[$oldest_key]['storages']);
+                unset(self::$scans[$oldest_key], self::$copiers[$oldest_key]);
             }
         }
     }
@@ -681,11 +686,24 @@ final class MemoizedStubScanner extends FileScanner
     /**
      * @param Scan $scan
      */
-    private function restore(Codebase $codebase, FileStorage $file_storage, array $scan): void
+    private static function getCopier(array $scan): StorageCopier
     {
         /** @var array{FileStorage, array<string, ClassLikeStorage>} $storages */
         $storages = unserialize(self::getSerializedStorages($scan));
-        [$scanned_file_storage, $classlike_storages] = $storages;
+
+        return new StorageCopier($storages);
+    }
+
+    /**
+     * @param Scan $scan
+     */
+    private function restore(
+        Codebase $codebase,
+        FileStorage $file_storage,
+        array $scan,
+        StorageCopier $copier,
+    ): void {
+        [$scanned_file_storage, $classlike_storages] = $copier->copy();
         self::copyProperties($scanned_file_storage, $file_storage);
 
         $provider = $codebase->classlike_storage_provider;
