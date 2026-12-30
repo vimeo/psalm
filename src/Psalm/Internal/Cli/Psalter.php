@@ -162,7 +162,8 @@ final class Psalter
 
                 --safe-types
                     Only update PHP types when the new type information comes from other PHP types,
-                    as opposed to type information that just comes from docblocks
+                    as opposed to type information that just comes from docblocks.
+                    LooseEqualityComparison keeps the comparisons of docblock types.
 
                 --php-version=PHP_MAJOR_VERSION.PHP_MINOR_VERSION
 
