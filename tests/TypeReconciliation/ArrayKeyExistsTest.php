@@ -46,6 +46,54 @@ final class ArrayKeyExistsTest extends TestCase
                     '$freq===' => 'array<string, array{cnt: int, o: stdClass}>',
                 ],
             ],
+            'offsetOfAnItemFoundByArrayKeyExistsInAnArrayTheLoopFillsKeepsTheItemShape' => [
+                'code' => '<?php
+                    /** @return list<string> */
+                    function names(): array {
+                        return [];
+                    }
+
+                    $counts = [];
+                    foreach (names() as $name) {
+                        if (array_key_exists($name, $counts) && array_key_exists("c", $counts[$name])) {
+                            if ($counts[$name]["c"]["first"] === "a") {
+                                continue;
+                            }
+                        } else {
+                            $counts[$name]["c"] = ["count" => 1, "first" => $name];
+                        }
+                        $counts[$name]["c"]["count"]++;
+                    }',
+                'assertions' => [
+                    '$counts===' => 'array<string, array{c: array{count: int<2, max>, first: string}}>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetOfAnItemFoundByIssetInAnArrayTheLoopFillsKeepsTheItemShape' => [
+                'code' => '<?php
+                    /** @return list<string> */
+                    function names(): array {
+                        return [];
+                    }
+
+                    $counts = [];
+                    foreach (names() as $name) {
+                        if (isset($counts[$name]) && array_key_exists("c", $counts[$name])) {
+                            if ($counts[$name]["c"]["first"] === "a") {
+                                continue;
+                            }
+                        } else {
+                            $counts[$name]["c"] = ["count" => 1, "first" => $name];
+                        }
+                        $counts[$name]["c"]["count"]++;
+                    }',
+                'assertions' => [
+                    '$counts===' => 'array<string, array{c: array{count: int<2, max>, first: string}}>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayKeyExistsOfATemplateOfIntOrStringNarrowsItToTheKeys' => [
                 'code' => '<?php
                     /**
@@ -1976,6 +2024,26 @@ final class ArrayKeyExistsTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'offsetOfAnItemFoundByArrayKeyExistsInAnArrayTheLoopFillsHasTheTypeTheLoopAssigns' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function f(array $names): void {
+                        $counts = [];
+                        foreach ($names as $name) {
+                            if (array_key_exists($name, $counts) && array_key_exists("c", $counts[$name])) {
+                                if (strlen($counts[$name]["c"]["first"]) === 1) {
+                                    continue;
+                                }
+                            } else {
+                                $counts[$name]["c"] = ["count" => 1, "first" => null];
+                            }
+                            $counts[$name]["c"]["count"]++;
+                        }
+                    }',
+                'error_message' => 'NullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'arrayKeyExistsOfAStringInAnArrayOfIntKeysDoesNotMakeAnyOffsetValid' => [
                 'code' => '<?php
