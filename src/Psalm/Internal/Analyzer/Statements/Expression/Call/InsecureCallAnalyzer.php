@@ -93,11 +93,13 @@ final class InsecureCallAnalyzer
     ];
 
     /**
-     * The properties of XMLReader::setParserProperty() that do the same as LIBXML_DTDLOAD and LIBXML_NOENT, by value:
-     * Psalm also runs without the xmlreader extension
+     * The XMLReader parser properties that load the external DTD or entities, by value because Psalm also runs
+     * without the xmlreader extension
      */
     private const XML_READER_PROPERTIES = [
         1 => 'XMLReader::LOADDTD makes the parser load the external DTD',
+        2 => 'XMLReader::DEFAULTATTRS makes the parser load the external DTD',
+        3 => 'XMLReader::VALIDATE makes the parser load the external DTD',
         4 => 'XMLReader::SUBST_ENTITIES makes the parser load the external entities',
     ];
 
@@ -196,15 +198,17 @@ final class InsecureCallAnalyzer
             $property_type = $property !== null ? $statements_analyzer->node_data->getType($property->value) : null;
             $value_type = $value !== null ? $statements_analyzer->node_data->getType($value->value) : null;
 
-            if ($property_type?->isSingleIntLiteral()
-                && isset(self::XML_READER_PROPERTIES[$property_type->getSingleIntLiteral()->value])
-                && $value_type?->isTrue()
-            ) {
-                $issue = new XmlExternalEntity(
-                    self::XML_READER_PROPERTIES[$property_type->getSingleIntLiteral()->value]
-                        . ' of the document, which can read local files or make requests (XXE)',
-                    $code_location,
-                );
+            if ($value_type?->isTrue()) {
+                foreach ($property_type?->getAtomicTypes() ?? [] as $atomic) {
+                    if ($atomic instanceof TLiteralInt && isset(self::XML_READER_PROPERTIES[$atomic->value])) {
+                        $issue = new XmlExternalEntity(
+                            self::XML_READER_PROPERTIES[$atomic->value]
+                                . ' of the document, which can read local files or make requests (XXE)',
+                            $code_location,
+                        );
+                        break;
+                    }
+                }
             }
         }
 

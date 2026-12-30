@@ -2,7 +2,7 @@
 
 This is a **security issue**: it flags a potential vulnerability.
 
-Emitted when XML is parsed with `LIBXML_NOENT` or `LIBXML_DTDLOAD`, which make libxml load the external entities and DTD of the document: `simplexml_load_string()`, `simplexml_load_file()`, `new SimpleXMLElement()`, `DOMDocument::load()` and `loadXML()`, `Dom\XMLDocument::createFromString()` and `createFromFile()`, `XMLReader::XML()`, `open()`, `fromString()`, `fromUri()` and `fromStream()`. Setting `XMLReader::SUBST_ENTITIES` or `XMLReader::LOADDTD` with `setParserProperty()` is reported too: it does the same as these options.
+Emitted when XML is parsed with `LIBXML_NOENT` or `LIBXML_DTDLOAD`, which make libxml load the external entities and DTD of the document: `simplexml_load_string()`, `simplexml_load_file()`, `new SimpleXMLElement()`, `DOMDocument::load()` and `loadXML()`, `Dom\XMLDocument::createFromString()` and `createFromFile()`, `XMLReader::XML()`, `open()`, `fromString()`, `fromUri()` and `fromStream()`. Psalm also reports `XMLReader::setParserProperty()` when it enables `XMLReader::LOADDTD`, `XMLReader::DEFAULTATTRS`, or `XMLReader::VALIDATE` to load the external DTD, or `XMLReader::SUBST_ENTITIES` to load external entities.
 
 ```php
 <?php
