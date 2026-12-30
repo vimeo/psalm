@@ -394,7 +394,7 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
         return (string) preg_replace_callback(
             '~' . self::QUOTED . '|//[^\n]*~',
             static function (array $matches): string {
-                $match = $matches[0] ?? '';
+                $match = $matches[0];
 
                 return str_starts_with($match, '/') ? str_repeat(' ', strlen($match)) : $match;
             },

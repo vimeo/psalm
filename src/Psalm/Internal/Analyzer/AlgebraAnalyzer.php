@@ -387,7 +387,10 @@ final class AlgebraAnalyzer
                 && !self::hasUnidentifiedPossibility($clause)
                 && !self::testsSymbolCheckVar($clause)
             ) {
-                $clause_string = (string) $clause;
+                $clause_string = ExpressionIdentifier::nameMethodsAsWritten(
+                    (string) $clause,
+                    $statements_analyzer->getFilePath(),
+                );
 
                 IssueBuffer::maybeAdd(
                     new RedundantCondition(
@@ -641,8 +644,11 @@ final class AlgebraAnalyzer
 
         IssueBuffer::maybeAdd(
             new ParadoxicalCondition(
-                'Condition ' . $condition
-                    . ' contradicts a previously-established condition (' . (string) $clause_1 . ')',
+                ExpressionIdentifier::nameMethodsAsWritten(
+                    'Condition ' . $condition
+                        . ' contradicts a previously-established condition (' . (string) $clause_1 . ')',
+                    $statements_analyzer->getFilePath(),
+                ),
                 new CodeLocation($statements_analyzer, $stmt),
             ),
             $statements_analyzer->getSuppressedIssues(),

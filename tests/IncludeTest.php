@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\IncludedBodies;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Issue\InvalidArgument;
 use Psalm\IssueBuffer;
@@ -2809,7 +2810,7 @@ final class IncludeTest extends TestCase
         $this->addFile($directory . 'other_untyped.php', '<?php ' . $include);
 
         // IncludedBodies::$check fails for what is not in the graph
-        $this->assertNotNull(IncludedBodies::$check);
+        $this->assertInstanceOf(Closure::class, IncludedBodies::$check);
         $this->analyzeFilesInOrder($file_names);
     }
 
@@ -3967,7 +3968,7 @@ final class IncludeTest extends TestCase
         $this->analyzeIncluder();
 
         $codebase = $this->project_analyzer->getCodebase();
-        $this->assertNotNull($codebase->taint_flow_graph);
+        $this->assertInstanceOf(TaintFlowGraph::class, $codebase->taint_flow_graph);
         $codebase->taint_flow_graph->connectSinksAndSources($codebase->progress);
 
         $this->assertContains(
@@ -4011,7 +4012,7 @@ final class IncludeTest extends TestCase
         $this->assertSame([], $this->analyzeIncluder());
 
         $codebase = $this->project_analyzer->getCodebase();
-        $this->assertNotNull($codebase->taint_flow_graph);
+        $this->assertInstanceOf(TaintFlowGraph::class, $codebase->taint_flow_graph);
         $codebase->taint_flow_graph->connectSinksAndSources($codebase->progress);
 
         // the key data_key() returns starts with "data_", so it is not the key the tainted value is stored under

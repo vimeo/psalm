@@ -406,7 +406,9 @@ final class AssignmentAnalyzer
                     if (!$referenced_type->isNullable() && !$referenced_type->hasMixed()) {
                         IssueBuffer::maybeAdd(
                             new PossiblyInvalidPropertyAssignmentValue(
-                                'Binding a reference to ' . $rhs_var_id . ' creates it as null when it is not set,'
+                                'Binding a reference to '
+                                    . NullsafeAnalyzer::getDisplayName($rhs_var_id, $statements_analyzer->getFilePath())
+                                    . ' creates it as null when it is not set,'
                                     . ' but it is declared as ' . $referenced_type->getId(),
                                 new CodeLocation($statements_analyzer, $stmt),
                                 $property_ids[0] ?? $rhs_var_id,
@@ -1232,7 +1234,11 @@ final class AssignmentAnalyzer
                             'Variable ' . $var_id . ' is limited to values of type '
                                 . $outer_constraint_type->getId()
                                 . ($referenced_properties !== []
-                                    ? ' because it is a reference to ' . implode(' or ', $referenced_properties) . ', '
+                                    ? ' because it is a reference to '
+                                        . ExpressionIdentifier::nameMethodsAsWritten(
+                                            implode(' or ', $referenced_properties),
+                                            $statements_analyzer->getFilePath(),
+                                        ) . ', '
                                     : ' because it is passed by reference, ')
                                 . $assign_value_type->getId() . ' type found',
                             new CodeLocation($statements_analyzer, $assign_var),
@@ -3738,7 +3744,8 @@ final class AssignmentAnalyzer
         if ($assign_value_atomic_type instanceof TMixed) {
             IssueBuffer::maybeAdd(
                 new MixedArrayAccess(
-                    'Cannot access array value on mixed variable ' . ($array_id ?? '(expression)'),
+                    'Cannot access array value on mixed variable '
+                        . self::getArrayName($statements_analyzer, $array_id),
                     new CodeLocation($statements_analyzer, $var),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -3759,7 +3766,8 @@ final class AssignmentAnalyzer
             }
 
             $message = 'Cannot access array value on non-array variable '
-                . ($array_id ?? '(expression)') . ' of type ' . $assign_value_atomic_type->getId();
+                . self::getArrayName($statements_analyzer, $array_id)
+                . ' of type ' . $assign_value_atomic_type->getId();
             $location = new CodeLocation($statements_analyzer, $var);
 
             IssueBuffer::maybeAdd(
@@ -3771,6 +3779,14 @@ final class AssignmentAnalyzer
         }
 
         return false;
+    }
+
+    /**
+     * What the messages call a destructured array
+     */
+    private static function getArrayName(StatementsAnalyzer $statements_analyzer, ?string $array_id): string
+    {
+        return NullsafeAnalyzer::getDisplayName($array_id, $statements_analyzer->getFilePath()) ?? '(expression)';
     }
 
     /**
@@ -4201,7 +4217,8 @@ final class AssignmentAnalyzer
             if ($has_null && !$has_shape_with_key) {
                 IssueBuffer::maybeAdd(
                     new PossiblyNullArrayAccess(
-                        'Cannot access array value on null variable ' . ($array_id ?? '(expression)'),
+                        'Cannot access array value on null variable '
+                            . self::getArrayName($statements_analyzer, $array_id),
                         new CodeLocation($statements_analyzer, $var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),

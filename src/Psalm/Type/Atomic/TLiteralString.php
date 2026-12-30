@@ -132,10 +132,10 @@ class TLiteralString extends TString
         // PHP has no \a and \b escapes
         $escaped = (string) preg_replace_callback(
             '/\\\\(.)/s',
-            static fn(array $match): string => match ($match[1] ?? '') {
+            static fn(array $match): string => match ($match[1]) {
                 'a' => '\\007',
                 'b' => '\\010',
-                default => $match[0] ?? '',
+                default => $match[0],
             },
             addcslashes($value, "\0..\37\177\\\""),
         );
