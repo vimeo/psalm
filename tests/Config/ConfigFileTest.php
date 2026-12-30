@@ -20,7 +20,6 @@ use function file_put_contents;
 use function getcwd;
 use function sprintf;
 use function strlen;
-use function strpos;
 use function sys_get_temp_dir;
 use function tempnam;
 use function trim;
@@ -620,31 +619,37 @@ final class ConfigFileTest extends DeferredAnalyzerTestCase
     }
 
     #[DataProvider('providerDeprecatedElement')]
-    public function testPositionOfADeprecatedElement(string $element): void
+    public function testPositionOfADeprecatedElement(string $before_name, string $name, string $after_name): void
     {
-        $contents = "<?xml version=\"1.0\"?>\n<psalm xmlns=\"https://getpsalm.org/schema/config\">\n$element\n</psalm>";
-        file_put_contents($this->file_path, $contents);
+        $before_name = '<?xml version="1.0"?>
+            <psalm xmlns="https://getpsalm.org/schema/config" xmlns:p="https://getpsalm.org/schema/config">
+            ' . $before_name;
+        file_put_contents($this->file_path, $before_name . $name . $after_name . '</psalm>');
 
         $config = (new ConfigFile((string) getcwd(), $this->file_path))->getConfig();
 
         $this->assertCount(1, $config->config_issues);
-        $name_start = (int) strpos($contents, '<disableExtensions') + 1;
         $location = $config->config_issues[0]->code_location;
-        $this->assertSame($name_start, $location->raw_file_start);
-        $this->assertSame($name_start + strlen('disableExtensions') - 1, $location->raw_file_end);
+        $this->assertSame(strlen($before_name), $location->raw_file_start);
+        $this->assertSame(strlen($before_name . $name) - 1, $location->raw_file_end);
     }
 
     /**
-     * @return array<string, array{string}>
+     * @return array<string, array{string, string, string}>
      * @psalm-pure
      */
     public static function providerDeprecatedElement(): array
     {
+        $name = 'disableExtensions';
+        $extension = '<extension name="pdo"/>';
+
         return [
-            'startTagOnOneLine' => ["<disableExtensions>\n<extension name=\"pdo\"/>\n</disableExtensions>"],
-            'startTagOnTwoLines' => ["<disableExtensions\n>\n<extension name=\"pdo\"/>\n</disableExtensions>"],
-            'startTagOnTwoLinesWithTheEndTag' => ["<disableExtensions\n><extension name=\"pdo\"/></disableExtensions>"],
-            'nameInACommentBefore' => ["<!-- disableExtensions -->\n<disableExtensions><extension name=\"pdo\"/></disableExtensions>"],
+            'startTagOnOneLine' => ['<', $name, ">\n$extension\n</$name>"],
+            'startTagOnTwoLines' => ['<', $name, "\n>\n$extension\n</$name>"],
+            'startTagOnTwoLinesWithTheEndTag' => ['<', $name, "\n>$extension</$name>"],
+            'startTagInACommentBefore' => ["<!-- <$name> --><", $name, ">$extension</$name>"],
+            'startTagInACommentAfter' => ['<', $name, ">$extension</$name><!-- <$name> -->"],
+            'prefixedName' => ['<', "p:$name", "><p:extension name=\"pdo\"/></p:$name>"],
         ];
     }
 

@@ -194,6 +194,7 @@ use const PHP_EOL;
 use const PHP_MAJOR_VERSION;
 use const PHP_MINOR_VERSION;
 use const PHP_VERSION_ID;
+use const PREG_OFFSET_CAPTURE;
 use const PSALM_VERSION;
 use const SCANDIR_SORT_NONE;
 
@@ -1372,16 +1373,14 @@ final class Config
         self $config,
         string $config_path,
     ): void {
-        $line = $deprecated_element_xml->getLineNo();
-        assert($line > 0);
-
-        $offset = self::lineNumberToByteOffset($file_contents, $line);
-        // the line is the one the start tag ends on, which may be after the one with its name
-        $line_end = strpos($file_contents, "\n", $offset);
-        $element_start = (int) strrpos(
-            substr($file_contents, 0, $line_end === false ? null : $line_end),
-            '<' . $deprecated_element_xml->tagName,
-        ) + 1;
+        // getLineNo() is the line where the start tag ends, so the tag is searched, outside of the comments
+        preg_match(
+            '/<!--.*?-->(*SKIP)(*FAIL)|<\K' . preg_quote($deprecated_element_xml->tagName, '/') . '\b/s',
+            $file_contents,
+            $matches,
+            PREG_OFFSET_CAPTURE,
+        );
+        $element_start = $matches[0][1] ?? 0;
         $element_end = $element_start + strlen($deprecated_element_xml->tagName) - 1;
 
         $config->config_issues[] = new ConfigIssue(
