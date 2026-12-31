@@ -148,7 +148,8 @@ final class Creator
             $issue_type = $issue->type;
             $issue_level = $issue->error_level;
 
-            // a handler sets the level of these at every errorLevel: at level 1, one for the parent makes an issue info
+            // The level of these comes from <issueHandlers>, not from errorLevel.
+            // Info at level 1 means that the handler of a parent issue applies.
             if ($issue_level < 1
                 || in_array($issue_type, $handled_types, true)
                 || ($handled_types !== [] && $issue->severity === IssueData::SEVERITY_INFO)
