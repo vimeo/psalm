@@ -763,17 +763,10 @@ final class TypeExpander
             return false;
         }
 
-        $to_visit = TypeAliasCollector::getUnguardedTypeAliases($types);
+        $to_visit = TypeAliasCollector::collect($types);
         $visited = [];
 
         while (($alias = array_pop($to_visit)) !== null) {
-            foreach ($alias->type_params as $type_param) {
-                $to_visit = [
-                    ...$to_visit,
-                    ...TypeAliasCollector::getUnguardedTypeAliases($type_param->getAtomicTypes()),
-                ];
-            }
-
             $id = $alias->declaring_fq_classlike_name . '::' . $alias->alias_name;
 
             if (isset($visited[$id])) {
@@ -781,14 +774,13 @@ final class TypeExpander
             }
 
             $visited[$id] = true;
-            $replacement_atomic_types = self::getClassTypeAlias($codebase, $alias, null)
-                ->replacement_atomic_types ?? [];
+            $type_alias = self::getClassTypeAlias($codebase, $alias, null);
 
-            if ($replacement_atomic_types === []) {
+            if ($type_alias === null || $type_alias->replacement_atomic_types === []) {
                 return true;
             }
 
-            $to_visit = [...$to_visit, ...TypeAliasCollector::getUnguardedTypeAliases($replacement_atomic_types)];
+            $to_visit = [...$to_visit, ...TypeAliasCollector::collect($type_alias->replacement_atomic_types)];
         }
 
         return false;
