@@ -682,6 +682,47 @@ final class PropertiesOfTemplateTest extends TestCase
                         }
                     }',
             ],
+            'inheritedPropertiesOfTwoTemplatesOfTheSameNameKeepBoth' => [
+                'code' => '<?php
+                    class Point {
+                        public int $x = 1;
+                    }
+
+                    class Name {
+                        public string $first = "";
+                    }
+
+                    /** @template TObject of object */
+                    interface Hydrator {
+                        /**
+                         * @template T of Name
+                         * @param T $other
+                         * @param properties-of<T>|properties-of<TObject> $properties
+                         */
+                        public function hydrate(object $other, array $properties): void;
+                    }
+
+                    /**
+                     * @template T of Point
+                     * @implements Hydrator<T>
+                     */
+                    abstract class PointHydrator implements Hydrator {
+                        public function hydrate(object $other, array $properties): void {
+                            self::takesBoth($properties);
+                        }
+
+                        /** @param array{x: int, ...}|array{first: string, ...} $properties */
+                        private static function takesBoth(array $properties): void {
+                            echo count($properties);
+                        }
+                    }
+
+                    /** @param PointHydrator<Point> $hydrator */
+                    function f(PointHydrator $hydrator): void {
+                        $hydrator->hydrate(new Name(), ["x" => 1]);
+                        $hydrator->hydrate(new Name(), ["first" => "a"]);
+                    }',
+            ],
             'propertiesOfATemplateReadAndWrittenBack' => [
                 'code' => '<?php
                     class A {
