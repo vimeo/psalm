@@ -2466,6 +2466,21 @@ final class MagicPropertyTest extends TestCase
                         }
                     }
 
+                    class Node {}
+
+                    class Element extends Node {
+                        public function __get(string $name): parent {
+                            echo $name;
+                            return new Node();
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    final class Link extends Element {}
+
                     $event = new Event();
                     $written = $event->start = "2020-01-01";
                     $read = $event->start;
@@ -2476,6 +2491,10 @@ final class MagicPropertyTest extends TestCase
                     $transfer->link = rand(0, 1) ? new Prop("a") : false;
                     $link = $transfer->link;
 
+                    $link_element = new Link();
+                    $link_element->owner = "a";
+                    $owner = $link_element->owner;
+
                     $bag = new Bag();
                     $bag->item = "a";
                     $item = $bag->item;',
@@ -2484,6 +2503,7 @@ final class MagicPropertyTest extends TestCase
                     '$read===' => 'Prop|null',
                     '$end===' => 'Prop|null',
                     '$link' => 'Prop|false',
+                    '$owner===' => 'Node',
                     '$item===' => "'a'",
                 ],
                 'ignored_issues' => ['UndefinedMagicPropertyAssignment', 'UndefinedMagicPropertyFetch'],

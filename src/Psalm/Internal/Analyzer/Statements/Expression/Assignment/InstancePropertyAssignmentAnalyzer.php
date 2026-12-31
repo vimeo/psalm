@@ -2968,12 +2968,9 @@ final class InstancePropertyAssignmentAnalyzer
             return null;
         }
 
+        $get_method_id = new MethodIdentifier($class_storage->name, '__get');
         $self_class = $class_storage->name;
-        $read_type = $codebase->methods->getMethodReturnType(
-            $codebase,
-            new MethodIdentifier($class_storage->name, '__get'),
-            $self_class,
-        );
+        $read_type = $codebase->methods->getMethodReturnType($codebase, $get_method_id, $self_class);
 
         if ($read_type === null || $read_type->isVoid() || $read_type->isNever()) {
             return null;
@@ -2991,7 +2988,7 @@ final class InstancePropertyAssignmentAnalyzer
             $read_type,
             $self_class,
             $class_storage->name,
-            $class_storage->parent_class,
+            $codebase->methods->getParentClassInSignature($get_method_id),
         );
 
         return UnionTypeComparator::isContainedBy($codebase, $value_type, $read_type)
