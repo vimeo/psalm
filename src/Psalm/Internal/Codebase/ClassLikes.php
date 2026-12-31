@@ -72,6 +72,7 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use ReflectionClass;
 use ReflectionProperty;
@@ -477,37 +478,47 @@ final class ClassLikes
 
         return $storage !== null
             && ($storage->is_interface
-                ? $storage->invalid_dependencies
-                : array_intersect_key($storage->invalid_dependencies, $storage->parent_classes)) !== [];
+                ? $storage->invalid_dependencies !== []
+                // a parent named by a class_alias() scanned after the class keeps the name of the alias
+                : array_any(
+                    array_keys($storage->parent_classes),
+                    fn(string $parent): bool => isset(
+                        $storage->invalid_dependencies[$this->getUnAliasedNameLc($parent)],
+                    ),
+                ));
     }
 
     /**
-     * Whether an object that is no Throwable for what Psalm knows of its class may still be one: not when the type is
-     * intersected with a class whose parents are all known
+     * Whether an object that is no Throwable for what Psalm knows of its class may still be one: not when a part of the
+     * type, or the bound of a template, is a class whose parents are all known
      *
      * @psalm-mutation-free
      */
     public function mayBeUnknownThrowable(Atomic $type): bool
     {
-        if (!$type instanceof TNamedObject) {
-            return false;
+        $may_be_throwable = false;
+        $parts = [$type];
+
+        while (($part = array_pop($parts)) !== null) {
+            if ($part instanceof TTemplateParam) {
+                $parts = [...$parts, ...$part->extra_types];
+
+                if ($part->as->isSingleAtomic()) {
+                    $parts[] = $part->as->getSingleAtomic();
+                }
+            } elseif ($part instanceof TNamedObject) {
+                $parts = [...$parts, ...$part->extra_types];
+                $storage = $this->getStorageFor($part->value);
+
+                if ($storage === null || $this->hasUnknownParent($part->value)) {
+                    $may_be_throwable = true;
+                } elseif (!$storage->is_interface) {
+                    return false;
+                }
+            }
         }
 
-        $has_unknown_parent = false;
-
-        foreach ([$type, ...$type->extra_types] as $part) {
-            if (!$part instanceof TNamedObject) {
-                continue;
-            }
-
-            if ($this->hasUnknownParent($part->value)) {
-                $has_unknown_parent = true;
-            } elseif ($this->getStorageFor($part->value)?->is_interface === false) {
-                return false;
-            }
-        }
-
-        return $has_unknown_parent;
+        return $may_be_throwable;
     }
 
     /**
