@@ -61,6 +61,9 @@ use function strtolower;
  */
 final class InstancePropertyFetchAnalyzer
 {
+    /** Set on a fetch that is compared to `null`, which is how to test that a property without native type is not set */
+    public const COMPARED_TO_NULL = 'psalmComparedToNull';
+
     /**
      * The property an already analyzed fetch names: an identifier or a single string literal.
      *
@@ -799,19 +802,21 @@ final class InstancePropertyFetchAnalyzer
             return $in_assignment ? $stmt_type : $stmt_type->setProperties(['initialized' => true]);
         }
 
-        IssueBuffer::maybeAdd(
-            new UninitializedProperty(
-                'Cannot use uninitialized property ' . $var_id,
-                new CodeLocation($statements_analyzer, $stmt),
-                $var_id,
-            ),
-            $statements_analyzer->getSuppressedIssues(),
-        );
-
         // reading a property with a native type throws, only one without starts as null
-        return $property_storage?->signature_type === null
-            ? $stmt_type->getBuilder()->addType(new TNull)->freeze()
-            : $stmt_type;
+        $starts_as_null = $property_storage?->signature_type === null;
+
+        if (!$starts_as_null || $stmt->getAttribute(self::COMPARED_TO_NULL) !== true) {
+            IssueBuffer::maybeAdd(
+                new UninitializedProperty(
+                    'Cannot use uninitialized property ' . $var_id,
+                    new CodeLocation($statements_analyzer, $stmt),
+                    $var_id,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        return $starts_as_null ? $stmt_type->getBuilder()->addType(new TNull)->freeze() : $stmt_type;
     }
 
     /**

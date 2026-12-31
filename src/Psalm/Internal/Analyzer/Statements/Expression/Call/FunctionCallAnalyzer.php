@@ -27,6 +27,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyze
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CloneAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IntMaskComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
@@ -223,6 +224,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             // PHP 8.5 clone(...) form: parsed as a FuncCall, not Clone_, so route it in.
             if ($original_function_id === 'clone') {
                 return CloneAnalyzer::analyzeFuncCall($statements_analyzer, $stmt, $context);
+            }
+
+            if ($original_function_id === 'is_null' && $args[0]->value instanceof PhpParser\Node\Expr\PropertyFetch) {
+                $args[0]->value->setAttribute(InstancePropertyFetchAnalyzer::COMPARED_TO_NULL, true);
             }
 
             $builtin_caller = $codebase->functions->getCalledFunctionAmong(
