@@ -141,7 +141,7 @@ abstract class Report
             '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]|\r(?!\n)|\xC2[\x80-\x9F]|\xD8\x9C'
                 . '|\xE2\x80[\x8E\x8F\xAA-\xAE]|\xE2\x81[\xA6-\xA9]/',
             static function (array $match): string {
-                $matched = $match[0] ?? '';
+                $matched = $match[0];
 
                 $code_point = strlen($matched) === 1 ? ord($matched) : mb_ord($matched, 'UTF-8');
 

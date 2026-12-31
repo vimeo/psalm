@@ -8,6 +8,7 @@ use Closure;
 use Override;
 use PhpParser;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
 
 use function is_string;
 
@@ -56,19 +57,7 @@ final class CheckTrivialExprVisitor extends PhpParser\NodeVisitorAbstract
             || $node instanceof PhpParser\Node\Expr\Print_
             || $node instanceof PhpParser\Node\Expr\Throw_
         ) {
-            if (($node instanceof PhpParser\Node\Expr\FuncCall
-                    || $node instanceof PhpParser\Node\Expr\MethodCall
-                    || $node instanceof PhpParser\Node\Expr\StaticCall)
-                && $node->getAttribute('pure', false)
-            ) {
-                return false;
-            }
-
-            if ($node instanceof PhpParser\Node\Expr\New_ && $node->getAttribute('external_mutation_free', false)) {
-                return false;
-            }
-
-            return true;
+            return !$node->getAttribute(UnusedAssignmentRemover::REMOVABLE_CALL_ATTRIBUTE, false);
         }
 
         return false;

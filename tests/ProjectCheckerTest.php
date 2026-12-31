@@ -31,6 +31,8 @@ use Psalm\Tests\Config\Plugin\ReportabilityExpandingHook;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\LanguageServer\MockProtocolStream;
 use Psalm\Tests\Progress\EchoProgress;
+use Psalm\Tests\fixtures\ScanHookAndAutoloadFiles\ReachableFromAutoloadFile;
+use Psalm\Tests\fixtures\ScanHookAndAutoloadFiles\ScanHookPlugin;
 use Psalm\Type\Union;
 
 use function array_map;
@@ -56,7 +58,7 @@ use const DIRECTORY_SEPARATOR;
 
 final class ProjectCheckerTest extends DeferredAnalyzerTestCase
 {
-    private const AUTOLOAD_FILE_CLASS = 'Psalm\Tests\fixtures\ScanHookAndAutoloadFiles\ReachableFromAutoloadFile';
+    private const AUTOLOAD_FILE_CLASS = ReachableFromAutoloadFile::class;
 
     protected ProjectAnalyzer $project_analyzer;
 
@@ -115,7 +117,7 @@ final class ProjectCheckerTest extends DeferredAnalyzerTestCase
                     <directory name="tests/fixtures/DummyProject" />
                 </projectFiles>
                 <plugins>
-                    <pluginClass class="Psalm\Tests\fixtures\ScanHookAndAutoloadFiles\ScanHookPlugin" />
+                    <pluginClass class="' . ScanHookPlugin::class . '" />
                 </plugins>
             </psalm>',
         );
@@ -795,7 +797,7 @@ function checkDirRegression(): int
                     <directory name="tests/fixtures/DummyProject" />
                 </projectFiles>
                 <plugins>
-                    <pluginClass class="Psalm\Tests\fixtures\ScanHookAndAutoloadFiles\ScanHookPlugin" />
+                    <pluginClass class="' . ScanHookPlugin::class . '" />
                     <plugin filename="examples/plugins/StringChecker.php" />
                 </plugins>
             </psalm>',
@@ -951,7 +953,7 @@ function checkDirRegression(): int
             ),
         );
 
-        $this->assertNotNull($this->project_analyzer->stdout_report_options);
+        $this->assertInstanceOf(ReportOptions::class, $this->project_analyzer->stdout_report_options);
 
         $this->project_analyzer->stdout_report_options->format = Report::TYPE_JSON;
 
@@ -995,7 +997,7 @@ function checkDirRegression(): int
             ),
         );
 
-        $this->assertNotNull($this->project_analyzer->stdout_report_options);
+        $this->assertInstanceOf(ReportOptions::class, $this->project_analyzer->stdout_report_options);
 
         $this->project_analyzer->stdout_report_options->format = Report::TYPE_JSON;
 

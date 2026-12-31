@@ -3325,6 +3325,22 @@ final class TryCatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'throwOfAPossiblyUndefinedVariableIsOnlyPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param array<string> $hosts */
+                    function connect(array $hosts): PDO {
+                        foreach ($hosts as $host) {
+                            try {
+                                return new PDO($host);
+                            } catch (PDOException $e) {
+                            }
+                        }
+
+                        throw $e;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedVariable'],
+            ],
             'rethrowInterfaceExceptionWithoutInvalidThrow' => [
                 'code' => '<?php
                     interface CustomThrowable {}
@@ -4862,6 +4878,109 @@ final class TryCatchTest extends TestCase
                     PHP,
                 'error_message' => 'TypeDoesNotContainType',
             ],
+            'aCheckOfAMethodCallGivenAnArgumentInTheTryIsNotTrustedAfterACatchThatGoesOn' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+                    }
+
+                    function mayThrow(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(Translations $t): string {
+                        try {
+                            mayThrow();
+                            if ($t->get("en") === null) {
+                                return "";
+                            }
+                        } catch (Exception $e) {
+                        }
+
+                        return $t->get("en");
+                    }',
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:27:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'aCheckOfAMethodCallGivenAVariableInTheTryIsNotTrustedAfterACatchThatGoesOn' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+                    }
+
+                    function mayThrow(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(Translations $t, string $k): string {
+                        try {
+                            mayThrow();
+                            if ($t->get($k) === null) {
+                                return "";
+                            }
+                        } catch (Exception $e) {
+                        }
+
+                        return $t->get($k);
+                    }',
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:27:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'aCheckOfAMethodCallGivenAnArgumentReassignedInTheTryIsNotTrustedInTheCatch' => [
+                'code' => '<?php
+                    final class Translations {
+                        /** @param array<string, string> $translations */
+                        public function __construct(private array $translations) {}
+
+                        /** @psalm-capabilities read-props */
+                        public function get(string $locale): ?string {
+                            return $this->translations[$locale] ?? null;
+                        }
+                    }
+
+                    function mayThrow(): void {
+                        if (rand(0, 1)) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function g(Translations $t, string $k): string {
+                        if ($t->get($k) === null) {
+                            return "";
+                        }
+                        try {
+                            $k = "other";
+                            mayThrow();
+                            if ($t->get($k) === null) {
+                                return "";
+                            }
+                        } catch (Exception $e) {
+                            return $t->get($k);
+                        }
+                        return "";
+                    }',
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:29:36',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'catchSeesAVariableAssignedInABranchThatCallsAndReturns' => [
                 'code' => <<<'PHP'
                     <?php
@@ -5060,6 +5179,28 @@ final class TryCatchTest extends TestCase
                 'error_message' => 'PossiblyUndefinedVariable',
                 'error_levels' => [],
                 'php_version' => '8.3',
+            ],
+            'throwOfAPossiblyUndefinedVariableThatMayBeNull' => [
+                'code' => '<?php
+                    /** @param array<string> $hosts */
+                    function connect(array $hosts): PDO {
+                        foreach ($hosts as $host) {
+                            $e = null;
+
+                            try {
+                                return new PDO($host);
+                            } catch (PDOException $e) {
+                            }
+
+                            if ($host === "a") {
+                                $e = null;
+                            }
+                        }
+
+                        throw $e;
+                    }',
+                'error_message' => 'InvalidThrow',
+                'error_levels' => ['PossiblyUndefinedVariable'],
             ],
             'invalidThrowClass' => [
                 'code' => '<?php

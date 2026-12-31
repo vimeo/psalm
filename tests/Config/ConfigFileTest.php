@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\Config;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use Psalm\Config;
@@ -17,6 +18,8 @@ use function assert;
 use function file_get_contents;
 use function file_put_contents;
 use function getcwd;
+use function sprintf;
+use function strlen;
 use function sys_get_temp_dir;
 use function tempnam;
 use function trim;
@@ -155,6 +158,80 @@ final class ConfigFileTest extends DeferredAnalyzerTestCase
                 . "\t\t<pluginClass class=\"d\\e\\f\"/>\n\t</plugins>\n</psalm>\n",
             file_get_contents($this->file_path),
         );
+    }
+
+    #[Test]
+    public function addKeepsTheFormattingOfTheRest(): void
+    {
+        $config = "<?xml version=\"1.0\"?>\r\n<!-- <psalm> is the root -->\r\n<psalm\r\n    name='a>b'\r\n>\r\n"
+            . "    <projectFiles>\r\n        <directory name=\"src\" /> <!-- &amp; --><file name='a.php'></file>\r\n"
+            . "    </projectFiles>\r\n%s</psalm>\r\n";
+        file_put_contents($this->file_path, sprintf($config, ''));
+
+        $config_file = new ConfigFile((string)getcwd(), $this->file_path);
+        $config_file->addPlugin('a\b\c');
+
+        $this->assertSame(
+            sprintf($config, "    <plugins>\r\n        <pluginClass class=\"a\\b\\c\" />\r\n    </plugins>\r\n"),
+            file_get_contents($this->file_path),
+        );
+
+        $config_file->removePlugin('a\b\c');
+
+        $this->assertSame(sprintf($config, ''), file_get_contents($this->file_path));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function provideConfigsWithoutAPlugin(): iterable
+    {
+        yield 'an empty root' => [
+            '<psalm/>',
+            '<psalm><plugins><pluginClass class="a\b\c"/></plugins></psalm>',
+        ];
+        yield 'an empty list' => [
+            "<psalm>\n  <plugins/>\n</psalm>",
+            "<psalm>\n  <plugins>\n    <pluginClass class=\"a\\b\\c\"/>\n  </plugins>\n</psalm>",
+        ];
+        yield 'a list with only spaces' => [
+            "<psalm>\n  <plugins> </plugins>\n</psalm>",
+            "<psalm>\n  <plugins>\n    <pluginClass class=\"a\\b\\c\"/>\n  </plugins>\n</psalm>",
+        ];
+        yield 'a list with only a comment' => [
+            "<psalm>\n  <plugins>\n    <!-- <pluginClass class=\"a\\b\\c\"/> -->\n  </plugins>\n</psalm>",
+            "<psalm>\n  <plugins>\n    <!-- <pluginClass class=\"a\\b\\c\"/> -->\n    <pluginClass class=\"a\\b\\c\"/>\n"
+                . "  </plugins>\n</psalm>",
+        ];
+        yield 'a list in a comment' => [
+            "<psalm>\n  <projectFiles/>\n  <!-- <plugins></plugins> -->\n</psalm>",
+            "<psalm>\n  <projectFiles/>\n  <!-- <plugins></plugins> -->\n  <plugins>\n"
+                . "    <pluginClass class=\"a\\b\\c\"/>\n  </plugins>\n</psalm>",
+        ];
+        yield 'another line ending at the end of the file' => [
+            "<psalm>\n  <projectFiles/>\n</psalm>\r",
+            "<psalm>\n  <projectFiles/>\n  <plugins>\n    <pluginClass class=\"a\\b\\c\"/>\n  </plugins>\n</psalm>\r",
+        ];
+        yield 'an element of that name in the options of a plugin' => [
+            "<psalm>\n  <plugins>\n    <pluginClass class=\"x\">\n      <plugins/>\n    </pluginClass>\n  </plugins>\n</psalm>",
+            "<psalm>\n  <plugins>\n    <pluginClass class=\"x\">\n      <plugins/>\n    </pluginClass>\n"
+                . "    <pluginClass class=\"a\\b\\c\"/>\n  </plugins>\n</psalm>",
+        ];
+        yield 'a document type' => [
+            "<!DOCTYPE psalm [\n<!ENTITY a \"<psalm>\">\n]>\n<psalm></psalm>",
+            "<!DOCTYPE psalm [\n<!ENTITY a \"<psalm>\">\n]>\n<psalm><plugins><pluginClass class=\"a\\b\\c\"/></plugins></psalm>",
+        ];
+    }
+
+    #[DataProvider('provideConfigsWithoutAPlugin')]
+    public function testAddFindsThePlugins(string $config, string $expected): void
+    {
+        file_put_contents($this->file_path, $config . "\n");
+
+        (new ConfigFile((string)getcwd(), $this->file_path))->addPlugin('a\b\c');
+
+        $this->assertSame($expected . "\n", file_get_contents($this->file_path));
     }
 
     #[Test]
@@ -382,6 +459,28 @@ final class ConfigFileTest extends DeferredAnalyzerTestCase
     }
 
     #[Test]
+    public function removeKeepsTheOptionsOfOtherPlugins(): void
+    {
+        $config = '<?xml version="1.0"?>
+<psalm>
+    <plugins>
+        <pluginClass class="d\e\f">
+            <pluginClass class="a\b\c"/>
+        </pluginClass>%s
+    </plugins>
+</psalm>
+';
+        file_put_contents($this->file_path, sprintf($config, '
+        <pluginClass class="a\b\c">
+            <option value="1"/>
+        </pluginClass>'));
+
+        (new ConfigFile((string)getcwd(), $this->file_path))->removePlugin('a\b\c');
+
+        $this->assertSame(sprintf($config, ''), file_get_contents($this->file_path));
+    }
+
+    #[Test]
     public function addAndRemoveGiveBackTheConfig(): void
     {
         $config = '<?xml version="1.0"?>
@@ -519,6 +618,41 @@ final class ConfigFileTest extends DeferredAnalyzerTestCase
         );
     }
 
+    #[DataProvider('providerDeprecatedElement')]
+    public function testPositionOfADeprecatedElement(string $before_name, string $name, string $after_name): void
+    {
+        $before_name = '<?xml version="1.0"?>
+            <psalm xmlns="https://getpsalm.org/schema/config" xmlns:p="https://getpsalm.org/schema/config">
+            ' . $before_name;
+        file_put_contents($this->file_path, $before_name . $name . $after_name . '</psalm>');
+
+        $config = (new ConfigFile((string) getcwd(), $this->file_path))->getConfig();
+
+        $this->assertCount(1, $config->config_issues);
+        $location = $config->config_issues[0]->code_location;
+        $this->assertSame(strlen($before_name), $location->raw_file_start);
+        $this->assertSame(strlen($before_name . $name) - 1, $location->raw_file_end);
+    }
+
+    /**
+     * @return array<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function providerDeprecatedElement(): array
+    {
+        $name = 'disableExtensions';
+        $extension = '<extension name="pdo"/>';
+
+        return [
+            'startTagOnOneLine' => ['<', $name, ">\n$extension\n</$name>"],
+            'startTagOnTwoLines' => ['<', $name, "\n>\n$extension\n</$name>"],
+            'startTagOnTwoLinesWithTheEndTag' => ['<', $name, "\n>$extension</$name>"],
+            'startTagInACommentBefore' => ["<!-- <$name> --><", $name, ">$extension</$name>"],
+            'startTagInACommentAfter' => ['<', $name, ">$extension</$name><!-- <$name> -->"],
+            'prefixedName' => ['<', "p:$name", "><p:extension name=\"pdo\"/></p:$name>"],
+        ];
+    }
+
     public function testInvalidExtension(): void
     {
         $this->expectException(ConfigException::class);
@@ -540,11 +674,9 @@ final class ConfigFileTest extends DeferredAnalyzerTestCase
      */
     protected static function compareContentWithTemplateAndTrailingLineEnding(string $expected_template, string $contents): bool
     {
-        $passed = array_any(
+        return array_any(
             [PHP_EOL, "\n", "\r", "\r\n"],
             static fn(string $eol): bool => $contents === ($expected_template . $eol),
         );
-
-        return $passed;
     }
 }

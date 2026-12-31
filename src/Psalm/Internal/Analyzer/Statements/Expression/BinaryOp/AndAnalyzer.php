@@ -21,6 +21,8 @@ use Psalm\Internal\Clause;
 use Psalm\Node\Stmt\VirtualExpression;
 use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\IsIsset;
+use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
@@ -697,6 +699,36 @@ final class AndAnalyzer
         }
 
         return $referenced_var_ids;
+    }
+
+    /**
+     * The active assertions of a condition without the isset() of an item of a variable the condition assigns: the
+     * type of the variable assumes the whole condition, so it can't show that the item was set before
+     *
+     * @param array<string, array<int, array<int, Assertion>>> $active_assertions
+     * @param array<string, mixed> $assigned_var_ids
+     * @return array<string, array<int, array<int, Assertion>>>
+     * @psalm-pure
+     */
+    public static function removeIssetOfAssignedItems(array $active_assertions, array $assigned_var_ids): array
+    {
+        foreach ($active_assertions as $var_id => $orred_assertions_list) {
+            if (!BranchWrites::isItemOfAny($var_id, $assigned_var_ids)) {
+                continue;
+            }
+
+            foreach ($orred_assertions_list as $offset => $orred_assertions) {
+                if (array_any(
+                    $orred_assertions,
+                    static fn(Assertion $assertion): bool => $assertion instanceof IsIsset
+                        || $assertion instanceof IsNotIsset,
+                )) {
+                    unset($active_assertions[$var_id][$offset]);
+                }
+            }
+        }
+
+        return $active_assertions;
     }
 
     /**

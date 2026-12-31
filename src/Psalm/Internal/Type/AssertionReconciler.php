@@ -1073,9 +1073,10 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * The key-of<T>, value-of<T> and T[K] atomics of a type, with the bound each stands for
+     * The key-of<T>, value-of<T>, T[K] and key-of or value-of properties-of<T> atomics of a type, with the bound each
+     * stands for
      *
-     * @return array<string, array{TTemplateKeyOf|TTemplateValueOf|TTemplateIndexedAccess, Union}>
+     * @return array<string, array{TTemplateKeyOf|TTemplateValueOf|TTemplateIndexedAccess|TKeyOf|TValueOf, Union}>
      */
     private static function getTemplateKeyOrValueOfBounds(Codebase $codebase, Union $existing_var_type): array
     {
@@ -1086,15 +1087,12 @@ final class AssertionReconciler extends Reconciler
                 ? $existing_atomic->getValueOf()
                 : $existing_atomic;
 
-            if (!$template_of instanceof TTemplateKeyOf && !$template_of instanceof TTemplateValueOf) {
-                continue;
-            }
-
-            $bound = $template_of instanceof TTemplateKeyOf
-                ? TKeyOf::getArrayKeyType($template_of->as)
-                : TValueOf::getValueType($template_of->as, $codebase);
-
-            if ($bound === null) {
+            if (!($template_of instanceof TTemplateKeyOf
+                    || $template_of instanceof TTemplateValueOf
+                    || $template_of instanceof TKeyOf
+                    || $template_of instanceof TValueOf)
+                || ($bound = TemplateKeyOrValueOf::getBound($template_of, $codebase)) === null
+            ) {
                 continue;
             }
 
@@ -1108,15 +1106,15 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * The types a part of the bound of a key-of<T>, value-of<T> or T[K] stands for: the type itself when the part is
-     * the whole bound, otherwise key-of<T> or value-of<T> of T with its bound narrowed to the part
+     * The types a part of the bound of a key-of<T>, value-of<T>, T[K] or key-of or value-of properties-of<T> stands
+     * for: the type itself when the part is the whole bound, otherwise the type with its bound narrowed to the part
      *
      * @param non-empty-list<Atomic> $narrowed_atomics the atomics of the bound the type is narrowed to
      * @return non-empty-list<Atomic>
      */
     private static function getTemplateKeyOrValueOfAtomics(
         Codebase $codebase,
-        TTemplateKeyOf|TTemplateValueOf|TTemplateIndexedAccess $template_of,
+        TTemplateKeyOf|TTemplateValueOf|TTemplateIndexedAccess|TKeyOf|TValueOf $template_of,
         Union $bound,
         array $narrowed_atomics,
     ): array {
@@ -1124,6 +1122,11 @@ final class AssertionReconciler extends Reconciler
 
         if ($narrowed_bound->getId() === $bound->getId()) {
             return [$template_of];
+        }
+
+        // a narrowed key-of or value-of properties-of<T> keeps standing for T
+        if ($template_of instanceof TKeyOf || $template_of instanceof TValueOf) {
+            return [TemplateKeyOrValueOf::withBound($template_of, $narrowed_bound)];
         }
 
         // a narrowed T[K] is one of the narrowed values of T
@@ -1172,8 +1175,10 @@ final class AssertionReconciler extends Reconciler
      * key-of<T>, value-of<T> and T[K] are reconciled as their bound, then the part of the result within that bound
      * becomes key-of<T> or value-of<T> again, with T narrowed to it, or stays T[K] if it isn't narrowed
      *
-     * @param non-empty-array<string, array{TTemplateKeyOf|TTemplateValueOf|TTemplateIndexedAccess, Union}>
-     *     $template_key_or_value_of_bounds
+     * @param non-empty-array<
+     *     string,
+     *     array{TTemplateKeyOf|TTemplateValueOf|TTemplateIndexedAccess|TKeyOf|TValueOf, Union}
+     * > $template_key_or_value_of_bounds
      */
     private static function restoreTemplateKeyOrValueOf(
         Codebase $codebase,
@@ -1599,12 +1604,14 @@ final class AssertionReconciler extends Reconciler
                 $assertion instanceof IsLooselyEqual,
             );
 
-            // a key or a value of the bound of T can be one of key-of<T> or value-of<T>
+            // a key or a value of the bound of T can be one of key-of<T> or value-of<T>, and the same for
+            // key-of<properties-of<T>> and value-of<properties-of<T>>
             if (!$intersection_type
-                && ($new_type_part instanceof TTemplateKeyOf || $new_type_part instanceof TTemplateValueOf)
-                && ($bound = $new_type_part instanceof TTemplateKeyOf
-                    ? TKeyOf::getArrayKeyType($new_type_part->as)
-                    : TValueOf::getValueType($new_type_part->as, $codebase)) !== null
+                && ($new_type_part instanceof TTemplateKeyOf
+                    || $new_type_part instanceof TTemplateValueOf
+                    || $new_type_part instanceof TKeyOf
+                    || $new_type_part instanceof TValueOf)
+                && ($bound = TemplateKeyOrValueOf::getBound($new_type_part, $codebase)) !== null
                 && ($overlap = Type::intersectUnionTypes($existing_var_type, $bound, $codebase)) !== null
                 && !$overlap->isNever()
             ) {
@@ -1713,13 +1720,7 @@ final class AssertionReconciler extends Reconciler
      */
     private static function getJuggledBound(Codebase $codebase, Atomic $new_type_part, Union $existing_var_type): array
     {
-        if (!$new_type_part instanceof TTemplateKeyOf && !$new_type_part instanceof TTemplateValueOf) {
-            return [$new_type_part];
-        }
-
-        $bound = $new_type_part instanceof TTemplateKeyOf
-            ? TKeyOf::getArrayKeyType($new_type_part->as)
-            : TValueOf::getValueType($new_type_part->as, $codebase);
+        $bound = TemplateKeyOrValueOf::getBound($new_type_part, $codebase);
 
         if ($bound === null || Type::intersectUnionTypes($existing_var_type, $bound, $codebase) !== null) {
             return [$new_type_part];
@@ -2283,9 +2284,12 @@ final class AssertionReconciler extends Reconciler
 
                     $projection = $parent->getProjection($offset);
 
-                    if ($projection?->isUnknown()) {
+                    if ($projection !== null) {
                         $projections[count($type_params)] = $projection;
-                    } elseif ($check_bounds
+                    }
+
+                    if ($check_bounds
+                        && !$projection?->isUnknown()
                         && !UnionTypeComparator::isContainedBy($codebase, $inferred, reset($type_map))
                     ) {
                         // an argument outside the child's bound: no such child has it

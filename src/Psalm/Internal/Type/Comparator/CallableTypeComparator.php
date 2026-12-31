@@ -8,8 +8,10 @@ use PhpParser\Node\Arg;
 use PhpParser\Node\Expr\Variable;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\MethodComparator;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallableStringResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
@@ -449,7 +451,9 @@ final class CallableTypeComparator
             }
 
             return false;
-        } elseif ($input_type_part instanceof TKeyedArray) {
+        }
+
+        if ($input_type_part instanceof TKeyedArray) {
             if (($expanded_pairs = self::expandUnionBoundClassStringPair($input_type_part)) !== null) {
                 foreach ($expanded_pairs as $pair) {
                     if (!self::isNotExplicitlyCallableTypeCallable(
@@ -680,10 +684,15 @@ final class CallableTypeComparator
                 : $codebase->methods->getClassLikeStorageForMethod($declaring_method_id);
 
             $static_class = $method_id->fq_class_name;
+            $static_class_storage = $codebase->classlike_storage_provider->get($static_class);
             // `self` is the class the method appears in: the one using the trait, for a trait method
-            $self_class = ($codebase->methods->getAppearingMethodId($method_id) ?? $declaring_method_id)
-                ->fq_class_name;
-            $exact_static = $exact_static || $codebase->classlike_storage_provider->get($static_class)->final;
+            $self_class = $is_pseudo_method
+                ? MethodComparator::getSelfStorage($codebase, $declaring_class_storage, $static_class_storage)->name
+                : ($codebase->methods->getAppearingMethodId($method_id) ?? $declaring_method_id)->fq_class_name;
+            $exact_static = $exact_static || $static_class_storage->final;
+            $self_parent_class = $codebase->classlike_storage_provider->has($self_class)
+                ? $codebase->classlike_storage_provider->get($self_class)->parent_class
+                : null;
 
             $return_type = $method_storage->return_type
                 ? TypeExpander::expandUnion(
@@ -691,7 +700,7 @@ final class CallableTypeComparator
                     $method_storage->return_type,
                     $self_class,
                     $static_class,
-                    null,
+                    $self_parent_class,
                     true,
                     false,
                     $exact_static,
@@ -780,9 +789,7 @@ final class CallableTypeComparator
                 new Union([$callable]),
                 $self_class,
                 $static_class,
-                $codebase->classlike_storage_provider->has($self_class)
-                    ? $codebase->classlike_storage_provider->get($self_class)->parent_class
-                    : null,
+                $self_parent_class,
                 true,
                 !$keep_conditional_types,
                 $exact_static,
@@ -1316,6 +1323,7 @@ final class CallableTypeComparator
     }
 
     /**
+     * @param lowercase-string&non-falsy-string|null $calling_method_id
      * @return null|'not-callable'|MethodIdentifier
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
@@ -1732,7 +1740,13 @@ final class CallableTypeComparator
 
         return new TCallable(
             $matching_callable->params,
-            $matching_callable->return_type,
+            $matching_callable->return_type === null
+                ? null
+                : FunctionCallReturnTypeFetcher::ignoreFalse(
+                    $codebase,
+                    $function_id,
+                    $matching_callable->return_type,
+                ),
             $codebase->functions->getCallMapFunctionCapabilities(
                 $statements_analyzer,
                 $codebase,
