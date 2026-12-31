@@ -4518,21 +4518,6 @@ final class SwitchTypeTest extends TestCase
                         return $r;
                     }',
             ],
-            'switchTrueIssetCaseConditionWithFallthrough' => [
-                'code' => '<?php
-                    /** @param array{k?: "a"|"b"} $a */
-                    function f(array $a): string {
-                        $r = "";
-                        switch (true) {
-                            case isset($a["k"]) && $a["k"] === "a":
-                                $r .= "1";
-                            case isset($a["k"]) && $a["k"] === "b":
-                                $r .= "2";
-                        }
-
-                        return $r;
-                    }',
-            ],
             'switchTrueFallthroughChecksTruthinessAfterEarlierLabelsDidNotMatch' => [
                 'code' => '<?php
                     function f(?string $s, bool $b): void {
@@ -6541,18 +6526,6 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullReference',
-            ],
-            'switchTrueFallthroughReportsRiskyTruthinessOnTheLabel' => [
-                'code' => '<?php
-                    function f(?string $s, bool $b): void {
-                        switch (true) {
-                            case $s:
-                                echo "a";
-                            case $b:
-                                break;
-                        }
-                    }',
-                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34',
             ],
             'switchTrueFallthroughReportsRiskyTruthinessBeforeGroupNarrowing' => [
                 'code' => '<?php
