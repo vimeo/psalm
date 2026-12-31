@@ -3010,24 +3010,54 @@ final class TypeAnnotationTest extends TestCase
                             }
                         }
 
+                        /** @psalm-assert !value-of<Price> $value */
+                        public function isNoAmount(mixed $value): void {
+                            if (is_array($value)) {
+                                throw new Exception();
+                            }
+                        }
+
                         /** @psalm-assert-if-true Price $value */
                         public function is(mixed $value): bool {
                             return is_array($value);
+                        }
+
+                        /** @psalm-assert-if-true value-of<Price> $value */
+                        public function isAmount(mixed $value): bool {
+                            return is_array($value);
+                        }
+
+                        /** @psalm-assert-if-true Price|int $value */
+                        public function isPriceOrInt(mixed $value): bool {
+                            return is_array($value) || is_int($value);
                         }
                     }
 
                     function f(Checks $checks, int|array $value): int {
                         $checks->isNot($value);
+                        $checks->isNoAmount($value);
 
                         return is_int($value) ? $value : 0;
                     }
 
                     function g(Checks $checks, int|string $value): string {
-                        if (!$checks->is($value)) {
+                        if (!$checks->is($value) || !$checks->isAmount($value)) {
                             return (string) $value;
                         }
 
                         return "price";
+                    }
+
+                    function h(Checks $checks, int|string $value): int {
+                        if ($checks->is($value)) {
+                            return 0;
+                        }
+
+                        if ($checks->isPriceOrInt($value)) {
+                            return is_string($value) ? 1 : $value;
+                        }
+
+                        return strlen($value);
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['InvalidTypeImport'],
