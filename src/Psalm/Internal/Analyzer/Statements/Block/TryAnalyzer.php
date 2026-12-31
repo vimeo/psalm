@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -1228,7 +1229,16 @@ final class TryAnalyzer
         $finally_assigned_var_ids = $finally_context->assigned_var_ids
             + $finally_context->possibly_assigned_var_ids;
 
-        if ($finally_assigned_var_ids !== []) {
+        // the finally does not know, and so does not mark as changed, a property only narrowed in the try: a call that
+        // may write it leaves another mark, unless it is static
+        if ($finally_assigned_var_ids !== []
+            || array_any(
+                $context->vars_in_scope,
+                static fn(Union $_, string $var_id): bool => isset($finally_context->parent_remove_vars[$var_id])
+                    || (!isset($finally_scope->vars_in_scope[$var_id])
+                        && ($finally_context->parent_remove_vars !== [] || str_contains($var_id, '::'))),
+            )
+        ) {
             self::analyzeFinallyAgain($statements_analyzer, $finally, $post_try_context);
         }
 
@@ -1297,7 +1307,14 @@ final class TryAnalyzer
             ? null
             : array_intersect_key($finally_context->vars_in_scope, $finally_context->assigned_var_ids);
 
-        foreach ($finally_assigned_var_ids as $var_id => $_) {
+        // a property a call in the finally may have written holds what the finally narrows it to after the call
+        $finally_changed_var_ids = array_diff_assoc(
+            $post_try_context->parent_remove_vars,
+            $context->parent_remove_vars,
+        );
+
+        foreach ($finally_assigned_var_ids
+            + array_intersect_key($finally_changed_var_ids, $post_try_context->vars_in_scope) as $var_id => $_) {
             $type_after_finally = $post_try_context->vars_in_scope[$var_id]
                 ?? $finally_context->vars_in_scope[$var_id]
                 ?? null;
@@ -1312,11 +1329,22 @@ final class TryAnalyzer
         $context->possibly_assigned_var_ids += $finally_context->possibly_assigned_var_ids;
 
         // what the finally forgot by assigning its object, array or key isn't known after the try
-        foreach ($context->getItemsForgottenIn(
-            $post_try_context,
-            $context->parent_remove_vars,
-        ) as $forgotten_var_id) {
+        $forgotten_var_ids = $context->getItemsForgottenIn($post_try_context, $context->parent_remove_vars);
+
+        // static properties, superglobals and remembered calls too
+        foreach ($finally_changed_var_ids as $var_id => $_) {
+            if (isset($context->vars_in_scope[$var_id], $post_try_context->vars_possibly_in_scope[$var_id])
+                && !isset($post_try_context->vars_in_scope[$var_id])
+                && (!ExpressionIdentifier::isPlainVarId($var_id) || VariableFetchAnalyzer::isSuperGlobal($var_id))
+            ) {
+                $forgotten_var_ids[] = $var_id;
+            }
+        }
+
+        foreach ($forgotten_var_ids as $forgotten_var_id) {
             $context->remove($forgotten_var_id, false);
+            // forgotten, not unset: the scopes around the try forget it too
+            $context->vars_possibly_in_scope[$forgotten_var_id] = true;
         }
 
         return $finally_context->has_returned;
