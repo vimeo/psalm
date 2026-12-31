@@ -62,6 +62,7 @@ There are two main inspirations for Psalm:
     - [Command line usage](running_psalm/command_line_usage.md)
     - [Caching](running_psalm/caching.md)
     - [Overlay analysis](running_psalm/overlays.md)
+    - [Type report](running_psalm/type_report.md)
     - [Finding out why Psalm is slow](running_psalm/performance.md)
     - [IDE support](running_psalm/language_server.md)
     - [AI agents](running_psalm/ai_agents.md)

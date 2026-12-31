@@ -106,6 +106,7 @@ use Psalm\Node\Expr\BinaryOp\VirtualShiftLeft;
 use Psalm\Node\Expr\BinaryOp\VirtualShiftRight;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualAssign;
+use Psalm\Plugin\EventHandler\Event\AfterAssignmentAnalysisEvent;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
@@ -688,6 +689,8 @@ final class AssignmentAnalyzer
 
             $context->inside_assignment = $was_in_assignment;
 
+            self::dispatchAfterAssignmentAnalysis($statements_analyzer, $assign_var, $assigned_type, $context);
+
             if ($loop_var_id !== null && $context->loop_scope !== null) {
                 if ($is_unchanged_by_loop && isset($context->vars_in_scope[$loop_var_id])) {
                     $context->loop_scope->pass_assigned_types[$loop_var_id] = $context->vars_in_scope[$loop_var_id];
@@ -732,7 +735,7 @@ final class AssignmentAnalyzer
         $statements_analyzer->node_data->markEvaluated($keys);
 
         try {
-            return self::analyzeAfterTheKeys(
+            $assigned_type = self::analyzeAfterTheKeys(
                 $statements_analyzer,
                 $assign_var,
                 $assign_value,
@@ -745,9 +748,28 @@ final class AssignmentAnalyzer
                 false,
                 $doc_comment_analysis,
             );
+
+            self::dispatchAfterAssignmentAnalysis($statements_analyzer, $assign_var, $assigned_type, $context);
+
+            return $assigned_type;
         } finally {
             $context->inside_assignment = $was_in_assignment;
             $statements_analyzer->node_data->unmarkEvaluated($keys);
+        }
+    }
+
+    private static function dispatchAfterAssignmentAnalysis(
+        StatementsAnalyzer $statements_analyzer,
+        Expr $target,
+        ?Union $assigned_type,
+        Context $context,
+    ): void {
+        $event_dispatcher = $statements_analyzer->codebase->config->eventDispatcher;
+
+        if ($event_dispatcher->after_assignment_checks !== []) {
+            $event_dispatcher->dispatchAfterAssignmentAnalysis(
+                new AfterAssignmentAnalysisEvent($target, $assigned_type, $context, $statements_analyzer),
+            );
         }
     }
 
@@ -2580,6 +2602,8 @@ final class AssignmentAnalyzer
 
         $context->vars_in_scope[$lhs_var_id] =
             $context->vars_in_scope[$lhs_var_id]->addParentNodes([$lhs_node->id => $lhs_node]);
+
+        self::dispatchAfterAssignmentAnalysis($statements_analyzer, $stmt->var, null, $context);
 
         // The assignment expression itself evaluates to the referenced value.
         if ($from_stmt === null && isset($context->vars_in_scope[$lhs_var_id])) {

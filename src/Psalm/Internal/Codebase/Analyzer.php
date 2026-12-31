@@ -45,6 +45,7 @@ use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\WorkerDataInterface;
 use Psalm\Progress\Phase;
 use Psalm\Progress\Progress;
 use Psalm\Storage\Capabilities;
@@ -118,6 +119,7 @@ use const PHP_INT_MAX;
  *      mutable_classes: array<string, CapabilitySet>,
  *      used_traits: array<lowercase-string, true>,
  *      issue_handlers: array{type: string, index: int, count: int}[],
+ *      plugin_data: array<class-string<WorkerDataInterface>, array>,
  *      perf?: WorkerPerf,
  * }
  */
@@ -738,6 +740,8 @@ final class Analyzer
         }
 
         $this->file_maps = $pool_data['file_maps'] + $this->file_maps;
+
+        $codebase->config->eventDispatcher->mergeWorkerData($pool_data['plugin_data']);
     }
 
     /**

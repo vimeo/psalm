@@ -247,7 +247,7 @@ final class NullsafeAnalyzer
      *
      * @psalm-capabilities read-props
      */
-    private static function getReceiverOfLink(PhpParser\Node\Expr $link): ?PhpParser\Node\Expr
+    public static function getReceiverOfLink(PhpParser\Node\Expr $link): ?PhpParser\Node\Expr
     {
         if ($link instanceof PhpParser\Node\Expr\MethodCall
             || $link instanceof PhpParser\Node\Expr\PropertyFetch

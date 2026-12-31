@@ -71,7 +71,8 @@ final class ShutdownAnalyzerTask implements Task
             'property_writes'                            => PropertyWrites::getAll(),
             'mutable_classes'                            => $codebase->analyzer->mutable_classes,
             'used_traits'                                => $analyzer->used_traits,
-            'issue_handlers'                             => $codebase->config->getIssueHandlerSuppressions()
+            'issue_handlers'                             => $codebase->config->getIssueHandlerSuppressions(),
+            'plugin_data'                                => $codebase->config->eventDispatcher->getWorkerData(),
         ] + ($perf !== null ? ['perf' => $perf] : []);
         // @codingStandardsIgnoreEnd
     }

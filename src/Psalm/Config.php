@@ -77,6 +77,7 @@ use Psalm\Plugin\PluginFileReadsInterface;
 use Psalm\Plugin\PluginFixableIssuesInterface;
 use Psalm\Plugin\PluginInterface;
 use Psalm\Plugin\Shepherd;
+use Psalm\Plugin\TypeReporter;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
 use Psalm\Type\TaintKind;
@@ -746,6 +747,13 @@ final class Config
      * @internal
      */
     public bool $report_to_shepherd = false;
+
+    /**
+     * The file Plugin\TypeReporter writes the inferred types to
+     *
+     * @internal
+     */
+    public ?string $type_report_path = null;
 
     /**
      * @internal
@@ -2957,6 +2965,12 @@ final class Config
             // the analysed project's autoloader may map Psalm\ to another installation of Psalm
             self::requirePath(__DIR__ . '/Plugin/Shepherd.php');
             $socket->registerHooksFromClass(Shepherd::class);
+        }
+
+        if ($this->type_report_path !== null) {
+            self::requirePath(__DIR__ . '/Plugin/TypeReporter.php');
+            TypeReporter::start($codebase);
+            $socket->registerHooksFromClass(TypeReporter::class);
         }
     }
 

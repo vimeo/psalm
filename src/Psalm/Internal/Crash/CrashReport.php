@@ -15,6 +15,7 @@ use Psalm\Internal\FileChangedDuringRunException;
 use Psalm\Internal\Fork\TaskCrashedException;
 use Psalm\Internal\VersionUtils;
 use Psalm\Plugin\Shepherd;
+use Psalm\Plugin\TypeReporter;
 use ReflectionClass;
 use RuntimeException;
 use Symfony\Component\Filesystem\Path;
@@ -136,7 +137,10 @@ final readonly class CrashReport
         $handler = $this->context->handler;
         if ($handler === null) {
             $this->plugin_package = $this->guessPluginPackage();
-        } elseif ($handler === Shepherd::class || str_starts_with($handler, 'Psalm\\Internal\\')) {
+        } elseif ($handler === Shepherd::class
+            || $handler === TypeReporter::class
+            || str_starts_with($handler, 'Psalm\\Internal\\')
+        ) {
             // a hook that Config::initializePlugins() registers threw: no plugin did, even one around it in the trace
             $this->context->hook = null;
             $this->context->handler = null;

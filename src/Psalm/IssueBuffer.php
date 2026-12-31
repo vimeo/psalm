@@ -141,6 +141,9 @@ final class IssueBuffer
     /** @var array<int, bool> whether each recording level is the one of a trial analysis */
     private static array $trial_recording_levels = [];
 
+    /** How many of the recording levels were started by startDiscardedRecording() */
+    private static int $discarded_recording_count = 0;
+
     /** How many of the recording levels were started by startUnrepeatedRecording() */
     private static int $unrepeated_recording_count = 0;
 
@@ -1936,6 +1939,7 @@ final class IssueBuffer
         self::$recording_level = 0;
         self::$recorded_issues = [];
         self::$trial_recording_levels = [];
+        self::$discarded_recording_count = 0;
         self::$unrepeated_recording_count = 0;
         self::$raised_issue_keys = [];
     }
@@ -1990,6 +1994,7 @@ final class IssueBuffer
     public static function startDiscardedRecording(bool $is_trial = false): array
     {
         self::startRecording($is_trial);
+        ++self::$discarded_recording_count;
 
         return FileManipulationBuffer::getEdits();
     }
@@ -2003,7 +2008,19 @@ final class IssueBuffer
     {
         self::clearRecordingLevel();
         self::stopRecording();
+        --self::$discarded_recording_count;
         FileManipulationBuffer::restoreEdits($edits_before);
+    }
+
+    /**
+     * Whether the code is analysed in passing, e.g. in a context it doesn't run in: what is found of it is dropped
+     *
+     * @internal
+     * @psalm-capabilities read-globals
+     */
+    public static function isRecordingDiscarded(): bool
+    {
+        return self::$discarded_recording_count > 0;
     }
 
     /**

@@ -15,6 +15,9 @@ Run Psalm on the PHP version CI uses: a Psalm installed in a tool directory (`to
 | `json` | every field of every issue, `taint_trace` included |
 
 - `--report=FILE.json` writes a JSON report next to the normal output, for `scripts/summary.php`.
+- `--type-report=FILE.jsonl` writes the types Psalm infers for assignments, calls, property reads and return values,
+  one per line. The same code gives the same file: compare the files of two runs to see which types a change to the
+  code, a plugin or a stub affects. Format: `docs/running_psalm/type_report.md`.
 - `--no-taint-analysis` is faster while iterating. Some type issues are only reported with taint analysis on, so
   the final run goes without it.
 - `--stats` (with `--output-format=console`) prints the share of expressions with a known type per file: typing
@@ -38,4 +41,4 @@ Run Psalm on the PHP version CI uses: a Psalm installed in a tool directory (`to
 - `--timeout=SECONDS` stops the run at the limit and exits `124`, with the issues of the files it analysed
   and no unused-code or taint issues. Only a file a worker analyses is interrupted: a hang is not with one
   thread, on Windows, without `pcntl` or `posix`, or with no more files than threads. Can't be combined with
-  `--init`, `--set-baseline`, `--update-baseline` or `--alter`.
+  `--init`, `--set-baseline`, `--update-baseline`, `--type-report` or `--alter`.

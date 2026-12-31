@@ -30,6 +30,7 @@ use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Stubs\Generator\StubsGenerator;
 use Psalm\Internal\Testing\TestRun;
+use Psalm\Internal\TypeReport\TypeReport;
 use Psalm\Internal\VersionUtils;
 use Psalm\IssueBuffer;
 use Psalm\Progress\DebugProgress;
@@ -91,6 +92,7 @@ use function realpath;
 use function setlocale;
 use function sort;
 use function str_starts_with;
+use function strcasecmp;
 use function strlen;
 use function strval;
 use function trim;
@@ -173,6 +175,7 @@ final class Psalm
         'plugin:',
         'report:',
         'report-show-info::',
+        'type-report:',
         'root:',
         'set-baseline::',
         'show-info::',
@@ -530,6 +533,8 @@ final class Psalm
             exit(1);
         }
 
+        $config->type_report_path = self::getTypeReportPath($options, $report_file_paths);
+
         $project_analyzer = ProjectBootstrap::createProjectAnalyzer(
             $options,
             $config,
@@ -839,6 +844,7 @@ final class Psalm
             'find-references-to',
             'generate-stubs',
             'generate-json-map',
+            'type-report',
             'dump-taint-graph',
             'test',
         ];
@@ -1324,6 +1330,69 @@ final class Psalm
             : 'Baseline unchanged: no fixed issues to remove') . PHP_EOL . PHP_EOL);
 
         return $issue_baseline;
+    }
+
+    /**
+     * @param array<string> $report_file_paths
+     * @return ?string the absolute path of the file that `--type-report=PATH` asks for
+     */
+    private static function getTypeReportPath(array $options, array $report_file_paths): ?string
+    {
+        $path = $options['type-report'] ?? null;
+
+        if ($path === null) {
+            return null;
+        }
+
+        if (!is_string($path)) {
+            fwrite(STDERR, '--type-report takes one path' . PHP_EOL);
+            exit(1);
+        }
+
+        $path = self::resolveOutputPath($path);
+        $error = TypeReport::getPathError($path);
+
+        $other_paths = ['report' => $report_file_paths];
+
+        foreach (['generate-json-map', 'generate-stubs', 'dump-taint-graph'] as $option) {
+            if (isset($options[$option]) && is_string($options[$option])) {
+                $other_paths[$option] = [$options[$option]];
+            }
+        }
+
+        foreach ($other_paths as $option => $paths) {
+            foreach ($paths as $other_path) {
+                // names that only differ in case are the same file on most macOS and Windows disks
+                if (strcasecmp(self::resolveOutputPath($other_path), $path) === 0) {
+                    $error = '--' . $option . ' writes to the same file';
+                }
+            }
+        }
+
+        if ($error !== null) {
+            fwrite(STDERR, 'Cannot write the type report: ' . $error . PHP_EOL);
+            exit(1);
+        }
+
+        return $path;
+    }
+
+    /**
+     * The path as the file system knows it, whether the file exists or not
+     */
+    private static function resolveOutputPath(string $path): string
+    {
+        // not normalised: `..` after a symlink is the directory above its target
+        $path = Path::isAbsolute($path) ? $path : (string) getcwd() . DIRECTORY_SEPARATOR . $path;
+        $real_path = realpath($path);
+
+        if ($real_path !== false) {
+            return $real_path;
+        }
+
+        $directory = realpath(dirname($path));
+
+        return $directory !== false ? $directory . DIRECTORY_SEPARATOR . basename($path) : $path;
     }
 
     private static function storeTypeMap(Providers $providers, Config $config, string $type_map_location): void
@@ -2037,6 +2106,10 @@ final class Psalm
 
             --report-show-info[=BOOLEAN]
                 Whether the report should include non-errors in its output (defaults to true)
+
+            --type-report=PATH
+                Write the types Psalm infers for assignments, calls, property reads and return values to PATH, as
+                JSON Lines. The same code gives the same file, so that two runs can be compared.
 
         Caching:
             --consolidate-cache

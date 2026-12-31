@@ -10,6 +10,7 @@ use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Plugin\EventHandler\AddCallTaintsInterface;
 use Psalm\Plugin\EventHandler\AddTaintsInterface;
 use Psalm\Plugin\EventHandler\AfterAnalysisInterface;
+use Psalm\Plugin\EventHandler\AfterAssignmentAnalysisInterface;
 use Psalm\Plugin\EventHandler\AfterClassLikeAnalysisInterface;
 use Psalm\Plugin\EventHandler\AfterClassLikeExistenceCheckInterface;
 use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
@@ -29,6 +30,7 @@ use Psalm\Plugin\EventHandler\ClassFilePathProviderInterface;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterAnalysisEvent;
+use Psalm\Plugin\EventHandler\Event\AfterAssignmentAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeExistenceCheckEvent;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
@@ -48,6 +50,7 @@ use Psalm\Plugin\EventHandler\Event\StringInterpreterEvent;
 use Psalm\Plugin\EventHandler\RemoveCallTaintsInterface;
 use Psalm\Plugin\EventHandler\RemoveTaintsInterface;
 use Psalm\Plugin\EventHandler\StringInterpreterInterface;
+use Psalm\Plugin\EventHandler\WorkerDataInterface;
 use Psalm\Type\Atomic\TLiteralString;
 use Throwable;
 
@@ -102,6 +105,20 @@ final class EventDispatcher
      * @var list<class-string<AfterExpressionAnalysisInterface>>
      */
     public array $after_expression_checks = [];
+
+    /**
+     * Static methods to be called after a value was assigned to a target
+     *
+     * @var list<class-string<AfterAssignmentAnalysisInterface>>
+     */
+    public array $after_assignment_checks = [];
+
+    /**
+     * The handlers that collect data in the worker processes
+     *
+     * @var list<class-string<WorkerDataInterface>>
+     */
+    private array $worker_data_handlers = [];
 
     /**
      * Static methods to be called before statement checks are processed
@@ -252,6 +269,14 @@ final class EventDispatcher
 
         if (is_subclass_of($class, AfterExpressionAnalysisInterface::class)) {
             $this->after_expression_checks[] = $class;
+        }
+
+        if (is_subclass_of($class, AfterAssignmentAnalysisInterface::class)) {
+            $this->after_assignment_checks[] = $class;
+        }
+
+        if (is_subclass_of($class, WorkerDataInterface::class)) {
+            $this->worker_data_handlers[] = $class;
         }
 
         if (is_subclass_of($class, BeforeStatementAnalysisInterface::class)) {
@@ -628,6 +653,61 @@ final class EventDispatcher
             }
         }
         return null;
+    }
+
+    public function dispatchAfterAssignmentAnalysis(AfterAssignmentAnalysisEvent $event): void
+    {
+        foreach ($this->after_assignment_checks as $handler) {
+            try {
+                if (Perf\Collector::$enabled) {
+                    Perf\Collector::timed(
+                        [$handler, 'afterAssignmentAnalysis'],
+                        $event,
+                        $handler,
+                        'AfterAssignmentAnalysis',
+                    );
+                } else {
+                    $handler::afterAssignmentAnalysis($event);
+                }
+            } catch (Throwable $e) {
+                CrashContext::recordHook($e, AfterAssignmentAnalysisInterface::class, $handler);
+                throw $e;
+            }
+        }
+    }
+
+    /**
+     * @return array<class-string<WorkerDataInterface>, array>
+     */
+    public function getWorkerData(): array
+    {
+        $data = [];
+
+        foreach ($this->worker_data_handlers as $handler) {
+            try {
+                $data[$handler] = $handler::getWorkerData();
+            } catch (Throwable $e) {
+                CrashContext::recordHook($e, WorkerDataInterface::class, $handler);
+                throw $e;
+            }
+        }
+
+        return $data;
+    }
+
+    /**
+     * @param array<class-string<WorkerDataInterface>, array> $data
+     */
+    public function mergeWorkerData(array $data): void
+    {
+        foreach ($data as $handler => $handler_data) {
+            try {
+                $handler::mergeWorkerData($handler_data);
+            } catch (Throwable $e) {
+                CrashContext::recordHook($e, WorkerDataInterface::class, $handler);
+                throw $e;
+            }
+        }
     }
 
     public function dispatchAfterAnalysis(AfterAnalysisEvent $event): void

@@ -1535,6 +1535,22 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Consuming the generator a generator closure returns runs its body
+     *
+     * @psalm-capabilities read-props
+     */
+    public function bindGenerators(Union $return_type): Union
+    {
+        return IterationPurity::bindGenerators(
+            $return_type,
+            self::getClosurePurity(
+                $this->inferred_capabilities & ~Capabilities::READ_PROPS,
+                $this->used_purity_templates,
+            ),
+        );
+    }
+
+    /**
      * Gives the closure the type its body shows: what it returns, does and leaves in the variables it captured by
      * reference
      *
@@ -1647,16 +1663,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             // enclosing scopes it relies on
             $closure_purity = self::getClosurePurity($this->inferred_capabilities, $this->used_purity_templates);
 
-            // consuming the generator a generator closure returns runs its body; the generator
-            // is a new one at every call
+            // the generator is a new one at every call
             if ($storage->has_yield && $new_closure_return_type !== null) {
-                $new_closure_return_type = IterationPurity::bindGenerators(
-                    $new_closure_return_type,
-                    self::getClosurePurity(
-                        $this->inferred_capabilities & ~Capabilities::READ_PROPS,
-                        $this->used_purity_templates,
-                    ),
-                )->setProperties(['reference_free' => true]);
+                $new_closure_return_type = $this->bindGenerators($new_closure_return_type)
+                    ->setProperties(['reference_free' => true]);
             }
 
             $function->setAttribute(
