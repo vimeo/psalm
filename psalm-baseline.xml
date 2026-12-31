@@ -74,9 +74,6 @@
     <InvalidOperand>
       <code><![CDATA[$issues_at_level[$issue_level][$issue_type] += 100 / $counted_types]]></code>
     </InvalidOperand>
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[$suggested_dir]]></code>
-    </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Config/FileFilter.php">
     <RiskyTruthyFalsyComparison>
