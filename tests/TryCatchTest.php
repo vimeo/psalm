@@ -3394,7 +3394,38 @@ final class TryCatchTest extends TestCase
                      */
                     function template(EngineException $e): void {
                         throw $e;
+                    }
+
+                    /**
+                     * @template T of EngineException
+                     * @param T&Marker $e
+                     */
+                    function markedTemplate(object $e): void {
+                        throw $e;
+                    }
+
+                    function unknown(Marker $marker): void {
+                        if ($marker instanceof Vendor\BuildException) {
+                            throw $marker;
+                        }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'MissingDependency'],
+            ],
+            'exceptionWhoseUnknownParentIsNamedByALaterAliasIsThrownAndCaught' => [
+                'code' => '<?php
+                    class EngineException extends BuildAlias {}
+                    class ParserException extends EngineException {}
+
+                    function f(): void {
+                        try {
+                            throw new ParserException();
+                        } catch (EngineException $e) {
+                            throw $e;
+                        }
+                    }
+
+                    class_alias("Vendor\BuildException", "BuildAlias");',
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedClass', 'MissingDependency'],
             ],
@@ -5329,6 +5360,21 @@ final class TryCatchTest extends TestCase
 
                     /** @param A&Failure $e */
                     function f(A $e): void {
+                        throw $e;
+                    }',
+                'error_message' => 'InvalidThrow',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
+            ],
+            'intersectionWithATemplateOfAClassWhoseParentsAreKnownIsNoThrowable' => [
+                'code' => '<?php
+                    class EngineException extends Vendor\BuildException {}
+                    class A {}
+
+                    /**
+                     * @template T of A
+                     * @param EngineException&T $e
+                     */
+                    function f(object $e): void {
                         throw $e;
                     }',
                 'error_message' => 'InvalidThrow',

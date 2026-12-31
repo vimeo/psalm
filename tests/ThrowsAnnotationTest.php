@@ -650,7 +650,7 @@ final class ThrowsAnnotationTest extends TestCase
         $this->assertSame(
             [
                 'InvalidThrow 13: Class supplied for @throws NotThrowable does not implement Throwable',
-                'InvalidThrow 17: Class supplied for @throws NotThrowable&Failure does not implement Throwable',
+                'InvalidThrow 20: Class supplied for @throws NotThrowable&Failure does not implement Throwable',
             ],
             $this->analyzeThrows('<?php
                 class EngineException extends Vendor\BuildException {}
@@ -668,10 +668,15 @@ final class ThrowsAnnotationTest extends TestCase
                  */
                 function run(): void {}
 
+                /** @throws Marker&Vendor\Gone */
+                function runUnknown(): void {}
+
                 /** @throws NotThrowable&Failure */
                 function runAll(): void {}
 
-                interface Failure extends Vendor\Failure {}'),
+                interface Failure extends Vendor\Failure {}
+
+                interface Marker {}'),
         );
     }
 

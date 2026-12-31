@@ -94,10 +94,7 @@ final class ThrowAnalyzer
 
                 $bound_type = $throw_type_part;
 
-                while ($bound_type instanceof TTemplateParam
-                    && !$bound_type->extra_types
-                    && $bound_type->as->isSingleAtomic()
-                ) {
+                while ($bound_type instanceof TTemplateParam && !$bound_type->extra_types) {
                     $bound_type = $bound_type->as->getSingleAtomic();
                 }
 
@@ -113,7 +110,7 @@ final class ThrowAnalyzer
 
                 if (!UnionTypeComparator::isContainedBy($codebase, $throw_type_candidate, $exception_type)) {
                     // a parent that does not exist is reported where the class is named, and may well be a Throwable
-                    if ($codebase->classlikes->mayBeUnknownThrowable($bound_type)) {
+                    if ($codebase->classlikes->mayBeUnknownThrowable($throw_type_part)) {
                         continue;
                     }
 
