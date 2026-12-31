@@ -4160,9 +4160,48 @@ final class BinaryOperationTest extends TestCase
                         /** @psalm-check-type-exact $product = int */;
                         $with_number = $flag + $number;
                         /** @psalm-check-type-exact $with_number = float|int */;
+                    }
+
+                    /** @param 2|true $literal */
+                    function literal($literal): int {
+                        $sum = $literal + 3;
+                        /** @psalm-check-type-exact $sum = int */;
+                        return $sum;
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand'],
+            ],
+            'falseAndNullWithABoolGiveAnInt' => [
+                'code' => '<?php
+                    /** @param float|false $float_or_false */
+                    function f($float_or_false, ?float $nullable, bool $flag): void {
+                        $sum = $float_or_false + $flag;
+                        /** @psalm-check-type-exact $sum = float|int */;
+                        $difference = $flag - $nullable;
+                        /** @psalm-check-type-exact $difference = float|int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand', 'PossiblyFalseOperand', 'PossiblyNullOperand'],
+            ],
+            'incrementOfABoolGivesNoInt' => [
+                'code' => '<?php
+                    /** @param "a"|bool $letter_or_bool */
+                    function increment($letter_or_bool): string|bool {
+                        $letter_or_bool++;
+                        return $letter_or_bool;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand', 'StringIncrement'],
+                'php_version' => '8.0',
+            ],
+            'constantOfABoolAndAnIntIsAnInt' => [
+                'code' => '<?php
+                    class A {
+                        const SUM = true + 1;
+                    }
+                    $sum = A::SUM;',
+                'assertions' => ['$sum===' => 'int'],
+                'ignored_issues' => ['InvalidOperand'],
             ],
             'literalNumericStringsAreComputedAsNumbers' => [
                 'code' => <<<'PHP'
@@ -7385,6 +7424,15 @@ final class BinaryOperationTest extends TestCase
                     $a = false;
                     $a++;',
                 'error_message' => 'FalseOperand',
+            ],
+            'incrementOfABoolIsNotAnInt' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidOperand */
+                    function increment(bool $flag): int {
+                        $flag++;
+                        return $flag;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'trueIncrement' => [
                 'code' => '<?php
