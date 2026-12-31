@@ -9,6 +9,7 @@ use PhpParser\Node\Expr;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
@@ -1502,10 +1503,30 @@ final class ArrayFetchAnalyzer
 
                 $has_array_access = true;
 
+                $object_accepts_offset = false;
+
+                if (!$in_assignment) {
+                    $object_key_type = ForeachAnalyzer::getArrayAccessKeyType($type, $codebase);
+
+                    if ($object_key_type !== null
+                        && array_any(
+                            self::replaceTemplatesWithBounds($offset_type)->getAtomicTypes(),
+                            static fn(Atomic $offset_atomic_type): bool => UnionTypeComparator::isContainedBy(
+                                $codebase,
+                                new Union([$offset_atomic_type]),
+                                $object_key_type,
+                            ),
+                        )
+                    ) {
+                        $object_accepts_offset = true;
+                    }
+                }
+
                 // the object may have the item that the arrays before it lack
                 if (!$in_assignment
-                    && self::canBeAnArrayKey($offset_type->getAtomicTypes(), $codebase)
-                    && self::getUncastableOffsetTypes(self::replaceTemplatesWithBounds($offset_type)) === []
+                    && ($object_accepts_offset
+                        || (self::canBeAnArrayKey($offset_type->getAtomicTypes(), $codebase)
+                            && self::getUncastableOffsetTypes(self::replaceTemplatesWithBounds($offset_type)) === []))
                 ) {
                     if ($expected_offset_types !== []
                         && !$has_valid_expected_offset
