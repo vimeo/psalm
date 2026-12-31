@@ -788,13 +788,13 @@ final class InstancePropertyFetchAnalyzer
         $declared_nullable = $declared_type !== null
             && ($declared_type->isNullable() || ($declared_type->hasTemplate() && !$stmt_type->hasTemplate()));
 
+        // null accepts an item where the property accepts the array it makes
+        $written_type = $stmt_type->isNull() ? $declared_type ?? Type::getMixed() : $stmt_type;
+
         if ($context->inside_isset
             // writing an offset creates an uninitialized property that accepts an array, unless it is readonly
             || ($in_assignment
-                && ($stmt_type->hasArray()
-                    || $stmt_type->hasIterable()
-                    || $stmt_type->hasMixed()
-                    || ($stmt_type->isNull() && $declared_type?->hasArray() === true))
+                && ($written_type->hasArray() || $written_type->hasIterable() || $written_type->hasMixed())
                 && $property_storage?->native_readonly === false
             )
             || ($context->inside_assignment && $stmt_type->isNullable() && $declared_nullable)
