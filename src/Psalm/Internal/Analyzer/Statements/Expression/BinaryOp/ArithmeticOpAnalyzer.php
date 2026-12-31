@@ -1074,10 +1074,14 @@ final class ArithmeticOpAnalyzer
             return false;
         }
 
-        // a string that may be numeric gives a number too. The string of an array key is left out: PHP turns the
-        // integer-like keys into ints
-        if (($left_type_part->isNumericType() || (!$is_left_key && self::mayBeNumericString($left_type_part)))
-            && ($right_type_part->isNumericType() || (!$is_right_key && self::mayBeNumericString($right_type_part)))
+        // a bool and a string that may be numeric give a number too. The string of an array key is left out: PHP turns
+        // the integer-like keys into ints
+        if (($left_type_part->isNumericType()
+                || $left_type_part instanceof TBool
+                || (!$is_left_key && self::mayBeNumericString($left_type_part)))
+            && ($right_type_part->isNumericType()
+                || $right_type_part instanceof TBool
+                || (!$is_right_key && self::mayBeNumericString($right_type_part)))
         ) {
             $result_type = Type::combineUnionTypes(
                 self::getResultOfNumbers(
@@ -1240,7 +1244,8 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
-     * The result for two numbers that are not both ints: at least one is a float or a string that may be numeric
+     * The result for two numbers that are not both ints: at least one is a float, a string that may be numeric or a
+     * bool, which PHP computes with as with the int 0 or 1
      */
     private static function getResultOfNumbers(
         ?Context $context,
@@ -1252,14 +1257,17 @@ final class ArithmeticOpAnalyzer
     ): Union {
         return match (true) {
             self::isBitwiseOperator($parent) => Type::getInt(),
-            self::isIntegerOperator($parent) => self::getResultOfInts(
-                $context,
-                $left,
-                $right,
-                $parent,
-                $left_type_part instanceof TInt ? $left_type_part : new TInt(),
-                $right_type_part instanceof TInt ? $right_type_part : new TInt(),
-            ),
+            self::isIntegerOperator($parent)
+                || (($left_type_part instanceof TInt || $left_type_part instanceof TBool)
+                    && ($right_type_part instanceof TInt || $right_type_part instanceof TBool))
+                => self::getResultOfInts(
+                    $context,
+                    $left,
+                    $right,
+                    $parent,
+                    $left_type_part instanceof TInt ? $left_type_part : new TInt(),
+                    $right_type_part instanceof TInt ? $right_type_part : new TInt(),
+                ),
             $left_type_part instanceof TFloat || $right_type_part instanceof TFloat => Type::getFloat(),
             default => new Union([new TInt(), new TFloat()]),
         };
