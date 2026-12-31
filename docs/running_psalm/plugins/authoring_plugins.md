@@ -17,7 +17,7 @@ php bin/init.php acme/psalm-plugin-foo 'Acme\Psalm\FooPlugin'
 Composer asks for the name and the namespace of your plugin, and renames the template:
 
 ```shell
-composer create-project weirdan/psalm-plugin-skeleton:dev-master psalm-plugin-foo
+composer create-project psalm/plugin-skeleton:dev-master psalm-plugin-foo
 ```
 
 The [README of the template](https://github.com/psalm/psalm-plugin-skeleton#readme) shows how to replace its example with your first stub, test and hook.
