@@ -3422,6 +3422,191 @@ final class ArrayAccessTest extends TestCase
                         /** @psalm-check-type-exact $with_empty = string */;
                     }',
             ],
+            'stringOffsetEliminatesDomNamedNodeMapFromArrayUnion' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap|array<string, int|string> $a */
+                    function keysOfStringOffset(DOMNamedNodeMap|array $a): void {
+                        if (isset($a["x"]) && is_string($a["x"])) {
+                            array_keys($a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'stringOffsetEliminatesIntersectedDomNamedNodeMapFromArrayUnion' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    /** @param (Marker&DOMNamedNodeMap<DOMAttr>)|array<string, int|string> $a */
+                    function keysOfStringOffset(DOMNamedNodeMap|array $a): void {
+                        if (isset($a["x"]) && is_string($a["x"])) {
+                            array_keys($a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'dynamicStringOffsetEliminatesDomNamedNodeMapFromArrayUnion' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap|array<string, int|string> $a */
+                    function keysOfDynamicStringOffset(DOMNamedNodeMap|array $a, string $key): void {
+                        if (isset($a[$key]) && is_string($a[$key])) {
+                            array_keys($a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetAllowsReadingOneOfSeveralOffsetsInDomNamedNodeMapUnion' => [
+                'code' => '<?php
+                    /**
+                     * @param DOMNamedNodeMap|array<string, int|string> $a
+                     * @param "x"|"y" $key
+                     */
+                    function hasStringAtSetOffset(DOMNamedNodeMap|array $a, string $key): bool {
+                        return isset($a[$key]) && is_string($a[$key]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'positionalOrNamedOffsetEliminatesDomNamedNodeMapFromArrayUnion' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap|array<array-key, int|string> $a */
+                    function keysOfPositionalOrNamedOffset(DOMNamedNodeMap|array $a, int|string $key): void {
+                        if (isset($a[$key]) && is_string($a[$key])) {
+                            array_keys($a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'dynamicIntOffsetEliminatesModernDomNodeListFromArrayUnion' => [
+                'code' => '<?php
+                    /** @param Dom\NodeList|list<int|string> $a */
+                    function keysOfDynamicIntOffset(Dom\NodeList|array $a, int $key): void {
+                        if (isset($a[$key]) && is_string($a[$key])) {
+                            array_keys($a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'dynamicOffsetNarrowsTheDomCollectionTemplateBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of DOMNamedNodeMap|array<string, int|string>
+                     * @param T $a
+                     */
+                    function keysOfTemplateOffset(DOMNamedNodeMap|array $a, string $key): void {
+                        if (isset($a[$key]) && is_string($a[$key])) {
+                            array_keys($a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'dynamicOffsetNarrowsTheNestedDomCollectionUnion' => [
+                'code' => '<?php
+                    /** @param array{items: DOMNamedNodeMap|array<string, int|string>} $outer */
+                    function keysOfNestedOffset(array $outer, string $key): void {
+                        if (isset($outer["items"][$key]) && is_string($outer["items"][$key])) {
+                            array_keys($outer["items"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'stringOffsetEliminatesDomNamedNodeMapFromDisjointShapes' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap|array{x: string, s: int}|array{x: int, n: int} $a */
+                    function valueFromStringOffsetShape(DOMNamedNodeMap|array $a): int {
+                        if (isset($a["x"]) && is_string($a["x"])) {
+                            array_keys($a);
+                            return $a["s"];
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'stringOffsetEliminatesModernDomNodeListFromArrayUnion' => [
+                'code' => '<?php
+                    /** @param Dom\NodeList|list<int|string> $a */
+                    function keysOfStringItem(Dom\NodeList|array $a): void {
+                        if (isset($a[0]) && is_string($a[0])) {
+                            array_keys($a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'objectOffsetKeepsDomNamedNodeMapInArrayUnion' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap|array<string, DOMNode|string> $a */
+                    function countItemsWithObjectOffset(DOMNamedNodeMap|array $a): int {
+                        if (isset($a["x"]) && is_object($a["x"])) {
+                            return $a instanceof DOMNamedNodeMap ? $a->length : count($a);
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unsetOffsetKeepsDomNamedNodeMapInArrayUnion' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap|array<string, int|string> $a */
+                    function countItemsWithoutOffset(DOMNamedNodeMap|array $a): int {
+                        if (!isset($a["x"])) {
+                            return $a instanceof DOMNamedNodeMap ? $a->length : count($a);
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'dynamicOffsetKeepsDomNamedNodeMapWhenItsItemCanMatch' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap|array<array-key, DOMNode|string> $a */
+                    function countWithCompatibleOffset(DOMNamedNodeMap|array $a, int|string $key): int {
+                        if (isset($a[$key]) && is_object($a[$key])) {
+                            return $a instanceof DOMNamedNodeMap ? $a->length : count($a);
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'missingDynamicOffsetKeepsDomNamedNodeMapInArrayUnion' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap|array<string, int|string> $a */
+                    function countWithoutDynamicOffset(DOMNamedNodeMap|array $a, string $key): int {
+                        if (!isset($a[$key])) {
+                            return $a instanceof DOMNamedNodeMap ? $a->length : count($a);
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'offsetOfADomNamedNodeMapOfEitherKindIsRead' => [
                 'code' => '<?php
                     function either(DOMNamedNodeMap $attributes, int|string $key): ?DOMNode {
@@ -3493,6 +3678,249 @@ final class ArrayAccessTest extends TestCase
                     function attributeNamed(DOMNamedNodeMap $attributes): ?DOMNode {
                         return $attributes["href"];
                     }',
+            ],
+            'issetOfADomNodeListOffsetKeepsTheCollection' => [
+                'code' => '<?php
+                    /** @param DOMNodeList<DOMNode> $nodes */
+                    function countWhenPresent(DOMNodeList $nodes): int {
+                        if (isset($nodes[0])) {
+                            return $nodes->length;
+                        }
+
+                        return 0;
+                    }',
+            ],
+            'issetOfAnOffsetKeepsADomNodeListInAnArrayUnion' => [
+                'code' => '<?php
+                    /** @param DOMNodeList<DOMNode>|array<int, DOMNode> $nodes */
+                    function countCollectionWhenPresent(DOMNodeList|array $nodes): int {
+                        if (isset($nodes[0]) && $nodes instanceof DOMNodeList) {
+                            return $nodes->length;
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfADomNodeListItemPropertyInAnArrayUnionMakesTheItemNotNull' => [
+                'code' => '<?php
+                    /** @param DOMNodeList<DOMElement>|array<int, DOMElement> $nodes */
+                    function readTagName(DOMNodeList|array $nodes): void {
+                        if (isset($nodes[0]->nodeValue)) {
+                            echo $nodes[0]->tagName;
+                            $item = $nodes[0];
+                            $value = $nodes[0]->nodeValue;
+                            /** @psalm-check-type-exact $item = DOMElement */;
+                            /** @psalm-check-type-exact $value = string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfADynamicDomNodeListOffsetMakesTheItemNotNull' => [
+                'code' => '<?php
+                    /** @return DOMNodeList<DOMNode>|array<int, DOMNode> */
+                    function nodes(): DOMNodeList|array {
+                        return [];
+                    }
+
+                    $nodes = nodes();
+                    $key = random_int(0, 10);
+                    if (!isset($nodes[$key])) {
+                        exit;
+                    }
+                    $node = $nodes[$key];',
+                'assertions' => ['$node===' => 'DOMNode'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfANamedDomNodeMapOffsetKeepsTheCollection' => [
+                'code' => '<?php
+                    function countWhenNamedAttributeIsPresent(DOMNamedNodeMap $attributes): int {
+                        if (isset($attributes["href"])) {
+                            return $attributes->length;
+                        }
+
+                        return 0;
+                    }',
+            ],
+            'issetOfANamedDomNodeMapOffsetMakesTheItemNotNull' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap<DOMAttr> $attributes */
+                    function readAttributeName(DOMNamedNodeMap $attributes): void {
+                        if (isset($attributes["href"])) {
+                            echo $attributes["href"]->name;
+                        }
+                    }',
+            ],
+            'issetOfANamedDomNodeMapOffsetInAnArrayUnionMakesTheItemNotNull' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap<DOMAttr>|array<string, DOMAttr> $attributes */
+                    function readAttributeName(DOMNamedNodeMap|array $attributes): void {
+                        if (isset($attributes["href"])) {
+                            echo $attributes["href"]->name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfADomNamedNodeMapItemPropertyMakesTheItemNotNull' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap<DOMAttr> $attributes */
+                    function readAttributeName(DOMNamedNodeMap $attributes): void {
+                        if (isset($attributes["href"]->nodeValue)) {
+                            echo $attributes["href"]->name;
+                            $item = $attributes["href"];
+                            $value = $attributes["href"]->nodeValue;
+                            /** @psalm-check-type-exact $item = DOMAttr */;
+                            /** @psalm-check-type-exact $value = string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfADomNamedNodeMapItemPropertyInAnArrayUnionMakesTheItemNotNull' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap<DOMAttr>|array<string, DOMAttr> $attributes */
+                    function readAttributeName(DOMNamedNodeMap|array $attributes): void {
+                        if (isset($attributes["href"]->nodeValue)) {
+                            echo $attributes["href"]->name;
+                            $item = $attributes["href"];
+                            $value = $attributes["href"]->nodeValue;
+                            /** @psalm-check-type-exact $item = DOMAttr */;
+                            /** @psalm-check-type-exact $value = string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedIssetOfADomNamedNodeMapItemPropertyLeavesTheItemNullable' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap<DOMAttr> $attributes */
+                    function readUncheckedAttribute(DOMNamedNodeMap $attributes): void {
+                        if (!isset($attributes["href"]->nodeValue)) {
+                            $item = $attributes["href"];
+                            /** @psalm-check-type-exact $item = DOMAttr|null */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfADomNamedNodeMapItemPropertyWithANullAlternativeLeavesTheItemNullable' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap<DOMAttr> $attributes */
+                    function readPossiblyMissingAttribute(DOMNamedNodeMap $attributes, bool $allowMissing): void {
+                        if (isset($attributes["href"]->nodeValue)
+                            || ($allowMissing && $attributes["href"]?->nodeValue === null)
+                        ) {
+                            $item = $attributes["href"];
+                            /** @psalm-check-type-exact $item = DOMAttr|null */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyExistsOnADomNamedNodeMapItemLeavesThePropertyNullable' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap<DOMAttr> $attributes */
+                    function readPossiblyNullNodeValue(DOMNamedNodeMap $attributes, bool $checkNodeValue): void {
+                        $name = $checkNodeValue ? "nodeValue" : "other";
+                        if (isset($attributes["href"]) && property_exists($attributes["href"], $name)) {
+                            $value = $attributes["href"]->nodeValue;
+                            /** @psalm-check-type-exact $value = null|string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'issetOfAPositionalDomNodeMapOffsetKeepsTheCollection' => [
+                'code' => '<?php
+                    function countWhenPositionalAttributeIsPresent(DOMNamedNodeMap $attributes): int {
+                        if (isset($attributes[0])) {
+                            return $attributes->length;
+                        }
+
+                        return 0;
+                    }',
+            ],
+            'issetOfAnOffsetKeepsADomCollectionTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of DOMNodeList<DOMNode>
+                     * @param T $nodes
+                     * @return T
+                     */
+                    function withCount(DOMNodeList $nodes): DOMNodeList {
+                        if (isset($nodes[0])) {
+                            echo $nodes->length;
+                        }
+
+                        return $nodes;
+                    }',
+            ],
+            'issetOfAPositionalOffsetKeepsAModernDomNodeList' => [
+                'code' => '<?php
+                    /** @param Dom\NodeList<Dom\Node> $nodes */
+                    function countModernNodes(Dom\NodeList $nodes): int {
+                        if (isset($nodes[0])) {
+                            return $nodes->length;
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'issetOfAModernDomNodeListOffsetMakesTheItemNotNull' => [
+                'code' => '<?php
+                    /** @param Dom\NodeList<Dom\Node>|array<int, Dom\Node> $nodes */
+                    function readNodeName(Dom\NodeList|array $nodes): void {
+                        if (isset($nodes[0])) {
+                            echo $nodes[0]->nodeName;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'issetOfNamedOffsetsKeepsModernDomCollections' => [
+                'code' => '<?php
+                    function countNamedAttributes(Dom\NamedNodeMap $attributes): int {
+                        if (isset($attributes["class"])) {
+                            return $attributes->length;
+                        }
+
+                        return 0;
+                    }
+
+                    function countNamedDtdEntities(Dom\DtdNamedNodeMap $entities): int {
+                        if (isset($entities["example"])) {
+                            return $entities->length;
+                        }
+
+                        return 0;
+                    }
+
+                    function countNamedElements(Dom\HTMLCollection $elements): int {
+                        if (isset($elements["main"])) {
+                            return $elements->length;
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
             ],
             'issetOfASealedArrayWithATemplateOffsetBoundedByAUnion' => [
                 'code' => '<?php
@@ -8030,6 +8458,30 @@ final class ArrayAccessTest extends TestCase
                 'error_message' => 'InvalidArrayAssignment',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'issetAloneKeepsDomNamedNodeMapInArrayUnion' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap|array<string, int|string> $a */
+                    function keysOfSetOffset(DOMNamedNodeMap|array $a): void {
+                        if (isset($a["x"])) {
+                            array_keys($a);
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'issetAloneKeepsDomNamedNodeMapInDisjointShapes' => [
+                'code' => '<?php
+                    /** @param DOMNamedNodeMap|array{x?: string, s: int}|array{x?: int, n: int} $a */
+                    function keysOfSetShapeOffset(DOMNamedNodeMap|array $a): void {
+                        if (isset($a["x"])) {
+                            array_keys($a);
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:40',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'appendToADomNodeListIsInvalid' => [
                 'code' => '<?php
