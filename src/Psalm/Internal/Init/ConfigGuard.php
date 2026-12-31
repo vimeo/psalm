@@ -49,13 +49,24 @@ use const DIRECTORY_SEPARATOR;
  */
 final class ConfigGuard
 {
-    /** Finds the elements, whatever the namespace */
-    private const PLUGINS = '/*/*[local-name()="plugins"]/*[local-name()="pluginClass"]/@class';
-    /** Psalm doesn't analyse its cache either */
-    private const IGNORED = '/*/@cacheDirectory | /*/*[local-name()="projectFiles" or local-name()="taintAnalysis"]'
-        . '/*[local-name()="ignoreFiles"]/*/@name';
-    private const SOURCES = '/*/*[local-name()="projectFiles"]/*/@name';
-    private const HANDLERS = '/*/*[local-name()="issueHandlers"]/*';
+    /** `<plugins><pluginClass class="Acme\Plugin" /></plugins>` */
+    private const PLUGINS = '/p:psalm/p:plugins/p:pluginClass/@class';
+
+    /** `<projectFiles><directory name="src" /></projectFiles>` */
+    private const SOURCES = '/p:psalm/p:projectFiles/*/@name';
+
+    /**
+     * `<projectFiles><ignoreFiles><directory name="tests" /></ignoreFiles></projectFiles>`, the same in
+     * `<taintAnalysis>`, and `<psalm cacheDirectory="cache">`, as Psalm doesn't analyse its cache
+     */
+    private const IGNORED = '/p:psalm/p:projectFiles/p:ignoreFiles/*/@name'
+        . ' | /p:psalm/p:taintAnalysis/p:ignoreFiles/*/@name'
+        . ' | /p:psalm/@cacheDirectory';
+
+    /** `<issueHandlers><TaintedHtml errorLevel="info" /></issueHandlers>` */
+    private const HANDLERS = '/p:psalm/p:issueHandlers/*';
+
+    /** In a handler: `<TaintedHtml errorLevel="info" />` or `<TaintedHtml><errorLevel type="info">` */
     private const LOWERED = 'descendant-or-self::*[@errorLevel!="error" or @type!="error"]';
 
     private readonly string $dir;
@@ -90,7 +101,7 @@ final class ConfigGuard
     public function removeOtherPaths(SimpleXMLElement $psalmXml): void
     {
         $source_dir = Path::makeAbsolute($this->source_dir ?? '/', $this->dir);
-        foreach ($psalmXml->xpath(self::SOURCES . '/..') ?: [] as $path) {
+        foreach (self::query($psalmXml, self::SOURCES . '/..') as $path) {
             if ($this->source_dir !== null
                 && !Path::isBasePath($source_dir, Path::makeAbsolute((string) $path['name'], $this->dir))
             ) {
@@ -228,7 +239,7 @@ final class ConfigGuard
 
     private static function findLoweredIssue(string $contents): ?string
     {
-        foreach ((new SimpleXMLElement($contents))->xpath(self::HANDLERS) ?: [] as $handler) {
+        foreach (self::query(new SimpleXMLElement($contents), self::HANDLERS) as $handler) {
             $type = $handler->getName() === 'PluginIssue' ? (string) $handler['name'] : $handler->getName();
             $class = 'Psalm\\Issue\\' . $type;
             if ((!is_a($class, CodeIssue::class, true) || is_a($class, SecurityIssue::class, true))
@@ -249,9 +260,9 @@ final class ConfigGuard
         $psalmXml = new SimpleXMLElement($contents);
         $names = array_map(
             static fn(SimpleXMLElement $node): string => $node->getName(),
-            $psalmXml->xpath('/*/*') ?: [],
+            self::query($psalmXml, '/p:psalm/*'),
         );
-        $ignored = $psalmXml->xpath('/*/*/*[local-name()="ignoreFiles"][2]') ?: [];
+        $ignored = self::query($psalmXml, '/p:psalm/*/p:ignoreFiles[2]');
 
         return $names === array_unique($names) && $ignored === []
             ? null
@@ -274,6 +285,17 @@ final class ConfigGuard
      */
     private static function find(string $xpath, string $contents): array
     {
-        return array_map(strval(...), array_values((new SimpleXMLElement($contents))->xpath($xpath) ?: []));
+        return array_map(strval(...), self::query(new SimpleXMLElement($contents), $xpath));
+    }
+
+    /**
+     * @param string $xpath with the prefix "p" for the elements of the config: XPath has no default namespace
+     * @return list<SimpleXMLElement>
+     */
+    private static function query(SimpleXMLElement $psalmXml, string $xpath): array
+    {
+        $psalmXml->registerXPathNamespace('p', Config::CONFIG_NAMESPACE);
+
+        return array_values($psalmXml->xpath($xpath) ?: []);
     }
 }

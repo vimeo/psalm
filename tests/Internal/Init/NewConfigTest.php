@@ -6,6 +6,7 @@ namespace Psalm\Tests\Internal\Init;
 
 use Closure;
 use DOMComment;
+use DOMElement;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -430,11 +431,16 @@ final class NewConfigTest extends TestCase
 
         [$contents, $report] = $this->pipe(['acme/a' => static function (SimpleXMLElement $psalmXml) use ($add_lib): void {
             $add_lib($psalmXml);
-            dom_import_simplexml($psalmXml)->setAttribute('allConstantsGlobal', 'true');
+            $root = dom_import_simplexml($psalmXml);
+            $root->setAttribute('allConstantsGlobal', 'true');
+            $without_namespace = new DOMElement('directory');
+            $root->getElementsByTagName('projectFiles')->item(0)?->appendChild($without_namespace);
+            $without_namespace->setAttribute('name', 'dom');
         }], 'src');
         self::assertSame("Changed by acme/a\n", $report);
         self::assertStringContainsString('allConstantsGlobal="true"', $contents);
         self::assertStringNotContainsString('name="lib"', $contents);
+        self::assertStringNotContainsString('name="dom"', $contents);
     }
 
     /**
