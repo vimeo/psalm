@@ -34,6 +34,7 @@ use function explode;
 use function hrtime;
 use function implode;
 use function in_array;
+use function is_array;
 use function json_decode;
 use function json_encode;
 use function ksort;
@@ -205,16 +206,32 @@ final class TaintFlowGraphTest extends TestCase
      *
      * @param array<string, string> $files
      * @param list<list<string>> $workers the names of the files each worker analyzes
+     * @param array<string, string> $stub_files
      * @return list<string>
      */
-    private function analyzeInWorkers(array $files, array $workers): array
-    {
+    private function analyzeInWorkers(
+        array $files,
+        array $workers,
+        bool $track_unused_variables = false,
+        bool $all_functions_global = false,
+        ?int $analysis_php_version_id = null,
+        array $stub_files = [],
+    ): array {
         $this->setUp();
         IssueBuffer::clear();
 
         $this->project_analyzer->trackTaintedInputs();
         $codebase = $this->project_analyzer->getCodebase();
         $codebase->config->throw_exception = false;
+        $codebase->find_unused_variables = $track_unused_variables;
+        $codebase->all_functions_global = $all_functions_global;
+        if ($analysis_php_version_id !== null) {
+            $codebase->analysis_php_version_id = $analysis_php_version_id;
+        }
+
+        foreach ($stub_files as $name => $contents) {
+            $this->addStubFile($name, $contents);
+        }
 
         $paths = [];
         foreach ($files as $name => $contents) {
@@ -554,6 +571,324 @@ final class TaintFlowGraphTest extends TestCase
         ];
 
         $this->assertSame([], $this->analyzeInWorkers($files, [['title.php', 'page.php', 'counter.php']]));
+    }
+
+    /**
+     * Separate files declaring a function with the same name do not share taint or purity nodes.
+     */
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testSameNameFunctionsInSeparateFilesDoNotShareTaint(bool $track_unused_variables): void
+    {
+        // Impure same-name functions (#18658)
+        $impure_files = [
+            'hello.php' => '<?php
+                function show(string $text): void
+                {
+                    echo $text;
+                }
+                show("Hello");',
+            'length.php' => '<?php
+                function show(string $text): void
+                {
+                    echo strlen($text);
+                }
+                if (isset($_GET["name"]) && is_string($_GET["name"])) {
+                    show($_GET["name"]);
+                }',
+        ];
+
+        $this->assertSame(
+            [],
+            $this->analyzeInWorkers(
+                $impure_files,
+                [['hello.php'], ['length.php']],
+                track_unused_variables: $track_unused_variables,
+            ),
+        );
+
+        // Pure same-name functions
+        $pure_files = [
+            'echo.php' => '<?php
+                function format(string $text): string { return $text; }
+                echo format("Hello");',
+            'count.php' => '<?php
+                function format(string $text): string { return (string) strlen($text); }
+                echo format((string) $_GET["name"]);',
+        ];
+        $this->assertSame(
+            [],
+            $this->analyzeInWorkers(
+                $pure_files,
+                [['echo.php', 'count.php']],
+                track_unused_variables: $track_unused_variables,
+            ),
+        );
+
+        // Pure function in one file must not be despecialized by an impure same-name function in another
+        $mixed_purity_files = [
+            'pure.php' => '<?php
+                function helper(string $text): string { return $text; }
+                helper((string) $_GET["a"]);
+                echo helper("safe");',
+            'impure.php' => '<?php
+                function helper(string $text): string { echo "log"; return $text; }
+                helper("x");',
+        ];
+        $this->assertSame(
+            [],
+            $this->analyzeInWorkers(
+                $mixed_purity_files,
+                [['pure.php', 'impure.php']],
+                track_unused_variables: $track_unused_variables,
+            ),
+        );
+
+        // Namespaced same-name functions and first-class callables
+        $namespaced_files = [
+            'a.php' => '<?php
+                namespace App;
+                function show(string $text): void { echo $text; }
+                $f = show(...);
+                $f("Hello");',
+            'b.php' => '<?php
+                namespace App;
+                function show(string $text): void { echo strlen($text); }
+                $f = show(...);
+                $f((string) $_GET["name"]);',
+        ];
+        $this->assertSame(
+            [],
+            $this->analyzeInWorkers(
+                $namespaced_files,
+                [['a.php', 'b.php']],
+                track_unused_variables: $track_unused_variables,
+                analysis_php_version_id: 8_01_00,
+            ),
+        );
+    }
+
+    /**
+     * By-reference parameters, static variables, callable parameters, generator sends, and hardcoded secrets stay
+     * isolated between same-name functions declared in separate files.
+     */
+    public function testSameNameFunctionsInSeparateFilesIsolateAllFunctionNodes(): void
+    {
+        $byref_files = [
+            'a.php' => '<?php
+                function fill(string &$out): void { $out = (string) $_GET["x"]; }
+                $a = "";
+                fill($a);',
+            'b.php' => '<?php
+                function fill(string &$out): void { $out = "safe"; }
+                $b = "";
+                fill($b);
+                echo $b;',
+        ];
+        $this->assertSame([], $this->analyzeInWorkers($byref_files, [['a.php', 'b.php']]));
+
+        $static_files = [
+            'a.php' => '<?php
+                function cache(string $x): string { static $v = ""; $v = $x; return $v; }
+                cache((string) $_GET["x"]);',
+            'b.php' => '<?php
+                function cache(string $x): string { static $v = ""; echo $v; return $x; }
+                cache("safe");',
+        ];
+        $this->assertSame([], $this->analyzeInWorkers($static_files, [['a.php', 'b.php']]));
+
+        $callable_param_files = [
+            'a.php' => '<?php
+                /** @param callable(string): void $cb */
+                function apply(callable $cb): void { $cb((string) $_GET["x"]); }
+                apply(static function (string $s): void { strlen($s); });',
+            'b.php' => '<?php
+                /** @param callable(string): void $cb */
+                function apply(callable $cb): void { $cb("safe"); }
+                apply(static function (string $s): void { echo $s; });',
+        ];
+        $this->assertSame([], $this->analyzeInWorkers($callable_param_files, [['a.php', 'b.php']]));
+
+        $callable_return_files = [
+            'a.php' => '<?php
+                /** @param callable(): string $cb */
+                function invoke(callable $cb): void { echo $cb(); }
+                invoke(static fn(): string => "safe");',
+            'b.php' => '<?php
+                /** @param callable(): string $cb */
+                function invoke(callable $cb): void { strlen($cb()); }
+                invoke(static fn(): string => (string) $_GET["x"]);',
+        ];
+        $this->assertSame([], $this->analyzeInWorkers($callable_return_files, [['a.php', 'b.php']]));
+
+        $generator_files = [
+            'a.php' => '<?php
+                /** @return Generator<int, string, string, void> */
+                function gen(): Generator { $v = yield "a"; echo $v; }
+                $g = gen();
+                $g->send("safe");',
+            'b.php' => '<?php
+                /** @return Generator<int, string, string, void> */
+                function gen(): Generator { $v = yield "b"; strlen($v); }
+                $g = gen();
+                $g->send((string) $_GET["x"]);',
+        ];
+        $this->assertSame([], $this->analyzeInWorkers($generator_files, [['a.php', 'b.php']]));
+
+        $secret_files = [
+            'secret_a.php' => '<?php
+                function signing_key(): string { return "0123456789abcdef"; }
+                hash_hmac("sha256", "msg", signing_key());',
+            'secret_b.php' => '<?php
+                function signing_key(): string { return (string) $_GET["k"]; }
+                hash_hmac("sha256", "msg", signing_key());',
+        ];
+        $this->assertSame(
+            ['TaintedHardcodedSecret src' . DIRECTORY_SEPARATOR . 'secret_a.php:3'],
+            $this->analyzeInWorkers($secret_files, [['secret_a.php', 'secret_b.php']]),
+        );
+
+        $secret_arg_files = [
+            'wrap_a.php' => '<?php
+                function wrap_key(string $k): string { return trim($k); }
+                hash_hmac("sha256", "msg", wrap_key("0123456789abcdef"));',
+            'wrap_b.php' => '<?php
+                function wrap_key(string $k): string { return (string) strlen($k); }
+                hash_hmac("sha256", "msg", wrap_key((string) $_GET["k"]));',
+        ];
+        $this->assertSame(
+            ['TaintedHardcodedSecret src' . DIRECTORY_SEPARATOR . 'wrap_a.php:3'],
+            $this->analyzeInWorkers($secret_arg_files, [['wrap_a.php', 'wrap_b.php']]),
+        );
+
+        $func_get_args_files = [
+            'a.php' => '<?php
+                function collect(): void { $args = func_get_args(); echo (string) ($args[0] ?? ""); }
+                collect("safe");',
+            'b.php' => '<?php
+                function collect(): void { $args = func_get_args(); strlen((string) ($args[0] ?? "")); }
+                collect((string) $_GET["x"]);',
+        ];
+        $this->assertSame([], $this->analyzeInWorkers($func_get_args_files, [['a.php', 'b.php']]));
+
+        $store_files = [
+            'a.php' => '<?php
+                /** @psalm-flow ($v) -> Store::$data["a"] */
+                function put_a(string $v): void {}
+                /**
+                 * @param callable(string): void $cb
+                 * @psalm-flow Store::$data["a"] -> $cb()
+                 */
+                function watch(callable $cb): void {}
+                put_a((string) $_GET["x"]);
+                watch(static function (string $s): void { strlen($s); });',
+            'b.php' => '<?php
+                /**
+                 * @param callable(string): void $cb
+                 * @psalm-flow Store::$data["b"] -> $cb()
+                 */
+                function watch(callable $cb): void {}
+                watch(static function (string $s): void { echo $s; });',
+        ];
+        $this->assertSame([], $this->analyzeInWorkers($store_files, [['a.php', 'b.php']]));
+    }
+
+    /**
+     * Cross-file calls via require or allFunctionsGlobal still flow taint into the resolved function, and traces keep
+     * the readable function name without internal file hashes.
+     */
+    public function testSameNameFunctionFlowsAcrossFilesWhenResolvedToSameDeclaration(): void
+    {
+        $require_files = [
+            'helpers.php' => '<?php
+                function show(string $text): void { echo $text; }',
+            'page.php' => '<?php
+                require_once __DIR__ . "/helpers.php";
+                show((string) $_GET["name"]);',
+        ];
+
+        $issues = $this->analyzeInWorkers($require_files, [['helpers.php', 'page.php']]);
+        $this->assertContains('TaintedHtml src' . DIRECTORY_SEPARATOR . 'helpers.php:2', $issues);
+
+        $trace_labels = [];
+        foreach (IssueBuffer::getIssuesData() as $file_issues) {
+            foreach ($file_issues as $issue) {
+                if ($issue->type === 'TaintedHtml') {
+                    foreach ($issue->taint_trace ?? [] as $step) {
+                        $trace_labels[] = is_array($step) ? $step['label'] : $step->label;
+                    }
+                }
+            }
+        }
+        $this->assertContains('show#1', $trace_labels);
+        foreach ($trace_labels as $label) {
+            $this->assertStringNotContainsString('@', $label);
+        }
+
+        $global_files = [
+            'helpers.php' => '<?php
+                function render_global(string $text): void { echo $text; }',
+            'page.php' => '<?php
+                render_global((string) $_GET["name"]);',
+        ];
+        $global_issues = $this->analyzeInWorkers(
+            $global_files,
+            [['helpers.php', 'page.php']],
+            all_functions_global: true,
+        );
+        $this->assertContains('TaintedHtml src' . DIRECTORY_SEPARATOR . 'helpers.php:2', $global_issues);
+
+        // Two files declaring the same function with allFunctionsGlobal="true"
+        $global_same_name_files = [
+            'a.php' => '<?php
+                function show(string $text): void { echo strlen($text); }
+                show("Hello");',
+            'b.php' => '<?php
+                function show(string $text): void { echo $text; }
+                if (isset($_GET["t"]) && is_string($_GET["t"])) { show($_GET["t"]); }',
+        ];
+        $global_same_name_issues = $this->analyzeInWorkers(
+            $global_same_name_files,
+            [['a.php', 'b.php']],
+            all_functions_global: true,
+        );
+        $this->assertContains('TaintedHtml src' . DIRECTORY_SEPARATOR . 'b.php:2', $global_same_name_issues);
+
+        // Project function that also has a configured stub
+        $stubbed_project_files = [
+            'render.php' => '<?php
+                function render(string $text): void { echo $text; }
+                render((string) $_GET["t"]);',
+        ];
+        $stubbed_issues = $this->analyzeInWorkers(
+            $stubbed_project_files,
+            [['render.php']],
+            stub_files: [
+                'stubs.php' => '<?php
+                    function render(string $text): void {}',
+            ],
+        );
+        $this->assertContains('TaintedHtml src' . DIRECTORY_SEPARATOR . 'render.php:2', $stubbed_issues);
+
+        // Hardcoded secret flowing through a function declared in a required file
+        $secret_require_files = [
+            'helpers.php' => '<?php
+                function get_key(): string { return "super-secret-api-key-1234567890"; }',
+            'page.php' => '<?php
+                require_once __DIR__ . "/helpers.php";
+                hash_hmac("sha256", "data", get_key());',
+        ];
+        $secret_issues = $this->analyzeInWorkers($secret_require_files, [['helpers.php', 'page.php']]);
+        $this->assertContains('TaintedHardcodedSecret src' . DIRECTORY_SEPARATOR . 'page.php:3', $secret_issues);
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function providerTrackUnusedVariables(): iterable
+    {
+        yield 'taint only' => [false];
+        yield 'tracking unused variables' => [true];
     }
 
     /**

@@ -676,18 +676,27 @@ final class FunctionCallReturnTypeFetcher
         string $function_id,
         TCallable $callmap_callable,
     ): Union {
-        $stmt_type = $callmap_callable->return_type ?: Type::getMixed();
+        return self::ignoreFalse($codebase, $function_id, $callmap_callable->return_type ?: Type::getMixed());
+    }
+
+    /**
+     * The return type of an internal function, whose false is ignored if it isn't reported
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function ignoreFalse(Codebase $codebase, string $function_id, Union $return_type): Union
+    {
         $function_id = strtolower($function_id);
 
         if (!isset(self::ALWAYS_FALSABLE_FUNCTIONS[$function_id])
-            && $stmt_type->isFalsable()
+            && $return_type->isFalsable()
             && ($codebase->config->ignore_internal_falsable_issues
                 || isset(self::RARELY_FALSE_FUNCTIONS[$function_id]))
         ) {
-            $stmt_type = $stmt_type->setProperties(['ignore_falsable_issues' => true]);
+            return $return_type->setProperties(['ignore_falsable_issues' => true]);
         }
 
-        return $stmt_type;
+        return $return_type;
     }
 
     /**
@@ -1605,6 +1614,7 @@ final class FunctionCallReturnTypeFetcher
                     $cased_method_id,
                     $param_offset,
                     $specialization_location,
+                    $storage,
                 );
                 $graph->addNode($read_node);
                 $argument_source_nodes[] = [$read_node, 'arg'];

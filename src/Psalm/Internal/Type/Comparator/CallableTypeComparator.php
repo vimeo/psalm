@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\MethodComparator;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallableStringResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
@@ -1739,7 +1740,13 @@ final class CallableTypeComparator
 
         return new TCallable(
             $matching_callable->params,
-            $matching_callable->return_type,
+            $matching_callable->return_type === null
+                ? null
+                : FunctionCallReturnTypeFetcher::ignoreFalse(
+                    $codebase,
+                    $function_id,
+                    $matching_callable->return_type,
+                ),
             $codebase->functions->getCallMapFunctionCapabilities(
                 $statements_analyzer,
                 $codebase,
