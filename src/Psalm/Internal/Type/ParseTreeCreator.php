@@ -66,7 +66,7 @@ final class ParseTreeCreator
     private int $t = 0;
 
     /**
-     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $type_tokens
      * @psalm-mutation-free
      */
     public function __construct(private readonly array $type_tokens)
@@ -82,7 +82,7 @@ final class ParseTreeCreator
      * `int &...$x`, `int= $x`), or the `(` or `,` before a parameter without a type (`$x`, `&$x`, `...$x`), directly
      * inside the parentheses of a `callable` or `Closure`
      *
-     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $type_tokens
      * @psalm-pure
      */
     public static function isCallableParamName(array $type_tokens, int $i): bool
@@ -140,7 +140,7 @@ final class ParseTreeCreator
     /**
      * The offset of the token before the brackets that end at `$i`, or `$i` if none do
      *
-     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $type_tokens
      * @psalm-pure
      */
     private static function skipBracketsBefore(array $type_tokens, int $i, string $open, string $close): int
@@ -425,7 +425,7 @@ final class ParseTreeCreator
     }
 
     /**
-     * @param  array{0: string, 1: int, 2?: string, 3?: string} $current_token
+     * @param  array{0: string, 1: int, 2?: string, 3?: string, 4?: string} $current_token
      */
     private function createMethodParam(array $current_token, ParseTree $current_parent): void
     {
@@ -503,7 +503,7 @@ final class ParseTreeCreator
     }
 
     /**
-     * @param  array{0: string, 1: int, 2?: string, 3?: string} $current_token
+     * @param  array{0: string, 1: int, 2?: string, 3?: string, 4?: string} $current_token
      */
     private function parseCallableParam(array $current_token, ParseTree $current_parent): void
     {
@@ -948,7 +948,7 @@ final class ParseTreeCreator
         $this->current_leaf = $bracket;
     }
 
-    /** @param array{0: string, 1: int, 2?: string, 3?: string} $type_token */
+    /** @param array{0: string, 1: int, 2?: string, 3?: string, 4?: string} $type_token */
     private function handleEllipsisOrEquals(array $type_token): void
     {
         $prev_token = $this->t > 0 ? $this->type_tokens[$this->t - 1] : null;
@@ -1061,7 +1061,7 @@ final class ParseTreeCreator
     }
 
     /**
-     * @return ?array{0: string, 1: int, 2?: string, 3?: string}
+     * @return ?array{0: string, 1: int, 2?: string, 3?: string, 4?: string}
      * @psalm-capabilities read-props
      */
     private function nextSignificantToken(): ?array
@@ -1078,7 +1078,7 @@ final class ParseTreeCreator
     /**
      * The token after the current one, past a space if `$skip_space`
      *
-     * @return ?array{0: string, 1: int, 2?: string, 3?: string}
+     * @return ?array{0: string, 1: int, 2?: string, 3?: string, 4?: string}
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function advance(bool $skip_space = false): ?array
@@ -1104,7 +1104,7 @@ final class ParseTreeCreator
     }
 
     /**
-     * @return ?array{0: string, 1: int, 2?: string, 3?: string}
+     * @return ?array{0: string, 1: int, 2?: string, 3?: string, 4?: string}
      * @psalm-capabilities read-props
      */
     private function previousSignificantToken(): ?array
@@ -1435,7 +1435,7 @@ final class ParseTreeCreator
         return $next_token === ':';
     }
 
-    /** @param array{0: string, 1: int, 2?: string, 3?: string} $type_token */
+    /** @param array{0: string, 1: int, 2?: string, 3?: string, 4?: string} $type_token */
     private function handleIsOrAs(array $type_token): void
     {
         // a class named `of` has the name as written: `callable(of): void`
@@ -1498,7 +1498,7 @@ final class ParseTreeCreator
         $this->replaceCurrentLeaf($condition);
     }
 
-    /** @param array{0: string, 1: int, 2?: string, 3?: string} $type_token */
+    /** @param array{0: string, 1: int, 2?: string, 3?: string, 4?: string} $type_token */
     private function handleValue(array $type_token): void
     {
         if ($this->isAfterType()) {
@@ -1681,6 +1681,7 @@ final class ParseTreeCreator
                 );
                 $new_leaf->is_this = $is_this;
                 $new_leaf->imported_constant = $type_token[3] ?? null;
+                $new_leaf->scalar = $type_token[4] ?? null;
                 break;
         }
 

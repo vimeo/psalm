@@ -6,11 +6,21 @@ Maintaining a library rather than a standalone plugin? [Helping Psalm understand
 
 ### Using a template repository
 
-Head over to [plugin template repository](https://github.com/psalm/psalm-plugin-skeleton) on GitHub, login and click `Use this template` button.
+Open the [template repository](https://github.com/psalm/psalm-plugin-skeleton) on GitHub, log in and click `Use this template`. Clone your new repository and rename the template:
+
+```shell
+php bin/init.php acme/psalm-plugin-foo 'Acme\Psalm\FooPlugin'
+```
 
 ### Using skeleton project
 
-Run `composer create-project psalm/psalm-plugin-skeleton:dev-master your-plugin-name` to quickly bootstrap a new plugin project in `your-plugin-name` folder. Make sure you adjust namespaces in `composer.json`, `Plugin.php` and `tests` folder.
+Composer asks for the name and the namespace of your plugin, and renames the template:
+
+```shell
+composer create-project psalm/plugin-skeleton:dev-master psalm-plugin-foo
+```
+
+The [README of the template](https://github.com/psalm/psalm-plugin-skeleton#readme) shows how to replace its example with your first stub, test and hook.
 
 ## Psalm plugin API
 
@@ -41,7 +51,7 @@ composer require --dev cakephp/chronos
 ```
 Then generate the stubs
 ```
-vendor/bin/psalm --generate-stubs=stubs/chronos.phpstub
+vendor/bin/psalm --generate-stubs=stubs/chronos.phpstub vendor/cakephp/chronos/src
 ```
 Open the generated file and remove everything not related to the library you're stubbing. Tweak the docblocks to provide more accurate types.
 
@@ -116,6 +126,8 @@ class SomePlugin implements \Psalm\Plugin\EventHandler\AfterStatementAnalysisInt
 - `PropertyVisibilityProviderInterface` - can be used to override Psalm's builtin property visibility checks for one or more classes.
 - `AddCallTaintsInterface` and `RemoveCallTaintsInterface` - can be used to add or remove the taints of an argument going into a call, or of what a call returns, from the function-like called and the argument's offset and type (see [Wiring calls into the taint graph](#wiring-calls-into-the-taint-graph)).
 - `DynamicFunctionStorageProviderInterface` - can be used to override signature for one or more functions. It means you can define variadic param list. Infer return type by input args. Define function templates. Also check out `Psalm\Plugin\DynamicFunctionStorage` to find out what api it brings for you to change function's definition.
+
+If several files include a file, Psalm may analyse a function or method of that file fewer times than there are files including it. The hooks for statements, expressions, calls and function-likes then also run fewer times for its body. If a plugin implements `BeforeFileAnalysisInterface` or `AfterFileAnalysisInterface`, Psalm analyses the body again for each file.
 
 Here are a couple of example plugins:
  - [StringChecker](https://github.com/vimeo/psalm/blob/master/examples/plugins/StringChecker.php) - checks class references in strings

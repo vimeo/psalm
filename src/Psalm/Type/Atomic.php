@@ -10,6 +10,7 @@ use Override;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeAlias;
@@ -1123,7 +1124,8 @@ abstract class Atomic implements TypeNode, Stringable
                 || $this->value === 'SimpleXMLIterator'
                 // false when the number is 0
                 || $this->value === 'BcMath\\Number'
-                || $this->value === 'GMP')
+                || $this->value === 'GMP'
+                || $this->isChildOfSimpleXmlElement())
         ) {
             return true;
         }
@@ -1147,6 +1149,21 @@ abstract class Atomic implements TypeNode, Stringable
         }
 
         return false;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function isChildOfSimpleXmlElement(): bool
+    {
+        if (!$this instanceof TNamedObject) {
+            return false;
+        }
+
+        $storage_provider = new ClassLikeStorageProvider();
+
+        return $storage_provider->has($this->value)
+            && isset($storage_provider->get($this->value)->parent_classes['simplexmlelement']);
     }
 
     /**

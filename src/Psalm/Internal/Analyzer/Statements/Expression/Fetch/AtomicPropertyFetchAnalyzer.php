@@ -80,6 +80,7 @@ final class AtomicPropertyFetchAnalyzer
 {
     /**
      * @param array<string> $invalid_fetch_types $invalid_fetch_types
+     * @param non-falsy-string|null $var_id
      * @psalm-suppress ComplexMethod Unavoidably complex method.
      */
     public static function analyze(
@@ -689,7 +690,7 @@ final class AtomicPropertyFetchAnalyzer
                 ) {
                     $class_property_type = (Type::intersectUnionTypes(
                         $class_property_type,
-                        $intersection_type->properties[$prop_name],
+                        self::getShapePropertyReadType($intersection_type->properties[$prop_name]),
                         $codebase,
                     ) ?? $class_property_type)->setParentNodes($class_property_type->parent_nodes);
                 }
@@ -757,15 +758,7 @@ final class AtomicPropertyFetchAnalyzer
         TObjectWithProperties $shape,
         string $prop_name,
     ): Union {
-        $property_type = $shape->properties[$prop_name];
-
-        // an optional property reads as its type or null, the flag must not leak into the read value
-        if ($property_type->possibly_undefined) {
-            $property_type = $property_type->getBuilder()
-                ->addType(new TNull())
-                ->freeze()
-                ->setPossiblyUndefined(false);
-        }
+        $property_type = self::getShapePropertyReadType($shape->properties[$prop_name]);
 
         $stmt_type = Type::combineUnionTypes(
             TypeExpander::expandUnion(
@@ -787,6 +780,24 @@ final class AtomicPropertyFetchAnalyzer
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
         return $stmt_type;
+    }
+
+    /**
+     * What a property of an object shape reads as: an optional one reads as its type or null, the flag must not leak
+     * into the read value
+     *
+     * @psalm-pure
+     */
+    private static function getShapePropertyReadType(Union $property_type): Union
+    {
+        if (!$property_type->possibly_undefined) {
+            return $property_type;
+        }
+
+        return $property_type->getBuilder()
+            ->addType(new TNull())
+            ->freeze()
+            ->setPossiblyUndefined(false);
     }
 
     public static function checkWriteOnlyVirtualPropertyRead(
@@ -1645,6 +1656,9 @@ final class AtomicPropertyFetchAnalyzer
                 && !MethodCallPurityAnalyzer::isFromGlobalState($statements_analyzer, $stmt->var));
     }
 
+    /**
+     * @param non-falsy-string|null $var_id
+     */
     private static function handleUndefinedProperty(
         Context $context,
         StatementsAnalyzer $statements_analyzer,
@@ -2027,6 +2041,9 @@ final class AtomicPropertyFetchAnalyzer
         );
     }
 
+    /**
+     * @param non-falsy-string|null $var_id
+     */
     private static function handleNonExistentProperty(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -2183,16 +2200,14 @@ final class AtomicPropertyFetchAnalyzer
      */
     private static function isBackedEnumInterface(Codebase $codebase, TNamedObject $lhs_type_part): bool
     {
-        foreach ([$lhs_type_part, ...$lhs_type_part->extra_types] as $type_part) {
-            if ($type_part instanceof TNamedObject
+        return array_any(
+            [$lhs_type_part, ...$lhs_type_part->extra_types],
+            static fn(Atomic $type_part): bool => $type_part instanceof TNamedObject
                 && $codebase->classlike_storage_provider->has($type_part->value)
-                && isset($codebase->classlike_storage_provider->get($type_part->value)->declaring_property_ids['value'])
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                && isset(
+                    $codebase->classlike_storage_provider->get($type_part->value)->declaring_property_ids['value'],
+                ),
+        );
     }
 
     /**
@@ -2294,10 +2309,15 @@ final class AtomicPropertyFetchAnalyzer
             $class_storage->final,
         );
 
+        // an object without type arguments has the bounds of its own class's templates, in terms of which it extends
+        // the declaring class
         if (!$lhs_type_part instanceof TGenericObject
             && count($template_types = $declaring_class_storage->getClassTemplateTypes()) !== 0
         ) {
-            $lhs_type_part = new TGenericObject($lhs_type_part->value, $template_types);
+            $lhs_type_part = new TGenericObject(
+                $lhs_type_part->value,
+                $class_storage->getClassTemplateTypes() ?: $template_types,
+            );
         }
 
         if ($lhs_type_part instanceof TGenericObject) {

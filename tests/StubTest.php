@@ -40,6 +40,8 @@ use function explode;
 use function file_put_contents;
 use function getcwd;
 use function implode;
+use function is_dir;
+use function json_encode;
 use function mkdir;
 use function rename;
 use function reset;
@@ -565,6 +567,62 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testStubReplacesInheritedTemplateBindings(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm errorLevel="1">
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <stubs>
+                        <file name="tests/fixtures/stubs/template_bindings.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        $vendor = dirname(__DIR__) . '/vendor/interfaces.php';
+        $this->addFile(
+            $vendor,
+            '<?php
+                class Foo {}
+                class SubFoo extends Foo {}
+                /** @template O = string */
+                interface Pipe {
+                    /** @return O */
+                    public function out(): mixed;
+                }
+                /** @template T of Foo */
+                interface Reader {
+                    /** @return T */
+                    public function read(): mixed;
+                }',
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanner->addFileToShallowScan($vendor);
+        $codebase->scanFiles();
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class BarePipe implements Pipe {}
+                /** @psalm-suppress MissingTemplateParam */
+                abstract class BareReader implements Reader {}
+                /** @var BarePipe $pipe */
+                $out = $pipe->out();
+                /** @var BareReader $reader */
+                $read = $reader->read();',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+        $this->assertContextVars(['$out===' => 'int', '$read===' => 'SubFoo'], $context);
     }
 
     private function analyzeStubPseudoMethodCode(string $code): Context
@@ -5232,6 +5290,19 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testRedeclaredStubMethodKeepsItsDeprecatedParameter(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('DeprecatedParameter - src/somefile.php:3');
+
+        $this->analyzeWithRedeclaredStubMethod(
+            '<?php
+                function run(StubRedeclaringASinkHolder $holder): void {
+                    $holder->run("a");
+                }',
+        );
+    }
+
     private function analyzeWithRedeclaredStubMethod(string $code): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -5563,7 +5634,7 @@ final class StubTest extends DeferredAnalyzerTestCase
             #[Override]
             public function loadLibraryStubIndex(string $dir, string $hash): ?array
             {
-                return [$this->stub_path => [['App\Used'], []]];
+                return [$this->stub_path => [['App\Used'], [], null]];
             }
         };
 
@@ -5586,7 +5657,7 @@ final class StubTest extends DeferredAnalyzerTestCase
             /** @var list<string> */
             public array $loaded_hashes = [];
 
-            /** @var array<string, array<string, array{list<string>, list<lowercase-string>}>> */
+            /** @var array<string, array<string, array{list<string>, list<lowercase-string>, ?string}>> */
             public array $saved = [];
 
             public function __construct()
@@ -5616,15 +5687,265 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeWithLibraryStub(dirname($stub_path, 2), $code, $parser_cache_provider);
         file_put_contents($stub_path, '<?php namespace LibraryStubCache; class Client {} function get(): void {}');
         $this->analyzeWithLibraryStub(dirname($stub_path, 2), $code, $parser_cache_provider);
+        file_put_contents(
+            $stub_path,
+            "<?php\n// @psalm-package-version ^2\nnamespace LibraryStubCache; class Client {} function get(): void {}",
+        );
+        $this->analyzeWithLibraryStub(dirname($stub_path, 2), $code, $parser_cache_provider);
 
-        $this->assertCount(2, $parser_cache_provider->loaded_hashes);
+        $this->assertCount(3, $parser_cache_provider->loaded_hashes);
         $this->assertSame(
             [
-                [$stub_path => [['LibraryStubCache\Client'], []]],
-                [$stub_path => [['LibraryStubCache\Client'], ['librarystubcache\get']]],
+                [$stub_path => [['LibraryStubCache\Client'], [], null]],
+                [$stub_path => [['LibraryStubCache\Client'], ['librarystubcache\get'], null]],
+                [$stub_path => [['LibraryStubCache\Client'], ['librarystubcache\get'], '^2']],
             ],
             array_values($parser_cache_provider->saved),
         );
+    }
+
+    public function testLibraryStubSkippedWhenInstalledPackageMajorVersionDiffers(): void
+    {
+        $project_dir = self::createTempComposerProject([
+            'vendor/composer/installed.json' => (string) json_encode([
+                'packages' => [
+                    [
+                        'name' => 'amphp/amp',
+                        'version' => 'v2.6.2',
+                        'version_normalized' => '2.6.2.0',
+                    ],
+                ],
+            ]),
+        ]);
+
+        $config = $this->analyzeInTempProject(
+            $project_dir,
+            '<?php
+                namespace Amp {
+                    function delay(int $ms): string
+                    {
+                        return (string) $ms;
+                    }
+                }
+                namespace App {
+                    echo strlen(\Amp\delay(5));
+                }',
+        );
+
+        $this->assertNotContains(self::getBundledLibraryStub('amphp', 'amp'), $config->internal_stubs);
+    }
+
+    public function testLibraryStubLoadedWhenInstalledPackageMajorVersionMatches(): void
+    {
+
+        foreach ([
+            ['version' => 'v3.1.0', 'version_normalized' => '3.1.0.0'],
+            ['version' => '3.x-dev', 'version_normalized' => '3.9999999.9999999.9999999-dev'],
+        ] as $package_version) {
+            $project_dir = self::createTempComposerProject([
+                'vendor/composer/installed.json' => (string) json_encode([
+                    'packages' => [
+                        ['name' => 'amphp/amp'] + $package_version,
+                    ],
+                ]),
+            ]);
+
+            $config = $this->analyzeInTempProject(
+                $project_dir,
+                '<?php
+                    namespace Amp {
+                        function delay(float $timeout, bool $reference = true): void {}
+                    }',
+            );
+
+            $this->assertContains(self::getBundledLibraryStub('amphp', 'amp'), $config->internal_stubs);
+        }
+    }
+
+    public function testGuzzleStubLoadedWithGuzzle8KeepsTheTypesOfItsPromises(): void
+    {
+        $project_dir = self::createTempComposerProject([
+            'vendor/composer/installed.json' => (string) json_encode([
+                'packages' => [
+                    ['name' => 'guzzlehttp/guzzle', 'version' => '8.0.0', 'version_normalized' => '8.0.0.0'],
+                    ['name' => 'guzzlehttp/promises', 'version' => '3.0.0', 'version_normalized' => '3.0.0.0'],
+                ],
+            ]),
+        ]);
+
+        $config = $this->analyzeInTempProject(
+            $project_dir,
+            '<?php
+                function get(\GuzzleHttp\ClientInterface $client): void
+                {
+                    $response = $client->requestAsync("GET", "/")->wait();
+                    /** @psalm-check-type-exact $response = \Psr\Http\Message\ResponseInterface */;
+                }',
+            '<?php
+                namespace Psr\Http\Message {
+                    interface RequestInterface {}
+                    interface ResponseInterface {}
+                    interface UriInterface {}
+                }
+                namespace GuzzleHttp\Promise {
+                    /**
+                     * @template-covariant TValue
+                     * @template-covariant TReason
+                     */
+                    interface PromiseInterface {
+                        /** @return ($unwrap is true ? TValue : null) */
+                        public function wait(bool $unwrap = true);
+                    }
+                }
+                namespace GuzzleHttp {
+                    use GuzzleHttp\Promise\PromiseInterface;
+                    use Psr\Http\Message\ResponseInterface;
+                    interface ClientInterface {
+                        /** @return PromiseInterface<ResponseInterface, mixed> */
+                        public function requestAsync(string $method, $uri, array $options = []): PromiseInterface;
+                    }
+                }',
+        );
+
+        $this->assertContains(self::getBundledLibraryStub('guzzlehttp', 'guzzle'), $config->internal_stubs);
+        $this->assertNotContains(self::getBundledLibraryStub('guzzlehttp', 'promises'), $config->internal_stubs);
+    }
+
+    public function testHttpClientContractsStubLoadedWithContracts2(): void
+    {
+        $project_dir = self::createTempComposerProject([
+            'vendor/composer/installed.json' => (string) json_encode([
+                'packages' => [
+                    [
+                        'name' => 'symfony/http-client-contracts',
+                        'version' => 'v2.5.5',
+                        'version_normalized' => '2.5.5.0',
+                    ],
+                ],
+            ]),
+        ]);
+
+        $config = $this->analyzeInTempProject(
+            $project_dir,
+            '<?php
+                namespace Symfony\Contracts\HttpClient;
+                interface ChunkInterface {}',
+        );
+
+        $this->assertContains(
+            self::getBundledLibraryStub('symfony', 'http-client-contracts'),
+            $config->internal_stubs,
+        );
+    }
+
+    public function testLibraryStubSkippedFromComposerLock(): void
+    {
+        $code = '<?php
+            namespace Amp {
+                function delay(int $ms): string
+                {
+                    return (string) $ms;
+                }
+            }
+            namespace App {
+                echo strlen(\Amp\delay(5));
+            }';
+
+        $lock_project_dir = self::createTempComposerProject([
+            'composer.lock' => (string) json_encode([
+                'packages' => [
+                    [
+                        'name' => 'amphp/amp',
+                        'version' => 'v2.6.2',
+                    ],
+                ],
+            ]),
+        ]);
+        $lock_config = $this->analyzeInTempProject($lock_project_dir, $code);
+        $this->assertNotContains(self::getBundledLibraryStub('amphp', 'amp'), $lock_config->internal_stubs);
+    }
+
+    public function testLibraryStubFailOpenWhenPackageVersionUnknown(): void
+    {
+        $code = '<?php
+            namespace Amp {
+                function delay(float $timeout, bool $reference = true): void {}
+            }';
+
+        // Package absent from installed.json
+        $absent_dir = self::createTempComposerProject([
+            'vendor/composer/installed.json' => (string) json_encode([
+                'packages' => [
+                    ['name' => 'other/package', 'version' => '1.0.0'],
+                ],
+            ]),
+        ]);
+        $this->assertContains(self::getBundledLibraryStub('amphp', 'amp'), $this->analyzeInTempProject($absent_dir, $code)->internal_stubs);
+
+        // Non-numeric branch version (dev-main)
+        $dev_dir = self::createTempComposerProject([
+            'vendor/composer/installed.json' => (string) json_encode([
+                'packages' => [
+                    ['name' => 'amphp/amp', 'version' => 'dev-main'],
+                ],
+            ]),
+        ]);
+        $this->assertContains(self::getBundledLibraryStub('amphp', 'amp'), $this->analyzeInTempProject($dev_dir, $code)->internal_stubs);
+    }
+
+    /** @psalm-pure */
+    private static function getBundledLibraryStub(string $vendor, string $package): string
+    {
+        return dirname(__DIR__) . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'libraries'
+            . DIRECTORY_SEPARATOR . $vendor . DIRECTORY_SEPARATOR . $package . '.phpstub';
+    }
+
+    /**
+     * @param array<string, string> $files relative path => contents
+     */
+    private static function createTempComposerProject(array $files): string
+    {
+        $files['composer.json'] = '{}';
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-stub-version-' . uniqid('', true);
+        mkdir($dir . DIRECTORY_SEPARATOR . 'src', 0777, true);
+        foreach ($files as $rel_path => $contents) {
+            $full_path = $dir . DIRECTORY_SEPARATOR . $rel_path;
+            $parent = dirname($full_path);
+            if (!is_dir($parent)) {
+                mkdir($parent, 0777, true);
+            }
+            file_put_contents($full_path, $contents);
+        }
+
+        return $dir;
+    }
+
+    private function analyzeInTempProject(string $project_dir, string $code, ?string $library = null): Config
+    {
+        $config = TestConfig::loadFromXML(
+            $project_dir,
+            '<?xml version="1.0"?>
+            <psalm errorLevel="1">
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+            </psalm>',
+        );
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig($config, '8.1');
+
+        if ($library !== null) {
+            // outside the project directories, as a stub doesn't override the classes of those
+            $this->addFile(
+                $project_dir . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'library.php',
+                $library,
+            );
+        }
+
+        $file_path = $project_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        return $config;
     }
 
     /**

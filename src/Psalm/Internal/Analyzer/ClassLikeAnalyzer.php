@@ -15,6 +15,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\DocComment;
 use Psalm\FileManipulation;
+use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\MixinLookup;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -48,6 +49,7 @@ use Psalm\Issue\TooManyTemplateParams;
 use Psalm\Issue\UndefinedAttributeClass;
 use Psalm\Issue\UndefinedClass;
 use Psalm\Issue\UndefinedDocblockClass;
+use Psalm\Issue\UnsafeStaticAccess;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeExistenceCheckEvent;
 use Psalm\StatementsSource;
@@ -557,6 +559,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     {
         $class_context = new Context($this->fq_class_name);
         $class_context->parent = $this->parent_fq_class_name;
+        // the imported trait methods have this context too, wherever the trait is declared
+        $class_context->in_cli_only_class = CliOutput::isCliOnlyLoaded($this->getCodebase(), $this->fq_class_name);
 
         if (!$global_context) {
             return $class_context;
@@ -712,7 +716,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $location,
             $context,
             $statements_source->getSuppressedIssues(),
-            new ClassLikeNameOptions(true, from_docblock: $type->from_docblock),
+            new ClassLikeNameOptions(true, from_docblock: $type->from_docblock, of_a_value: true),
         ) === false;
     }
 
@@ -838,6 +842,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         // Attributes are a PHP 8.0 feature: below 8.0 an `#[...]` is an inert comment that
         // references no class, so attribute-class availability is not reported there.
         if ($check_classes
+            && !$options->of_a_value
             && !$class_storage->user_defined
             && $class_storage->since_php_version_id !== null
             && ($codebase->getGuardedPhpVersionId($branch_context) ?? $codebase->analysis_php_version_id)
@@ -1090,6 +1095,43 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             default:
                 return Type::getMixed();
         }
+    }
+
+    /**
+     * `static::` may be a subclass, which has no private member of the class, or one of its own
+     *
+     * @param string $member the member of the class, as written after `self::`
+     */
+    public static function checkPrivateMemberThroughStatic(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node $class,
+        string $kind,
+        string $member,
+    ): void {
+        if (!$class instanceof PhpParser\Node\Name
+            || $class->toLowerString() !== 'static'
+            || $context->self === null
+        ) {
+            return;
+        }
+
+        $class_storage = $statements_analyzer->codebase->classlike_storage_provider->get($context->self);
+
+        // `@final` classes and enums are final too
+        if ($class_storage->final || $class_storage->anonymous) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new UnsafeStaticAccess(
+                'Private ' . $kind . ' ' . $class_storage->name . '::' . $member
+                    . ' is used through static::, which may be a subclass: use self::' . $member,
+                new CodeLocation($statements_analyzer, $class),
+                $class_storage->name,
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
     }
 
     /**

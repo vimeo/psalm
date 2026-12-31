@@ -29,6 +29,7 @@ use Psalm\Internal\PhpVisitor\AssignmentMapVisitor;
 use Psalm\Internal\PhpVisitor\NodeCleanerVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\LoopScope;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LoopTypeWidener;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\DetailsMissingFromIdCollector;
@@ -1324,6 +1325,25 @@ final class LoopAnalyzer
             );
         }
 
+        // what the loop assigns, a foreach key or value included, is possibly assigned after it
+        $loop_parent_context->possibly_assigned_var_ids += $continue_context->possibly_assigned_var_ids;
+
+        // what is assigned before a `continue` isn't in the context of the end of the body: a variable that is only
+        // narrowed there has a part of its type and no other data flow
+        $written_var_ids = $assignment_mapper->getWrittenVarIds();
+        foreach ($loop_scope->vars_at_continues ?? [] as $var_id => $type) {
+            $type_before = $loop_context->vars_in_scope[$var_id] ?? null;
+
+            if ($type_before !== null
+                && isset($written_var_ids[$var_id])
+                && ($type->possibly_undefined !== $type_before->possibly_undefined
+                    || array_diff_key($type->parent_nodes, $type_before->parent_nodes) !== []
+                    || !UnionTypeComparator::isContainedBy($statements_analyzer->codebase, $type, $type_before))
+            ) {
+                $loop_parent_context->possibly_assigned_var_ids[$var_id] = true;
+            }
+        }
+
         $loop_parent_context->releaseKeysReleasedOn(
             $continue_context->list_key_bound_lists,
             $loop_scope->getPathsOut($continue_context),
@@ -1549,16 +1569,12 @@ final class LoopAnalyzer
      */
     private static function hasNewParentNodes(array $before, array $after): bool
     {
-        foreach ($after as $var_id => $type) {
-            if ($type->parent_nodes
+        return array_any(
+            $after,
+            static fn(Union $type, string $var_id): bool => $type->parent_nodes
                 && isset($before[$var_id])
-                && array_diff_key($type->parent_nodes, $before[$var_id]->parent_nodes)
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                && array_diff_key($type->parent_nodes, $before[$var_id]->parent_nodes),
+        );
     }
 
     /**
@@ -1660,13 +1676,15 @@ final class LoopAnalyzer
 
         $codebase = $statements_analyzer->codebase;
 
-        if ($codebase->alter_code && $for_context->branch_point === null) {
+        /** @var array<string, true>|null $closure_by_ref_var_ids */
+        $closure_by_ref_var_ids = $stmt->getAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE);
+
+        // the loop standing for the calls of a closure is not in the file
+        if ($codebase->alter_code && $for_context->branch_point === null && $closure_by_ref_var_ids === null) {
             $for_context->branch_point = (int) $stmt->getAttribute('startFilePos');
         }
 
         $loop_scope = new LoopScope($for_context, $context);
-        /** @var array<string, true>|null $closure_by_ref_var_ids */
-        $closure_by_ref_var_ids = $stmt->getAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE);
 
         if ($closure_by_ref_var_ids !== null) {
             $loop_scope->iterations_are_closure_calls = true;
@@ -2419,19 +2437,16 @@ final class LoopAnalyzer
             return false;
         }
 
-        foreach ($conditions as $condition) {
-            if (!self::isNegationRuledOut(
+        return array_all(
+            $conditions,
+            static fn(PhpParser\Node\Expr $condition): bool => self::isNegationRuledOut(
                 $statements_analyzer,
                 $context,
                 $condition,
                 $entry_vars_in_scope,
                 $entry_vars_possibly_in_scope,
-            )) {
-                return false;
-            }
-        }
-
-        return true;
+            ),
+        );
     }
 
     /**

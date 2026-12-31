@@ -132,6 +132,8 @@ final class FunctionCallReturnTypeFetcher
 
     /**
      * @param non-empty-string $function_id
+     * @param bool $arguments_analyzed false if the analysis stopped in an argument: its type may miss a part of it, so
+     *                                 the return type provider, which may check the arguments, isn't asked
      */
     public static function fetch(
         StatementsAnalyzer $statements_analyzer,
@@ -145,6 +147,7 @@ final class FunctionCallReturnTypeFetcher
         ?TCallable $callmap_callable,
         TemplateResult $template_result,
         Context $context,
+        bool $arguments_analyzed,
     ): Union {
         $stmt_type = null;
 
@@ -172,7 +175,7 @@ final class FunctionCallReturnTypeFetcher
             } else {
                 $stmt_type = Type::getClosure();
             }
-        } elseif ($codebase->functions->return_type_provider->has($function_id)) {
+        } elseif ($arguments_analyzed && $codebase->functions->return_type_provider->has($function_id)) {
             $stmt_type = $codebase->functions->return_type_provider->getReturnType(
                 $statements_analyzer,
                 $function_id,
@@ -272,6 +275,11 @@ final class FunctionCallReturnTypeFetcher
                             $issue_group = IssueBuffer::setIssueGroup(
                                 $return_type_location->file_path . ':' . $return_type_location->raw_file_start,
                             );
+                            $issue_note = IssueBuffer::setIssueNote(
+                                static fn(): string => 'the return type of '
+                                    . ($function_storage->cased_name ?? $function_id)
+                                    . '(), declared in ' . $return_type_location->getShortSummary(),
+                            );
 
                             try {
                                 /** @psalm-suppress UnusedMethodCall Actually generates issues */
@@ -287,6 +295,7 @@ final class FunctionCallReturnTypeFetcher
                                 );
                             } finally {
                                 IssueBuffer::setIssueGroup($issue_group);
+                                IssueBuffer::setIssueNote($issue_note);
                             }
                         }
                     }
@@ -655,6 +664,8 @@ final class FunctionCallReturnTypeFetcher
         'tidy_parse_string' => true,
         'tidy_repair_string' => true,
         'xml_parse_into_struct' => true,
+        'xml_parser_create' => true,
+        'xml_parser_create_ns' => true,
     ];
 
     /**

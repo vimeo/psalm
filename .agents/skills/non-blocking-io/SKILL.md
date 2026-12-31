@@ -45,4 +45,4 @@ For each connection, test a peer that
 - connects and sends nothing, and one that never answers;
 - goes away in the middle, by closing its end and by a signal: check with `posix_kill($pid, 0)` that no process is left.
 
-`PsalmMcpEndToEndTest` and `PoolTest::testTheWorkersDoNotReadTheInputOfTheParent()` have examples.
+`PsalmMcpLanguageServerEndToEndTest` and `PoolTest::testTheWorkersDoNotReadTheInputOfTheParent()` have examples.

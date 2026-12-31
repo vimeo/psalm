@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\IssueBuffer;
@@ -81,6 +82,10 @@ final class YieldAnalyzer
                     $statements_analyzer->node_data->getType($yielded_expr),
                 );
             }
+        }
+
+        if ($stmt->value && $source instanceof FunctionLikeAnalyzer && $source->getFunctionLikeNode()->returnsByRef()) {
+            PropertyWrites::record($statements_analyzer, $context, $stmt->value);
         }
 
         ObjectHandOffAnalyzer::forgetWhatMayChangeWhileSuspended($statements_analyzer, $context);

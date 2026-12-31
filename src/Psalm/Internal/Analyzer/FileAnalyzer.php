@@ -52,6 +52,30 @@ class FileAnalyzer extends SourceAnalyzer
 {
     use CanAlias;
     use HasSuppressedIssues;
+    use IncluderState;
+
+    /** What the file has whatever file includes it, see IncluderState */
+    private const OWN_STATE = [
+        'unsealed' => true,
+        'source' => true,
+        'project_analyzer' => true,
+        'codebase' => true,
+        'file_path' => true,
+        'file_name' => true,
+        'counts_mixed' => true,
+        'suppressed_issues' => true,
+        'node_data' => true,
+        'interface_analyzers_to_analyze' => true,
+        'class_analyzers_to_analyze' => true,
+        'conditional_class_analyzers' => true,
+        'aliased_classes' => true,
+        'aliased_classes_flipped' => true,
+        'aliased_classes_flipped_replaceable' => true,
+        'aliased_functions' => true,
+        'aliased_constants' => true,
+        'aliases' => true,
+        'written_names' => true,
+    ];
 
     private ?string $root_file_path = null;
 
@@ -89,6 +113,9 @@ class FileAnalyzer extends SourceAnalyzer
 
     private ?Context $global_context = null;
 
+    /** Whether the types of the expressions are counted: a file including this one leaves that to its own analysis */
+    public bool $counts_mixed = true;
+
     /**
      * The constants a `const` or define() of the file was analysed for, in any branch
      *
@@ -109,6 +136,9 @@ class FileAnalyzer extends SourceAnalyzer
     public bool $cli_only = false;
 
     public bool $analysis_stopped = false;
+
+    /** Whether the top-level code of the file included a file that is not analysed, which may have defined any variable */
+    public bool $included_unanalyzed_file = false;
 
     /**
      * The variable-use graph of the code including this file, whose variables the included code reads and writes
@@ -288,6 +318,10 @@ class FileAnalyzer extends SourceAnalyzer
 
         if ($statements_analyzer->analyze($stmts, $this->context, $this->global_context) === false) {
             $this->analysis_stopped = true;
+        }
+
+        if ($statements_analyzer->included_unanalyzed_file) {
+            $this->included_unanalyzed_file = true;
         }
 
         if ($this->context->has_returned) {
@@ -482,6 +516,12 @@ class FileAnalyzer extends SourceAnalyzer
             } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassLike) {
                 $this->addClassLikeAnalyzer($stmt, $this);
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Namespace_) {
+                // PhpStorm reads this namespace, whose functions don't exist, and PHP never runs it. The names in it
+                // are still changed with the ones of the code.
+                if ($stmt->name?->toString() === 'PHPSTORM_META' && !$this->codebase->alter_code) {
+                    continue;
+                }
+
                 (new NamespaceAnalyzer($stmt, $this))->collectAnalyzableInformation($analyze_namespace_statements);
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Use_ || $stmt instanceof PhpParser\Node\Stmt\GroupUse) {
                 $this->visitUse($stmt, $stmts);
@@ -681,6 +721,7 @@ class FileAnalyzer extends SourceAnalyzer
         IssueBuffer::clearCache();
         FileManipulationBuffer::clearCache();
         FunctionLikeAnalyzer::clearCache();
+        IncludedBodies::clearCache();
         ClassLikeStorageProvider::deleteAll();
         FileStorageProvider::deleteAll();
         FileReferenceProvider::clearCache();
@@ -708,6 +749,7 @@ class FileAnalyzer extends SourceAnalyzer
     {
         $this->root_file_name = $file_name;
         $this->root_file_path = $file_path;
+        $this->counts_mixed = $file_path === $this->file_path;
     }
 
     /**
