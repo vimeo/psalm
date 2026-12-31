@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\RekeyedArrayTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -75,6 +76,7 @@ use function in_array;
 use function is_string;
 use function ltrim;
 use function max;
+use function preg_match;
 use function reset;
 use function str_contains;
 use function str_starts_with;
@@ -86,6 +88,57 @@ use function substr;
  */
 final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInterface
 {
+    /**
+     * The array arguments whose items are checked in a generated variable, by file and offset of the callback: issue
+     * messages show the code of the argument instead
+     *
+     * @var array<string, array<int, PhpParser\Node\Expr>>
+     */
+    private static array $arrays = [];
+
+    public static function recordArray(string $file_path, int $fake_var_discriminator, PhpParser\Node\Expr $array): void
+    {
+        self::$arrays[$file_path][$fake_var_discriminator] = $array;
+    }
+
+    /**
+     * Forgets the arrays of the files analysed so far, whose statements are not kept
+     */
+    public static function clearArrays(): void
+    {
+        self::$arrays = [];
+    }
+
+    /**
+     * The id of a variable as issue messages show it: the generated one of the items given to a callback is shown as
+     * an item of the array argument
+     */
+    public static function getDisplayName(string $var_id, string $file_path): string
+    {
+        if (!str_contains($var_id, '$__fake_') || !preg_match(
+            '/^(?:\$__fake_(?<array>\d+)_(?:item_var__|array_var__\[\$__fake_\d+_offset_var__\])'
+                . '|(?<array_id>.+?)\[\$__fake_\d+_offset_var__\])(?<suffix>.*)$/s',
+            $var_id,
+            $matches,
+        )) {
+            return $var_id;
+        }
+
+        if ($matches['array'] !== '') {
+            $array = self::$arrays[$file_path][(int) $matches['array']] ?? null;
+
+            if ($array === null) {
+                return $var_id;
+            }
+
+            $array_name = ExpressionIdentifier::getNameForMessage(null, $array);
+        } else {
+            $array_name = $matches['array_id'];
+        }
+
+        return ($matches['suffix'] === '' ? '' : $matches['suffix'] . ' of ') . 'an item of ' . $array_name;
+    }
+
     /**
      * @return array<lowercase-string>
      * @psalm-pure
@@ -789,8 +842,9 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         Context $context,
         ?array &$assertions = null,
     ): ?Union {
+        // an argument that isn't an array is reported already, not the item the generated call reads from it
         $suppressed_issues = array_diff(
-            ['PossiblyInvalidMethodCall', 'MixedArrayOffset'],
+            ['PossiblyInvalidMethodCall', 'MixedArrayOffset', 'MixedArrayAccess', 'InvalidArrayAccess'],
             $statements_analyzer->getSuppressedIssues(),
         );
         $statements_analyzer->addSuppressedIssues($suppressed_issues);

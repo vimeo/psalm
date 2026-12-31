@@ -456,15 +456,23 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
     ): Union {
         $predicate_assertions = [null];
         $location = new CodeLocation($statements_source, $function_call_arg->value);
+        // Derived from the call's position (see ArrayMapReturnTypeProvider), as the ids of taint graph nodes are
+        // built from it
+        $fake_var_discriminator = $function_call_arg->getStartFilePos();
+
+        if ($array_arg) {
+            ArrayMapReturnTypeProvider::recordArray(
+                $statements_source->getFilePath(),
+                $fake_var_discriminator,
+                $array_arg->value,
+            );
+        }
 
         $mapping_function_ids = $allow_function_ids
             ? self::getPredicateFunctionIds($statements_source, $function_call_arg)
             : [];
 
         if ($mapping_function_ids !== []) {
-            // Derived from the call's position (see ArrayMapReturnTypeProvider), as the ids of taint graph nodes are
-            // built from it
-            $fake_var_discriminator = $function_call_arg->getStartFilePos();
             $called_array_arg = $array_arg;
             $array_var_id = $array_arg
                 ? ExpressionIdentifier::getExtendedVarId($array_arg->value, null, $statements_source)
@@ -559,7 +567,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
         return self::narrowByAssertions(
             $statements_source,
             $predicate_assertions,
-            '$filtered',
+            "\$__fake_{$fake_var_discriminator}_item_var__",
             $type,
             $array_arg ? $location : null,
         );
