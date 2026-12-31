@@ -829,6 +829,7 @@ final class Algebra
     ): array {
         $truths = [];
         $active_truths = [];
+        $active_candidates = [];
 
         foreach ($clauses as $clause) {
             if (!$clause->reconcilable) {
@@ -865,7 +866,20 @@ final class Algebra
                 }
 
                 if ($creating_conditional_id && $creating_conditional_id === $clause->creating_conditional_id) {
-                    $active_truths[$var][count($truths[$var]) - 1] = $things_that_can_be_said;
+                    if ($clause->from_call_assertions) {
+                        $active_candidates[$var][$clause->creating_object_id][count($truths[$var]) - 1]
+                            = $things_that_can_be_said;
+                    } else {
+                        $active_truths[$var][count($truths[$var]) - 1] = $things_that_can_be_said;
+                    }
+                }
+            }
+        }
+
+        foreach ($active_candidates as $var => $by_creator) {
+            foreach ($by_creator as $candidates) {
+                if (count($candidates) === 1) {
+                    $active_truths[$var] = ($active_truths[$var] ?? []) + $candidates;
                 }
             }
         }

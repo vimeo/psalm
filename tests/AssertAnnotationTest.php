@@ -6364,6 +6364,27 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'severalAssertIfTrueOfOneVariableAreOneGuard' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true !null $value
+                     * @psalm-assert-if-true !false $value
+                     */
+                    function known(mixed $value): bool {
+                        return $value !== null && $value !== false;
+                    }
+
+                    function f(?int $a): int {
+                        if (known($a)) {
+                            /** @psalm-check-type-exact $a = int */;
+                            return $a;
+                        }
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assertStaticSelf' => [
                 'code' => '<?php
                     final class C {

@@ -504,6 +504,19 @@ final class FormulaGenerator
 
         $clauses = self::getClausesOfAssertions($anded_assertions, $conditional_object_id, $creating_object_id);
 
+        if (($conditional instanceof PhpParser\Node\Expr\FuncCall
+                || $conditional instanceof PhpParser\Node\Expr\MethodCall
+                || $conditional instanceof PhpParser\Node\Expr\StaticCall)
+            && ($node_data = self::getNodeData($source)) !== null
+            && ($node_data->getIfTrueAssertions($conditional) !== null
+                || $node_data->getIfFalseAssertions($conditional) !== null)
+        ) {
+            $clauses = array_map(
+                static fn(Clause $clause): Clause => $clause->asCallAssertion(),
+                $clauses,
+            );
+        }
+
         $truthy = new Truthy();
 
         // with a clause of the call's own truthiness, the negation says nothing about the pseudo-variables
