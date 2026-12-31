@@ -11,8 +11,10 @@ use Psalm\Tests\TemporaryDirectory;
 use Symfony\Component\Process\Process;
 
 use function array_column;
+use function array_combine;
 use function array_diff_key;
 use function array_map;
+use function array_sum;
 use function assert;
 use function basename;
 use function dirname;
@@ -26,6 +28,7 @@ use function fwrite;
 use function getenv;
 use function getmypid;
 use function glob;
+use function intval;
 use function is_link;
 use function json_decode;
 use function json_encode;
@@ -34,6 +37,8 @@ use function ltrim;
 use function microtime;
 use function mkdir;
 use function preg_match;
+use function preg_match_all;
+use function preg_quote;
 use function preg_replace;
 use function proc_close;
 use function proc_get_status;
@@ -570,6 +575,83 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('Created psalm.xml with errorLevel 3', $output);
         $this->assertStringContainsString('errorLevel 3 is where the project starts', $output);
         $this->assertStringContainsString('until it is 1', $output);
+    }
+
+    /**
+     * @param list<string> $options
+     */
+    #[DataProvider('provideOptionsOfTheNextRun')]
+    public function testInitReportsWhatTheNextRunFinds(array $options, string $options_of_alter): void
+    {
+        $project_dir = self::createNestedProject('return $loader;');
+        file_put_contents($project_dir . '/src/a.php', <<<'PHP'
+            <?php
+            interface Greeter { public function greet(): void; }
+            class English implements Greeter { public function greet(): void { $unused = 1; } }
+            new MissingClass();
+            new OtherMissingClass();
+            function returnsTheWrongType(): int { return 'a'; }
+            function assignsAFloat(): void { $float = 1.5; echo $float; }
+            echo $_GET['a'];
+            PHP);
+
+        $init = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--init', '--no-cache', ...$options],
+            $project_dir,
+            self::agentEnvVarsToUnset(),
+        );
+        $init->mustRun();
+        $command = CliUtils::getCommand($this->psalm, $project_dir);
+        $this->assertSame(
+            1,
+            preg_match('/^Next:\R    ' . preg_quote($command, '/') . '(.*?)\R/m', $init->getOutput(), $next),
+            $init->getOutput(),
+        );
+        // Windows can't start the script without PHP
+        $run = Process::fromShellCommandline(
+            (new Process([PHP_BINARY, $this->psalm]))->getCommandLine() . $next[1] . ' --no-cache --output-format=json',
+            $project_dir,
+            self::agentEnvVarsToUnset(),
+        );
+        $run->run();
+
+        $errors = [];
+        /** @var array{severity: string, type: string} $issue */
+        foreach ((array) json_decode($run->getOutput(), true, 512, JSON_THROW_ON_ERROR) as $issue) {
+            if ($issue['severity'] === 'error') {
+                $errors[$issue['type']] = ($errors[$issue['type']] ?? 0) + 1;
+            }
+        }
+        preg_match_all('/^    (\d+) (\w+)\R/m', $init->getOutput(), $matches);
+
+        // the checks that find most in a new project stay on
+        $this->assertSame(1, $errors['UnusedVariable'] ?? 0, $init->getOutput());
+        $this->assertSame(1, $errors['MissingOverrideAttribute'] ?? 0);
+        $this->assertEquals($errors, array_combine($matches[2], array_map(intval(...), $matches[1])));
+        $this->assertMatchesRegularExpression(
+            '/^The next run.* reports ' . array_sum($errors) . ' errors?:/m',
+            $init->getOutput(),
+        );
+        $this->assertStringContainsString(
+            $command . $options_of_alter . ' --alter --issues=MissingOverrideAttribute    (adds',
+            $init->getOutput(),
+        );
+        $this->assertStringContainsString($command . ' --init-ci    (checks pull requests)', $init->getOutput());
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string}>
+     * @psalm-pure
+     */
+    public static function provideOptionsOfTheNextRun(): iterable
+    {
+        $plugin = dirname(__DIR__, 2) . '/examples/plugins/PreventFloatAssignmentChecker.php';
+
+        yield 'none' => [[], ''];
+        yield 'options the config does not hold' => [
+            ['--no-taint-analysis', '--php-version=8.3', '--plugin=' . $plugin],
+            ' --php-version=8.3 --plugin=' . CliUtils::escapeArgument($plugin),
+        ];
     }
 
     /**

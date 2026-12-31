@@ -679,7 +679,8 @@ final class Psalm
                 $current_dir,
                 $init_source_dir,
                 $vendor_dir,
-                isset($options['force']),
+                $options,
+                CliUtils::getCommand($argv[0] ?? '', $overlay_cwd),
             );
         }
     }
@@ -1083,7 +1084,7 @@ final class Psalm
 
             $init_level = (int) $level;
 
-            $config_name = self::writeConfig($current_dir, $init_source_dir, $init_level, $vendor_dir, $force);
+            [$config_name] = self::writeConfig($current_dir, $init_source_dir, $init_level, $vendor_dir, $force);
 
             echo 'Created ' . $config_name . ' with errorLevel ' . $init_level
                 . ' (1 is the strictest, 8 the most lenient)' . PHP_EOL
@@ -1117,7 +1118,8 @@ final class Psalm
     }
 
     /**
-     * @return string the name of the file: that of the config it replaces, or else psalm.xml
+     * @return array{string, non-empty-string} the name of the file, that of the config it replaces or else psalm.xml,
+     *      and its contents
      */
     private static function writeConfig(
         string $current_dir,
@@ -1125,7 +1127,7 @@ final class Psalm
         int $level,
         string $vendor_dir,
         bool $force,
-    ): string {
+    ): array {
         try {
             $contents = Creator::getContents($current_dir, $source_dir, $level, $vendor_dir);
         } catch (ConfigCreationException $e) {
@@ -1146,7 +1148,7 @@ final class Psalm
             exit(1);
         }
 
-        return $name;
+        return [$name, $contents];
     }
 
     /**
@@ -1375,7 +1377,8 @@ final class Psalm
         string $current_dir,
         ?string $init_source_dir,
         string $vendor_dir,
-        bool $force,
+        array $options,
+        string $command,
     ): never {
         $issues_by_file = IssueBuffer::getIssuesData();
 
@@ -1391,13 +1394,29 @@ final class Psalm
             );
         }
 
-        $config_name = self::writeConfig($current_dir, $init_source_dir, $init_level, $vendor_dir, $force);
+        $config = $project_analyzer->getConfig();
+        $summary = InitSummary::fromIssues($config, array_merge([], ...array_values($issues_by_file)), $init_level);
+
+        [$config_name, $contents] = self::writeConfig(
+            $current_dir,
+            $init_source_dir,
+            $init_level,
+            $vendor_dir,
+            isset($options['force']),
+        );
 
         echo 'Created ' . $config_name . ' with errorLevel ' . $init_level
             . ($issues_by_file !== [] ? ' (picked from the issues found' : ' (no issues found')
-            . '; 1 is the strictest, 8 the most lenient)' . "\n"
+            . '; 1 is the strictest, 8 the most lenient)' . PHP_EOL
             . self::getInitLevelNote($init_level)
-            . 'Run Psalm again to analyze the project' . "\n";
+            . $summary->render(
+                $contents,
+                $config->getPluginNames(),
+                $command,
+                $options,
+                file_exists($current_dir . DIRECTORY_SEPARATOR . '.github' . DIRECTORY_SEPARATOR . 'workflows'
+                    . DIRECTORY_SEPARATOR . 'psalm.yml'),
+            );
         exit(0);
     }
 

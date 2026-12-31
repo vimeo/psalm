@@ -812,6 +812,7 @@ final class PreloaderList {
         \Psalm\Internal\Clause::class,
         \Psalm\Internal\CliUtils::class,
         \Psalm\Internal\Cli\IdeDetector::class,
+        \Psalm\Internal\Cli\InitSummary::class,
         \Psalm\Internal\Cli\IssueDocs::class,
         \Psalm\Internal\Cli\LanguageServer::class,
         \Psalm\Internal\Cli\Mcp::class,
