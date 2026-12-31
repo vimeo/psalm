@@ -153,6 +153,7 @@ final class InheritedMethodTaints
         DataFlowNode::$body_suffix = $suffix;
         DataFlowNode::$location_suffix = $suffix;
         DataFlowNode::$method_suffixes[$method_id_lc] = $suffix;
+        $previous_analysis_scope = IssueBuffer::startIsolatedAnalysis();
         $edits_before = IssueBuffer::startDiscardedRecording();
 
         try {
@@ -167,6 +168,8 @@ final class InheritedMethodTaints
             } else {
                 DataFlowNode::$method_suffixes[$method_id_lc] = $old_method_suffix;
             }
+
+            IssueBuffer::stopIsolatedAnalysis($previous_analysis_scope);
         }
     }
 

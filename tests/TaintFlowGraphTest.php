@@ -207,6 +207,7 @@ final class TaintFlowGraphTest extends TestCase
      * @param array<string, string> $files
      * @param list<list<string>> $workers the names of the files each worker analyzes
      * @param array<string, string> $stub_files
+     * @param list<string> $issue_type_prefixes
      * @return list<string>
      */
     private function analyzeInWorkers(
@@ -216,6 +217,7 @@ final class TaintFlowGraphTest extends TestCase
         bool $all_functions_global = false,
         ?int $analysis_php_version_id = null,
         array $stub_files = [],
+        array $issue_type_prefixes = ['Tainted'],
     ): array {
         $this->setUp();
         IssueBuffer::clear();
@@ -265,8 +267,11 @@ final class TaintFlowGraphTest extends TestCase
         $issues = [];
         foreach (IssueBuffer::getIssuesData() as $file_issues) {
             foreach ($file_issues as $issue) {
-                if (str_starts_with($issue->type, 'Tainted')) {
-                    $issues[] = $issue->type . ' ' . $issue->file_name . ':' . $issue->line_from;
+                foreach ($issue_type_prefixes as $issue_type_prefix) {
+                    if (str_starts_with($issue->type, $issue_type_prefix)) {
+                        $issues[] = $issue->type . ' ' . $issue->file_name . ':' . $issue->line_from;
+                        break;
+                    }
                 }
             }
         }
@@ -408,6 +413,102 @@ final class TaintFlowGraphTest extends TestCase
             $files,
             [['Reads.php', 'Number.php', 'Text.php'], ['Reads.php', 'Text.php', 'Number.php']],
             'TaintedHtml src' . DIRECTORY_SEPARATOR . 'Reads.php:3',
+        );
+    }
+
+    /**
+     * Reanalysing an inherited method for taint drops the issues of that pass, not those of its first analysis.
+     */
+    public function testInheritedMethodAnalysisKeepsMixedAssignment(): void
+    {
+        $files = [
+            'Store.php' => '<?php
+
+                class Store
+                {
+                    /** @var array<string, mixed> */
+                    protected array $data = [];
+
+                    /** @param list<string> $path */
+                    public function get(array $path): mixed
+                    {
+                        $value = $this->data;
+
+                        foreach ($path as $key) {
+                            if (!is_array($value) || !array_key_exists($key, $value)) {
+                                return null;
+                            }
+
+                            $value = $value[$key];
+                        }
+
+                        return $value;
+                    }
+                }
+
+                final class Session extends Store
+                {
+                }
+
+                final class Page
+                {
+                    public function title(): mixed
+                    {
+                        return (new Session())->get(["page", "title"]);
+                    }
+                }',
+        ];
+
+        self::assertSame(
+            ['MixedAssignment src' . DIRECTORY_SEPARATOR . 'Store.php:18'],
+            $this->analyzeInWorkers($files, [['Store.php']], issue_type_prefixes: ['MixedAssignment']),
+        );
+    }
+
+    /**
+     * Analysing a trait method for another class drops the issues of that pass, not those of the first class.
+     */
+    public function testTraitMethodAnalysisKeepsMixedAssignment(): void
+    {
+        $files = [
+            'Store.php' => '<?php
+
+                trait Store
+                {
+                    /** @var array<string, mixed> */
+                    protected array $data = [];
+
+                    /** @param list<string> $path */
+                    public function get(array $path): mixed
+                    {
+                        $value = $this->data;
+
+                        foreach ($path as $key) {
+                            if (!is_array($value) || !array_key_exists($key, $value)) {
+                                return null;
+                            }
+
+                            $value = $value[$key];
+                        }
+
+                        return $value;
+                    }
+                }
+
+                final class Session
+                {
+                    use Store;
+                }
+
+                final class Cache
+                {
+                    use Store;
+                }',
+        ];
+
+        self::assertSame(
+            ['MixedAssignment src' . DIRECTORY_SEPARATOR . 'Store.php:18'],
+            $this->analyzeInWorkers($files, [['Store.php']], issue_type_prefixes: ['MixedAssignment']),
         );
     }
 

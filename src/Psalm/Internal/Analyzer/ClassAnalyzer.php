@@ -3148,9 +3148,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             $storage,
                         );
 
-                    $trait_method_analyzer = $has_nodes_of_its_own
-                        ? InheritedMethodTaints::analyzeTraitBody($storage->name, $analyze_trait_method)
-                        : $analyze_trait_method();
+                    $previous_analysis_scope = IssueBuffer::startIsolatedAnalysis();
+
+                    try {
+                        $trait_method_analyzer = $has_nodes_of_its_own
+                            ? InheritedMethodTaints::analyzeTraitBody($storage->name, $analyze_trait_method)
+                            : $analyze_trait_method();
+                    } finally {
+                        IssueBuffer::stopIsolatedAnalysis($previous_analysis_scope);
+                    }
 
                     if ($trait_stmt->name->name === '__construct') {
                         // the class doesn't have this one when it has another constructor, and a constructor it has

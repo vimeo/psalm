@@ -141,6 +141,17 @@ final class IssueBuffer
     /** @var array<int, bool> whether each recording level is the one of a trial analysis */
     private static array $trial_recording_levels = [];
 
+    private static int $analysis_scope = 0;
+
+    private static int $last_analysis_scope = 0;
+
+    /**
+     * The analysis an issue is of: only the issues of the current one can be removed
+     *
+     * @var ?WeakMap<CodeIssue|IssueData, int>
+     */
+    private static ?WeakMap $issue_analysis_scopes = null;
+
     /** How many of the recording levels were started by startUnrepeatedRecording() */
     private static int $unrepeated_recording_count = 0;
 
@@ -418,6 +429,7 @@ final class IssueBuffer
         }
 
         if (self::$recording_level > 0) {
+            self::rememberAnalysisScope($e);
             self::$recorded_issues[self::$recording_level][] = $e;
 
             return null;
@@ -565,18 +577,23 @@ final class IssueBuffer
                 $e->dupe_key ?? $e->message,
             ));
 
-        if ($is_new
-            && self::addIssueData(
-                $e->getFilePath(),
-                self::toIssueData(
-                    $e,
-                    $is_error ? IssueData::SEVERITY_ERROR : IssueData::SEVERITY_INFO,
-                    $is_fixable,
-                ),
-            )
-            && $is_error
-        ) {
-            ++self::$error_count;
+        if ($is_new) {
+            $issue_data = self::toIssueData(
+                $e,
+                $is_error ? IssueData::SEVERITY_ERROR : IssueData::SEVERITY_INFO,
+                $is_fixable,
+            );
+            $scope = self::getIssueAnalysisScope($e);
+            $scope = $scope === 0 ? self::$analysis_scope : $scope;
+
+            if ($scope > 0) {
+                self::$issue_analysis_scopes ??= new WeakMap();
+                self::$issue_analysis_scopes[$issue_data] = $scope;
+            }
+
+            if (self::addIssueData($e->getFilePath(), $issue_data) && $is_error) {
+                ++self::$error_count;
+            }
         }
 
         return $is_error;
@@ -767,13 +784,63 @@ final class IssueBuffer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * The analysis an issue is of, or 0 for the base analysis
+     *
+     * @psalm-capabilities read-globals
+     */
+    private static function getIssueAnalysisScope(CodeIssue|IssueData $issue): int
+    {
+        return self::$issue_analysis_scopes[$issue] ?? 0;
+    }
+
+    /**
+     * Remembers the analysis of an issue accepted during an analysis of code for another context
+     */
+    private static function rememberAnalysisScope(CodeIssue $issue): void
+    {
+        if (self::$analysis_scope === 0) {
+            return;
+        }
+
+        self::$issue_analysis_scopes ??= new WeakMap();
+        self::$issue_analysis_scopes[$issue] = self::$analysis_scope;
+    }
+
+    /**
+     * Starts an analysis of code for another class or context: it neither removes the issues of the enclosing
+     * analysis, nor has its own removed by it
+     *
+     * @internal
+     * @return int the scope before, to give stopIsolatedAnalysis()
+     */
+    public static function startIsolatedAnalysis(): int
+    {
+        $previous_scope = self::$analysis_scope;
+        self::$analysis_scope = ++self::$last_analysis_scope;
+
+        return $previous_scope;
+    }
+
+    /**
+     * @internal
+     * @param int $previous_scope the value returned by startIsolatedAnalysis()
+     */
+    public static function stopIsolatedAnalysis(int $previous_scope): void
+    {
+        self::$analysis_scope = $previous_scope;
+    }
+
+    /**
+     * @param ?WeakMap<CodeIssue|IssueData, int> $issue_analysis_scopes
+     * @psalm-capabilities read-props|write-refs|read-globals|write-globals
      */
     private static function removeRecordedIssue(
         string $file_path,
         string $issue_type,
         int $file_offset,
         bool $enclosing_levels,
+        ?WeakMap $issue_analysis_scopes,
+        int $analysis_scope,
     ): void {
         // a loop around the one being analysed may have recorded the issue, as in the header of a nested foreach
         $lowest_level = $enclosing_levels ? 1 : self::$recording_level;
@@ -786,6 +853,7 @@ final class IssueBuffer
                 if ($issue::getIssueType() !== $issue_type
                     || $issue->getFilePath() !== $file_path
                     || $issue->code_location->getSelectionBounds()[0] !== $file_offset
+                    || ($issue_analysis_scopes[$issue] ?? 0) !== $analysis_scope
                 ) {
                     $filtered_issues[] = $issue;
                 }
@@ -793,7 +861,6 @@ final class IssueBuffer
 
             self::$recorded_issues[$level] = $filtered_issues;
 
-            /** @psalm-suppress ImpureStaticProperty the trial levels are only read */
             if (self::$trial_recording_levels[$level] ?? false) {
                 break;
             }
@@ -814,7 +881,14 @@ final class IssueBuffer
         bool $enclosing_levels = true,
     ): void {
         if (self::$recording_level > 0) {
-            self::removeRecordedIssue($file_path, $issue_type, $file_offset, $enclosing_levels);
+            self::removeRecordedIssue(
+                $file_path,
+                $issue_type,
+                $file_offset,
+                $enclosing_levels,
+                self::$issue_analysis_scopes,
+                self::$analysis_scope,
+            );
         }
 
         if (!isset(self::$issues_data[$file_path])) {
@@ -824,7 +898,10 @@ final class IssueBuffer
         $filtered_issues = [];
 
         foreach (self::$issues_data[$file_path] as $issue) {
-            if ($issue->type !== $issue_type || $issue->from !== $file_offset) {
+            if ($issue->type !== $issue_type
+                || $issue->from !== $file_offset
+                || self::getIssueAnalysisScope($issue) !== self::$analysis_scope
+            ) {
                 $filtered_issues[] = $issue;
             }
         }
@@ -1938,6 +2015,9 @@ final class IssueBuffer
         self::$trial_recording_levels = [];
         self::$unrepeated_recording_count = 0;
         self::$raised_issue_keys = [];
+        self::$analysis_scope = 0;
+        self::$last_analysis_scope = 0;
+        self::$issue_analysis_scopes = null;
     }
 
     /**

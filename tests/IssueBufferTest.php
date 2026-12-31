@@ -7,6 +7,7 @@ namespace Psalm\Tests;
 use Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use Psalm\CodeLocation\Raw;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
@@ -517,6 +518,39 @@ final class IssueBufferTest extends TestCase
         self::assertSame(['MissingParamType' => 1, 'MissingReturnType' => 2], $counts);
         self::assertSame(['MissingReturnType' => 2], $counts_after_removal);
         self::assertSame([], IssueBuffer::getFixableIssues());
+    }
+
+    public function testEndRecordingsForgetsTheAnalysisScope(): void
+    {
+        IssueBuffer::clearCache();
+        $this->testConfig->throw_exception = false;
+
+        $first_file = self::$src_dir_path . 'base.php';
+        $this->file_provider->registerFile($first_file, '<?php $a;');
+        IssueBuffer::add(new UnresolvableConstant(
+            'first',
+            new Raw('<?php $a;', $first_file, 'base.php', 6, 8),
+        ));
+
+        IssueBuffer::startIsolatedAnalysis();
+        $second_file = self::$src_dir_path . 'scoped.php';
+        $this->file_provider->registerFile($second_file, '<?php $a;');
+        IssueBuffer::add(new UnresolvableConstant(
+            'second',
+            new Raw('<?php $a;', $second_file, 'scoped.php', 6, 8),
+        ));
+
+        IssueBuffer::endRecordings();
+
+        $first_issues = IssueBuffer::getIssuesDataForFile($first_file);
+        $second_issues = IssueBuffer::getIssuesDataForFile($second_file);
+        self::assertCount(1, $first_issues);
+        self::assertCount(1, $second_issues);
+
+        IssueBuffer::remove($first_file, 'UnresolvableConstant', $first_issues[0]->from);
+        IssueBuffer::remove($second_file, 'UnresolvableConstant', $second_issues[0]->from);
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($first_file));
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($second_file));
     }
 
     /**
