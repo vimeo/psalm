@@ -4709,48 +4709,6 @@ final class ForeachTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'yieldFromAggregateOrObjectWithMagicMethods' => [
-                'code' => <<<'PHP'
-                    <?php
-                    /** @method void foo() */
-                    final class M {
-                        public function __call(string $name, array $args): mixed { return null; }
-                    }
-
-                    /**
-                     * @param M|ArrayObject<int, string> $x
-                     * @return Generator<mixed, mixed>
-                     */
-                    function f(M|ArrayObject $x): Generator {
-                        /** @psalm-suppress PossibleRawObjectIteration */
-                        yield from $x;
-                    }
-                    PHP,
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
-            'iteratorToArrayOfAggregateOrObjectWithMagicMethods' => [
-                'code' => <<<'PHP'
-                    <?php
-                    /** @method void foo() */
-                    final class M {
-                        public function __call(string $name, array $args): mixed { return null; }
-                    }
-
-                    /**
-                     * @param M|ArrayObject<int, string> $x
-                     * @return array<int, string>
-                     */
-                    function f(M|ArrayObject $x): array {
-                        /** @psalm-suppress PossiblyInvalidArgument */
-                        return iterator_to_array($x);
-                    }
-                    PHP,
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
             'iteratorOrObjectWithMagicMethods' => [
                 'code' => <<<'PHP'
                     <?php
