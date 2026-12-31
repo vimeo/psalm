@@ -843,6 +843,113 @@ final class UnusedCodeTest extends TestCase
         }
     }
 
+    public function testTheTaintsOfTheMethodAClassInheritsDoNotUseTheClass(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->trackTaintedInputs();
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class Greeting {
+                    public function greet(): void {
+                        echo static::word();
+                        if (method_exists($this, "sign")) { $this->sign(); }
+                    }
+                    protected static function word(): string { return "hello"; }
+                }
+                final class Unused extends Greeting {
+                    protected static function word(): string { return "bye"; }
+                    public function run(): void { $this->greet(); }
+                }
+                final class Used extends Greeting {
+                    public function sign(): void { echo "me"; }
+                }
+                (new Used())->greet();',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $unused = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_contains($issue->type, 'Unused')) {
+                $unused[] = $issue->type . ' ' . $issue->line_from;
+            }
+        }
+
+        $this->assertSame(['UnusedClass 9'], $unused);
+    }
+
+    /**
+     * With taints, the constructor of the parent is analyzed once more for `Leaf` at the first call that needs it: in
+     * `LeafFactory`, or while the constructor of `Leaf` is followed
+     */
+    public function testUnusedClassesDoNotDependOnWhereAnInheritedConstructorIsFirstCalled(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->find_unused_variables = true;
+        $this->project_analyzer->trackTaintedInputs();
+
+        $files = [];
+        foreach (['FactoryFirst', 'FactoryLast'] as $namespace) {
+            $factory = '
+                final class LeafFactory {
+                    public static function get(): Leaf { return new Leaf("a"); }
+                }';
+            $leaf = '
+                final class Leaf extends Base {
+                    protected function make(): object { return $this->name === "a" ? new Leaf("b") : new \stdClass(); }
+                }';
+            $files[$namespace] = self::$src_dir_path . $namespace . '.php';
+
+            $this->addFile(
+                $files[$namespace],
+                '<?php
+                namespace ' . $namespace . ';
+
+                abstract class Base {
+                    protected string $name;
+                    protected object $made;
+
+                    public function __construct(string $name) {
+                        $this->name = $name;
+                        $this->made = $this->make();
+                    }
+
+                    abstract protected function make(): object;
+
+                    public function made(): object { return $this->made; }
+                }' . ($namespace === 'FactoryFirst' ? $factory . $leaf : $leaf . $factory) . '
+                final class UsedLeaf extends Base {
+                    protected function make(): object { return new \stdClass(); }
+                }
+                echo get_class((new UsedLeaf("a"))->made());',
+            );
+            $this->analyzeFile($files[$namespace], new Context(), false);
+        }
+
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        foreach ($files as $namespace => $file_path) {
+            $unused_classes = [];
+            foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+                if ($issue->type === 'UnusedClass') {
+                    $unused_classes[] = $issue->message;
+                }
+            }
+
+            sort($unused_classes);
+
+            $this->assertSame([
+                'Class ' . $namespace . '\Leaf is never used',
+                'Class ' . $namespace . '\LeafFactory is never used',
+            ], $unused_classes);
+        }
+    }
+
     public function testDeadDirectCallDoesNotTriggerUnusedReturnOnLiveOverride(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;

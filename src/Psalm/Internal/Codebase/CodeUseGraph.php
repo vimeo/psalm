@@ -94,6 +94,13 @@ final class CodeUseGraph
     public const EDGE_IMPLICIT_CALL = 'implicit-call';
 
     /**
+     * A use met while the body of a method is analyzed once more for a class inheriting it, for its taints. Its regular
+     * analysis records what it uses, except the members only an object of that class has: running the body on such an
+     * object doesn't use the class, so these edges are only followed once the class of the target is used.
+     */
+    public const EDGE_REPLAY = 'replay';
+
+    /**
      * Edge types derived from the class storages rather than from the analysed
      * code: recomputed on every run instead of being cached.
      */
@@ -230,6 +237,9 @@ final class CodeUseGraph
 
     /** How many closures or first-class callables the code being analyzed is in (see enterEscapingCode()) */
     private int $escaping_code_depth = 0;
+
+    /** How many bodies replayed for a class the code being analyzed is in (see enterReplayedCode()) */
+    private int $replay_depth = 0;
 
     /**
      * While edges aren't recorded, the nodes the edges to which still are: all CliOutput::getCliOnlyMethods() reads of
@@ -564,9 +574,11 @@ final class CodeUseGraph
         if (isset($this->forward_edges[$source_node][$target_node])) {
             $existing_type = $this->forward_edges[$source_node][$target_node];
 
-            // a write never downgrades a read, nor a use from a closure one from anywhere else
+            // a write never downgrades a read, nor a replayed use another one, nor a use from a closure one from
+            // anywhere else
             if ($existing_type === $type
                 || $type === self::EDGE_WRITE
+                || ($type === self::EDGE_REPLAY && $existing_type !== self::EDGE_WRITE)
                 || ($type === self::EDGE_USE && $existing_type === self::EDGE_ESCAPE)
             ) {
                 return;
@@ -615,6 +627,23 @@ final class CodeUseGraph
     }
 
     /**
+     * Starts the analysis of a body for a class inheriting it: until the matching leaveReplayedCode(), the uses
+     * addReference() records are replayed ones (see EDGE_REPLAY)
+     *
+     * @psalm-external-mutation-free
+     */
+    public function enterReplayedCode(): void
+    {
+        $this->replay_depth++;
+    }
+
+    /** @psalm-external-mutation-free */
+    public function leaveReplayedCode(): void
+    {
+        $this->replay_depth--;
+    }
+
+    /**
      * Records a reference to $target_node from the code element described by
      * $context (the calling method or function, or the class for class-level
      * code), falling back to the top-level code of the file of $location
@@ -653,11 +682,15 @@ final class CodeUseGraph
             return;
         }
 
-        $this->addEdge(
-            $source_node,
-            $target_node,
-            $type === self::EDGE_USE && $this->escaping_code_depth > 0 ? self::EDGE_ESCAPE : $type,
-        );
+        if ($type === self::EDGE_USE) {
+            $type = match (true) {
+                $this->replay_depth > 0 => self::EDGE_REPLAY,
+                $this->escaping_code_depth > 0 => self::EDGE_ESCAPE,
+                default => $type,
+            };
+        }
+
+        $this->addEdge($source_node, $target_node, $type);
 
         if ($file_path !== null) {
             $this->noteNodeFile($source_node, $file_path);
@@ -956,7 +989,7 @@ final class CodeUseGraph
                     continue;
                 }
 
-                if ($type === self::EDGE_OVERRIDE) {
+                if ($type === self::EDGE_OVERRIDE || $type === self::EDGE_REPLAY) {
                     $owner_class = self::getOwnerClass($target_node);
 
                     // An override edge is normally only followed once the
@@ -1155,7 +1188,7 @@ final class CodeUseGraph
 
     /**
      * Returns the nodes referencing $node_id, optionally only through edges
-     * of the given type (an escape is a use too).
+     * of the given type (an escape and a replayed use are uses too).
      *
      * @return array<string, true>
      * @psalm-mutation-free
@@ -1167,7 +1200,8 @@ final class CodeUseGraph
         foreach ($this->backward_edges[$node_id] ?? [] as $source_node => $edge_type) {
             if ($type === null
                 || $edge_type === $type
-                || ($type === self::EDGE_USE && $edge_type === self::EDGE_ESCAPE)
+                || ($type === self::EDGE_USE
+                    && ($edge_type === self::EDGE_ESCAPE || $edge_type === self::EDGE_REPLAY))
             ) {
                 $references[$source_node] = true;
             }
