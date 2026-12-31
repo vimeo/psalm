@@ -627,15 +627,15 @@ final class ExpressionResolver
 
         $defining_file = self::getComposerFilePath($codebase, $name);
 
-        if ($defining_file === null) {
-            return null;
-        }
-
         if ($defining_file === $file_path) {
             return self::isClassConstantDeclaredEarlierInTheFile($codebase, $name, $constant_name, $file_path);
         }
 
-        return self::fileDeclaresClassConstant($codebase, $defining_file, $name, $constant_name);
+        $codebase->scanner->doNotCacheCurrentFile();
+
+        return $defining_file !== null
+            ? self::fileDeclaresClassConstant($codebase, $defining_file, $name, $constant_name)
+            : null;
     }
 
     /**
@@ -770,15 +770,22 @@ final class ExpressionResolver
             : ($kind === 'enum' ? enum_exists($name, false) : class_exists($name, false))
         ) {
             $defining_file = (new ReflectionClass($name))->getFileName();
+            $is_defined = true;
         } else {
             $defining_file = self::getComposerFilePath($codebase, $name);
-
-            if ($defining_file === null || !self::fileDeclaresKind($defining_file, $name, $kind)) {
-                return false;
-            }
+            $is_defined = $defining_file !== null && self::fileDeclaresKind($defining_file, $name, $kind);
         }
 
         if ($defining_file === $file_path) {
+            return false;
+        }
+
+        // a native class has no file
+        if ($defining_file !== false) {
+            $codebase->scanner->doNotCacheCurrentFile();
+        }
+
+        if (!$is_defined) {
             return false;
         }
 

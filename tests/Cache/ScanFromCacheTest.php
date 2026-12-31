@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Cache;
 
+use Composer\Autoload\ClassLoader;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
@@ -391,6 +392,57 @@ final class ScanFromCacheTest extends TestCase
 
         $file_provider->registerFile($this->srcPath('A.php'), '<?php class Foo {}');
         self::assertSame(['B.php:DuplicateClass'], $this->analyze($config, $providers));
+    }
+
+    public function testGuardedClassWhoseOtherDeclarationIsGoneSinceTheGuardWasScanned(): void
+    {
+        [$config, $file_provider, $providers] = $this->createProviders();
+        $loader = new ClassLoader();
+        $loader->addClassMap(['Mailer' => $this->srcPath('Mailer.php')]);
+
+        $file_provider->registerFile($this->srcPath('Mailer.php'), '<?php class Mailer {}');
+        $file_provider->registerFile(
+            $this->srcPath('fallback.php'),
+            '<?php if (!class_exists(Mailer::class)) { class Mailer {} }',
+        );
+        $file_provider->registerFile($this->srcPath('usage.php'), '<?php new Mailer();');
+
+        $config->setComposerClassLoader([$loader]);
+        self::assertSame([], $this->analyze($config, $providers));
+
+        $file_provider->deleteFile($this->srcPath('Mailer.php'));
+        $config->setComposerClassLoader([new ClassLoader()]);
+        self::assertSame([], $this->analyze($config, $providers));
+    }
+
+    public function testGuardOnAClassConstantOfAFileThatChanges(): void
+    {
+        $path = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-cached-guard-', true) . '.php';
+        $loader = new ClassLoader();
+        $loader->addClassMap(['Mailer' => $path]);
+
+        [$config, $file_provider, $providers] = $this->createProviders();
+        $config->setComposerClassLoader([$loader]);
+        $file_provider->registerFile(
+            $this->srcPath('guard.php'),
+            '<?php
+            if (defined("Mailer::HTML")) {
+                class Message { public function html(): void {} }
+            } else {
+                class Message {}
+            }',
+        );
+        $file_provider->registerFile($this->srcPath('usage.php'), '<?php (new Message())->html();');
+
+        try {
+            file_put_contents($path, '<?php class Mailer { public const HTML = 1; }');
+            self::assertSame([], $this->analyze($config, $providers));
+
+            file_put_contents($path, '<?php class Mailer {}');
+            self::assertSame(['usage.php:UndefinedMethod'], $this->analyze($config, $providers));
+        } finally {
+            unlink($path);
+        }
     }
 
     /**
