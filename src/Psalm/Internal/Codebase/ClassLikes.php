@@ -482,20 +482,27 @@ final class ClassLikes
     }
 
     /**
-     * Whether an object of all these class-likes may be a Throwable for what Psalm does not know of them: not when one
-     * is a class whose parents are all known
+     * Whether an object that is no Throwable for what Psalm knows of its class may still be one: not when the type is
+     * intersected with a class whose parents are all known
      *
-     * @param list<string> $fq_class_names those of an intersection, that is no Throwable for what is known
      * @psalm-mutation-free
      */
-    public function mayBeUnknownThrowable(array $fq_class_names): bool
+    public function mayBeUnknownThrowable(Atomic $type): bool
     {
+        if (!$type instanceof TNamedObject) {
+            return false;
+        }
+
         $has_unknown_parent = false;
 
-        foreach ($fq_class_names as $fq_class_name) {
-            if ($this->hasUnknownParent($fq_class_name)) {
+        foreach ([$type, ...$type->extra_types] as $part) {
+            if (!$part instanceof TNamedObject) {
+                continue;
+            }
+
+            if ($this->hasUnknownParent($part->value)) {
                 $has_unknown_parent = true;
-            } elseif ($this->getStorageFor($fq_class_name)?->is_interface === false) {
+            } elseif ($this->getStorageFor($part->value)?->is_interface === false) {
                 return false;
             }
         }
@@ -504,17 +511,23 @@ final class ClassLikes
     }
 
     /**
-     * Whether one may extend the other through a parent Psalm does not know: not when both extend the same class
+     * Whether one may extend or implement the other through a parent Psalm does not know: not when both extend the same
+     * class, and an interface never extends a class
      *
      * @psalm-mutation-free
      */
-    public function mayExtendThroughUnknownParent(string $fq_class_name, string $other_fq_class_name): bool
+    public function mayBeRelatedThroughUnknownParent(string $fq_class_name, string $other_fq_class_name): bool
     {
-        return ($this->hasUnknownParent($fq_class_name) || $this->hasUnknownParent($other_fq_class_name))
-            && array_intersect_key(
-                $this->getStorageFor($fq_class_name)->parent_classes ?? [],
-                $this->getStorageFor($other_fq_class_name)->parent_classes ?? [],
-            ) === [];
+        $storage = $this->getStorageFor($fq_class_name);
+        $other_storage = $this->getStorageFor($other_fq_class_name);
+
+        return $storage !== null
+            && $other_storage !== null
+            && array_intersect_key($storage->parent_classes, $other_storage->parent_classes) === []
+            && (($this->hasUnknownParent($fq_class_name)
+                    && (!$storage->is_interface || $other_storage->is_interface))
+                || ($this->hasUnknownParent($other_fq_class_name)
+                    && (!$other_storage->is_interface || $storage->is_interface)));
     }
 
     /**
