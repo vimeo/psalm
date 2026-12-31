@@ -301,6 +301,58 @@ final class ArrayAssignmentTest extends TestCase
     }
 
     /**
+     * Before PHP 8.1, an array with string keys can't be unpacked
+     */
+    #[DataProvider('providerPhpVersionsBeforeAndAfterUnpackingStringKeys')]
+    public function testItemOfAnUnknownClassConstantIsKept(string $php_version): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    /** @var non-empty-list */
+                    public array $items = [Missing::INT];
+
+                    /** @var array{a: mixed, b: int} */
+                    public array $shape = ["a" => Missing::INT, "b" => 1];
+
+                    /** @var non-empty-array<array-key, int> */
+                    public array $keyed = [Missing::KEY => 1];
+
+                    /** @var non-empty-array */
+                    public array $spread = [...Missing::ITEMS, 1];
+
+                    public array $only_spread = [...Missing::ITEMS];
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issue_types = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issue_types[] = $issue->type;
+        }
+
+        $this->assertSame(array_fill(0, 5, 'UndefinedClass'), $issue_types);
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string}>
+     */
+    public static function providerPhpVersionsBeforeAndAfterUnpackingStringKeys(): iterable
+    {
+        yield 'php 8.0' => ['8.0'];
+        yield 'php 8.1' => ['8.1'];
+    }
+
+    /**
      * Where a possibly undefined offset is read, the narrowing also tells whether it is set. Suppressing
      * PossiblyUndefinedArrayOffset makes the read assume the offset is set, so these run with the issues reported.
      *
