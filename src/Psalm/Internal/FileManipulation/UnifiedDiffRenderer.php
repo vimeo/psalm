@@ -30,14 +30,14 @@ use function substr_count;
  *
  * @internal
  */
-final class UnifiedDiffRenderer
+final readonly class UnifiedDiffRenderer
 {
     private const RESET = "\e[0m";
 
     public function __construct(
-        private readonly bool $use_color = false,
-        private readonly bool $in_ci = false,
-        public readonly bool $show_diff = true,
+        private bool $use_color = false,
+        private bool $in_ci = false,
+        public bool $show_diff = true,
     ) {
     }
 

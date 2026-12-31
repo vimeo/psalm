@@ -234,13 +234,7 @@ abstract class Type
      */
     private static function isAnAlias(string $name, array $aliased_classes): bool
     {
-        foreach ($aliased_classes as $alias) {
-            if (strcasecmp($alias, $name) === 0) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($aliased_classes, static fn(string $alias): bool => strcasecmp($alias, $name) === 0);
     }
 
     /**
@@ -835,11 +829,18 @@ abstract class Type
             $combined_type->from_array_key = true;
         }
 
-        if ($type_1->ignore_nullable_issues || $type_2->ignore_nullable_issues) {
+        // a null or false that only one of the types ignores is still reported
+        if ($type_1->ignore_nullable_issues
+            ? $type_2->ignore_nullable_issues || !$type_2->isNullable()
+            : $type_2->ignore_nullable_issues && !$type_1->isNullable()
+        ) {
             $combined_type->ignore_nullable_issues = true;
         }
 
-        if ($type_1->ignore_falsable_issues || $type_2->ignore_falsable_issues) {
+        if ($type_1->ignore_falsable_issues
+            ? $type_2->ignore_falsable_issues || !$type_2->isFalsable()
+            : $type_2->ignore_falsable_issues && !$type_1->isFalsable()
+        ) {
             $combined_type->ignore_falsable_issues = true;
         }
 
@@ -857,6 +858,10 @@ abstract class Type
 
         if ($type_1->possibly_missing_offset || $type_2->possibly_missing_offset) {
             $combined_type->possibly_missing_offset = true;
+        }
+
+        if ($type_1->offset_asserted_set && $type_2->offset_asserted_set) {
+            $combined_type->offset_asserted_set = true;
         }
 
         if ($type_1->had_template && $type_2->had_template) {
@@ -1339,7 +1344,7 @@ abstract class Type
         Codebase $codebase,
         bool $allow_interface_equality,
         bool $allow_float_int_equality,
-    ): TTemplateKeyOf|TTemplateValueOf|null {
+    ): TTemplateKeyOf|TTemplateValueOf|TKeyOf|TValueOf|null {
         if ($type_1->isSingleAtomic() && !UnionTypeComparator::hasTemplateKeyOrValueOf($type_2)) {
             $template_of = $type_1->getSingleAtomic();
             $other_type = $type_2;
@@ -1348,6 +1353,27 @@ abstract class Type
             $other_type = $type_1;
         } else {
             return null;
+        }
+
+        // key-of<properties-of<T>> and value-of<properties-of<T>> keep standing for T, with a narrower bound
+        if (TemplateKeyOrValueOf::isOfPropertiesOfATemplate($template_of)) {
+            $bound = TemplateKeyOrValueOf::getBound($template_of, $codebase);
+
+            $narrowed_type = $bound === null ? null : self::intersectUnionTypes(
+                $bound,
+                $other_type,
+                $codebase,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+            );
+
+            if ($bound === null || $narrowed_type === null || $narrowed_type->isNever()) {
+                return null;
+            }
+
+            return $narrowed_type->getId() === $bound->getId()
+                ? $template_of
+                : TemplateKeyOrValueOf::withBound($template_of, $narrowed_type);
         }
 
         if (!$template_of instanceof TTemplateKeyOf && !$template_of instanceof TTemplateValueOf) {
@@ -1618,24 +1644,8 @@ abstract class Type
                 ? StringRefinement::intersectAsserted($type_2, $type_1)
                 : StringRefinement::intersectAsserted($type_1, $type_2))
             ?? StringRefinement::intersectDecimalIntString($type_1, $type_2)
-            ?? self::intersectSingleLetter($type_1, $type_2)
-            ?? self::intersectSingleLetter($type_2, $type_1);
-    }
-
-    /**
-     * e.g. a single letter and lowercase-string are non-empty-lowercase-string, as Psalm has no type for both
-     *
-     * @psalm-pure
-     */
-    private static function intersectSingleLetter(TString $letter, TString $type): ?TString
-    {
-        if (!$letter instanceof TSingleLetter || $type instanceof TLiteralString) {
-            return null;
-        }
-
-        $refinements = StringRefinement::get($type);
-
-        return $refinements === null ? null : StringRefinement::getType($refinements | StringRefinement::NON_EMPTY);
+            ?? StringRefinement::intersectSingleLetter($type_1, $type_2)
+            ?? StringRefinement::intersectSingleLetter($type_2, $type_1);
     }
 
     private static function intersectAtomicTypes(

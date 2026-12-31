@@ -65,6 +65,19 @@ final class TypeComparatorTest extends TestCase
         );
     }
 
+    public function testValueOfHoldingAValueOfATemplateAcceptsItself(): void
+    {
+        $type = Type::parseString(
+            'value-of<array{item: value-of<T>}>',
+            null,
+            ['T' => ['Foo' => Type::parseString('array<int, string>')]],
+        );
+
+        $this->assertTrue(
+            UnionTypeComparator::isContainedBy($this->project_analyzer->getCodebase(), $type, $type),
+        );
+    }
+
     /**
      * @param array<string, TNamedObject|TObjectWithProperties> $input_extra_types
      * @param array<lowercase-string, string> $methods
@@ -207,6 +220,22 @@ final class TypeComparatorTest extends TestCase
         ));
         $this->assertCount(1, $result->type_variable_lower_bounds);
         $this->assertSame($input->getId(), $result->type_variable_lower_bounds[0][1]->type->getId());
+    }
+
+    public function testArrayThatDoesNotFitAnIterableKeepsTheBoundOfItsValues(): void
+    {
+        $result = new TypeComparisonResult();
+
+        $this->assertFalse(AtomicTypeComparator::isContainedBy(
+            $this->project_analyzer->getCodebase(),
+            new TArray([Type::getInt(), new Union([new TTypeVariable('_test'), new TString()])]),
+            new TIterable([Type::getInt(), Type::getInt()]),
+            atomic_comparison_result: $result,
+        ));
+
+        $this->assertCount(1, $result->type_variable_upper_bounds);
+        $this->assertSame('_test', $result->type_variable_upper_bounds[0][0]);
+        $this->assertSame('int', $result->type_variable_upper_bounds[0][1]->type->getId());
     }
 
     public function testIterableContainedBySeparateArrayAndTraversableAtoms(): void
@@ -526,6 +555,18 @@ final class TypeComparatorTest extends TestCase
             'object{a: int}&Countable',
             'object{a: int}',
         ];
+        yield 'intRangeIntoOverlappingIntRange' => ['int<1, max>', 'int<0, max>'];
+        yield 'intRangeIntoIntRangeSharingOneBound' => ['int<5, 10>', 'int<0, 5>'];
+        yield 'intRangeIntoLiteralInIt' => ['1|20', 'int<0, 10>'];
+        yield 'literalIntIntoLiterals' => ['1|2', 'literal-int'];
+        yield 'boolIntoTrue' => ['true', 'bool'];
+        yield 'boolIntoFalse' => ['string|false', 'bool'];
+        yield 'scalarIntoLiteralStrings' => ["'a'|'b'", 'scalar'];
+        yield 'scalarIntoLiteralFloat' => ['1.5', 'scalar'];
+        yield 'scalarIntoLiteralInt' => ['literal-int', 'scalar'];
+        yield 'arrayKeyIntoLiteralString' => ['literal-string', 'array-key'];
+        yield 'numericIntoLiteralString' => ['literal-string', 'numeric'];
+        yield 'intRangeKeysIntoRequiredKeysInIt' => ['array{0: int, 3: int}', 'array<int<0, 5>, int>'];
         yield 'callableStringIntoLowercaseString' => [
             'lowercase-string',
             'callable-string',
@@ -562,6 +603,18 @@ final class TypeComparatorTest extends TestCase
             'ArrayObject<int, mixed>',
             'ArrayObject<int, *>',
         ];
+        yield 'lessPreciseArgumentInFirstItemOfList' => [
+            'list{ArrayObject<int, string>, int}',
+            'list{ArrayObject<array-key, string>, int}',
+        ];
+        yield 'lessPreciseArgumentInLastItemOfList' => [
+            'list{int, ArrayObject<int, string>}',
+            'list{int, ArrayObject<array-key, string>}',
+        ];
+        yield 'lessPreciseArgumentInUndeclaredItemsOfList' => [
+            'list{ArrayObject<int, string>, ArrayObject<int, string>, ArrayObject<int, string>}',
+            'non-empty-list<ArrayObject<array-key, string>>',
+        ];
     }
 
     #[DataProvider('getImpossibleComparisons')]
@@ -586,6 +639,36 @@ final class TypeComparatorTest extends TestCase
      */
     public static function getImpossibleComparisons(): iterable
     {
+        yield 'intRangeIntoIntRangeAboveIt' => ['int<1, max>', 'int<-5, 0>'];
+        yield 'intRangeIntoIntRangeBelowIt' => ['int<min, -1>', 'int<0, max>'];
+        yield 'intRangeIntoLiteralsOutsideOfIt' => ['1|2', 'int<3, 9>'];
+        yield 'trueIntoFalse' => ['string|false', 'true'];
+        yield 'boolIntoLiteralInt' => ['literal-int', 'bool'];
+        yield 'nonEmptyScalarIntoFalsyLiteral' => ['0', 'non-empty-scalar'];
+        yield 'listIntoShapeThatSkipsAnIndex' => ['array{0: int, 2: int}', 'non-empty-list<int>'];
+        yield 'listOfLessPreciseArgumentsIntoShapeThatSkipsAnIndex' => [
+            'array{0: ArrayObject<int, string>, 2: ArrayObject<int, string>}',
+            'non-empty-list<ArrayObject<array-key, string>>',
+        ];
+        yield 'listOfAnotherTypeThanAnItemBeforeTheLastOne' => ['list{string, int, string}', 'non-empty-list<string>'];
+        yield 'listOfLessPreciseArgumentsIntoShapeWithAnItemOfAnotherType' => [
+            'array{0: ArrayObject<int, string>, 1: int, 2: ArrayObject<int, string>, ...<int, ArrayObject<int, string>>}',
+            'non-empty-list<ArrayObject<array-key, string>>',
+        ];
+        yield 'listWithLessPreciseArgumentBeforeAnItemThatDoesNotFit' => [
+            'list{ArrayObject<int, string>, int, int}',
+            'list{ArrayObject<array-key, string>, string, int}',
+        ];
+        yield 'listWithLessPreciseArgumentAfterAnItemThatDoesNotFit' => [
+            'list{int, ArrayObject<int, string>, int}',
+            'list{string, ArrayObject<array-key, string>, int}',
+        ];
+        yield 'intRangeKeysIntoRequiredKeyOutsideOfIt' => ['array{0: int, 9: int}', 'array<int<0, 5>, int>'];
+        yield 'unsealedIntRangeKeysIntoRequiredKeyOutsideOfIt' => [
+            'array{a: int, 0: int, 9: int}',
+            'array{a: int, ...<int<0, 5>, int>}',
+        ];
+        yield 'nullableValuesIntoBoolOrString' => ['array<string, bool|string>', 'array<string, null|string|true>'];
         yield 'nonEmptyStringIntoEmptyLiteral' => ["''", 'non-empty-string'];
         yield 'nonFalsyStringIntoFalsyLiterals' => ["''|'0'", 'non-falsy-string'];
         yield 'numericStringIntoNonNumericLiteral' => ["'a'", 'numeric-string'];

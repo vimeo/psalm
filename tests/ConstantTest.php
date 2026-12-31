@@ -590,6 +590,8 @@ final class ConstantTest extends TestCase
 
     public function testUseObjectConstant(): void
     {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
         $file1 = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'file1.php';
         $file2 = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'file2.php';
 
@@ -2359,6 +2361,12 @@ final class ConstantTest extends TestCase
                     '$retries===' => 'int',
                     '$verbose===' => 'bool',
                 ],
+            ],
+            'repeatedDefinedGuardOfAKnownConstantIsNoParadox' => [
+                'code' => '<?php
+                    defined("PHP_OS") || exit;
+                    defined("PHP_OS") || exit;
+                    echo "page";',
             ],
             'defineIfUndefinedOfAStringKeepsWhetherItMayBeEmpty' => [
                 'code' => '<?php
@@ -5178,6 +5186,13 @@ final class ConstantTest extends TestCase
                     }
 
                     echo B::VALUES["there"];',
+            ],
+            'selfClassInTheTypeOfAConstantIsTheNameOfTheClass' => [
+                'code' => '<?php
+                    final class Node {
+                        /** @var array<string, self::class> */
+                        public const NAMES = ["node" => Node::class];
+                    }',
             ],
             'internalConstWildcard' => [
                 'code' => '<?php

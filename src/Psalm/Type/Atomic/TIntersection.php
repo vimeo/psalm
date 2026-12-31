@@ -103,9 +103,8 @@ final class TIntersection extends Atomic
 
     /**
      * @param non-empty-list<Union> $types
-     * @return static
      */
-    public function setTypes(array $types): self
+    public function setTypes(array $types): static
     {
         if ($types === $this->types) {
             return $this;

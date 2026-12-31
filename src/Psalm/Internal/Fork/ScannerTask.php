@@ -16,7 +16,7 @@ use Throwable;
  * @internal
  * @implements Task<null, array{id: int|null, count: int}, string>
  */
-final class ScannerTask implements Task
+final readonly class ScannerTask implements Task
 {
     /**
      * @psalm-mutation-free

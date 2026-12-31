@@ -32,6 +32,7 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\PhpVisitor\Reflector\TemplateTagParser;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
@@ -214,10 +215,10 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
     /**
      * Whether the syntactic pass must migrate names skipped by analysis.
      *
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     *
      * Analysis decides per method: a trait method is analysed only when a non-trait class-like has it as a
      * declared method, and trait properties/constants are only migrated when a class-like uses the trait.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function needsSyntacticMigration(Node $node): bool
     {
@@ -481,22 +482,15 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
     private static function getTypeRanges(string $tag, string $declaration): array
     {
         if (in_array($tag, ['template', 'template-covariant', 'template-contravariant'], true)) {
-            if (preg_match('/^[ \t]*[a-zA-Z_\x80-\xff][\w\x80-\xff]*\s*/', $declaration, $matches) !== 1) {
+            try {
+                $types = TemplateTagParser::getWrittenTypes($declaration);
+            } catch (DocblockParseException) {
                 return [];
             }
 
-            $offset = strlen($matches[0]);
             $ranges = [];
-            if (preg_match('/\G(?:of|as|super)\s+/', $declaration, $matches, 0, $offset) === 1) {
-                $offset += strlen($matches[0]);
-                $length = self::getTypeLength(substr($declaration, $offset));
-                $ranges[$offset] = $length;
-                $offset += $length;
-            }
-
-            if (preg_match('/\G\s*=\s*/', $declaration, $matches, 0, $offset) === 1) {
-                $offset += strlen($matches[0]);
-                $ranges[$offset] = self::getTypeLength(substr($declaration, $offset));
+            foreach ($types as $offset => $type) {
+                $ranges[$offset] = strlen($type);
             }
 
             return $ranges;
@@ -589,7 +583,7 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
         return (string) preg_replace_callback(
             '~' . self::QUOTED . '|//[^\n]*~',
             static function (array $matches): string {
-                $match = $matches[0] ?? '';
+                $match = $matches[0];
 
                 return str_starts_with($match, '/') ? str_repeat(' ', strlen($match)) : $match;
             },

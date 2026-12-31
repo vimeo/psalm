@@ -290,6 +290,13 @@ class DOMDocumentFragment extends DOMNode implements DOMParentNode
      * @since 8.0
      */
     public function prepend(...$nodes): void {}
+
+    /**
+     * @return DOMDocumentFragment|false
+     * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     */
+    public function cloneNode(bool $deep = false) {}
 }
 
 class DOMDocument extends DOMNode implements DOMParentNode
@@ -610,6 +617,13 @@ class DOMDocument extends DOMNode implements DOMParentNode
      * @since 8.0
      */
     public function prepend(...$nodes) : void {}
+
+    /**
+     * @return DOMDocument|false
+     * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     */
+    public function cloneNode(bool $deep = false) {}
 }
 
 /**
@@ -796,6 +810,13 @@ class DOMCharacterData extends DOMNode implements DOMChildNode
      * @since 8.0
      */
     public function after(...$nodes) : void {}
+
+    /**
+     * @return DOMCharacterData|false
+     * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     */
+    public function cloneNode(bool $deep = false) {}
 }
 
 class DOMAttr extends DOMNode
@@ -820,6 +841,13 @@ class DOMAttr extends DOMNode
 
     /** @psalm-capabilities read-props */
     public function isId(): bool {}
+
+    /**
+     * @return DOMAttr|false
+     * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     */
+    public function cloneNode(bool $deep = false) {}
 }
 
 class DOMElement extends DOMNode implements DOMParentNode, DOMChildNode
@@ -961,6 +989,13 @@ class DOMElement extends DOMNode implements DOMParentNode, DOMChildNode
      * @since 8.0
      */
     public function prepend(...$nodes) : void {}
+
+    /**
+     * @return DOMElement|false
+     * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     */
+    public function cloneNode(bool $deep = false) {}
 }
 
 class DOMText extends DOMCharacterData
@@ -984,16 +1019,37 @@ class DOMText extends DOMCharacterData
      * @psalm-ignore-falsable-return
      */
     public function splitText(int $offset) {}
+
+    /**
+     * @return DOMText|false
+     * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     */
+    public function cloneNode(bool $deep = false) {}
 }
 
 class DOMComment extends DOMCharacterData
 {
     public function __construct(string $data = '') {}
+
+    /**
+     * @return DOMComment|false
+     * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     */
+    public function cloneNode(bool $deep = false) {}
 }
 
 class DOMCdataSection extends DOMText
 {
     public function __construct(string $data) {}
+
+    /**
+     * @return DOMCdataSection|false
+     * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     */
+    public function cloneNode(bool $deep = false) {}
 }
 
 class DOMDocumentType extends DOMNode
@@ -1060,6 +1116,13 @@ class DOMProcessingInstruction extends DOMNode
     public string $data;
 
     public function __construct(string $name, string $value = '') {}
+
+    /**
+     * @return DOMProcessingInstruction|false
+     * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     */
+    public function cloneNode(bool $deep = false) {}
 }
 
 class DOMXPath
@@ -1287,11 +1350,22 @@ namespace Dom {
 
         /** @return NodeList<Element> */
         public function querySelectorAll(string $selectors): NodeList {}
+
+        /**
+         * @return Element
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /** @since 8.4 */
     class HTMLElement extends Element
     {
+        /**
+         * @return HTMLElement
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /** @since 8.4 */
@@ -1310,6 +1384,12 @@ namespace Dom {
         public ?Element $ownerElement;
         /** @readonly */
         public bool $specified;
+
+        /**
+         * @return Attr
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /** @since 8.4 */
@@ -1329,6 +1409,12 @@ namespace Dom {
 
         /** @return NodeList<Element> */
         public function querySelectorAll(string $selectors): NodeList {}
+
+        /**
+         * @return DocumentFragment
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /** @since 8.4 */
@@ -1363,6 +1449,12 @@ namespace Dom {
 
         /** @return NodeList<Element> */
         public function querySelectorAll(string $selectors): NodeList {}
+
+        /**
+         * @return Document
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /** @since 8.4 */
@@ -1377,6 +1469,12 @@ namespace Dom {
          * @psalm-taint-specialize
          */
         public static function createFromString(string $source, int $options = 0, ?string $overrideEncoding = null): HTMLDocument {}
+
+        /**
+         * @return HTMLDocument
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /** @since 8.4 */
@@ -1397,6 +1495,12 @@ namespace Dom {
          * @psalm-taint-specialize
          */
         public static function createFromString(string $source, int $options = 0, ?string $overrideEncoding = null): XMLDocument {}
+
+        /**
+         * @return XMLDocument
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /**
@@ -1536,6 +1640,12 @@ namespace Dom {
          * @param Node|string ...$nodes
          */
         public function replaceWith(...$nodes): void {}
+
+        /**
+         * @return CharacterData
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /** @since 8.4 */
@@ -1546,20 +1656,46 @@ namespace Dom {
 
         /** @psalm-capabilities read-props|write-props */
         public function splitText(int $offset): Text {}
+
+        /**
+         * @return Text
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /** @since 8.4 */
-    class CDATASection extends Text {}
+    class CDATASection extends Text
+    {
+        /**
+         * @return CDATASection
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
+    }
 
     /** @since 8.4 */
     class ProcessingInstruction extends CharacterData
     {
         /** @readonly */
         public string $target;
+
+        /**
+         * @return ProcessingInstruction
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /** @since 8.4 */
-    class Comment extends CharacterData {}
+    class Comment extends CharacterData
+    {
+        /**
+         * @return Comment
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
+    }
 
     /** @since 8.4 */
     class DocumentType extends Node implements ChildNode

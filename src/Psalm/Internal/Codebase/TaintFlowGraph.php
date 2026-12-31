@@ -59,15 +59,18 @@ use Psalm\Type\Union;
 
 use function abs;
 use function array_column;
+use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
 use function array_flip;
 use function array_intersect_key;
+use function array_key_exists;
 use function array_keys;
 use function array_pop;
 use function array_reverse;
 use function array_slice;
+use function array_unique;
 use function array_values;
 use function count;
 use function end;
@@ -569,6 +572,21 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $impure_functions = [];
 
     /**
+     * The files whose analysis was started in this process: file path => true
+     *
+     * @var array<string, true>
+     */
+    private array $analysed_files = [];
+
+    /**
+     * In an analysis of a file analysed before, the paths it has added again, as they were before it, and null for
+     * those it was the first to add (see startFile()): from id => to id => path
+     *
+     * @var ?array<string, array<string, ?Path>>
+     */
+    private ?array $earlier_paths = null;
+
+    /**
      * @psalm-capabilities read-props
      */
     public function __construct()
@@ -856,6 +874,7 @@ final class TaintFlowGraph extends DataFlowGraph
                     $step_node = $next_node;
                 }
 
+                $this->keepEarlierPath($step_node->id, $to->id);
                 parent::addPath(
                     $step_node,
                     $to,
@@ -870,6 +889,7 @@ final class TaintFlowGraph extends DataFlowGraph
             return;
         }
 
+        $this->keepEarlierPath($from->id, $to->id);
         parent::addPath(
             $from,
             $to,
@@ -879,6 +899,57 @@ final class TaintFlowGraph extends DataFlowGraph
             $position_removed_taints,
             $restored_taints,
         );
+    }
+
+    /**
+     * Starts an analysis of a file, which may have been analysed before, by itself or in another file including it:
+     * a path it adds again replaces one it has added itself (see addPath()), not one of an earlier analysis.
+     *
+     * @return ?array<string, array<string, ?Path>> what to give to endFile()
+     * @psalm-external-mutation-free
+     */
+    public function startFile(string $file_path): ?array
+    {
+        $outer_paths = $this->earlier_paths;
+        $this->earlier_paths = isset($this->analysed_files[$file_path]) ? [] : null;
+        $this->analysed_files[$file_path] = true;
+
+        return $outer_paths;
+    }
+
+    /**
+     * Ends the analysis of a file: a flow can take the paths of any of its analyses, as those of the graphs of two
+     * workers (see mergePath())
+     *
+     * @param ?array<string, array<string, ?Path>> $outer_paths what startFile() returned
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function endFile(?array $outer_paths): void
+    {
+        $earlier_paths = $this->earlier_paths ?? [];
+        $this->earlier_paths = $outer_paths;
+
+        foreach ($earlier_paths as $from_id => $paths) {
+            $from = $this->nodes[$from_id] ?? $this->sources[$from_id] ?? null;
+
+            foreach ($paths as $to_id => $path) {
+                if ($path !== null && $path !== $this->forward_edges[$from_id][$to_id]) {
+                    $this->mergePath($from_id, $from, $to_id, $path);
+                }
+            }
+        }
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    private function keepEarlierPath(string $from_id, string $to_id): void
+    {
+        if ($this->earlier_paths !== null
+            && !array_key_exists($to_id, $this->earlier_paths[$from_id] ?? [])
+        ) {
+            $this->earlier_paths[$from_id][$to_id] = $this->forward_edges[$from_id][$to_id] ?? null;
+        }
     }
 
     /**
@@ -907,7 +978,8 @@ final class TaintFlowGraph extends DataFlowGraph
      * Adds a path between two nodes from the graph of another worker (see addGraph()), which may have added one
      * already, from another file: then a flow can take either. Whichever came first, so that the resolution doesn't
      * depend on the order the workers' graphs are merged in. (The analysis of a file adds a path again to replace
-     * it, e.g. with the taints a call escapes: see addPath().)
+     * it, e.g. with the taints a call escapes: see addPath(). An earlier analysis of the file is as another worker:
+     * see endFile().)
      *
      * Two paths of the same type are merged into one: a flow keeps the taints either keeps, and gets those
      * either adds or gives back. Two paths of different types aren't: they handle open assignments differently (see
@@ -1209,7 +1281,8 @@ final class TaintFlowGraph extends DataFlowGraph
     private function separateObjectArguments(): void
     {
         $narrowings = $this->object_narrowings;
-        $this->object_parameters = $this->object_narrowings = [];
+        $this->object_parameters = [];
+        $this->object_narrowings = [];
 
         $this->non_object_arguments = self::withoutObjects($this->non_object_arguments);
         $this->non_object_returns = self::withoutObjects($this->non_object_returns);
@@ -1231,7 +1304,8 @@ final class TaintFlowGraph extends DataFlowGraph
             }
         }
 
-        $this->non_object_arguments = $this->non_object_returns = [];
+        $this->non_object_arguments = [];
+        $this->non_object_returns = [];
     }
 
     /**
@@ -1277,7 +1351,8 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         $predecessors = [];
-        $variables = $added = array_fill_keys($ids, true);
+        $variables = array_fill_keys($ids, true);
+        $added = $variables;
         $origins = self::getOrigins($this->forward_edges);
 
         while ($added !== []) {
@@ -1654,9 +1729,33 @@ final class TaintFlowGraph extends DataFlowGraph
 
         foreach ([$first, $second] as [$operand, $paths]) {
             $this->comparison_operands[$operand->id] = $this->table->encode($operand);
+            $known_paths = $this->comparison_paths[$operand->id] ?? [];
+
+            // those of an earlier analysis of the file, for another file including it (see startFile())
+            if ($this->earlier_paths !== null) {
+                $paths = self::mergePathTypes($known_paths, $paths);
+            }
+
             // the other ones of a comparison analyzed again, as in a loop
-            $this->comparison_paths[$operand->id] = $paths + ($this->comparison_paths[$operand->id] ?? []);
+            $this->comparison_paths[$operand->id] = $paths + $known_paths;
         }
+    }
+
+    /**
+     * The types of $paths, with those $known_paths has from the same nodes
+     *
+     * @param array<string, non-empty-list<string>> $known_paths
+     * @param array<string, non-empty-list<string>> $paths
+     * @return array<string, non-empty-list<string>>
+     * @psalm-pure
+     */
+    private static function mergePathTypes(array $known_paths, array $paths): array
+    {
+        foreach (array_intersect_key($known_paths, $paths) as $from_id => $types) {
+            $paths[$from_id] = array_values(array_unique([...$types, ...$paths[$from_id]]));
+        }
+
+        return $paths;
     }
 
     /**
@@ -1674,11 +1773,38 @@ final class TaintFlowGraph extends DataFlowGraph
         ?DataFlowNode $data_sink,
         array $data,
     ): void {
-        $this->hashes[$result->id] = [
+        $this->recordHash($result->id, [
             'function' => $function_id,
             'is_secret' => $is_secret,
             'data' => $data_sink ? [$data_sink->id, $this->table->encode($data_sink), array_keys($data)] : null,
-        ];
+        ]);
+    }
+
+    /**
+     * Records a hash, with what the other analyses of its call hashed: those of a file included by several others
+     *
+     * @param array{
+     *     function: string,
+     *     is_secret: bool,
+     *     data: array{string, string|DataFlowNode, list<string>}|null,
+     * } $hash
+     * @psalm-external-mutation-free
+     */
+    private function recordHash(string $id, array $hash): void
+    {
+        $known = $this->hashes[$id] ?? null;
+
+        if ($known !== null) {
+            $hash['is_secret'] = $hash['is_secret'] || $known['is_secret'];
+
+            if ($hash['data'] === null) {
+                $hash['data'] = $known['data'];
+            } elseif ($known['data'] !== null) {
+                $hash['data'][2] = array_values(array_unique([...$known['data'][2], ...$hash['data'][2]]));
+            }
+        }
+
+        $this->hashes[$id] = $hash;
     }
 
     /**
@@ -1791,7 +1917,8 @@ final class TaintFlowGraph extends DataFlowGraph
             }
         }
 
-        $this->closure_calls = $this->closure_params = [];
+        $this->closure_calls = [];
+        $this->closure_params = [];
         ksort($links);
 
         foreach ($links as $argument_id => $params) {
@@ -2302,6 +2429,8 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['canonical_paths'],
             $data['empty_arrays'],
             $data['empty_dispatches'],
+            $data['analysed_files'],
+            $data['earlier_paths'],
         );
 
         $ids = [];
@@ -2472,7 +2601,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
         /** @psalm-suppress MixedAssignment, DynamicPropertyAssignment */
         foreach ($data as $property => $value) {
-            $this->$property = $value;
+            $this->{$property} = $value;
         }
     }
 
@@ -2515,9 +2644,7 @@ final class TaintFlowGraph extends DataFlowGraph
     private static function importRows(array &$into, array $rows, array $strings, array $files): void
     {
         foreach ($rows as $id => $row) {
-            if (!isset($into[$id])) {
-                $into[$id] = NodeTable::import($row, $strings, $files);
-            }
+            $into[$id] ??= NodeTable::import($row, $strings, $files);
         }
     }
 
@@ -2560,18 +2687,17 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->constant_time_operands += $other->constant_time_operands;
         $this->equality_operands += $other->equality_operands;
 
-        self::mergeMaps($this->comparison_paths, $other->comparison_paths);
+        foreach ($other->comparison_paths as $operand => $paths) {
+            $known_paths = $this->comparison_paths[$operand] ?? [];
+            $this->comparison_paths[$operand] = self::mergePathTypes($known_paths, $paths) + $known_paths;
+        }
 
         foreach ($other->hashes as $id => $hash) {
-            if (isset($this->hashes[$id])) {
-                continue;
-            }
-
             if ($hash['data'] !== null) {
                 $hash['data'][1] = $import($hash['data'][1]);
             }
 
-            $this->hashes[$id] = $hash;
+            $this->recordHash($id, $hash);
         }
     }
 
@@ -2592,7 +2718,8 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->sinks = $other->sinks;
             $this->nodes = $other->nodes;
             $this->stack_trace_sinks = $other->stack_trace_sinks;
-            $strings = $files = null;
+            $strings = null;
+            $files = null;
         } else {
             [$strings, $files] = $this->table->importTables($other->table);
 
@@ -2693,6 +2820,143 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Something this graph has that lets $other report more once added to it (see addGraph()), null if nothing
+     *
+     * @psalm-mutation-free
+     */
+    public function findUnknownIn(self $other): ?string
+    {
+        foreach ([
+            [$this->sources, $other->sources],
+            [$this->sinks, $other->sinks],
+            [$this->stack_trace_sinks, $other->stack_trace_sinks],
+            [$this->comparison_operands, $other->comparison_operands],
+        ] as [$rows, $known_rows]) {
+            foreach ($rows as $id => $row) {
+                if (!isset($known_rows[$id])
+                    || ($this->table->getTaints($row) & ~$other->table->getTaints($known_rows[$id])) !== 0
+                ) {
+                    return $id;
+                }
+            }
+        }
+
+        foreach ($this->forward_edges as $from_id => $paths) {
+            foreach ($paths as $to_id => $path) {
+                $known = $other->forward_edges[$from_id][$to_id] ?? null;
+
+                if ($known !== null
+                    && $known->type !== $path->type
+                    // both give all of the value
+                    && array_diff([$known->type, $path->type], ['=', 'param-out']) !== []
+                ) {
+                    // see mergePath()
+                    $variant_id = $from_id . ' via ' . $path->type;
+                    $known = isset($other->forward_edges[$variant_id][$to_id])
+                        ? $other->forward_edges[$from_id][$variant_id] ?? null
+                        : null;
+                }
+
+                // a flow takes what any of the paths between two nodes lets through
+                if ($known === null
+                    || ($path->added_taints & ~$known->added_taints) !== 0
+                    || ($known->removed_taints & ~$path->removed_taints) !== 0
+                    || ($path->restored_taints & ~$known->restored_taints) !== 0
+                ) {
+                    return $from_id . ' -> ' . $to_id;
+                }
+            }
+        }
+
+        foreach ($this->hashes as $id => $hash) {
+            $known = $other->hashes[$id] ?? null;
+
+            if ($known === null
+                || ($hash['is_secret'] && !$known['is_secret'])
+                || ($hash['data'] !== null && array_diff($hash['data'][2], $known['data'][2] ?? []) !== [])
+            ) {
+                return $id;
+            }
+        }
+
+        // a value that may be no object is the one kept
+        foreach ([
+            [$this->non_object_arguments, $other->non_object_arguments],
+            [$this->non_object_returns, $other->non_object_returns],
+        ] as [$values, $known_values]) {
+            foreach ($values as $id => $ids) {
+                foreach ($ids as $value_id => $is_no_object) {
+                    if (($known_values[$id][$value_id] ?? true) && !$is_no_object) {
+                        return $id . ' <- ' . $value_id;
+                    }
+                }
+            }
+        }
+
+        foreach ($this->sink_messages as $id => $messages) {
+            foreach ($messages as $message) {
+                if (!in_array($message, $other->sink_messages[$id] ?? [], true)) {
+                    return $id;
+                }
+            }
+        }
+
+        foreach ($this->comparison_paths as $operand => $paths) {
+            foreach ($paths as $from_id => $types) {
+                if (array_diff($types, $other->comparison_paths[$operand][$from_id] ?? []) !== []) {
+                    return $from_id . ' -> ' . $operand;
+                }
+            }
+        }
+
+        foreach ($this->cli_output_paths as $from_id => $paths) {
+            foreach ($paths as $to_id => $method_ids) {
+                if (array_diff_key($method_ids, $other->cli_output_paths[$from_id][$to_id] ?? []) !== []) {
+                    return $from_id . ' -> ' . $to_id;
+                }
+            }
+        }
+
+        foreach ([
+            [$this->nodes, $other->nodes],
+            [$this->object_narrowings, $other->object_narrowings],
+            [$this->compared_operands, $other->compared_operands],
+            [$this->constant_time_operands, $other->constant_time_operands],
+            [$this->equality_operands, $other->equality_operands],
+            [$this->specialized_calls, $other->specialized_calls],
+            [$this->generator_sent_nodes, $other->generator_sent_nodes],
+            [$this->shared_state, $other->shared_state],
+            [$this->closures, $other->closures],
+            [$this->closure_params, $other->closure_params],
+        ] as [$map, $known_map]) {
+            foreach ($map as $id => $_) {
+                if (!isset($known_map[$id])) {
+                    return $id;
+                }
+            }
+        }
+
+        foreach ([
+            [$this->stack_trace_arguments, $other->stack_trace_arguments],
+            [$this->suppressions, $other->suppressions],
+            [$this->closure_calls, $other->closure_calls],
+            [$this->cli_output_sinks, $other->cli_output_sinks],
+            [$this->generator_sends, $other->generator_sends],
+            [$this->literal_generator_sends, $other->literal_generator_sends],
+            [$this->speculative_calls, $other->speculative_calls],
+            [$this->specializations, $other->specializations],
+        ] as [$maps, $known_maps]) {
+            foreach ($maps as $id => $map) {
+                if (array_diff_key($map, $known_maps[$id] ?? []) !== []) {
+                    return $id;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * The trace and the path of the issue of a flow from $predecessor into $sink
      *
      * @return array{list<array{location: ?CodeLocation, label: string, entry_path_type: string}>, string}
@@ -2748,8 +3012,10 @@ final class TaintFlowGraph extends DataFlowGraph
         return array_reverse($trace);
     }
 
-    public function connectSinksAndSources(Progress $progress): void
-    {
+    public function connectSinksAndSources(
+        Progress $progress,
+        int $max_filter_states = TaintFlowResolution::MAX_FILTER_STATES,
+    ): void {
         $progress->startPhase(Phase::TAINT_GRAPH_RESOLUTION);
 
         // The sinks of the parameters stack traces print (see addStackTraceSink()) are on every parameter and take only
@@ -2885,6 +3151,7 @@ final class TaintFlowGraph extends DataFlowGraph
             Config::getInstance(),
             $project_analyzer,
             $codebase,
+            $max_filter_states,
         );
 
         unset($specialization_links);
@@ -3184,7 +3451,8 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         $this->timing_sinks = $timing_sinks;
-        $this->comparison_paths = $this->hashes = [];
+        $this->comparison_paths = [];
+        $this->hashes = [];
     }
 
     /**
@@ -3536,11 +3804,13 @@ final class TaintFlowGraph extends DataFlowGraph
                         $next[] = [$to_id, $keys, $taints, $followed, $calls, null, ''];
                     }
                 }
-            } elseif (!isset($this->forward_edges[$id]) && $followed < self::MAX_FOLLOWED_CALLS) {
+            } elseif ($followed < self::MAX_FOLLOWED_CALLS) {
                 // what a specialized call is given goes to the parameter
                 [$param_id, $specialization_key] = self::splitSpecializedId($id);
 
-                if ($specialization_key !== null) {
+                if ($specialization_key !== null
+                    && (!isset($this->forward_edges[$id]) || DataFlowNode::isGivenToBody($param_id))
+                ) {
                     $next[] = [$param_id, $keys, $taints, $followed, $calls, $specialization_key, ''];
                 }
             }
@@ -3857,9 +4127,9 @@ final class TaintFlowGraph extends DataFlowGraph
             $searched_receivers[$send_id] = [];
 
             while (true) {
-                if ($empty_stack_queue) {
+                if ($empty_stack_queue !== []) {
                     [$id, $stack] = array_pop($empty_stack_queue);
-                } elseif ($queue) {
+                } elseif ($queue !== []) {
                     [$id, $stack] = array_pop($queue);
                 } else {
                     break;
@@ -4458,9 +4728,14 @@ final class TaintFlowGraph extends DataFlowGraph
 
         $this->reportKeyedMacs();
 
-        $this->timing_flows = $this->timing_sinks = $this->compared_secrets = [];
-        $this->comparison_operands = $this->compared_operands = [];
-        $this->constant_time_operands = $this->equality_operands = $this->mac_keys = [];
+        $this->timing_flows = [];
+        $this->timing_sinks = [];
+        $this->compared_secrets = [];
+        $this->comparison_operands = [];
+        $this->compared_operands = [];
+        $this->constant_time_operands = [];
+        $this->equality_operands = [];
+        $this->mac_keys = [];
     }
 
     /**

@@ -83,7 +83,7 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
             ($array_atomic_type ? ArrayType::infer($array_atomic_type)?->value : null) ?? Type::getMixed(),
         );
 
-        if (!$callables) {
+        if ($callables === []) {
             return Type::getMixed();
         }
 
@@ -240,7 +240,7 @@ final class ArrayReduceReturnTypeProvider implements FunctionReturnTypeProviderI
                 && !UnionTypeComparator::isContainedBy($codebase, $type, $param_type),
         );
 
-        if (!$rejected_types) {
+        if ($rejected_types === []) {
             return;
         }
 

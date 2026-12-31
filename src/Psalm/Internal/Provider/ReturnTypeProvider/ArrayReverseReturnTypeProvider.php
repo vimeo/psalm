@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArrayFunctionArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\ArrayType;
@@ -20,9 +21,12 @@ use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_any;
+use function array_keys;
 use function array_reverse;
 use function array_values;
 use function count;
+use function is_int;
 
 /**
  * @internal
@@ -195,6 +199,12 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
 
         if (!$has_int) {
             // no key to renumber, or array-key, which already covers the new keys
+            if ($first_arg_array instanceof TKeyedArray
+                && array_any(array_keys($first_arg_array->properties), static fn(int|string $key): bool => is_int($key))
+            ) {
+                return new Union([$generic_array]);
+            }
+
             return self::reverseWithPreservingKeys($first_arg_array, $first_arg_type);
         }
 
@@ -203,6 +213,9 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
         return new Union([$generic_array->setTypeParams([$new_key_type, $value_type])]);
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function reverseWithPreservingKeys(
         TArray|TKeyedArray $first_arg_array,
         Union $first_arg_type,
@@ -215,7 +228,7 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
                 : new Union([$first_arg_array]);
         }
 
-        if ($first_arg_array->is_list) {
+        if ($first_arg_array->is_list && !$first_arg_array->isGenericList()) {
             return new Union([TKeyedArray::make(
                 $first_arg_array->properties,
                 null,
@@ -224,6 +237,11 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
             )]);
         }
 
-        return new Union([$first_arg_array->getGenericArrayType()]);
+        // the order of several int keys matters to what unpacks the array, or checks that it is a list
+        return new Union([
+            $first_arg_array->is_list || ArrayAnalyzer::hasSeveralIntKeys($first_arg_array)
+                ? $first_arg_array->getGenericArrayType()
+                : $first_arg_array,
+        ]);
     }
 }

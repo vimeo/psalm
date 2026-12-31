@@ -17,6 +17,7 @@ use function is_dir;
 use function mkdir;
 use function realpath;
 use function rmdir;
+use function strval;
 use function unlink;
 
 use const GLOB_BRACE;
@@ -168,7 +169,7 @@ final class ClassMapCasingTest extends TestCase
 
     private static function removeDirectory(string $dir): void
     {
-        foreach (array_map('strval', (array) glob($dir . '/{,.}[!.]*', GLOB_BRACE)) as $entry) {
+        foreach (array_map(strval(...), (array) glob($dir . '/{,.}[!.]*', GLOB_BRACE)) as $entry) {
             if (is_dir($entry)) {
                 self::removeDirectory($entry);
             } else {

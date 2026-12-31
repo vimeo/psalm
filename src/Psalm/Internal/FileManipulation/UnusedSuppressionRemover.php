@@ -123,6 +123,10 @@ final class UnusedSuppressionRemover
             $entry_end = min($line_end === false ? strlen($docblock) : $line_end, (int) strrpos($docblock, '*/'));
             $entry_end = max($entry_start, $entry_end);
 
+            if ($docblock[$entry_end - 1] === "\r") {
+                --$entry_end;
+            }
+
             $names = DocComment::parseSuppressList(substr($docblock, $entry_start, $entry_end - $entry_start));
             $kept_names = [];
 
@@ -154,7 +158,7 @@ final class UnusedSuppressionRemover
             if ($line_end !== false && $line_start !== 0 && ltrim($before_tag, "\n\t *") === '') {
                 // the tag has lines of its own: the first, and those its description goes on in
                 while (($next_line_end = strpos($docblock, "\n", $line_end + 1)) !== false
-                    && ($next_line = ltrim(substr($docblock, $line_end + 1, $next_line_end - $line_end - 1), "\t *"))
+                    && ($next_line = ltrim(substr($docblock, $line_end + 1, $next_line_end - $line_end - 1), "\t\r *"))
                         !== ''
                     && $next_line[0] !== '@'
                 ) {
@@ -195,6 +199,6 @@ final class UnusedSuppressionRemover
         }
 
         // an empty line that separated the tag from the text above it
-        return (string) preg_replace('/\n[ \t]*\*[ \t]*(?=\n[ \t]*\*\/$)/', '', $docblock);
+        return (string) preg_replace('/\n[ \t]*\*[ \t]*\r?(?=\n[ \t]*\*\/$)/', '', $docblock);
     }
 }

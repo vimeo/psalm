@@ -20,6 +20,10 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\Providers;
+use Psalm\Internal\Scanner\FileScanner;
+use Psalm\Issue\MissingPureAnnotation;
+use Psalm\Issue\MissingReturnType;
+use Psalm\Issue\PluginIssue;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\DynamicFunctionStorage;
 use Psalm\Plugin\EventHandler\AfterClassLikeAnalysisInterface;
@@ -65,7 +69,20 @@ use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use Psalm\StatementsSource;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Tests\Config\Plugin\AfterAnalysisPlugin;
+use Psalm\Tests\Config\Plugin\FilePlugin;
 use Psalm\Tests\Config\Plugin\FixableIssuePlugin;
+use Psalm\Tests\Config\Plugin\FunctionPlugin;
+use Psalm\Tests\Config\Plugin\LegacyCall;
+use Psalm\Tests\Config\Plugin\MethodCapabilitiesPlugin;
+use Psalm\Tests\Config\Plugin\MethodPlugin;
+use Psalm\Tests\Config\Plugin\NotAFileScanner;
+use Psalm\Tests\Config\Plugin\NullFunctionParamsPlugin;
+use Psalm\Tests\Config\Plugin\PropertyPlugin;
+use Psalm\Tests\Config\Plugin\SealedStaticMethodPlugin;
+use Psalm\Tests\Config\Plugin\StoragePlugin;
+use Psalm\Tests\Config\Plugin\TemplateParameterPlugin;
+use Psalm\Tests\Config\Plugin\TypeVariablePlugin;
 use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
@@ -83,8 +100,8 @@ use function array_map;
 use function array_unique;
 use function array_values;
 use function basename;
+use function class_exists;
 use function dirname;
-use function get_class;
 use function getcwd;
 use function implode;
 use function in_array;
@@ -530,15 +547,15 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\FilePlugin" />
+                        <pluginClass class="' . FilePlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
         );
 
         $codebase = $this->project_analyzer->getCodebase();
-        $this->assertEmpty($codebase->config->eventDispatcher->before_file_checks);
-        $this->assertEmpty($codebase->config->eventDispatcher->after_file_checks);
+        $this->assertCount(0, $codebase->config->eventDispatcher->before_file_checks);
+        $this->assertCount(0, $codebase->config->eventDispatcher->after_file_checks);
         $codebase->config->initializePlugins($this->project_analyzer);
         $this->assertCount(1, $codebase->config->eventDispatcher->before_file_checks);
         $this->assertCount(1, $codebase->config->eventDispatcher->after_file_checks);
@@ -590,7 +607,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($hook));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($hook::class);
         $codebase->config->throw_exception = false;
         $codebase->config->respect_include_once = true;
 
@@ -700,6 +717,151 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 'once_with_include.php:3 CliOnlyCall',
                 'web.php:3 CliOnlyCall',
                 'web.php:4 TaintedHtml',
+            ],
+            $issues,
+        );
+    }
+
+    public function testAfterCodebasePopulatedHookMarksClassesAndFunctionsCliOnlyLoaded(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $hook = new class implements AfterCodebasePopulatedInterface {
+            #[Override]
+            public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void
+            {
+                $codebase = $event->getCodebase();
+                foreach ($codebase->classlike_storage_provider->getAll() as $storage) {
+                    if (basename($storage->location->file_path ?? '') === 'tests.php') {
+                        $storage->cli_only_loaded = true;
+                    }
+                }
+                foreach ($codebase->file_storage_provider->getAll() as $file_storage) {
+                    if (basename($file_storage->file_path) === 'tests.php') {
+                        foreach ($file_storage->functions as $function_storage) {
+                            $function_storage->cli_only_loaded = true;
+                        }
+                    }
+                }
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($hook::class);
+        $codebase->config->throw_exception = false;
+
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $files = [
+            'app.php' => '<?php
+                namespace App;
+
+                interface Subscriber {
+                    public static function events(): string;
+                }
+
+                trait UsedByTests {
+                    public function cacheDir(): string { return \Tests\KernelTest::dir(); }
+                }
+
+                final class Importer {
+                    use \Tests\UsedByApp;
+
+                    public function run(): string { return (new \Tests\Kernel())->dir() . \Tests\dir(); }
+                }
+
+                require __DIR__ . "/tests.php";',
+            'tests.php' => '<?php
+                namespace Tests;
+
+                /** @psalm-cli-only */
+                final class KernelTest implements \App\Subscriber {
+                    public static function dir(): string { return "/tmp"; }
+                    public static function events(): string { return ""; }
+                }
+
+                /** @psalm-cli-only */
+                interface Contract extends \App\Subscriber {
+                    public static function events(): string;
+                }
+
+                final class Kernel implements \App\Subscriber {
+                    use \App\UsedByTests;
+
+                    public static function events(): string { return KernelTest::dir(); }
+                    public function dir(): string { return (fn(): string => KernelTest::dir())(); }
+                    public function show(): void { echo (string) $_GET["name"]; }
+                }
+
+                abstract class TestCase {}
+
+                trait UsedByApp {
+                    public function logDir(): string { return KernelTest::dir(); }
+                }
+
+                function dir(): string { return KernelTest::dir(); }
+
+                KernelTest::dir();
+                require __DIR__ . "/helpers.php";',
+            'helpers.php' => '<?php
+                namespace Helpers;
+
+                function dir(): string { return \Tests\KernelTest::dir(); }
+
+                /** @psalm-cli-only */
+                final class ChildTest extends \Tests\TestCase implements \App\Subscriber {
+                    public static function events(): string { return \Tests\KernelTest::dir(); }
+                }
+
+                /** @psalm-cli-only */
+                final class ContractImpl implements \Tests\Contract {
+                    public static function events(): string { return (string) $_GET["name"]; }
+                    public function show(): void { echo self::events(); }
+                }
+
+                final class NotATest implements \App\Subscriber {
+                    public static function events(): string { return (string) $_GET["name"]; }
+                    public function show(): void { echo self::events(); }
+                }',
+        ];
+        foreach ($files as $name => $code) {
+            $this->addFile($dir . $name, $code);
+            $codebase->addFilesToAnalyze([$dir . $name => $dir . $name]);
+        }
+
+        $codebase->scanFiles();
+        $codebase->config->eventDispatcher->dispatchAfterCodebasePopulated(new AfterCodebasePopulatedEvent($codebase));
+        $this->analyzeFile($dir . 'app.php', new Context(), false, true);
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesData() as $file_issues) {
+            foreach ($file_issues as $issue) {
+                if ($issue->type === 'CliOnlyCall' || $issue->type === 'TaintedHtml') {
+                    $issues[] = basename($issue->file_path) . ':' . $issue->line_from . ' ' . $issue->type;
+                }
+            }
+        }
+        sort($issues);
+
+        self::assertSame(
+            [
+                'helpers.php:19 TaintedHtml',
+                'helpers.php:4 CliOnlyCall',
+                // a trait of the file in a class of another one
+                'tests.php:26 CliOnlyCall',
+                // the top-level code isn't marked
+                'tests.php:31 CliOnlyCall',
             ],
             $issues,
         );
@@ -872,10 +1034,10 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
         $config = $codebase->config;
 
-        (new PluginRegistrationSocket($config, $codebase))->registerHooksFromClass(get_class($hook));
+        (new PluginRegistrationSocket($config, $codebase))->registerHooksFromClass($hook::class);
 
         $this->assertContains(
-            get_class($hook),
+            $hook::class,
             $this->project_analyzer->getCodebase()->config->eventDispatcher->after_codebase_populated,
         );
     }
@@ -895,7 +1057,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\PropertyPlugin" />
+                        <pluginClass class="' . PropertyPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -957,7 +1119,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -1054,7 +1216,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -1130,7 +1292,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -1212,7 +1374,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
         $codebase = $this->project_analyzer->getCodebase();
         $codebase->config->throw_exception = false;
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -1258,7 +1420,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodPlugin" />
+                        <pluginClass class="' . MethodPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1323,7 +1485,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodPlugin" />
+                        <pluginClass class="' . MethodPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1366,7 +1528,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodPlugin" />
+                        <pluginClass class="' . MethodPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1409,7 +1571,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\TypeVariablePlugin" />
+                        <pluginClass class="' . TypeVariablePlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1571,7 +1733,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\TemplateParameterPlugin" />
+                        <pluginClass class="' . TemplateParameterPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1621,7 +1783,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodPlugin" />
+                        <pluginClass class="' . MethodPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1695,7 +1857,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\SealedStaticMethodPlugin" />
+                        <pluginClass class="' . SealedStaticMethodPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1742,7 +1904,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\SealedStaticMethodPlugin" />
+                        <pluginClass class="' . SealedStaticMethodPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1783,7 +1945,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\FunctionPlugin" />
+                        <pluginClass class="' . FunctionPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1819,7 +1981,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\PropertyPlugin" />
+                        <pluginClass class="' . PropertyPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1860,7 +2022,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodPlugin" />
+                        <pluginClass class="' . MethodPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1901,7 +2063,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodCapabilitiesPlugin" />
+                        <pluginClass class="' . MethodCapabilitiesPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -1954,7 +2116,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodCapabilitiesPlugin" />
+                        <pluginClass class="' . MethodCapabilitiesPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -2005,7 +2167,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodCapabilitiesPlugin" />
+                        <pluginClass class="' . MethodCapabilitiesPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -2061,7 +2223,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodCapabilitiesPlugin" />
+                        <pluginClass class="' . MethodCapabilitiesPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -2115,7 +2277,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                     <directory name="src" />
                 </projectFiles>
                 <plugins>
-                    <pluginClass class="Psalm\\Tests\\Config\\Plugin\\MethodCapabilitiesPlugin" />
+                    <pluginClass class="' . MethodCapabilitiesPlugin::class . '" />
                 </plugins>
             </psalm>',
         );
@@ -2189,7 +2351,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\FunctionPlugin" />
+                        <pluginClass class="' . FunctionPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -2365,7 +2527,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\FunctionPlugin" />
+                        <pluginClass class="' . FunctionPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -2427,7 +2589,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\NullFunctionParamsPlugin" />
+                        <pluginClass class="' . NullFunctionParamsPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -2457,7 +2619,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="tests/fixtures/DummyProject" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\AfterAnalysisPlugin" />
+                        <pluginClass class="' . AfterAnalysisPlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -2465,7 +2627,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
         $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
 
-        $this->assertNotNull($this->project_analyzer->stdout_report_options);
+        $this->assertInstanceOf(ReportOptions::class, $this->project_analyzer->stdout_report_options);
 
         $this->project_analyzer->stdout_report_options->format = Report::TYPE_JSON;
 
@@ -2560,7 +2722,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -2645,7 +2807,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -2709,7 +2871,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -2812,7 +2974,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -2881,7 +3043,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -3079,7 +3241,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -3148,7 +3310,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -3529,7 +3691,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -4313,7 +4475,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $plugin::$events = [];
 
         $codebase = $this->project_analyzer->getCodebase();
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -4482,7 +4644,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
-        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_every_function_checks[] = get_class($plugin);
+        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_every_function_checks[] = $plugin::class;
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -4585,7 +4747,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
         $codebase = $this->project_analyzer->getCodebase();
         $codebase->config->throw_exception = false;
-        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass(get_class($plugin));
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -4719,7 +4881,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
-        $this->project_analyzer->getCodebase()->config->eventDispatcher->registerClass(get_class($plugin));
+        $this->project_analyzer->getCodebase()->config->eventDispatcher->registerClass($plugin::class);
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -4798,7 +4960,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         };
 
         $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
-        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_every_function_checks[] = get_class($plugin);
+        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_every_function_checks[] = $plugin::class;
 
         $file_path = (string) getcwd() . '/src/somefile.php';
 
@@ -4870,6 +5032,234 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->expectExceptionMessageMatches('/TaintedHtml/');
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    /**
+     * @return array<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function providerConstantFlagsOfJsonEncode(): array
+    {
+        $plugin = '<plugins><plugin filename="examples/plugins/StringChecker.php" /></plugins>';
+        $class_constant = 'final class JsonFlags {
+                    public const HEX = \\JSON_HEX_TAG | \\JSON_HEX_AMP;
+                }';
+
+        return [
+            'classConstantWithAPluginFile' => [$plugin, $class_constant, 'JsonFlags::HEX'],
+            'globalConstantWithAPluginFile' => [$plugin, 'const HEX = \\JSON_HEX_TAG | \\JSON_HEX_AMP;', 'HEX'],
+            'classConstantWithTheScannerOfAnExtension' => [
+                '<fileExtensions>
+                    <extension name=".php" />
+                    <extension name=".tpl" scanner="examples/TemplateScanner.php" />
+                </fileExtensions>',
+                $class_constant,
+                'JsonFlags::HEX',
+            ],
+            'classConstantWithTheCheckerOfAnExtension' => [
+                '<fileExtensions>
+                    <extension name=".php" />
+                    <extension name=".tpl" checker="examples/TemplateChecker.php" />
+                </fileExtensions>',
+                $class_constant,
+                'JsonFlags::HEX',
+            ],
+        ];
+    }
+
+    #[DataProvider('providerConstantFlagsOfJsonEncode')]
+    public function testAFilePluginKeepsTheEscapeOfConstantFlags(
+        string $plugin,
+        string $declaration,
+        string $flags,
+    ): void {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="6"
+                    runTaintAnalysis="true"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    ' . $plugin . '
+                </psalm>',
+            ),
+        );
+
+        // keeps what loading the plugin queues for scanning, as a run does
+        $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php // --taint-analysis
+            ' . $declaration . '
+
+            /** @psalm-taint-source input */
+            function userInput(): string {
+                return "";
+            }
+
+            /** @psalm-taint-sink html $html */
+            function render(string|false $html): void {}
+
+            render(json_encode(userInput(), ' . $flags . '));
+            ',
+        );
+
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testTheTemplateExamplesReadTheVariablesOfTheMethodTheTemplateNames(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <fileExtensions>
+                        <extension name=".php" />
+                        <extension
+                            name=".tpl"
+                            scanner="examples/TemplateScanner.php"
+                            checker="examples/TemplateChecker.php"
+                        />
+                    </fileExtensions>
+                </psalm>',
+            ),
+        );
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $config = $codebase->config;
+        $config->initializePlugins($this->project_analyzer);
+
+        $class_path = (string) getcwd() . '/src/controller.php';
+        $template_path = (string) getcwd() . '/src/show.tpl';
+
+        $this->addFile(
+            $class_path,
+            '<?php
+            class Controller {
+                /** @var string */
+                public $title = "";
+
+                public function show(): void {
+                    $this->title = "Home";
+                }
+            }',
+        );
+        $this->addFile(
+            $template_path,
+            '<?php /** @variablesfrom Controller::show */ ?>
+            <?= $title ?>
+            <?= $missing ?>',
+        );
+
+        $codebase->addFilesToAnalyze([$class_path => $class_path, $template_path => $template_path]);
+        $codebase->scanFiles();
+        $config->visitStubFiles($codebase);
+
+        // the placeholder of the examples, which no code can declare
+        $codebase->classlike_storage_provider->create('Your\View\Class');
+
+        $checker_class = $config->getFiletypeAnalyzers()['tpl'];
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/^UndefinedVariable.*\$missing/');
+        (new $checker_class($this->project_analyzer, $template_path, 'show.tpl'))->analyze();
+    }
+
+    public function testTheScannerOfAnExtensionMustExtendFileScannerAndIsNotLoadedOtherwise(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <fileExtensions>
+                        <extension name=".php" />
+                        <extension name=".tpl" scanner="tests/Config/Plugin/NotAFileScanner.php" />
+                    </fileExtensions>
+                </psalm>',
+            ),
+        );
+
+        try {
+            $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+            $this->fail('A scanner that does not extend FileScanner is accepted');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('This plugin must extend ' . FileScanner::class, $e->getMessage());
+        }
+
+        $this->assertFalse(class_exists(NotAFileScanner::class, false));
+    }
+
+    public function testThePluginClassOfAFileIsTheOneDeclaredAtTheTopLevelAfterAShimInACondition(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <plugin filename="tests/fixtures/ShimBeforeAFilePlugin/ShimBeforeTheHook.php" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        $config = $this->project_analyzer->getCodebase()->config;
+        $config->initializePlugins($this->project_analyzer);
+
+        $this->assertSame(
+            ['ShimBeforeAFilePlugin\\ShimBeforeTheHook'],
+            array_values($config->file_plugin_classes),
+        );
+    }
+
+    public function testAPluginFileThatDeclaresNoClassIsRejected(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <plugins>
+                        <plugin filename="tests/Config/Plugin/NoClass.php" />
+                    </plugins>
+                </psalm>',
+            ),
+        );
+
+        try {
+            $this->project_analyzer->getCodebase()->config->initializePlugins($this->project_analyzer);
+            $this->fail('A plugin file that declares no class is accepted');
+        } catch (ConfigException $e) {
+            $previous = $e->getPrevious();
+            $this->assertInstanceOf(InvalidArgumentException::class, $previous);
+            $this->assertStringContainsString(
+                'Plugins must have at least one class in the file',
+                $previous->getMessage(),
+            );
+        }
     }
 
     public function testTaintStoreOfPlugin(): void
@@ -5380,7 +5770,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>
-                        <pluginClass class="Psalm\\Tests\\Config\\Plugin\\StoragePlugin" />
+                        <pluginClass class="' . StoragePlugin::class . '" />
                     </plugins>
                 </psalm>',
             ),
@@ -5690,7 +6080,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
         require_once __DIR__ . '/Plugin/FilePlugin.php';
 
         $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin(
-            other_plugins: '<pluginClass class="Psalm\Tests\Config\Plugin\FilePlugin" />',
+            other_plugins: '<pluginClass class="' . FilePlugin::class . '" />',
         );
         $this->project_analyzer->setIssuesToFix(['LegacyCall' => true]);
 
@@ -5700,7 +6090,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
     public function testPluginDeclaringOnlyAnIssuePsalmFixesKeepsTheSupportedIssues(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin(
-            '<fixableIssue>Psalm\Issue\MissingReturnType</fixableIssue>',
+            '<fixableIssue>' . MissingReturnType::class . '</fixableIssue>',
         );
 
         $this->expectException(UnsupportedIssueToFixException::class);
@@ -5712,10 +6102,10 @@ final class PluginTest extends DeferredAnalyzerTestCase
     public function testPluginDeclaringIssuesPsalmFixesKeepsWhatAllFixes(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin(
-            '<fixableIssue>Psalm\Issue\MissingReturnType</fixableIssue>
-            <fixableIssue>Psalm\Issue\MissingPureAnnotation</fixableIssue>
-            <fixableIssue>Psalm\Tests\Config\Plugin\LegacyCall</fixableIssue>
-            <fixableIssue>Psalm\Tests\Config\Plugin\LegacyCall</fixableIssue>',
+            '<fixableIssue>' . MissingReturnType::class . '</fixableIssue>
+            <fixableIssue>' . MissingPureAnnotation::class . '</fixableIssue>
+            <fixableIssue>' . LegacyCall::class . '</fixableIssue>
+            <fixableIssue>' . LegacyCall::class . '</fixableIssue>',
         );
         $all_issues_to_fix = [...ProjectAnalyzer::getSupportedIssuesToFix(), 'LegacyCall'];
 
@@ -5732,14 +6122,14 @@ final class PluginTest extends DeferredAnalyzerTestCase
     public static function provideNonIssueClasses(): iterable
     {
         yield 'not an issue class' => ['stdClass'];
-        yield 'abstract issue class' => ['Psalm\Issue\PluginIssue'];
+        yield 'abstract issue class' => [PluginIssue::class];
     }
 
     #[DataProvider('provideNonIssueClasses')]
     public function testPluginDeclaringANonIssueClassFails(string $class): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithFixableIssuePlugin(
-            '<fixableIssue>' . $class . '</fixableIssue><fixableIssue>Psalm\Tests\Config\Plugin\LegacyCall</fixableIssue>',
+            '<fixableIssue>' . $class . '</fixableIssue><fixableIssue>' . LegacyCall::class . '</fixableIssue>',
         );
 
         $this->expectException(ConfigException::class);
@@ -5763,7 +6153,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
                     <plugins>' . $other_plugins . '
-                        <pluginClass class="Psalm\Tests\Config\Plugin\FixableIssuePlugin">'
+                        <pluginClass class="' . FixableIssuePlugin::class . '">'
                             . $plugin_config
                         . '</pluginClass>
                     </plugins>

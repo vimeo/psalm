@@ -27,7 +27,7 @@ final class TypeScanner extends TypeVisitor
     public function __construct(
         private readonly Scanner $scanner,
         private readonly ?FileStorage $file_storage,
-        private array $phantom_classes,
+        private readonly array $phantom_classes,
     ) {
     }
 

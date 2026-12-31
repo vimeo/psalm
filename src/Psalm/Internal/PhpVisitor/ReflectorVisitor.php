@@ -219,7 +219,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     ) {
         $this->file_path = $file_scanner->file_path;
         $this->scan_deep = $file_scanner->will_analyze;
-        $this->aliases = $this->file_storage->aliases = new Aliases();
+        $this->aliases = new Aliases();
+        $this->file_storage->aliases = $this->aliases;
         $this->eventDispatcher = $this->codebase->config->eventDispatcher;
         $this->scan_string_starts = $this->codebase->mayRunTaintAnalysis();
         $this->closure_doc_comments = new SplObjectStorage();
@@ -954,7 +955,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $docblock = $comment->getText();
         $found = LegacyEmptyArrayFinder::find($docblock);
 
-        if (!$found) {
+        if ($found === []) {
             return;
         }
 
@@ -1311,8 +1312,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     }
 
     /**
-     * Records that the method being scanned writes a static property, by the way the method names it
-     * (`self`, `static`, `parent` or the lowercase class), so a call of the method forgets what is known of it
+     * Records how a function-like names a static property it writes
+     * (`self`, `static`, `parent` or the lowercase class), so a call forgets what is known of it
      */
     private static function recordStaticPropertyMutation(
         PhpParser\Node\Expr $target,
@@ -1329,7 +1330,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             ? ExpressionScanner::getWrittenStaticPropertyId($target)
             : null;
 
-        if ($static_property_id !== null && $storage instanceof MethodStorage) {
+        if ($static_property_id !== null
+            && ($storage instanceof MethodStorage || $storage instanceof FunctionStorage)
+        ) {
             $storage->static_property_mutations[$static_property_id] = $writes_property
                 || ($storage->static_property_mutations[$static_property_id] ?? false);
         }
@@ -1602,10 +1605,15 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     {
         foreach ($stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\ClassLike && $stmt->name !== null) {
-                $fq_classlike_name_lc = strtolower(Type::getFQCLNFromString($stmt->name->name, $this->aliases));
+                $fq_classlike_name = Type::getFQCLNFromString($stmt->name->name, $this->aliases);
+                $fq_classlike_name_lc = strtolower($fq_classlike_name);
 
                 $this->codebase->classlikes->addNeverDeclaredClassLike($fq_classlike_name_lc);
                 $this->file_storage->never_declared_classlikes[$fq_classlike_name_lc] = true;
+                $this->codebase->scanner->addRuntimeAliasOfNeverDeclaredClassLike(
+                    $this->file_storage->file_path,
+                    $fq_classlike_name,
+                );
             }
         }
     }

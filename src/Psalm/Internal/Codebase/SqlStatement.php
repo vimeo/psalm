@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
+use function array_any;
 use function array_key_exists;
 use function array_key_last;
 use function array_merge;
@@ -14,6 +15,7 @@ use function ctype_digit;
 use function explode;
 use function in_array;
 use function preg_match;
+use function str_contains;
 use function str_starts_with;
 use function strlen;
 use function strpos;
@@ -561,13 +563,7 @@ final class SqlStatement
      */
     private static function containsHole(array $tokens): bool
     {
-        foreach ($tokens as $token) {
-            if ($token[0] === 'hole') {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($tokens, static fn(array $token): bool => $token[0] === 'hole');
     }
 
     /**
@@ -1477,7 +1473,7 @@ final class SqlStatement
             if (($char === '-' && ($sql[$offset + 1] ?? '') === '-') || $char === '#') {
                 $end = strpos($sql, "\n", $offset);
                 $end = $end === false ? $length : $end + 1;
-                if (strpos(substr($sql, $offset, $end - $offset), self::HOLE_MARKER) !== false) {
+                if (str_contains(substr($sql, $offset, $end - $offset), self::HOLE_MARKER)) {
                     return null;
                 }
                 $offset = $end;
@@ -1487,7 +1483,7 @@ final class SqlStatement
 
             if ($char === '/' && ($sql[$offset + 1] ?? '') === '*') {
                 $end = strpos($sql, '*/', $offset + 2);
-                if ($end === false || strpos(substr($sql, $offset, $end - $offset), self::HOLE_MARKER) !== false) {
+                if ($end === false || str_contains(substr($sql, $offset, $end - $offset), self::HOLE_MARKER)) {
                     return null;
                 }
                 $offset = $end + 2;

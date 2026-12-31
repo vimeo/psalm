@@ -14,7 +14,10 @@ use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
+use Psalm\Internal\Analyzer\ConditionIssueFactory;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -25,10 +28,6 @@ use Psalm\Internal\Scope\IfConditionalScope;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
-use Psalm\Issue\DocblockTypeContradiction;
-use Psalm\Issue\RedundantCondition;
-use Psalm\Issue\RedundantConditionGivenDocblockType;
-use Psalm\Issue\TypeDoesNotContainType;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Falsy;
@@ -42,6 +41,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_diff;
 use function array_diff_assoc;
 use function array_diff_key;
@@ -80,6 +80,7 @@ final class IfConditionalAnalyzer
         $entry_clauses = [];
         $condition_context = $outer_context;
         $negated_phantom_classes_before_cond = $outer_context->negated_phantom_classes;
+        $phantom_functions_before_cond = $outer_context->phantom_functions;
 
         // used when evaluating elseifs
         if ($if_scope->negated_clauses) {
@@ -108,7 +109,7 @@ final class IfConditionalAnalyzer
                     ),
                 );
 
-                if ($changed_var_ids) {
+                if ($changed_var_ids !== []) {
                     $outer_context = clone $outer_context;
                     $outer_context->vars_in_scope = $vars_reconciled;
                     $outer_context->references_in_scope = $references_reconciled;
@@ -142,7 +143,8 @@ final class IfConditionalAnalyzer
         $pre_negated_and_context = self::isNegatedAnd($cond) ? clone $outer_context : null;
 
         if ($pre_negated_and_context !== null) {
-            $externally_applied_if_cond_expr = $internally_applied_if_cond_expr = $cond;
+            $externally_applied_if_cond_expr = $cond;
+            $internally_applied_if_cond_expr = $cond;
         }
 
         $pre_condition_vars_in_scope = $outer_context->vars_in_scope;
@@ -208,6 +210,14 @@ final class IfConditionalAnalyzer
             $if_context->branch_point = $branch_point;
         }
 
+        if ($outer_context->phantom_functions !== $phantom_functions_before_cond) {
+            // the functions that exist where the condition holds may be missing in the else and after the if
+            $outer_context->phantom_functions = $phantom_functions_before_cond + array_diff_key(
+                $outer_context->phantom_functions,
+                GuardedClasses::functionsWhenResult($statements_analyzer, $cond, true),
+            );
+        }
+
         // we need to clone the current context so our ongoing updates
         // to $outer_context don't mess with elseif/else blocks
         $post_if_context = clone $outer_context;
@@ -267,6 +277,8 @@ final class IfConditionalAnalyzer
                 $if_conditional_context->assigned_var_ids,
             );
         }
+
+        $if_context->phantom_functions += GuardedClasses::functionsWhenResult($statements_analyzer, $cond, true);
 
         $types_where_false = self::applySkippableAssignments(
             $statements_analyzer,
@@ -604,7 +616,7 @@ final class IfConditionalAnalyzer
 
         // this will see whether any of the clauses in set A conflict with the clauses in set B
         AlgebraAnalyzer::checkForParadox(
-            $already_reconciled_clauses
+            $already_reconciled_clauses !== []
                 ? array_values(array_filter(
                     $entry_clauses,
                     static fn(Clause $c): bool => !in_array($c->hash, $already_reconciled_clauses, true),
@@ -647,13 +659,13 @@ final class IfConditionalAnalyzer
      */
     public static function setBodyClauses(Context $body_context, array $entry_clauses, array $cond_clauses): void
     {
-        $clauses = $entry_clauses
+        $clauses = $entry_clauses !== []
             ? Algebra::simplifyCNF([...$entry_clauses, ...$cond_clauses])
             : $cond_clauses;
 
         $reconciled_expression_clauses = $body_context->reconciled_expression_clauses;
 
-        if ($reconciled_expression_clauses) {
+        if ($reconciled_expression_clauses !== []) {
             $clauses = array_values(array_filter(
                 $clauses,
                 static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
@@ -818,17 +830,13 @@ final class IfConditionalAnalyzer
      */
     public static function isChangedByAny(string $var_id, array $changed_var_ids): bool
     {
-        foreach ($changed_var_ids as $changed_var_id => $written) {
-            if ($var_id === $changed_var_id
+        return array_any(
+            $changed_var_ids,
+            static fn(int|bool $written, string $changed_var_id): bool => $var_id === $changed_var_id
                 || ($written === 0 && ExpressionIdentifier::isPlainVarId($changed_var_id)
                     ? BranchWrites::isItemOf($var_id, $changed_var_id)
-                    : ExpressionIdentifier::dependsOnVar($var_id, $changed_var_id))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                    : ExpressionIdentifier::dependsOnVar($var_id, $changed_var_id)),
+        );
     }
 
     /**
@@ -970,16 +978,13 @@ final class IfConditionalAnalyzer
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
         ) {
-            if ($stmt->left instanceof PhpParser\Node\Expr\ConstFetch
-                && $stmt->left->name->getParts() === ['true']
-            ) {
-                return self::getDefinitelyEvaluatedExpression($stmt->right, $after_if);
-            }
+            foreach ([[$stmt->left, $stmt->right], [$stmt->right, $stmt->left]] as [$operand, $compared]) {
+                if ($operand instanceof PhpParser\Node\Expr\ConstFetch && $operand->name->getParts() === ['true']) {
+                    $inner_stmt = self::getDefinitelyEvaluatedExpression($compared, $after_if);
 
-            if ($stmt->right instanceof PhpParser\Node\Expr\ConstFetch
-                && $stmt->right->name->getParts() === ['true']
-            ) {
-                return self::getDefinitelyEvaluatedExpression($stmt->left, $after_if);
+                    // without the comparison, the same operand would be analysed twice
+                    return $inner_stmt === $compared ? $stmt : $inner_stmt;
+                }
             }
         }
 
@@ -1063,7 +1068,11 @@ final class IfConditionalAnalyzer
             )) !== null
         ) {
             $message = ($type->from_docblock ? 'Docblock-defined type ' : 'Type ') . $operand_type->getId()
-                . ' for ' . $operand_id
+                . ' for '
+                . CoalesceAnalyzer::getDisplayName(
+                    $operand_id,
+                    new CodeLocation($statements_analyzer, $compared_stmt),
+                )
                 . ' is ' . ($operand_type->isAlwaysFalsy() ? 'always' : 'never') . ' falsy';
             $dupe_key = $operand_type->getId() . ' falsy';
 
@@ -1074,17 +1083,10 @@ final class IfConditionalAnalyzer
 
         $location = new CodeLocation($statements_analyzer, $reported_stmt);
 
-        if ($is_always_falsy) {
-            $issue = $type->from_docblock
-                ? new DocblockTypeContradiction($message, $location, $dupe_key)
-                : new TypeDoesNotContainType($message, $location, $dupe_key);
-        } else {
-            $issue = $type->from_docblock
-                ? new RedundantConditionGivenDocblockType($message, $location, $dupe_key)
-                : new RedundantCondition($message, $location, $dupe_key);
-        }
-
-        IssueBuffer::maybeAdd($issue, $statements_analyzer->getSuppressedIssues());
+        IssueBuffer::maybeAdd(
+            ConditionIssueFactory::create(!$is_always_falsy, $type->from_docblock, $message, $location, $dupe_key),
+            $statements_analyzer->getSuppressedIssues(),
+        );
     }
 
     /**
@@ -1412,7 +1414,7 @@ final class IfConditionalAnalyzer
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node */
-            $sub_node = $node->$name;
+            $sub_node = $node->{$name};
 
             if ($sub_node instanceof PhpParser\Node) {
                 self::addAssignmentsInCondition($sub_node, $only_unconditional, $assignments);

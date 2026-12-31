@@ -334,6 +334,7 @@ final class FileScannerTest extends TestCase
 
         $file_storage = new FileStorage('/dir/file.php');
         $file_storage->deep_scan = true;
+        $file_storage->only_includes = [];
         $file_storage->aliases = new Aliases();
         $file_storage->functions = [
             'some_function' => $function_storage_some_function,

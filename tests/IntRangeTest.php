@@ -5,11 +5,17 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Type\TypeCombiner;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralInt;
+
+use function array_map;
+use function getcwd;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -18,13 +24,36 @@ final class IntRangeTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testComparisonInANegatedOrIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            function f(string $s, bool $b): void {
+                if (!(mb_strlen($s) < 0 || $b)) {}
+                if (!(mb_strlen($s) < 0 && $b)) {}
+            }');
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            [
+                'TypeDoesNotContainType: int<0, max> is never < 0',
+                'TypeDoesNotContainType: int<0, max> is never < 0',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testCombineIntRangeDoesntAffectOriginal(): void
     {
         $range = new TIntRange(5, 10);
         TypeCombiner::combine([new TLiteralInt(1), new TLiteralInt(50), $range]);
 
-        $this->assertEquals(5, $range->min_bound);
-        $this->assertEquals(10, $range->max_bound);
+        $this->assertSame(5, $range->min_bound);
+        $this->assertSame(10, $range->max_bound);
     }
 
     /**
@@ -134,6 +163,59 @@ final class IntRangeTest extends TestCase
                         if ($e > 1 && $e < 4) {
                             /** @psalm-check-type-exact $e = int<2, 3> */;
                         }
+                    }',
+            ],
+            'comparisonOfCallResultsTheirRangesDoNotDecideIsNotReported' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(string $s, array $list): bool {
+                        while (strlen($s) > 3) {
+                            $s = substr($s, 1);
+                        }
+
+                        if (($n = strlen($s)) < 0) {
+                            return $n > 1;
+                        }
+
+                        return count($list) < 5 || strlen($s) >= 1;
+                    }
+
+                    function loop(): int {
+                        $i = 10;
+                        while (rand(0, 1)) {
+                            if ($i - 1 < 0) {
+                                break;
+                            }
+                            $i--;
+                        }
+                        return $i;
+                    }',
+            ],
+            'comparisonOfAClassConstantThatDependsOnTheClassIsNotReported' => [
+                'code' => '<?php
+                    class Settings {
+                        public const LEVEL = 0;
+
+                        public static function isHigh(): bool {
+                            return static::LEVEL > 1;
+                        }
+                    }
+
+                    trait HasSettings {
+                        public static function isDebug(): bool {
+                            return self::DEBUG > 1;
+                        }
+
+                        /** @return Closure(): bool */
+                        public static function isTrace(): Closure {
+                            return static fn(): bool => self::DEBUG > 2;
+                        }
+                    }
+
+                    final class Service {
+                        use HasSettings;
+
+                        public const DEBUG = 0;
                     }',
             ],
             'orOfManyRangesNarrows' => [
@@ -2966,7 +3048,7 @@ final class IntRangeTest extends TestCase
                     function shareOfSquaredLength(string $text): int {
                         return share(strlen($text) ** 2);
                     }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:38 - Argument 1 of share expects int<1, max>, but parent type int<0, max> provided',
             ],
             'intRangeOneAboveLiteralsIsNotContained' => [
                 'code' => '<?php
@@ -2975,7 +3057,7 @@ final class IntRangeTest extends TestCase
 
                     /** @param int<1, 5> $i */
                     function give(int $i): void { takes($i); }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'intRangeUpToPhpIntMaxIsNotContainedInPhpIntMax' => [
                 'code' => '<?php
@@ -2984,7 +3066,7 @@ final class IntRangeTest extends TestCase
 
                     /** @param int<9223372036854775806, 9223372036854775807> $i */
                     function give(int $i): void { takes($i); }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'intRangeFromPhpIntMinIsNotContainedInPhpIntMin' => [
                 'code' => '<?php
@@ -2993,7 +3075,7 @@ final class IntRangeTest extends TestCase
 
                     /** @param int<-9223372036854775808, -9223372036854775807> $i */
                     function give(int $i): void { takes($i); }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'comparisonBelowTheRangeNamesLessThan' => [
                 'code' => '<?php
@@ -3076,6 +3158,113 @@ final class IntRangeTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29 - Type int<0, max> for $max is never < 0',
             ],
+            'comparisonOfACallResultThatNeverHolds' => [
+                'code' => '<?php
+                    function f(string $s): int {
+                        if (strlen($s) < 0) {
+                            return 1;
+                        }
+                        return 2;
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - Docblock type int<0, max> is never < 0',
+            ],
+            'comparisonOfACallResultThatAlwaysHolds' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function f(array $list): int {
+                        if (count($list) >= 0) {
+                            return 1;
+                        }
+                        return 2;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - int<0, max> is always >= 0',
+            ],
+            'comparisonOfACallResultWithALiteralOnTheLeft' => [
+                'code' => '<?php
+                    function f(string $s): bool {
+                        return 0 > mb_strlen($s);
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - int<0, max> is never < 0',
+            ],
+            'negatedComparisonOfACallResultThatNeverHolds' => [
+                'code' => '<?php
+                    function f(string $s): int {
+                        if (!(mb_strlen($s) < 0)) {
+                            return 1;
+                        }
+                        return 2;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:31 - int<0, max> is never < 0',
+            ],
+            'comparisonOfAResultOfAnOperationOnADocblockRangeIsADocblockContradiction' => [
+                'code' => '<?php
+                    /** @param int<1, 10> $i */
+                    function f(int $i): void {
+                        if ($i * 2 > 50) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Docblock type int<2, 20> is never > 50',
+            ],
+            'comparisonOfACallResultWithAClassConstantThatNeverHolds' => [
+                'code' => '<?php
+                    final class K {
+                        const ZERO = 0;
+
+                        public static function f(string $s): bool {
+                            return mb_strlen($s) < self::ZERO;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36 - int<0, max> is never < 0',
+            ],
+            'comparisonOfAClassConstantThatNeverHolds' => [
+                'code' => '<?php
+                    final class Settings {
+                        public const LEVEL = 0;
+                    }
+
+                    if (Settings::LEVEL > 1) {
+                        echo "c";
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - 0 is never > 1',
+            ],
+            'comparisonOfAClassConstantThatAlwaysHolds' => [
+                'code' => '<?php
+                    final class Settings {
+                        private const LEVEL = 0;
+
+                        public static function isLow(): bool {
+                            return self::LEVEL < 1;
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36 - 0 is always < 1',
+            ],
+            'comparisonOfAClassConstantOfStaticWithPhpIntMax' => [
+                'code' => '<?php
+                    final class Settings {
+                        public const int LIMIT = 2147483648;
+
+                        public static function check(): void {
+                            if (static::LIMIT > PHP_INT_MAX) {}
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33 - Type 2147483648 for static::LIMIT is never > ',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'comparisonOfACallResultWithAVariableThatNeverHolds' => [
+                'code' => '<?php
+                    function f(string $s): bool {
+                        $zero = 0;
+                        return mb_strlen($s) < $zero;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - int<0, max> is never < 0',
+            ],
+            'comparisonOfTwoExpressionsTheirRangesDecide' => [
+                'code' => '<?php
+                    function f(string $s, string $t): bool {
+                        return mb_strlen($s) + 1 > -mb_strlen($t) - 1;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - int<1, max> is always > int<min, -1',
+            ],
             'greaterThanPhpIntMaxIsImpossibleForInt' => [
                 'code' => '<?php
                     function f(int $value): void {
@@ -3130,12 +3319,116 @@ final class IntRangeTest extends TestCase
                     /**
                      * @param int<1,12> $a
                      * @return int<-1, 11>
-                     * @psalm-suppress InvalidReturnStatement
+                     * @psalm-suppress LessSpecificReturnStatement
                      */
                     function scope(int $a){
                         return $a;
                     }',
-                'error_message' => 'InvalidReturnType',
+                'error_message' => 'MoreSpecificReturnType',
+            ],
+            'disjointIntRangeReturned' => [
+                'code' => '<?php
+                    /**
+                     * @param int<-5, 0> $a
+                     * @return positive-int
+                     */
+                    function scope(int $a): int {
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'intRangeAssignedToAPropertyOfAnOverlappingRange' => [
+                'code' => '<?php
+                    final class Page {
+                        /** @var positive-int */
+                        public int $size = 10;
+                    }
+
+                    /** @param list<string> $items */
+                    function resize(Page $page, array $items): void {
+                        $page->size = count($items);
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
+            ],
+            'intRangeAssignedToAPropertyOfADisjointRange' => [
+                'code' => '<?php
+                    final class Page {
+                        /** @var positive-int */
+                        public int $size = 10;
+                    }
+
+                    /** @param int<-5, 0> $size */
+                    function resize(Page $page, int $size): void {
+                        $page->size = $size;
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'intRangeForADisjointRange' => [
+                'code' => '<?php
+                    /** @param positive-int $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<-5, 0> $i */
+                    function give(int $i): void { takes($i); }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'intRangeForLiteralsOutsideOfIt' => [
+                'code' => '<?php
+                    /** @param 1|2 $i */
+                    function takes(int $i): void { echo $i; }
+
+                    /** @param int<3, 9> $i */
+                    function give(int $i): void { takes($i); }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'intRangeOrStringForAnOverlappingRange' => [
+                'code' => '<?php
+                    /** @param positive-int $i */
+                    function takes($i): void { echo $i; }
+
+                    /** @param int<0, max>|string $i */
+                    function give($i): void { takes($i); }',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'returnTypeOfAnOverrideOverlappingTheInheritedRange' => [
+                'code' => '<?php
+                    interface Sized {
+                        /** @return positive-int */
+                        public function size(): int;
+                    }
+
+                    final class Items implements Sized {
+                        /** @return int<0, max> */
+                        public function size(): int { return 0; }
+                    }',
+                'error_message' => 'LessSpecificImplementedReturnType',
+            ],
+            'arrayKeyOffsetOfAnUnsealedShapeWithLiteralStringKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: string, ...<literal-string, string>} $names
+                     * @param array-key $key
+                     */
+                    function name(array $names, $key): string { return $names[$key]; }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'literalIntOffsetOfAShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array{0: string, 1: string} $names
+                     * @param literal-int $i
+                     */
+                    function name(array $names, int $i): string { return $names[$i]; }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'intRangeOffsetOverlappingTheKeysOfAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array<positive-int, string> $names
+                     * @param int<0, max> $i
+                     */
+                    function name(array $names, int $i): string { return $names[$i]; }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
             ],
             'assertOutOfRange' => [
                 'code' => '<?php

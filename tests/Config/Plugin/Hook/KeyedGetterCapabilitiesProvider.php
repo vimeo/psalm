@@ -12,8 +12,6 @@ use Psalm\Storage\Capabilities;
 
 /**
  * `Ns\Model::get($key)` with the literal key `name`, and `Ns\Model::__toString()`, only read the model's properties
- *
- * @psalm-suppress UnusedClass registered as a plugin via test config, instantiated by reflection
  */
 final class KeyedGetterCapabilitiesProvider implements MethodCapabilitiesProviderInterface
 {

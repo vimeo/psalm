@@ -13,7 +13,7 @@ use function zstd_compress;
 use function zstd_uncompress;
 
 /** @internal */
-final class ZstdSerializer implements Serializer
+final readonly class ZstdSerializer implements Serializer
 {
     private const COMPRESSION_LEVEL = 3;
 
@@ -22,8 +22,8 @@ final class ZstdSerializer implements Serializer
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly Serializer $serializer,
-        private readonly ?string $dictionary = null,
+        private Serializer $serializer,
+        private ?string $dictionary = null,
     ) {
     }
 

@@ -319,6 +319,59 @@ final class RedundantConditionTest extends TestCase
         ));
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function operationOnAValueRuledOutProvider(): iterable
+    {
+        yield 'offset read' => ['return $a[$v];'];
+        yield 'offset checked' => ['return isset($a[$v]);'];
+        yield 'offset written' => ['$a[$v] = 1; return $a;'];
+        yield 'key of an array literal' => ['return [$v => 1];'];
+        yield 'destructuring' => ['[$w] = $v; return $w;'];
+        yield 'destructuring of several items' => ['["x" => $w, "y" => $x] = $v; return [$w, $x];'];
+        yield 'array unpacked in an array' => ['return [...$v];'];
+        yield 'unpacked argument' => ['return max(...$v);'];
+        yield 'property assignment' => ['$v->p = 1; return 1;'];
+        yield 'bitwise not' => ['return ~$v;'];
+        yield 'bitwise not as an argument' => ['return dechex(~$v);'];
+        yield 'bitwise not in an assignment' => ['$w = ~$v; return 1;'];
+        yield 'clone' => ['return clone $v;'];
+        yield 'properties of a clone' => ['return clone(new stdClass(), $v);'];
+        yield 'variable function' => ['return $v();'];
+        yield 'call_user_func()' => ['return call_user_func($v);'];
+        yield 'new' => ['return new $v();'];
+        yield 'static call' => ['return $v::create();'];
+    }
+
+    #[DataProvider('operationOnAValueRuledOutProvider')]
+    public function testOperationOnAValueOnlyADocblockRulesOut(string $statement): void
+    {
+        $this->project_analyzer->getConfig()->level = 2;
+        $this->project_analyzer->setPhpVersion('8.5', 'tests');
+
+        self::assertSame(['DocblockTypeContradiction', 'NoValueGivenDocblockType'], $this->getIssues(
+            '/**
+             * @param float $v
+             * @return mixed
+             */
+            function f($v, array $a) { if (!is_float($v)) { ' . $statement . ' } return $a; }',
+        ));
+    }
+
+    #[DataProvider('operationOnAValueRuledOutProvider')]
+    public function testOperationOnAValuePhpRulesOut(string $statement): void
+    {
+        $this->project_analyzer->getConfig()->level = 2;
+        $this->project_analyzer->setPhpVersion('8.5', 'tests');
+
+        self::assertSame(['TypeDoesNotContainType', 'NoValue'], $this->getIssues(
+            '/** @return mixed */
+            function f(float $v, array $a) { if (!is_float($v)) { ' . $statement . ' } return $a; }',
+        ));
+    }
+
     public function testNoValueOfAnArrayOnlyADocblockSaysIsAList(): void
     {
         self::assertSame(['NoValueGivenDocblockType'], $this->getNoValueIssues(
@@ -662,6 +715,14 @@ final class RedundantConditionTest extends TestCase
         ));
     }
 
+    public function testTypeCheckDoesNotProveTheBoolLiteralOfADocblockUnion(): void
+    {
+        self::assertSame(['RedundantConditionGivenDocblockType'], $this->getTypeCheckIssues(
+            '/** @param true|string $v */
+            function f($v): void { if (is_bool($v) && $v === true) {} }',
+        ));
+    }
+
     public function testCheckOfAnOffsetKeepsWhatWasKnownOfADocblockArray(): void
     {
         // `$v` is an object where the limit is truthy
@@ -837,6 +898,50 @@ final class RedundantConditionTest extends TestCase
                 $r = ' . $expression . ';
                 if (' . $condition . ') {}
             }',
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function checkOfAnUnnamedResultProvider(): iterable
+    {
+        yield 'type of an or' => ['is_int($v | $w)', 'RedundantConditionGivenDocblockType'];
+        yield 'negated type of an or' => ['!is_int($v | $w)', 'DocblockTypeContradiction'];
+        yield 'other type of a multiplication' => ['is_string($v * 2)', 'DocblockTypeContradiction'];
+        yield 'negated other type of a multiplication' => [
+            '!is_string($v * 2)',
+            'RedundantConditionGivenDocblockType',
+        ];
+        yield 'other type of a bitwise not' => ['is_string(~$v)', 'DocblockTypeContradiction'];
+        yield 'gettype()' => ['gettype($v * 2) === "string"', 'DocblockTypeContradiction'];
+        yield 'negated gettype()' => ['gettype($v * 2) !== "string"', 'RedundantConditionGivenDocblockType'];
+        yield 'get_debug_type()' => ['get_debug_type($v | $w) === "int"', 'RedundantConditionGivenDocblockType'];
+        yield 'type of a narrowed string' => ['is_string($s ? $s : "a")', 'RedundantConditionGivenDocblockType'];
+        yield 'class of a narrowed string' => ['($s ? $s : "a") instanceof A', 'DocblockTypeContradiction'];
+        yield 'negated class of a narrowed string' => [
+            '!($s ? $s : "a") instanceof A',
+            'RedundantConditionGivenDocblockType',
+        ];
+        yield 'an or is never null' => ['is_null($v | $w)', 'TypeDoesNotContainType'];
+        yield 'negated null check of an or' => ['!is_null($v | $w)', 'RedundantCondition'];
+        yield 'type of a modulo' => ['is_int($v % 5)', 'RedundantCondition'];
+        yield 'other type of an or with a literal' => ['is_string($v | 1)', 'TypeDoesNotContainType'];
+        yield 'type of native ints' => ['is_int($i | $i)', 'RedundantCondition'];
+    }
+
+    #[DataProvider('checkOfAnUnnamedResultProvider')]
+    public function testTypeCheckOfAnUnnamedResultOfDocblockOperands(string $condition, string $issue): void
+    {
+        self::assertSame([$issue], $this->getTypeCheckIssues(
+            'final class A {}
+            /**
+             * @param int<0, 10> $v
+             * @param int<0, 10> $w
+             * @param string $s
+             */
+            function f($v, $w, $s, int $i): void { if (' . $condition . ') {} }',
         ));
     }
 
@@ -3808,7 +3913,7 @@ final class RedundantConditionTest extends TestCase
             'issetOfAnArrayOffsetOfAVariableAssignedInTheCondition' => [
                 'code' => '<?php
                     function f(string $s): string {
-                        if (preg_match("/^(a*)?(b*)?$/", $s, $m) !== 1 || !isset($m[1]) || $m[1] === "") {
+                        if (preg_match("/^(?:(a*)(b*)|c)$/", $s, $m) !== 1 || !isset($m[1]) || $m[1] === "") {
                             return "";
                         }
 
@@ -3816,7 +3921,7 @@ final class RedundantConditionTest extends TestCase
                     }
 
                     function g(string $s): string {
-                        if (preg_match("/^(a*)?(b*)?$/", $s, $m) && isset($m[1]) && isset($m[2]) && $m[2] !== "") {
+                        if (preg_match("/^(?:(a*)(b*)|c)$/", $s, $m) && isset($m[1]) && isset($m[2]) && $m[2] !== "") {
                             return $m[1];
                         }
 
@@ -9079,6 +9184,17 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Type \'v\' for $a[\'k\'] is always isset, so its negation can never be true',
             ],
+            'negatedIssetOfAPregMatchGroupThatIsAlwaysThereAfterAComparisonToOne' => [
+                'code' => '<?php
+                    function f(string $s): string {
+                        if (preg_match("/^(a*)?(b*)?$/", $s, $m) !== 1 || !isset($m[1]) || $m[1] === "") {
+                            return "";
+                        }
+
+                        return $m[1];
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:75 - Type string for $m[1] is always isset, so its negation can never be true',
+            ],
             'issetOfAnArrayShapeKeyThatAlwaysExistsFromADocblock' => [
                 'code' => '<?php
                     /** @param array{k: int} $a */
@@ -9643,6 +9759,22 @@ final class RedundantConditionTest extends TestCase
                         echo "always";
                     }',
                 'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - Docblock type 123 can never contain string',
+            ],
+            'typeCheckOfACalculationWithADocblockIntIsImpossible' => [
+                'code' => '<?php
+                    /** @param int $d */
+                    function f($d): void {
+                        if (is_string($d * 2)) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29 - Docblock type int does not contain string',
+            ],
+            'negatedTypeCheckOfACalculationWithADocblockIntIsRedundant' => [
+                'code' => '<?php
+                    /** @param int $d */
+                    function f($d): void {
+                        if (!is_string($d * 2)) {}
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30 - Docblock type int can never contain string',
             ],
             'gettypeOfALiteralThatHoldsIsRedundant' => [
                 'code' => '<?php

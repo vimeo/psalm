@@ -10,15 +10,15 @@ use Psalm\Codebase;
  * @psalm-immutable
  * @api
  */
-final class StringInterpreterEvent
+final readonly class StringInterpreterEvent
 {
     /**
      * @internal
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly string $value,
-        private readonly Codebase $codebase,
+        private string $value,
+        private Codebase $codebase,
     ) {
     }
 

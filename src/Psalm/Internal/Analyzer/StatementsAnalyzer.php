@@ -112,6 +112,7 @@ use function spl_object_id;
 use function str_starts_with;
 use function strlen;
 use function strrpos;
+use function strspn;
 use function strtolower;
 use function substr;
 use function trim;
@@ -163,6 +164,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * @var array<string, true>
      */
     public array $byref_uses = [];
+
+    /** Where the statement being analysed starts in the file */
+    public int $statement_start = 0;
 
     private ?ParsedDocblock $parsed_docblock = null;
 
@@ -230,6 +234,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     /** Whether the analysis stopped at a statement: the ones after it, in the blocks around it too, aren't analysed */
     public bool $analysis_stopped = false;
+
+    /** Whether a file that is not analysed was included in the scope so far, which may have defined any variable */
+    public bool $included_unanalyzed_file = false;
 
     /** @var array<int, PhpParser\Node> the statements and the parts of a loop the analysis stopped at, by object id */
     private array $stopping_nodes = [];
@@ -330,7 +337,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             : null;
 
         // a closure counts like the method around it
-        $this->counts_mixed = $this->file_path === $source->getRootFilePath()
+        $this->counts_mixed = $this->file_analyzer->counts_mixed
             && ($function_source instanceof self
                 ? $function_source->counts_mixed
                 : !$function_source instanceof TraitAnalyzer);
@@ -353,14 +360,16 @@ final class StatementsAnalyzer extends SourceAnalyzer
             && $root_scope
             && $this->codebase->config->trackTaintsInPath($this->getFilePath())
         ) {
-            $this->data_flow_graph = $this->taint_flow_graph = $this->codebase->taint_flow_graph;
+            $this->data_flow_graph = $this->codebase->taint_flow_graph;
+            $this->taint_flow_graph = $this->codebase->taint_flow_graph;
         }
         if ($this->codebase->find_unused_variables) {
-            $this->data_flow_graph = $this->variable_use_graph = (
+            $this->data_flow_graph = (
                 $source instanceof FileAnalyzer || $source instanceof NamespaceAnalyzer
                     ? $this->file_analyzer->includer_variable_use_graph
                     : null
             ) ?? new VariableUseGraph($this->taint_flow_graph);
+            $this->variable_use_graph = $this->data_flow_graph;
         }
         if ($this->taint_flow_graph && $this->variable_use_graph) {
             $this->data_flow_graph = new CombinedFlowGraph($this->variable_use_graph, $this->taint_flow_graph);
@@ -489,7 +498,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         ?Context $global_context = null,
         ?int $block_start = null,
     ): ?bool {
-        if (!$stmts) {
+        if ($stmts === []) {
             return null;
         }
 
@@ -936,7 +945,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && self::contains($node->expr, $stopping_expr) ? -1 : $position;
 
             /** @var mixed $sub_nodes */
-            $sub_nodes = $node->$name;
+            $sub_nodes = $node->{$name};
 
             foreach (is_array($sub_nodes) ? $sub_nodes : [$sub_nodes] as $sub_node) {
                 if (!$sub_node instanceof PhpParser\Node
@@ -1314,7 +1323,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     ): void {
         foreach ($checked_types as [$check_type_line, $is_exact]) {
             [$checked_var, $check_type_string] = array_map(
-                'trim',
+                trim(...),
                 explode('=', self::joinDocblockLines($check_type_line), 2),
             ) + ['', ''];
 
@@ -1613,7 +1622,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $analysis_result = null;
 
         if (!$is_unevaluated) {
+            $enclosing_statement_start = $this->statement_start;
+            $this->statement_start = (int) $stmt->getAttribute('startFilePos');
             $analysis_result = $this->analyzeStatementOfItsKind($stmt, $context, $global_context);
+            $this->statement_start = $enclosing_statement_start;
         } elseif ($this->codebase->reportsUselessCode()) {
             IssueBuffer::maybeAdd(
                 new UnevaluatedCode(
@@ -1624,7 +1636,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             );
         }
 
-        if ($new_issues) {
+        if ($new_issues !== []) {
             $this->removeSuppressedIssues($new_issues);
         }
 
@@ -2340,8 +2352,15 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public function addVariableInitialization(string $var_id, int $branch_point): void
     {
         $file_contents = $this->codebase->getFileContents($this->getFilePath());
+        // the text before `<?=` is not PHP code
+        if (substr($file_contents, $branch_point, 3) === '<?=') {
+            return;
+        }
+
         $newline_pos = (int)strrpos($file_contents, "\n", $branch_point - strlen($file_contents)) + 1;
-        $indentation = substr($file_contents, $newline_pos, $branch_point - $newline_pos);
+        // the statement may follow other code on its line
+        $indentation_length = strspn($file_contents, " \t", $newline_pos, $branch_point - $newline_pos);
+        $indentation = substr($file_contents, $newline_pos, $indentation_length);
 
         FileManipulationBuffer::add($this->getFilePath(), [
             new FileManipulation($branch_point, $branch_point, $var_id . ' = null;' . "\n" . $indentation),
@@ -2542,7 +2561,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $template_types = $this->getTemplateTypeMap() ?? [];
 
         $source = $this->source;
-        while ($source instanceof FunctionLikeAnalyzer) {
+        while ($source instanceof FunctionLikeAnalyzer || $source instanceof self) {
             $source = $source->getSource();
         }
 

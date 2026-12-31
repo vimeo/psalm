@@ -23,12 +23,12 @@ use function trim;
  * @author Kitamura Satoshi <with.no.parachute@gmail.com>
  * @internal
  */
-final class GitInfoCollector
+final readonly class GitInfoCollector
 {
     /**
      * Git command.
      */
-    private readonly SystemCommandExecutor $executor;
+    private SystemCommandExecutor $executor;
 
     /**
      * Constructor.
