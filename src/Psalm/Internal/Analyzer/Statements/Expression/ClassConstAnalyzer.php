@@ -24,9 +24,9 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Provider\StatementsProvider;
-use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\MixedToNeverReplacer;
 use Psalm\Issue\AmbiguousConstantInheritance;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\DeprecatedConstant;
@@ -1196,7 +1196,6 @@ final class ClassConstAnalyzer
                 && ($assigned_type = $statements_analyzer->node_data->getType($const->value))
             ) {
                 $const_storage_type = $const_storage->type;
-                $comparison_result = new TypeComparisonResult();
 
                 if ($const_storage_type !== null
                     && $const_storage->stmt_location !== null
@@ -1209,7 +1208,8 @@ final class ClassConstAnalyzer
                     && ($const_storage_type->from_docblock || $const_storage_type->from_property)
                     && !UnionTypeComparator::isContainedBy(
                         $statements_analyzer->codebase,
-                        $assigned_type,
+                        // a value of unknown type may have the declared type
+                        MixedToNeverReplacer::replace($assigned_type),
                         self::expandDeclaredType(
                             $statements_analyzer->codebase,
                             $const_storage_type,
@@ -1217,10 +1217,7 @@ final class ClassConstAnalyzer
                             $const->name->name,
                             $class_storage->final,
                         ),
-                        union_comparison_result: $comparison_result,
                     )
-                    // the constant of an unknown class may have the declared type
-                    && !$comparison_result->type_coerced_from_mixed
                 ) {
                     IssueBuffer::maybeAdd(
                         new InvalidConstantAssignmentValue(

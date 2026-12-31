@@ -4116,8 +4116,14 @@ final class ConstantTest extends TestCase
                         /** @var int */
                         public const INT = Missing::INT;
 
-                        /** @var array<string, int> */
-                        public const ITEM = ["a" => Missing::INT, "b" => 1];
+                        /** @var array<string, class-string> */
+                        public const ITEM = ["a" => Missing::class, "b" => self::class];
+
+                        /** @var iterable<string, class-string> */
+                        public const ITERABLE = ["a" => Missing::class];
+
+                        /** @var array{a: int, b: list<class-string>}|int */
+                        public const SHAPE = ["a" => 1, "b" => [Missing::class]];
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedClass'],
@@ -8639,16 +8645,41 @@ final class ConstantTest extends TestCase
                 ',
                 'error_message' => "InvalidConstantAssignmentValue",
             ],
-            'invalidConstantAssignmentTypeBesideAnItemOfAnUnknownClass' => [
+            'invalidConstantAssignmentTypeBesideAnUnknownItem' => [
                 'code' => '<?php
                     class A {
-                        /**
-                         * @var array<string, int>
-                         * @psalm-suppress UndefinedClass
-                         */
-                        public const B = ["a" => "b", "c" => Missing::C];
+                        /** @var array<string, int> */
+                        public const B = ["a" => "b", "c" => Missing::class];
                     }',
                 'error_message' => 'InvalidConstantAssignmentValue',
+                'error_levels' => ['UndefinedClass'],
+            ],
+            'invalidConstantAssignmentTypeUnderAnUnknownItem' => [
+                'code' => '<?php
+                    class A {
+                        /** @var iterable<string, class-string> */
+                        public const B = [1 => Missing::class];
+                    }',
+                'error_message' => 'InvalidConstantAssignmentValue',
+                'error_levels' => ['UndefinedClass'],
+            ],
+            'invalidConstantAssignmentTypeUndeclaredKeyBesideAnUnknownItem' => [
+                'code' => '<?php
+                    class A {
+                        /** @var list<array{a: class-string}> */
+                        public const B = [["a" => Missing::class, "b" => 1]];
+                    }',
+                'error_message' => 'InvalidConstantAssignmentValue',
+                'error_levels' => ['UndefinedClass'],
+            ],
+            'invalidConstantAssignmentTypeOrUnknown' => [
+                'code' => '<?php
+                    class A {
+                        /** @var int */
+                        public const B = PHP_VERSION_ID > 80000 ? "a" : Missing::class;
+                    }',
+                'error_message' => 'InvalidConstantAssignmentValue',
+                'error_levels' => ['UndefinedClass'],
             ],
             'invalidConstantAssignmentTypeResolvedLate' => [
                 'code' => '<?php
