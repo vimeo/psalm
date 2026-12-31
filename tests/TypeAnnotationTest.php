@@ -359,6 +359,15 @@ final class TypeAnnotationTest extends TestCase
              * @param Row \$a
              */
             function g(\$a): void { $check }"];
+        yield 'refused for its brackets on a function, then valid on a function' => ["
+            /** @psalm-type Row = array{id: int) */
+            function f(): void {}
+
+            /**
+             * $valid
+             * @param Row \$a
+             */
+            function g(\$a): void { $check }"];
         yield 'refused on a class, then valid on a function' => ["
             /** $refused */
             final class A {}
