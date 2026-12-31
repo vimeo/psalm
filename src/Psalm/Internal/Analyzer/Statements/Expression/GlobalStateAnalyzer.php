@@ -96,7 +96,7 @@ final class GlobalStateAnalyzer
             }
         }
 
-        if ($stmt->getAttribute(self::ATTRIBUTE) === true) {
+        if ($stmt instanceof Expr\CallLike && $stmt->getAttribute(self::ATTRIBUTE) === true) {
             self::mark($statements_analyzer, $stmt, $context);
         }
     }
