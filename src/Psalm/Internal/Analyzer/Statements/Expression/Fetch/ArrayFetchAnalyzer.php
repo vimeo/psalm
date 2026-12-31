@@ -1323,7 +1323,7 @@ final class ArrayFetchAnalyzer
             }
 
             if ($type instanceof TNull) {
-                if ($array_type->ignore_nullable_issues) {
+                if ($array_type->ignore_nullable_issues && !$array_type->isNull()) {
                     continue;
                 }
 

@@ -12489,6 +12489,22 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DocblockTypeContradiction'],
             ],
+            'propertyWithoutNativeTypeGetsANestedItemInTheConstructorWhereItIsNull' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var array<string, array<string, int>> */
+                        protected $foo;
+
+                        public function __construct() {
+                            if ($this->foo === null) {
+                                $this->foo["a"]["b"] = 1;
+                            }
+                            echo count($this->foo);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction', 'PossiblyNullArrayAssignment'],
+            ],
             'propertyWithoutNativeTypeIsComparedToNullInAMethodTheConstructorCalls' => [
                 'code' => '<?php
                     abstract class A {
