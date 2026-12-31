@@ -337,68 +337,41 @@ Only plugins enabled with `<pluginClass>` (or enabled automatically because the 
 
 ## Changing the config `psalm --init` creates
 
-Implement `PluginInitInterface` to edit the `psalm.xml` that `psalm --init` creates. This requires `psalm/psalm-plugin-api` `^0.5.11`.
+Implement `PluginInitConfigInterface` to change the `psalm.xml` that `psalm --init` creates. This requires `psalm/psalm-plugin-api` `^0.5.11`.
 
 ```php
 use Override;
+use Psalm\Plugin\InitConfig;
 use Psalm\Plugin\PluginEntryPointInterface;
-use Psalm\Plugin\PluginInitInterface;
-use SimpleXMLElement;
+use Psalm\Plugin\PluginInitConfigInterface;
 
-final class Plugin implements PluginEntryPointInterface, PluginInitInterface
+final class Plugin implements PluginEntryPointInterface, PluginInitConfigInterface
 {
     // __invoke() as in every plugin
 
     #[Override]
-    public function configureInit(SimpleXMLElement $psalmXml, string $projectDir): void
+    public function configureInit(InitConfig $init): void
     {
-        if (!$this->isLaravelProject($projectDir)) {
-            return; // change nothing
+        if (!is_file($init->projectDir . '/artisan')) {
+            return; // not a Laravel project: change nothing
         }
 
-        $psalmXml['findUnusedCode'] = 'false';
-        $psalmXml->issueHandlers->ClassMustBeFinal['errorLevel'] = 'info';
-
-        $directory = $psalmXml->projectFiles->ignoreFiles->addChild('directory');
-        $directory['name'] = 'storage'; // has to exist
-
-        echo "Options: https://example.com/options\n"; // shown even if Psalm rejects the changes
-    }
-
-    private function isLaravelProject(string $projectDir): bool
-    {
-        return is_file($projectDir . '/artisan');
+        $init->set('findUnusedCode', false); // <psalm findUnusedCode="false">
+        $init->addProjectFiles(['config', 'routes', 'artisan']); // those that exist
+        $init->addIgnoreFiles(['storage']); // may be missing
+        $init->addIssueHandler('ClassMustBeFinal', 'info');
+        $init->addForbiddenFunctions(['dd', 'dump']);
+        $init->printMessage('Options: https://example.com/options'); // shown even if Psalm rejects the changes
     }
 }
 ```
 
-`$psalmXml` is the `<psalm>` element: `->foo` is a child element, `['foo']` an attribute. `$projectDir` is the directory `psalm.xml` is created in. The example adds this to the new config:
+`set()` replaces a value. The `add` methods add to the section of `psalm.xml` they are named after, and keep what Psalm or another plugin wrote there.
 
-```xml
-<psalm findUnusedCode="false">
-    <projectFiles>
-        <ignoreFiles>
-            <directory name="storage" />
-        </ignoreFiles>
-    </projectFiles>
-    <issueHandlers>
-        <ClassMustBeFinal errorLevel="info" />
-    </issueHandlers>
-</psalm>
-```
-
-Setting an attribute creates the missing elements, like `<issueHandlers>` above. `addChild()` doesn't, so create the section first:
+Change everything else in `$init->xml`, the `<psalm>` element as a `SimpleXMLElement`. For example, to set an option of your plugin:
 
 ```php
-$functions = $psalmXml->forbiddenFunctions ?? $psalmXml->addChild('forbiddenFunctions');
-$function = $functions->addChild('function');
-$function['name'] = 'dd';
-```
-
-The `<pluginClass>` of your plugin is already there. Add options to it:
-
-```php
-foreach ($psalmXml->plugins->pluginClass as $plugin) {
+foreach ($init->xml->plugins->pluginClass as $plugin) {
     if ((string) $plugin['class'] === self::class) {
         $plugin->cache['dir'] = 'build'; // $config->cache['dir'] in __invoke()
     }
@@ -417,9 +390,10 @@ vendor/bin/psalm --init --force # replaces an existing psalm.xml
 Psalm rejects each of these lines. It then drops all changes of the plugin and prints the reason:
 
 ```php
-$psalmXml['errorLevel'] = '8'; // plugins can't set the global level
-$psalmXml->issueHandlers->TaintedHtml['errorLevel'] = 'info'; // hides security issues
-$psalmXml->projectFiles->ignoreFiles->addChild('directory')['name'] = 'app/Models'; // app is the source: Psalm has to analyze all of it
+$init->set('errorLevel', 8); // plugins can't set the global level
+$init->addIssueHandler('TaintedHtml', 'info'); // hides security issues
+$init->addIssueHandler('MyPluginIssue', 'info'); // only issues of Psalm
+$init->addIgnoreFiles(['app/Models']); // app is the source: Psalm has to analyze all of it
 ```
 
 An exception, a PHP warning or an invalid config also drops all changes.

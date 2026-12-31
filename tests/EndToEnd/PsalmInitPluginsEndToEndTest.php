@@ -66,10 +66,11 @@ final class PsalmInitPluginsEndToEndTest extends TestCase
                     <?php
                     namespace Acme\%name;
 
-                    final class Plugin implements \Psalm\Plugin\PluginInitInterface
+                    final class Plugin implements \Psalm\Plugin\PluginInitConfigInterface
                     {
-                        public function configureInit(\SimpleXMLElement $psalmXml, string $projectDir): void
+                        public function configureInit(\Psalm\Plugin\InitConfig $init): void
                         {
+                            $psalmXml = $init->xml;
                             %code
                         }
                     }
@@ -129,11 +130,10 @@ final class PsalmInitPluginsEndToEndTest extends TestCase
     {
         mkdir($this->dir . '/tests');
         $this->installPlugins($this->dir . '/vendor', ['Strict' => <<<'PHP'
-            $psalmXml['strictBinaryOperands'] = 'false';
-            $psalmXml->issueHandlers->ClassMustBeFinal['errorLevel'] = 'info';
-            $directory = $psalmXml->projectFiles->ignoreFiles->addChild('directory');
-            $directory['name'] = 'tests';
-            echo "tests/ is not analyzed\n";
+            $init->set('strictBinaryOperands', false);
+            $init->addIgnoreFiles(['tests']);
+            $init->addIssueHandler('ClassMustBeFinal', 'info');
+            $init->printMessage('tests/ is not analyzed');
             PHP]);
 
         $output = str_replace(PHP_EOL, "\n", $this->init(['--error-level=3'])->getOutput());
@@ -156,7 +156,7 @@ final class PsalmInitPluginsEndToEndTest extends TestCase
 >
     <projectFiles>
         <directory name="src" />
-        <ignoreFiles>
+        <ignoreFiles allowMissingFiles="true">
             <directory name="vendor" />
             <directory name="tests" />
         </ignoreFiles>

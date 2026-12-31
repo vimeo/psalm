@@ -13,7 +13,8 @@ use Psalm\Config\Creator;
 use Psalm\Exception\ConfigCreationException;
 use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
-use Psalm\Plugin\PluginInitInterface;
+use Psalm\Plugin\InitConfig;
+use Psalm\Plugin\PluginInitConfigInterface;
 use SimpleXMLElement;
 use Throwable;
 
@@ -117,7 +118,7 @@ final class NewConfig
             try {
                 $plugin = $config->loadPlugin(null, $class);
                 $is_loaded = true;
-                if ($plugin instanceof PluginInitInterface) {
+                if ($plugin instanceof PluginInitConfigInterface) {
                     $changed = self::ask($plugin, $class, $listed, $config->base_dir, $guard);
                 }
                 if ($changed !== null) {
@@ -144,7 +145,7 @@ final class NewConfig
      * @return ?non-empty-string the new contents, or null if the plugin changed nothing
      */
     private static function ask(
-        PluginInitInterface $plugin,
+        PluginInitConfigInterface $plugin,
         string $class,
         string $contents,
         string $dir,
@@ -155,7 +156,7 @@ final class NewConfig
         ErrorHandler::runProjectCode(
             'the plugin ' . $class . ' was changing the new config',
             static function () use ($plugin, $psalmXml, $dir): void {
-                $plugin->configureInit($psalmXml, $dir);
+                $plugin->configureInit(new InitConfig($psalmXml, $dir));
             },
         );
 
