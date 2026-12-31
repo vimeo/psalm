@@ -236,7 +236,7 @@ final class NewConfigTest extends TestCase
     {
         $source = 'a plugin cannot ignore ';
         $ignore = self::ignore(...);
-        yield 'the source is ignored' => [$ignore('SRC'), $source . 'SRC, as src has to be analysed'];
+        yield 'the source is ignored' => [$ignore('./src/'), $source . 'src, as src has to be analysed'];
         yield 'a parent of the source is ignored' => [$ignore('.'), $source . '., as the project'];
         yield 'the source is ignored by a wildcard' => [$ignore('s*'), $source . 's*, as src'];
         yield 'a directory in the source is ignored' => [$ignore('src/Billing'), $source . 'src/Billing, as src'];

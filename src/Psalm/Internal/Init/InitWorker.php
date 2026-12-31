@@ -72,6 +72,9 @@ final class InitWorker
     /** Seconds for each request */
     private const TIMEOUT = 10.0;
 
+    /** Seconds until a process that was killed has ended */
+    private const STOP_TIMEOUT = 5.0;
+
     /** Bytes of a line, or of STDERR */
     private const MAX_OUTPUT = 10_000_000;
 
@@ -135,6 +138,12 @@ final class InitWorker
     {
         if ($this->process !== null) {
             ProcessGroup::kill($this->process);
+            try {
+                // on Windows, kill() doesn't wait, and the directory of the project is in use until the process ends
+                $this->process->join(new TimeoutCancellation(self::STOP_TIMEOUT));
+            } catch (Throwable) {
+                // the init goes on without it
+            }
         }
         $this->process = null;
     }
