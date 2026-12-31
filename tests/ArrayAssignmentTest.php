@@ -11319,6 +11319,13 @@ final class ArrayAssignmentTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'objectKeyWrittenIntoANullableSimpleXmlElement' => [
+                'code' => '<?php
+                    function f(?SimpleXMLElement $x, stdClass $k): void {
+                        $x[$k] = "a";
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
             'objectKeyWrittenIntoANullableArray' => [
                 'code' => '<?php
                     /** @param array<string, int>|null $a */
