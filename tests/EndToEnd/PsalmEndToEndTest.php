@@ -38,6 +38,7 @@ use function microtime;
 use function mkdir;
 use function preg_match;
 use function preg_match_all;
+use function preg_quote;
 use function preg_replace;
 use function proc_close;
 use function proc_get_status;
@@ -600,8 +601,13 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             self::agentEnvVarsToUnset(),
         );
         $init->mustRun();
-        // the printed command, with the psalm under test in place of `psalm`
-        $this->assertSame(1, preg_match('/^Next:\R    psalm(.*?)\R/m', $init->getOutput(), $next));
+        $command = CliUtils::getCommand($this->psalm, $project_dir);
+        $this->assertSame(
+            1,
+            preg_match('/^Next:\R    ' . preg_quote($command, '/') . '(.*?)\R/m', $init->getOutput(), $next),
+            $init->getOutput(),
+        );
+        // Windows can't start the script without PHP
         $run = Process::fromShellCommandline(
             (new Process([PHP_BINARY, $this->psalm]))->getCommandLine() . $next[1] . ' --no-cache --output-format=json',
             $project_dir,
@@ -627,10 +633,10 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             $init->getOutput(),
         );
         $this->assertStringContainsString(
-            'psalm' . $options_of_alter . ' --alter --issues=MissingOverrideAttribute    (adds',
+            $command . $options_of_alter . ' --alter --issues=MissingOverrideAttribute    (adds',
             $init->getOutput(),
         );
-        $this->assertStringContainsString('psalm --init-ci    (checks pull requests)', $init->getOutput());
+        $this->assertStringContainsString($command . ' --init-ci    (checks pull requests)', $init->getOutput());
     }
 
     /**
@@ -644,7 +650,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         yield 'none' => [[], ''];
         yield 'options the config does not hold' => [
             ['--no-taint-analysis', '--php-version=8.3', '--plugin=' . $plugin],
-            ' --php-version=' . escapeshellarg('8.3') . ' --plugin=' . escapeshellarg($plugin),
+            ' --php-version=8.3 --plugin=' . CliUtils::escapeArgument($plugin),
         ];
     }
 

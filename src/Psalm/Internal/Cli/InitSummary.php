@@ -6,15 +6,16 @@ namespace Psalm\Internal\Cli;
 
 use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\CliUtils;
 use Psalm\Issue\MissingOverrideAttribute;
 use Psalm\Issue\UnusedPsalmSuppress;
 use SimpleXMLElement;
 
+use function array_intersect_key;
 use function array_keys;
 use function array_sum;
 use function arsort;
 use function class_exists;
-use function escapeshellarg;
 use function implode;
 use function ksort;
 
@@ -40,6 +41,9 @@ final class InitSummary
         'security-analysis' => 'security-analysis',
         'no-taint-analysis' => 'no-taint-analysis',
     ];
+
+    /** Those of them that --alter has */
+    private const OPTIONS_OF_ALTER = ['r' => true, 'php-version' => true, 'plugin' => true];
 
     /**
      * @param array<string, int> $errors the number of errors of each type, the most frequent first
@@ -91,12 +95,12 @@ final class InitSummary
 
     /**
      * @param array<array-key, mixed> $options those of the --init run
-     * @return string the command whose issues are the ones counted
+     * @return string the options of the run whose issues are the ones counted, each after a space
      * @psalm-pure
      */
-    public static function getNextCommand(array $options): string
+    public static function getNextOptions(array $options): string
     {
-        $command = 'psalm';
+        $next_options = '';
 
         foreach (self::OPTIONS_OF_THE_NEXT_RUN as $name => $key) {
             if (!isset($options[$key])) {
@@ -107,27 +111,28 @@ final class InitSummary
             $values = $options[$key];
 
             foreach ((array) $values as $value) {
-                $command .= ' --' . $name . ($value === false ? '' : '=' . escapeshellarg($value));
+                $next_options .= ' --' . $name . ($value === false ? '' : '=' . CliUtils::escapeArgument($value));
             }
         }
 
-        return $command;
+        return $next_options;
     }
 
     /**
      * @param string $contents of the config that was written
      * @param list<string> $plugins the names of the enabled ones
-     * @param string $command see getNextCommand()
-     * @param string $alter_command the same, with only the options that --alter has
-     * @param ?string $ci_command what creates the CI workflow, null if the project has it
+     * @param string $psalm the command that starts Psalm
+     * @param array<array-key, mixed> $options those of the --init run
      */
     public function render(
         string $contents,
         array $plugins,
-        string $command,
-        string $alter_command,
-        ?string $ci_command,
+        string $psalm,
+        array $options,
+        bool $has_ci_workflow,
     ): string {
+        $next_options = self::getNextOptions($options);
+        $command = $psalm . $next_options;
         $xml = new SimpleXMLElement($contents);
         $checked = self::getNames($xml->projectFiles);
         $ignored = self::getNames($xml->projectFiles?->ignoreFiles);
@@ -137,7 +142,7 @@ final class InitSummary
             . 'Plugins: ' . ($plugins ? implode(', ', $plugins) : 'none') . PHP_EOL;
 
         $error_count = array_sum($this->errors);
-        $text .= PHP_EOL . 'The next run' . ($command === 'psalm' ? '' : ', `' . $command . '`,') . ' reports '
+        $text .= PHP_EOL . 'The next run' . ($next_options === '' ? '' : ', `' . $command . '`,') . ' reports '
             . ($error_count ? self::count($error_count, 'error') . ':' : 'no errors.') . PHP_EOL;
 
         foreach (array_keys($this->errors) as $type) {
@@ -154,13 +159,17 @@ final class InitSummary
         return $text . PHP_EOL . 'Next:' . PHP_EOL . '    ' . $command . PHP_EOL
             // the other fixes aren't suggested: some remove code, which a framework may call
             . (isset($this->errors[$override_type])
-                ? '    ' . $alter_command . ' --alter --issues=' . $override_type
+                ? '    ' . $psalm . self::getNextOptions(array_intersect_key($options, self::OPTIONS_OF_ALTER))
+                    . ' --alter --issues=' . $override_type
                     . '    (adds the missing #[Override] attributes)' . PHP_EOL
                 : '')
             . ($error_count
                 ? '    ' . $command . ' --set-baseline    (accepts the current errors, to fix them later)' . PHP_EOL
                 : '')
-            . ($ci_command === null ? '' : '    ' . $ci_command . '    (checks pull requests)' . PHP_EOL);
+            . ($has_ci_workflow
+                ? ''
+                : '    ' . $psalm . self::getNextOptions(array_intersect_key($options, ['r' => true]))
+                    . ' --init-ci    (checks pull requests)' . PHP_EOL);
     }
 
     /**

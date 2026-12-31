@@ -47,7 +47,6 @@ use Throwable;
 use UnexpectedValueException;
 
 use function array_filter;
-use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
@@ -681,6 +680,7 @@ final class Psalm
                 $init_source_dir,
                 $vendor_dir,
                 $options,
+                CliUtils::getCommand($argv[0] ?? '', $overlay_cwd),
             );
         }
     }
@@ -1378,6 +1378,7 @@ final class Psalm
         ?string $init_source_dir,
         string $vendor_dir,
         array $options,
+        string $command,
     ): never {
         $issues_by_file = IssueBuffer::getIssuesData();
 
@@ -1411,14 +1412,10 @@ final class Psalm
             . $summary->render(
                 $contents,
                 $config->getPluginNames(),
-                InitSummary::getNextCommand($options),
-                InitSummary::getNextCommand(
-                    array_intersect_key($options, ['r' => true, 'php-version' => true, 'plugin' => true]),
-                ),
+                $command,
+                $options,
                 file_exists($current_dir . DIRECTORY_SEPARATOR . '.github' . DIRECTORY_SEPARATOR . 'workflows'
-                    . DIRECTORY_SEPARATOR . 'psalm.yml')
-                    ? null
-                    : InitSummary::getNextCommand(array_intersect_key($options, ['r' => true])) . ' --init-ci',
+                    . DIRECTORY_SEPARATOR . 'psalm.yml'),
             );
         exit(0);
     }

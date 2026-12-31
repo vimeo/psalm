@@ -59,9 +59,6 @@ final class InitSummaryTest extends TestCase
         $this->assertSame(['MissingOverrideAttribute' => 1, 'UnusedVariable' => 1], $summary->errors);
         // MissingParamType, which level 3 only reports as info; MixedArgument isn't reported at all
         $this->assertSame(1, $summary->info_issues);
-        $this->assertSame(
-            'psalm',
-            InitSummary::getNextCommand(['find-unused-psalm-suppress' => false]),
-        );
+        $this->assertSame('', InitSummary::getNextOptions(['find-unused-psalm-suppress' => false]));
     }
 }
