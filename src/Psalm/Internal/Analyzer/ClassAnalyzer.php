@@ -2127,7 +2127,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 // `static::$p` is what the property is declared as for this class too, not for the trait that
                 // declares it
                 $class_context->vars_in_scope['static::$' . $property_name] = $fleshed_out_type;
-            } else {
+            } elseif (!$storage->is_enum || ($property_name !== 'name' && $property_name !== 'value')) {
                 // a readonly property keeps its value after a call
                 $class_context->vars_in_scope['$this->' . $property_name] = $property_storage->readonly
                     && !$property_storage->allow_private_mutation

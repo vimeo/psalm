@@ -1121,6 +1121,42 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'valueAndNameOfThisAfterNarrowing' => [
+                'code' => '<?php
+                    enum Algo: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+
+                        public function strong(): string {
+                            return match ($this) {
+                                self::Md5 => "sha256",
+                                default => takesSha($this->value),
+                            };
+                        }
+
+                        public function traces(): void {
+                            if ($this === self::Md5) {
+                                return;
+                            }
+                            $value = $this->value;
+                            $name = $this->name;
+                            $copy = $this;
+                            $copyValue = $copy->value;
+                            /** @psalm-check-type-exact $value = "sha256"|"sha512" */;
+                            /** @psalm-check-type-exact $name = "Sha256"|"Sha512" */;
+                            /** @psalm-check-type-exact $copyValue = "sha256"|"sha512" */;
+                        }
+                    }
+
+                    /** @param "sha256"|"sha512" $s */
+                    function takesSha(string $s): string {
+                        return $s;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'wildcardEnumAsParam' => [
                 'code' => '<?php
                     enum A {
