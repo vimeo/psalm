@@ -340,6 +340,133 @@ final class TypeAnnotationTest extends TestCase
         $this->assertRefusedTypeAliasIsTheOnlyIssue($message);
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerRefusedTypeAliasDeclaredAgain(): iterable
+    {
+        $refused = '@psalm-type Row = array{id: int name: string}';
+        $valid = '@psalm-type Row = array{id: int}';
+        $check = '/** @psalm-check-type-exact $a = array{id: int} */;';
+
+        yield 'refused on a function, then valid on a function' => ["
+            /** $refused */
+            function f(): void {}
+
+            /**
+             * $valid
+             * @param Row \$a
+             */
+            function g(\$a): void { $check }"];
+        yield 'refused on a class, then valid on a function' => ["
+            /** $refused */
+            final class A {}
+
+            /**
+             * $valid
+             * @param Row \$a
+             */
+            function g(\$a): void { $check }"];
+        yield 'refused with a template on a class, then valid on a function' => ["
+            /** @psalm-type Row<T> = array{id: T name: string} */
+            final class A {}
+
+            /**
+             * $valid
+             * @param Row \$a
+             */
+            function g(\$a): void { $check }"];
+        yield 'valid on a function, then refused on a class' => ["
+            /** $valid */
+            function f(): void {}
+
+            /** $refused */
+            final class A {}
+
+            /** @param Row \$a */
+            function g(\$a): void { $check }"];
+        yield 'refused, then valid in another docblock of the class' => ["
+            /** $refused */
+            /** $valid */
+            final class A {
+                /** @var Row */
+                public \$row = ['id' => 1];
+
+                /** @param Row \$a */
+                public function g(\$a): void { $check }
+            }
+
+            /** @psalm-import-type Row from A */
+            final class B {
+                /** @param Row \$a */
+                public function g(\$a): void { $check }
+            }"];
+        yield 'refused, then imported in another docblock of the class' => ["
+            /** $valid */
+            final class A {}
+
+            /** $refused */
+            /** @psalm-import-type Row from A */
+            /** */
+            final class B {
+                /** @param Row \$a */
+                public function g(\$a): void { $check }
+            }"];
+        yield 'alias using the refused one, then both valid' => ["
+            /**
+             * $refused
+             * @psalm-type Rows = list<Row>
+             */
+            function f(): void {}
+
+            /**
+             * @psalm-type Rows = list<Row>
+             * $valid
+             * @param Rows \$a
+             */
+            function g(\$a): void { /** @psalm-check-type-exact \$a = list<array{id: int}> */; }"];
+    }
+
+    #[DataProvider('providerRefusedTypeAliasDeclaredAgain')]
+    public function testRefusedTypeAliasDoesNotReplaceAValidOne(string $code): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $this->addFile('somefile.php', '<?php' . $code);
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame(['InvalidDocblock'], array_map(
+            static fn(IssueData $issue): string => $issue->type,
+            IssueBuffer::getIssuesDataForFile('somefile.php'),
+        ));
+    }
+
+    public function testRefusedTypeAliasOfAFunctionIsMixedInTheNextDocblocks(): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @psalm-type Row = array{id: int name: string} */
+                function f(): void {}
+
+                /**
+                 * @psalm-type Rows = list<Row>
+                 * @param Rows $a
+                 */
+                function g($a): void {
+                    /** @psalm-check-type-exact $a = list<mixed> */;
+                }',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertRefusedTypeAliasIsTheOnlyIssue(
+            'array{id: int name: string} is not a valid type: Unexpected space after int, in a type name',
+        );
+    }
+
     public function testTypeAliasOfAFunctionNamedLikeAClassLeavesTheClass(): void
     {
         $this->addFile(
