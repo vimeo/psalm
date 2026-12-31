@@ -3353,6 +3353,61 @@ final class TryCatchTest extends TestCase
                         throw $e;
                     }',
             ],
+            'exceptionWithAnUnknownParentIsThrownAndCaught' => [
+                'code' => '<?php
+                    class EngineException extends Vendor\BuildException {}
+                    final class ParserException extends EngineException {}
+                    interface Failure extends Vendor\Failure {}
+
+                    function f(bool $b): void {
+                        try {
+                            if ($b) {
+                                throw new ParserException();
+                            }
+
+                            throw new EngineException();
+                        } catch (ParserException $e) {
+                            throw $e;
+                        } catch (Failure $e) {
+                            throw $e;
+                        } catch (EngineException) {
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'MissingDependency'],
+                'php_version' => '8.0',
+            ],
+            'catchThatMayTakeAnExceptionWithAnUnknownParentSeesWhatWasAssignedBeforeTheThrow' => [
+                'code' => '<?php
+                    class EngineException extends Vendor\BuildException {}
+
+                    $thrown = 0;
+                    $thrown_step = 0;
+                    try {
+                        if (rand(0, 1)) {
+                            $thrown_step = 1;
+                            throw new EngineException();
+                        }
+                    } catch (RuntimeException $e) {
+                        $thrown = $thrown_step;
+                    }
+
+                    $caught = 0;
+                    $caught_step = 0;
+                    try {
+                        if (rand(0, 1)) {
+                            $caught_step = 1;
+                            throw new RuntimeException();
+                        }
+                    } catch (EngineException $e) {
+                        $caught = $caught_step;
+                    }',
+                'assertions' => [
+                    '$thrown===' => '0|1',
+                    '$caught===' => '0|1',
+                ],
+                'ignored_issues' => ['UndefinedClass', 'MissingDependency'],
+            ],
             'tryCatchVar' => [
                 'code' => '<?php
                     try {
@@ -5207,6 +5262,13 @@ final class TryCatchTest extends TestCase
                     class A {}
                     throw new A();',
                 'error_message' => 'InvalidThrow',
+            ],
+            'classThatExtendsNothingIsNoThrowableEvenIfItImplementsAnUnknownInterface' => [
+                'code' => '<?php
+                    class A implements Vendor\Failure {}
+                    throw new A();',
+                'error_message' => 'InvalidThrow',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
             ],
             'theresNoCatch' => [
                 'code' => '<?php

@@ -109,6 +109,13 @@ final class ThrowAnalyzer
                 $throw_type_candidate = new Union([$throw_type_part]);
 
                 if (!UnionTypeComparator::isContainedBy($codebase, $throw_type_candidate, $exception_type)) {
+                    // a parent that does not exist is reported where the class is named, and may well be a Throwable
+                    if ($throw_type_part instanceof TNamedObject
+                        && $codebase->classlikes->hasUnknownParent($throw_type_part->value)
+                    ) {
+                        continue;
+                    }
+
                     IssueBuffer::maybeAdd(
                         new InvalidThrow(
                             'Cannot throw ' . $throw_type_part
@@ -250,13 +257,17 @@ final class ThrowAnalyzer
 
     public static function mayBeCaughtBy(Codebase $codebase, ?Union $thrown_type, string $catch_class): bool
     {
-        if ($thrown_type === null || !$codebase->classOrInterfaceExists($catch_class)) {
+        if ($thrown_type === null
+            || !$codebase->classOrInterfaceExists($catch_class)
+            || $codebase->classlikes->hasUnknownParent($catch_class)
+        ) {
             return true;
         }
 
         foreach ($thrown_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TNamedObject
                 || !$codebase->classOrInterfaceExists($atomic_type->value)
+                || $codebase->classlikes->hasUnknownParent($atomic_type->value)
                 || TypeExpander::isOrExtends($codebase, $atomic_type->value, $catch_class)
                 // a thrown supertype may be an instance of the caught class
                 || TypeExpander::isOrExtends($codebase, $catch_class, $atomic_type->value)

@@ -80,6 +80,7 @@ use UnexpectedValueException;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
+use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
@@ -462,6 +463,22 @@ final class ClassLikes
             $location,
             $context,
         );
+    }
+
+    /**
+     * Whether the class, or the interface, extends one that Psalm does not know, directly or not: it may be more than
+     * what is known of it
+     *
+     * @psalm-mutation-free
+     */
+    public function hasUnknownParent(string $fq_class_name): bool
+    {
+        $storage = $this->getStorageFor($fq_class_name);
+
+        return $storage !== null
+            && ($storage->is_interface
+                ? $storage->invalid_dependencies
+                : array_intersect_key($storage->invalid_dependencies, $storage->parent_classes)) !== [];
     }
 
     /**
