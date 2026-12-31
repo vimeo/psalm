@@ -193,9 +193,8 @@ final class IfConditionalAnalyzer
             throw new ScopeAnalysisException();
         }
 
-        $outer_context->if_body_context = $enclosing_if_body_context;
-
         $context_after_first_operand = $analyzes_first_operand_once ? clone $outer_context : null;
+        $outer_context->if_body_context = $enclosing_if_body_context;
 
         $first_cond_assigned_var_ids = $outer_context->assigned_var_ids;
         $outer_context->assigned_var_ids = array_merge(
@@ -276,7 +275,6 @@ final class IfConditionalAnalyzer
                         $context_after_first_operand->reconciled_expression_clauses,
                         count($if_conditional_context->reconciled_expression_clauses),
                     );
-                    $context_after_first_operand->if_body_context = $if_context;
                     $if_conditional_context->analysed_first_operand = [
                         $externally_applied_if_cond_expr,
                         $context_after_first_operand,
