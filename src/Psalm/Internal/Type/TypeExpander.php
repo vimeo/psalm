@@ -342,7 +342,7 @@ final class TypeExpander
                     return [new TMixed()];
                 }
 
-                $alias = self::getClassTypeAlias($codebase, $part, null);
+                $alias = self::getClassTypeAlias($codebase, $part);
                 $parts = [...$parts, ...($alias->replacement_atomic_types ?? [])];
             }
         }
@@ -530,7 +530,7 @@ final class TypeExpander
             }
 
             $type_alias = $return_type_part instanceof TTypeAlias
-                ? self::getClassTypeAlias($this->codebase, $return_type_part, $this->self_class)
+                ? self::getClassTypeAlias($this->codebase, $return_type_part)
                 : null;
             $is_int_mask = $return_type_part instanceof TIntMask
                 || $return_type_part instanceof TIntMaskOf
@@ -741,13 +741,10 @@ final class TypeExpander
      *
      * @psalm-mutation-free
      */
-    public static function getClassTypeAlias(
-        Codebase $codebase,
-        TTypeAlias $atomic,
-        ?string $self_class,
-    ): ?ClassTypeAlias {
-        $atomic = self::getDeclaredAlias($codebase, $atomic, $self_class);
-        $class_storage = self::getStorageOfAlias($codebase, $atomic, $self_class);
+    public static function getClassTypeAlias(Codebase $codebase, TTypeAlias $atomic): ?ClassTypeAlias
+    {
+        $atomic = self::getDeclaredAlias($codebase, $atomic);
+        $class_storage = self::getStorageOfAlias($codebase, $atomic);
 
         return $class_storage?->type_aliases[$atomic->alias_name] ?? null;
     }
@@ -757,17 +754,14 @@ final class TypeExpander
      *
      * @psalm-mutation-free
      */
-    public static function getDeclaredAlias(
-        Codebase $codebase,
-        TTypeAlias $alias,
-        ?string $self_class = null,
-    ): TTypeAlias {
+    public static function getDeclaredAlias(Codebase $codebase, TTypeAlias $alias): TTypeAlias
+    {
         $visited = [];
 
         // classes that import the alias from each other are reported on the import
         while (!isset($visited[$alias->getId()])) {
             $visited[$alias->getId()] = true;
-            $storage = self::getStorageOfAlias($codebase, $alias, $self_class);
+            $storage = self::getStorageOfAlias($codebase, $alias);
             $import = $storage?->type_aliases[$alias->alias_name]->import ?? null;
 
             if ($import === null) {
@@ -785,16 +779,9 @@ final class TypeExpander
      *
      * @psalm-mutation-free
      */
-    private static function getStorageOfAlias(
-        Codebase $codebase,
-        TTypeAlias $atomic,
-        ?string $self_class,
-    ): ?ClassLikeStorage {
-        $declaring_fq_classlike_name = $codebase->classlikes->getUnAliasedName(
-            $atomic->declaring_fq_classlike_name === 'self' && $self_class !== null
-                ? $self_class
-                : $atomic->declaring_fq_classlike_name,
-        );
+    private static function getStorageOfAlias(Codebase $codebase, TTypeAlias $atomic): ?ClassLikeStorage
+    {
+        $declaring_fq_classlike_name = $codebase->classlikes->getUnAliasedName($atomic->declaring_fq_classlike_name);
 
         return $codebase->classlikes->doesClassLikeExist(strtolower($declaring_fq_classlike_name))
             ? $codebase->classlikes->getStorageFor($declaring_fq_classlike_name)
@@ -2455,8 +2442,8 @@ final class TypeExpander
             return [$return_type];
         }
 
-        $return_type = self::getDeclaredAlias($this->codebase, $return_type, $this->self_class);
-        $class_storage = self::getStorageOfAlias($this->codebase, $return_type, $this->self_class);
+        $return_type = self::getDeclaredAlias($this->codebase, $return_type);
+        $class_storage = self::getStorageOfAlias($this->codebase, $return_type);
 
         if ($class_storage === null) {
             return [$return_type];
