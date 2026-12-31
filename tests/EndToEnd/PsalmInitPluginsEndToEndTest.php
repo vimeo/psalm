@@ -125,12 +125,62 @@ final class PsalmInitPluginsEndToEndTest extends TestCase
         return $process;
     }
 
+    public function testAPluginChangesTheConfigAndTellsTheUser(): void
+    {
+        mkdir($this->dir . '/tests');
+        $this->installPlugins($this->dir . '/vendor', ['Strict' => <<<'PHP'
+            $psalm['strictBinaryOperands'] = 'false';
+            $psalm->projectFiles->ignoreFiles->addChild('directory')['name'] = 'tests';
+            $handlers = $psalm->issueHandlers ?? $psalm->addChild('issueHandlers');
+            $handlers->addChild('ClassMustBeFinal')['errorLevel'] = 'info';
+            echo "tests/ is not analyzed\n";
+            PHP]);
+
+        $output = str_replace(PHP_EOL, "\n", $this->init(['--error-level=3'])->getOutput());
+
+        self::assertStringContainsString(
+            "\ntests/ is not analyzed\nChanged by acme/Strict\nRun Psalm again to analyze the project\n",
+            $output,
+        );
+        self::assertSame(
+            '<?xml version="1.0"?>
+<psalm
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xmlns="https://getpsalm.org/schema/config"
+    errorLevel="3"
+    resolveFromConfigFile="true"
+    xsi:schemaLocation="https://getpsalm.org/schema/config vendor/vimeo/psalm/config.xsd"
+    findUnusedBaselineEntry="true"
+    findUnusedCode="true"
+    strictBinaryOperands="false"
+>
+    <projectFiles>
+        <directory name="src" />
+        <ignoreFiles>
+            <directory name="vendor" />
+            <directory name="tests" />
+        </ignoreFiles>
+    </projectFiles>
+    <plugins>
+        <pluginClass class="Acme\Strict\Plugin" />
+    </plugins>
+    <issueHandlers>
+        <ClassMustBeFinal errorLevel="info" />
+    </issueHandlers>
+</psalm>
+',
+            file_get_contents($this->dir . '/psalm.xml'),
+        );
+    }
+
     public function testAnalysesWithTheConfigThatThePluginsChange(): void
     {
+        mkdir($this->dir . '/tests');
         $this->installPlugins($this->dir . '/vendor', [
             'B' => 'echo "note of B\n"; $psalm["allConstantsGlobal"] = $psalm["findUnusedCode"];',
             'A' => <<<'PHP'
                 $psalm['errorLevel'] = '01';
+                $psalm->projectFiles->ignoreFiles->addChild('directory')['name'] = 'tests';
                 $psalm['findUnusedCode'] = 'false';
                 $psalm->addChild('issueHandlers')->addChild('MixedAssignment')->addAttribute('errorLevel', 'info');
                 PHP,
@@ -139,12 +189,17 @@ final class PsalmInitPluginsEndToEndTest extends TestCase
         $output = $this->init([])->getOutput();
 
         // it is 2 if MixedAssignment counts
-        self::assertSame(
+        self::assertStringStartsWith(
             'Created psalm.xml with errorLevel 1 (picked from the issues found; 1 is the strictest, 8 the most lenient)
 Changed by acme/A
 note of B
 Changed by acme/B
-Run Psalm again to analyze the project
+Checked: src
+Ignored: vendor, tests
+Plugins: acme/A, acme/B
+
+The next run reports no errors.
+It also has 1 info issue, which --show-info=true shows.
 ',
             str_replace(PHP_EOL, "\n", $output),
         );
