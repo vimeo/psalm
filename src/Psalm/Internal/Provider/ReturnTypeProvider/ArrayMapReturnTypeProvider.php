@@ -28,6 +28,7 @@ use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\ArrayType;
+use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
@@ -46,6 +47,7 @@ use Psalm\Node\VirtualIdentifier;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\IsType;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -89,8 +91,8 @@ use function substr;
 final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInterface
 {
     /**
-     * The array arguments whose items are checked in a generated variable, by file and offset of the callback: issue
-     * messages show the code of the argument instead
+     * The array arguments whose items are checked in a generated variable, by file and by the offset the variable is
+     * named after: issue messages show the code of the argument instead
      *
      * @var array<string, array<int, PhpParser\Node\Expr>>
      */
@@ -137,6 +139,28 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         }
 
         return ($matches['suffix'] === '' ? '' : $matches['suffix'] . ' of ') . 'an item of ' . $array_name;
+    }
+
+    /**
+     * The arrays an argument may be, as the callback is only called with the items of an array: null if it is never
+     * one, the type itself if it is always one
+     */
+    public static function getArrays(StatementsAnalyzer $statements_source, Union $type): ?Union
+    {
+        if ($type->isArray()) {
+            return $type;
+        }
+
+        $arrays = AssertionReconciler::reconcile(
+            new IsType(Type::getArrayAtomic()),
+            $type,
+            null,
+            $statements_source,
+            false,
+            [],
+        );
+
+        return $arrays->isNever() ? null : $arrays->setParentNodes($type->parent_nodes);
     }
 
     /**
@@ -842,9 +866,8 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         Context $context,
         ?array &$assertions = null,
     ): ?Union {
-        // an argument that isn't an array is reported already, not the item the generated call reads from it
         $suppressed_issues = array_diff(
-            ['PossiblyInvalidMethodCall', 'MixedArrayOffset', 'MixedArrayAccess', 'InvalidArrayAccess'],
+            ['PossiblyInvalidMethodCall', 'MixedArrayOffset'],
             $statements_analyzer->getSuppressedIssues(),
         );
         $statements_analyzer->addSuppressedIssues($suppressed_issues);
@@ -993,6 +1016,37 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         // graph nodes built from them) are the same across runs and threads.
         $fake_var_discriminator = $function_call_arg->getStartFilePos();
 
+        // an argument that may be something else than an array is stood in for by a variable holding its arrays
+        $array_vars = [];
+
+        foreach ($array_args as $i => $array_arg) {
+            $array_type = $array_arg->unpack ? null : $statements_source->node_data->getType($array_arg->value);
+            $arrays = $array_type ? self::getArrays($statements_source, $array_type) : null;
+
+            if ($arrays === $array_type) {
+                continue;
+            }
+
+            // the callback is not called on a value that is never an array
+            if ($arrays === null) {
+                return Type::getMixed();
+            }
+
+            $array_var_discriminator = $array_arg->value->getStartFilePos();
+            $array_var_name = "__fake_{$array_var_discriminator}_array_var__";
+            $array_vars['$' . $array_var_name] = $arrays;
+            self::recordArray($statements_source->getFilePath(), $array_var_discriminator, $array_arg->value);
+
+            $array_args[$i] = new VirtualArg(
+                new VirtualVariable($array_var_name, $array_arg->value->getAttributes()),
+                false,
+                false,
+                $array_arg->getAttributes(),
+            );
+        }
+
+        $context->vars_in_scope += $array_vars;
+
         // PHP evaluates the arrays once, and they are analysed already
         $evaluated_arrays = [];
 
@@ -1054,6 +1108,10 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             }
         } finally {
             $statements_source->node_data->unmarkEvaluated($evaluated_arrays);
+
+            foreach ($array_vars as $array_var_id => $_) {
+                unset($context->vars_in_scope[$array_var_id]);
+            }
         }
 
         // The synthetic padding variables share the original arguments' source locations.
