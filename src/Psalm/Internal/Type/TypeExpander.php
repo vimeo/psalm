@@ -377,7 +377,8 @@ final class TypeExpander
         foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TTypeAlias && self::isRecursiveAlias($codebase, $atomic)) {
                 $is_recursive = true;
-                // the same alias whatever the case or the class_alias() its class is named with
+                // the same alias whatever the class it is imported from, or the case or the class_alias() of its class
+                $atomic = self::getDeclaredAlias($codebase, $atomic);
                 $class = $codebase->classlikes->getUnAliasedName($atomic->declaring_fq_classlike_name);
                 $parts[] = new TTypeAlias(
                     $codebase->classlikes->getStorageFor($class)->name ?? $class,
@@ -740,7 +741,7 @@ final class TypeExpander
      *
      * @psalm-mutation-free
      */
-    private static function getClassTypeAlias(
+    public static function getClassTypeAlias(
         Codebase $codebase,
         TTypeAlias $atomic,
         ?string $self_class,

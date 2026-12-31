@@ -857,7 +857,7 @@ class User {
 }
 ```
 
-A class that imports a type gives it too, under the name it has there:
+You can also import a type from a class that imports it, under the name that class gives it:
 
 ```php
 <?php
