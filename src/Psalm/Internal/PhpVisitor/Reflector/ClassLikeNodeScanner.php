@@ -1466,6 +1466,8 @@ final class ClassLikeNodeScanner
         foreach ($this->type_aliases as $alias_name => $type_alias) {
             // a recursive alias of the class itself is no import, and has no line
             if ($type_alias instanceof LinkableTypeAlias && $type_alias->line_number !== 0) {
+                $this->file_storage->type_imports[$fq_classlike_name][] = $type_alias;
+
                 $import = new TTypeAlias($type_alias->declaring_fq_classlike_name, $type_alias->alias_name);
                 $imports[$alias_name] = new ClassTypeAlias([$import], import: $import);
             }
