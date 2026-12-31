@@ -42,6 +42,7 @@ final class Possibilities
     }
 
     /**
+     * @param non-falsy-string|null $this_var_id
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public function getUntemplatedCopy(

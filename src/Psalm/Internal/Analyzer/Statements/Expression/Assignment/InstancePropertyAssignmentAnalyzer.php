@@ -36,6 +36,7 @@ use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
@@ -294,6 +295,7 @@ final class InstancePropertyAssignmentAnalyzer
 
     /**
      * @param list<AssignedProperty> $assigned_properties
+     * @param non-falsy-string|null $var_id
      */
     private static function checkAssignmentToNamedProperty(
         StatementsAnalyzer $statements_analyzer,
@@ -565,6 +567,7 @@ final class InstancePropertyAssignmentAnalyzer
 
     /**
      * @param non-empty-list<AssignedProperty> $assigned_properties
+     * @param non-falsy-string|null $var_id
      */
     public static function checkAssignedProperties(
         StatementsAnalyzer $statements_analyzer,
@@ -1817,6 +1820,7 @@ final class InstancePropertyAssignmentAnalyzer
     }
 
     /**
+     * @param non-falsy-string|null $var_id
      * @return list<AssignedProperty>
      */
     private static function analyzeRegularAssignment(
@@ -1843,6 +1847,8 @@ final class InstancePropertyAssignmentAnalyzer
 
             $context->inside_general_use = $was_inside_general_use;
         }
+
+        PropertyWrites::record($statements_analyzer, $context, $stmt, $assignment_value_type, $prop_name);
 
         $lhs_type = $statements_analyzer->node_data->getType($stmt->var);
 
@@ -2070,6 +2076,7 @@ final class InstancePropertyAssignmentAnalyzer
     }
 
     /**
+     * @param non-falsy-string|null $var_id
      * @psalm-suppress ComplexMethod Unavoidably complex method
      */
     private static function analyzeAtomicAssignment(
@@ -2803,6 +2810,8 @@ final class InstancePropertyAssignmentAnalyzer
     /**
      * An object that takes any property (stdClass, SimpleXMLElement, `object`) isn't checked: it holds the value under
      * the name of the property
+     *
+     * @param non-falsy-string|null $var_id
      */
     private static function analyzeUniversalObjectAssignment(
         StatementsAnalyzer $statements_analyzer,
@@ -3253,6 +3262,9 @@ final class InstancePropertyAssignmentAnalyzer
             || $expr instanceof Expr\ConstFetch;
     }
 
+    /**
+     * @param non-falsy-string|null $var_id
+     */
     private static function analyzeSetCall(
         ?string $var_id,
         Context $context,

@@ -746,6 +746,7 @@ final class ArrayFetchAnalyzer
      *
      * @param ?string $key_prefix_path_suffix how the paths encode the key, if only its start is known (see
      *                                        getKeyPrefixPathSuffix())
+     * @param non-falsy-string|null $keyed_array_var_id
      */
     public static function taintArrayFetch(
         StatementsAnalyzer $statements_analyzer,
@@ -995,7 +996,7 @@ final class ArrayFetchAnalyzer
      *
      * @psalm-capabilities read-props
      */
-    private static function getLiteralStart(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): ?string
+    public static function getLiteralStart(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): ?string
     {
         $type = $statements_analyzer->node_data->getType($expr);
 
@@ -3266,7 +3267,8 @@ final class ArrayFetchAnalyzer
 
     /**
      * The values of the shape an int offset that is not a literal may read, or null where they are all of them: an int
-     * offset never reads a string key, which PHP would have made an int key if it were numeric
+     * offset never reads a listed string key, which PHP would have made an int key if it were numeric, but the unlisted
+     * keys of a `string` fallback may be such int keys
      *
      * @psalm-external-mutation-free
      */
@@ -3290,7 +3292,9 @@ final class ArrayFetchAnalyzer
         }
 
         $fallback_value_type = $type->fallback_params !== null
-            && !self::replaceTemplatesWithBounds($type->fallback_params[0])->isString()
+            && (!self::replaceTemplatesWithBounds($type->fallback_params[0])->isString()
+                || (ArrayAnalyzer::mayHideIntKey($type->fallback_params[0])
+                    && self::mayBeAnUnlistedIntKey($type, $offset_type)))
             ? $type->fallback_params[1]
             : null;
 
@@ -3304,6 +3308,37 @@ final class ArrayFetchAnalyzer
             literal_limit: TypeCombiner::LITERAL_LIMIT,
             possibly_undefined: $possibly_undefined,
         );
+    }
+
+    /**
+     * Whether an int offset may be another key than those the shape lists, as `int<0, 1>` is not where it lists 0 and 1
+     *
+     * @psalm-pure
+     */
+    public static function mayBeAnUnlistedIntKey(TKeyedArray $type, Union $offset_type): bool
+    {
+        foreach ($offset_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TInt) {
+                return true;
+            }
+
+            $range = TIntRange::convertToIntRange($atomic_type);
+
+            if ($range->min_bound === null
+                || $range->max_bound === null
+                || $range->max_bound - $range->min_bound >= count($type->properties)
+            ) {
+                return true;
+            }
+
+            for ($key = $range->min_bound; $key <= $range->max_bound; $key++) {
+                if (!isset($type->properties[$key])) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

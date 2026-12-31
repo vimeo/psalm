@@ -614,7 +614,7 @@ final class Context
     public ?string $calling_function_id = null;
 
     /**
-     * @var lowercase-string|null
+     * @var lowercase-string&non-falsy-string|null
      */
     public ?string $calling_method_id = null;
 

@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\ImpureStaticProperty;
@@ -150,6 +151,7 @@ final class UnsetAnalyzer
             }
 
             self::chargeWrite($statements_analyzer, $var, $context);
+            PropertyWrites::record($statements_analyzer, $context, $var);
 
             self::forgetUnset($statements_analyzer, $stmt, $var, $context);
 
