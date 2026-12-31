@@ -4160,6 +4160,55 @@ final class ClassTest extends TestCase
                         /** @psalm-check-type-exact $n = Box<int>&I */;
                     }',
             ],
+            'classOfAnObjectShapeIntersectedWithClassIsTheClass' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    class A {
+                        public static int $count = 0;
+
+                        public static function bar(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param object{a: int}&A $o */
+                    function f(object $o): int {
+                        $c = get_class($o);
+                        /** @psalm-check-type-exact $c = class-string<A&object{a: int}> */;
+                        new $c();
+                        $d = $o::class;
+                        /** @psalm-check-type-exact $d = class-string<A&object{a: int}> */;
+                        new $d();
+                        return $o::bar() + $o::$count + [$o, "bar"]();
+                    }',
+            ],
+            'unionOfObjectShapesIntersectedWithClassesKeepsTheClasses' => [
+                'code' => '<?php
+                    final class A {
+                        public function foo(): void {}
+                    }
+                    final class B {
+                        public function foo(): void {}
+                    }
+
+                    /** @param (object{a: int}&A)|(object{b: int}&B) $o */
+                    function f(object $o): void {
+                        /** @psalm-check-type-exact $o = A&object{a: int}|B&object{b: int} */;
+                        $o->foo();
+                    }',
+            ],
+            'classOfAnObjectCastOfAnArrayIsStdClass' => [
+                'code' => '<?php
+                    $c = get_class((object) ["a" => 1]);
+                    $o = (object) ["a" => 1];
+                    $d = $o::class;',
+                'assertions' => [
+                    '$c===' => 'class-string<stdClass&object{a:1}>',
+                    '$d===' => 'class-string<stdClass&object{a:1}>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'newOnObjectOfAnonymousClass' => [
                 'code' => '<?php
                     function f(): object {
@@ -6157,6 +6206,32 @@ final class ClassTest extends TestCase
                         return $n->a;
                     }',
                 'error_message' => 'NullableReturnStatement',
+            ],
+            'staticMethodOfAnObjectShapeIntersectedWithClassIsChecked' => [
+                'code' => '<?php
+                    final class A {
+                        public static function bar(int $i): int {
+                            return $i;
+                        }
+                    }
+
+                    /** @param object{a: int}&A $o */
+                    function f(object $o): int {
+                        return $o::bar("x");
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'staticPropertyOfAnObjectShapeIntersectedWithClassIsChecked' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $count = 0;
+                    }
+
+                    /** @param object{a: int}&A $o */
+                    function f(object $o): void {
+                        $o::$count = "x";
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
             ],
             'forbiddenThrowableImplementation' => [
                 'code' => '<?php

@@ -1263,6 +1263,11 @@ final class TypeCombiner
         bool $allow_mixed_union,
         int $literal_limit,
     ): ?Union {
+        // `object{a: int}&A` is combined as `A&object{a: int}`, not as a shape that loses the class
+        if ($type instanceof TObjectWithProperties) {
+            $type = $type->getIntersectionWithClassFirst() ?? $type;
+        }
+
         if ($type instanceof TMixed) {
             $combination->mixed_is_number = $combination->mixed_is_number && $type->is_number;
 

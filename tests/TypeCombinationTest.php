@@ -1513,8 +1513,8 @@ final class TypeCombinationTest extends TestCase
                     'object{a: int}',
                 ],
             ],
-            'objectShapesKeepTheirCommonIntersection' => [
-                'object{a:string}&Iterator',
+            'objectShapesIntersectedWithAClassAreCombinedAsTheClass' => [
+                'Iterator&object{a:string, b:int}&Countable|Iterator&object{a:string}',
                 [
                     'object{a: string}&Iterator',
                     'object{a: string, b: int}&Iterator&Countable',
