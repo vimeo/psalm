@@ -2520,6 +2520,20 @@ final class ArrayAssignmentTest extends TestCase
                         echo $nested["k"][0];
                     }',
             ],
+            'appendWithEachCompoundAssignmentTakesZero' => [
+                'code' => '<?php
+                    $list = [];
+                    $list[] *= 5;
+                    $list[] /= 5;
+                    $list[] %= 5;
+                    $list[] **= 5;
+                    $list[] &= 5;
+                    $list[] |= 5;
+                    $list[] ^= 5;
+                    $list[] <<= 5;
+                    $list[] >>= 5;
+                    /** @psalm-check-type-exact $list = list{0, 0, 0, 0, 0, 5, 5, 0, 0} */;',
+            ],
             'nestedAppendToASealedListFillsTheAppendedItem' => [
                 'code' => '<?php
                     $l = [1];

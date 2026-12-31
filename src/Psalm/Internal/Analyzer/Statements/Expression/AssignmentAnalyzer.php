@@ -1988,6 +1988,21 @@ final class AssignmentAnalyzer
         $type = $type->setParentNodes($new_parent_nodes, false);
     }
 
+    private static function mayBeObject(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        Context $context,
+    ): bool {
+        $var_id = ExpressionIdentifier::getExtendedVarId(
+            $expr,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+        $type = $var_id === null ? null : $context->vars_in_scope[$var_id] ?? null;
+
+        return $type !== null && ($type->hasMixed() || $type->hasObjectType());
+    }
+
     public static function analyzeAssignmentOperation(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\AssignOp $stmt,
@@ -1995,11 +2010,15 @@ final class AssignmentAnalyzer
     ): bool {
         $left = $stmt->var;
 
-        // `$list[] .= $value` reads no item: the operation takes null, which counts as an empty string or as 0
-        if ($left instanceof PhpParser\Node\Expr\ArrayDimFetch && $left->dim === null) {
+        // `$list[] .= $value` reads no item of an array: the operation takes null, which counts as an empty string or
+        // as 0. An object is read with offsetGet(null)
+        if ($left instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && $left->dim === null
+            && !self::mayBeObject($statements_analyzer, $left->var, $context)
+        ) {
             $left = $stmt instanceof PhpParser\Node\Expr\AssignOp\Concat
                 ? new VirtualString('', $left->getAttributes())
-                : new VirtualInt(0, $left->getAttributes());
+                : new VirtualInt(0, [ArithmeticOpAnalyzer::NULL_AS_ZERO => true] + $left->getAttributes());
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\AssignOp\BitwiseAnd) {
