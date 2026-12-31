@@ -4900,7 +4900,8 @@ class Reconciler
                         // the offset was read from the other types of the union too: the array only gets what its own
                         // items can be
                         $offset_is_never_set = false;
-                        $item_type = self::hasOtherNonNullType($new_base_type, $base_atomic_type)
+                        $is_read_from_other_types = self::hasOtherNonNullType($new_base_type, $base_atomic_type);
+                        $item_type = $is_read_from_other_types
                             ? self::getItemType($base_atomic_type, $array_key_offset)
                             : null;
 
@@ -4936,15 +4937,12 @@ class Reconciler
                         $shape_is_impossible = $offset_is_never_set
                             || ($base_atomic_type instanceof TKeyedArray
                                 && count($array_key_offsets) === 1
-                                && $offset_type->isNever()
-                                && isset($base_atomic_type->properties[$array_key_offset])
-                                && !$base_atomic_type->properties[$array_key_offset]->possibly_undefined)
-                            || ($base_atomic_type instanceof TKeyedArray
-                                && count($array_key_offsets) === 1
-                                && $key_is_set
-                                && $base_atomic_type->fallback_params === null
-                                && !isset($base_atomic_type->properties[$array_key_offset])
-                                && self::hasOtherNonNullType($new_base_type, $base_atomic_type));
+                                && (isset($base_atomic_type->properties[$array_key_offset])
+                                    ? $offset_type->isNever()
+                                        && !$base_atomic_type->properties[$array_key_offset]->possibly_undefined
+                                    : $key_is_set
+                                        && $is_read_from_other_types
+                                        && $base_atomic_type->fallback_params === null));
 
                         if ($shape_is_impossible) {
                             // the array is left out below
