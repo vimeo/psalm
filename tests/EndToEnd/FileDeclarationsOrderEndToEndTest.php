@@ -58,9 +58,9 @@ final class FileDeclarationsOrderEndToEndTest extends TestCase
     {
         $this->writeFiles([
             $first_file => "<?php\nrequire_once __DIR__ . '/b.php';\nrequire_once __DIR__ . '/c.php';\n",
-            'b.php' => "<?php\nrequire_once __DIR__ . '/" . $first_file . "';\n\nfunction b(): void\n{\n    d();\n}\n",
+            'b.php' => "<?php\nrequire_once __DIR__ . '/" . $first_file . "';\n\nfunction b(): void\n{\n    d();\n    echo D_VALUE;\n}\n",
             'c.php' => "<?php\nrequire_once __DIR__ . '/d.php';\n",
-            'd.php' => "<?php\nfunction d(): void\n{\n}\n",
+            'd.php' => "<?php\nconst D_VALUE = 1;\nfunction d(): void\n{\n}\n",
         ]);
 
         $this->assertNoIssues();
@@ -81,11 +81,11 @@ final class FileDeclarationsOrderEndToEndTest extends TestCase
     {
         $this->writeFiles([
             'block-supports.php' => "<?php\nfinal class BlockSupports\n{\n    public static ?string \$current = null;\n}\n"
-                . "function wrapper_attributes(): string\n{\n    return '';\n}\n",
+                . "const PREFIX = 'block';\nfunction wrapper_attributes(): string\n{\n    return '';\n}\n",
             'block.php' => "<?php\nfinal class Block\n{\n    public function render(): string\n    {\n"
                 . "        BlockSupports::\$current = null;\n\n        return wrapper_attributes();\n    }\n}\n",
             $directory . '/avatar.php' => "<?php\n/** @param Block \$block */\nfunction render_avatar(\$block): string\n{\n"
-                . "    return wrapper_attributes();\n}\n",
+                . "    return PREFIX . wrapper_attributes();\n}\n",
         ]);
 
         $this->assertNoIssues();
