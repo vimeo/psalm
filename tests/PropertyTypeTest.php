@@ -12489,6 +12489,33 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DocblockTypeContradiction'],
             ],
+            'iterableAndUntypedPropertiesGetAnItemInTheConstructorWhereTheyAreNull' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var iterable<string, int> */
+                        protected $foo;
+
+                        /** @var mixed */
+                        protected $bar;
+
+                        protected $baz;
+
+                        public function __construct() {
+                            if ($this->foo === null) {
+                                $this->foo["a"] = 1;
+                            }
+                            if ($this->bar === null) {
+                                $this->bar["a"] = 1;
+                            }
+                            if ($this->baz === null) {
+                                $this->baz["a"] = 1;
+                            }
+                            echo json_encode([$this->foo, $this->bar, $this->baz]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction', 'MissingPropertyType'],
+            ],
             'propertyWithoutNativeTypeGetsANestedItemInTheConstructorWhereItIsNull' => [
                 'code' => '<?php
                     abstract class A {
