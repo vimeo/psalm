@@ -94,6 +94,7 @@ use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
+use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Reconciler;
 use Psalm\Type\TaintKind;
@@ -3042,6 +3043,11 @@ abstract class CallAnalyzer
                 false,
                 $is_static_final,
             );
+
+            // the type of an import that fails is not known: neither is what is not of it
+            if ($written_type instanceof TTypeAlias && $assertion_type->hasMixed()) {
+                return [];
+            }
 
             if ($rule instanceof IsType
                 && ($is_unknown_value || !$assertion_type->isSingleAtomic())

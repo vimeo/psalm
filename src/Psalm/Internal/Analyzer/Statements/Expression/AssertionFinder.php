@@ -137,6 +137,7 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTraitString;
 use Psalm\Type\Atomic\TTrue;
+use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -2355,6 +2356,11 @@ final class AssertionFinder
             }
 
             $expanded = TypeExpander::expandAtomic($codebase, $rule_type, null, null, null);
+
+            // see CallAnalyzer::getRulesAtCall()
+            if ($rule_type instanceof TTypeAlias && (new Union($expanded))->hasMixed()) {
+                return new Possibilities($assertion->var_id, [new Any()]);
+            }
 
             if (count($expanded) === 1) {
                 $rules[] = $rule->setAtomicType($expanded[0]);
