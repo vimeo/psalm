@@ -760,9 +760,9 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
-     * The type of a variable that is null or an empty array when a closure that tests it captures it by reference,
-     * joined with the types it may be given before the closure is called: those types stay exact when literals are
-     * widened, yet say nothing about what the shared variable may hold then.
+     * The type of a variable that is null or an empty array when a closure that tests or uses it captures it by
+     * reference, joined with the types it may be given before the closure is called: those types stay exact when
+     * literals are widened, yet say nothing about what the shared variable may hold then.
      */
     private static function addTypesWrittenToSharedVariable(
         StatementsAnalyzer $statements_analyzer,
@@ -772,7 +772,9 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         Context $context,
     ): Union {
         // elsewhere, not knowing what the variable is given would only hide what is known of it
-        if (!SharedVariableVisitor::isTested($stmt, $var_name)) {
+        $is_tested = SharedVariableVisitor::isTested($stmt, $var_name);
+
+        if (!$is_tested && (!$type->isNull() || !SharedVariableVisitor::isUsed($stmt, $var_name))) {
             return $type;
         }
 
@@ -809,7 +811,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $written_type = self::getWrittenType($statements_analyzer, $write, $var_name, $context);
             $leaves_it_as_captured = $null_at_capture ? $written_type->isNull() : $written_type->isEmptyArray();
 
-            if (!SharedVariableVisitor::isPossibleWrite($write) && !$leaves_it_as_captured) {
+            if ((!$is_tested || !SharedVariableVisitor::isPossibleWrite($write)) && !$leaves_it_as_captured) {
                 $closure_fills_it = true;
                 break;
             }
@@ -830,8 +832,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             }
         }
 
-        // a call may take it by reference, which only matters when nothing else writes it
-        return $may_be_written && !$closure_fills_it && ($type->isNull() || $type->isEmptyArray())
+        // a call may take it by reference, which only matters when nothing else writes it and the closure tests it
+        return $may_be_written && $is_tested && !$closure_fills_it && ($type->isNull() || $type->isEmptyArray())
             ? Type::getMixed()
             : $type;
     }
@@ -855,7 +857,9 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             return Type::getMixed();
         }
 
-        if ($write->expr instanceof PhpParser\Node\Expr\Closure) {
+        if ($write->expr instanceof PhpParser\Node\Expr\Closure
+            || $write->expr instanceof PhpParser\Node\Expr\ArrowFunction
+        ) {
             return new Union([new TNamedObject('Closure')]);
         }
 

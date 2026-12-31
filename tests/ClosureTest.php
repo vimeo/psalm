@@ -3567,6 +3567,21 @@ final class ClosureTest extends TestCase
                         $run();
                     }',
             ],
+            'nullCapturedByRefThenAssignedAnArrowFunctionIsCalled' => [
+                'code' => '<?php
+                    function f(): int {
+                        $expression = null;
+                        $parenthesis = function () use (&$expression): int {
+                            /** @var int */
+                            return $expression();
+                        };
+                        $expression = fn(): int => 1;
+
+                        return $parenthesis();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullFunctionCall'],
+            ],
             'nullCapturedByRefInTheValueItIsThenAssigned' => [
                 'code' => '<?php
                     /** @param callable():void $callback */
@@ -3650,6 +3665,60 @@ final class ClosureTest extends TestCase
                         };
                         $name = $foo->name();
                         $show();
+                    }',
+            ],
+            'nullCapturedByRefWhoseNameAFunctionInTheClosureUsesForAnotherVariableDoesNotBecomeMixed' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    /** @param list<Foo> $list */
+                    function f(Foo $foo, array $list): void {
+                        $a = null;
+                        $arrow = function () use (&$a, $list): ?string {
+                            echo implode(",", array_map(fn(Foo $a): string => $a->name(), $list));
+
+                            return $a;
+                        };
+                        $closure = function () use (&$a, $list): ?string {
+                            echo implode(",", array_map(function (Foo $a): string {
+                                return $a->name();
+                            }, $list));
+
+                            return $a;
+                        };
+                        $a = $foo->name();
+                        echo $arrow() ?? "", $closure() ?? "";
+                    }',
+            ],
+            'nullCapturedByRefThatACallInTheClosureFillsDoesNotBecomeMixed' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+
+                        public function self(): self {
+                            return $this;
+                        }
+                    }
+
+                    /** @param-out Foo $foo */
+                    function init(?Foo &$foo): void {
+                        $foo ??= new Foo();
+                    }
+
+                    function f(Foo $foo): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            init($a);
+                            echo $a->name();
+                        };
+                        $a = $foo->self();
+                        $run();
                     }',
             ],
             'nullCapturedByRefThatTheClosureFillsItselfDoesNotBecomeMixed' => [
@@ -8156,20 +8225,6 @@ final class ClosureTest extends TestCase
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33',
             ],
-            'nullCapturedByRefThenAssignedIsCalled' => [
-                'code' => '<?php
-                    function f(): int {
-                        $expression = null;
-                        $parenthesis = function () use (&$expression): int {
-                            /** @var int */
-                            return $expression();
-                        };
-                        $expression = fn(): int => 1;
-
-                        return $parenthesis();
-                    }',
-                'error_message' => 'PossiblyNullFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
-            ],
             'nullCapturedByRefThenAssignedHasAMethodCalled' => [
                 'code' => '<?php
                     final class Counter {
@@ -8225,6 +8280,42 @@ final class ClosureTest extends TestCase
                         $run = function () use (&$counter): void {
                             $counter->increment();
                         };
+                        $run();
+                    }',
+                'error_message' => 'NullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:39',
+            ],
+            'nullCapturedByRefThenAssignedHasAPropertyWritten' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 1;
+                    }
+
+                    function f(): void {
+                        $counter = null;
+                        $run = function () use (&$counter): void {
+                            $counter->count = 2;
+                        };
+                        $counter = new Counter();
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29',
+            ],
+            'nullCapturedByRefOnlyPassedByValueHasAMethodCalled' => [
+                'code' => '<?php
+                    final class Counter {
+                        public function increment(): void {}
+                    }
+
+                    function show(?Counter $counter): void {
+                        echo $counter === null ? "none" : "some";
+                    }
+
+                    function f(): void {
+                        $counter = null;
+                        $run = function () use (&$counter): void {
+                            $counter->increment();
+                        };
+                        show($counter);
                         $run();
                     }',
                 'error_message' => 'NullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:39',
