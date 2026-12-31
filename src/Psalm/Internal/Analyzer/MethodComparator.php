@@ -62,6 +62,7 @@ use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_find;
+use function array_intersect_key;
 use function array_key_first;
 use function array_key_last;
 use function array_map;
@@ -2556,45 +2557,66 @@ final class MethodComparator
      */
     private static function mayFitThroughUnknownClasses(Codebase $codebase, Union $input, Union $container): bool
     {
-        $known_types = array_filter(
-            $input->getAtomicTypes(),
-            static fn(Atomic $input_type): bool => !$input_type instanceof TNamedObject || !array_any(
+        $input_types = $input->getAtomicTypes();
+        $other_types = array_filter(
+            $input_types,
+            static fn(Atomic $input_type): bool => !array_any(
                 $container->getAtomicTypes(),
-                static fn(Atomic $container_type): bool => ($container_type instanceof TNamedObject
-                        || $container_type instanceof TIterable)
-                    && self::mayExtendThroughUnknownClass(
-                        $codebase,
-                        $input_type->value,
-                        $container_type instanceof TIterable ? 'Traversable' : $container_type->value,
-                    ),
+                static fn(Atomic $container_type): bool => self::mayExtendThroughUnknownClass(
+                    $codebase,
+                    $input_type,
+                    $container_type,
+                ),
             ),
         );
 
-        return $known_types === []
-            || self::isContainedWithoutStringCast($codebase, new Union($known_types), $container, false);
+        return $other_types === []
+            || (count($other_types) < count($input_types)
+                && self::isContainedWithoutStringCast($codebase, new Union($other_types), $container, false));
     }
 
     /**
      * @psalm-mutation-free
      */
-    private static function mayExtendThroughUnknownClass(Codebase $codebase, string $child, string $parent): bool
+    private static function mayExtendThroughUnknownClass(Codebase $codebase, Atomic $child, Atomic $parent): bool
     {
-        $child_storage = $codebase->classlikes->getStorageFor($child);
-        $parent_storage = $codebase->classlikes->getStorageFor($parent);
-
-        if ($child_storage?->invalid_dependencies === []) {
+        if (!$child instanceof TNamedObject
+            || $child->extra_types !== []
+            || !($parent instanceof TIterable || ($parent instanceof TNamedObject && !$parent->is_static))
+            || $parent->extra_types !== []
+        ) {
             return false;
         }
 
-        return $parent_storage === null
-            || (!$parent_storage->final
-                && !$codebase->classlikes->classExtends($parent, $child)
-                && !$codebase->classlikes->classImplements($parent, $child)
-                // an unknown interface doesn't bring a parent class
-                && ($parent_storage->is_interface
-                    || $child_storage === null
-                    || array_diff_key($child_storage->parent_classes, $child_storage->invalid_dependencies)
-                        !== $child_storage->parent_classes));
+        $child_name_lc = $codebase->classlikes->getUnAliasedNameLc($child->value);
+        $parent_name = $parent instanceof TIterable ? 'Traversable' : $parent->value;
+        $parent_name_lc = $codebase->classlikes->getUnAliasedNameLc($parent_name);
+        $child_storage = $codebase->classlikes->getStorageFor($child->value);
+        $parent_storage = $codebase->classlikes->getStorageFor($parent_name);
+
+        $unknown_classes = $child_storage === null ? [$child_name_lc => true] : $child_storage->invalid_dependencies;
+
+        if ($parent_storage === null) {
+            return $unknown_classes !== [] && $child_name_lc !== $parent_name_lc;
+        }
+
+        // it is one: only their type params differ
+        if ($child_name_lc === $parent_name_lc
+            || isset($child_storage->parent_classes[$parent_name_lc])
+            || isset($child_storage->class_implements[$parent_name_lc])
+            || isset($child_storage->parent_interfaces[$parent_name_lc])
+        ) {
+            return false;
+        }
+
+        // an unknown interface doesn't bring a parent class
+        if ($child_storage !== null && !$parent_storage->is_interface) {
+            $unknown_classes = array_intersect_key($unknown_classes, $child_storage->parent_classes);
+        }
+
+        // a class that the parent extends doesn't extend it
+        return !$parent_storage->final
+            && array_diff_key($unknown_classes, $parent_storage->invalid_dependencies) !== [];
     }
 
     /**
