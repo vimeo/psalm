@@ -12448,8 +12448,6 @@ final class PropertyTypeTest extends TestCase
                             echo $this->a . $this->b . $this->c . $this->d;
                         }
                     }',
-                'assertions' => [],
-                'ignored_issues' => ['DocblockTypeContradiction', 'RedundantConditionGivenDocblockType'],
             ],
             'propertyWithoutTypeIsComparedToNullInTheConstructor' => [
                 'code' => '<?php
@@ -12473,6 +12471,37 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['ForbiddenCode', 'MissingPropertyType'],
             ],
+            'propertyWithANonAsciiNameIsComparedToNullInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $été;
+
+                        public function __construct() {
+                            if ($this->été === null) {
+                                $this->été = "a";
+                            }
+                            echo $this->été;
+                        }
+                    }',
+            ],
+            'propertyADynamicNameMayHaveSetIsComparedToNullInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $a;
+
+                        /** @param "a"|"b" $name */
+                        public function __construct(string $name) {
+                            $this->$name = "x";
+                            if ($this->a === null) {
+                                $this->a = "a";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedThisPropertyAssignment'],
+            ],
             'propertyWithoutNativeTypeGetsAnItemInTheConstructorWhereItIsNull' => [
                 'code' => '<?php
                     abstract class A {
@@ -12486,8 +12515,6 @@ final class PropertyTypeTest extends TestCase
                             echo count($this->foo);
                         }
                     }',
-                'assertions' => [],
-                'ignored_issues' => ['DocblockTypeContradiction'],
             ],
             'iterableAndUntypedPropertiesGetAnItemInTheConstructorWhereTheyAreNull' => [
                 'code' => '<?php
@@ -12514,7 +12541,7 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['DocblockTypeContradiction', 'MissingPropertyType'],
+                'ignored_issues' => ['MissingPropertyType'],
             ],
             'propertyWithoutNativeTypeGetsANestedItemInTheConstructorWhereItIsNull' => [
                 'code' => '<?php
@@ -12530,7 +12557,7 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['DocblockTypeContradiction', 'PossiblyNullArrayAssignment'],
+                'ignored_issues' => ['PossiblyNullArrayAssignment'],
             ],
             'propertyWithoutNativeTypeIsComparedToNullInAMethodTheConstructorCalls' => [
                 'code' => '<?php
@@ -12590,8 +12617,6 @@ final class PropertyTypeTest extends TestCase
 
                         abstract protected function init(): void;
                     }',
-                'assertions' => [],
-                'ignored_issues' => ['DocblockTypeContradiction'],
             ],
             'propertyWhoseTemplateAChildClassMakesNullableIsCopiedInTheConstructor' => [
                 'code' => '<?php
@@ -18636,7 +18661,7 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34',
-                'error_levels' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType'],
+                'error_levels' => ['NoValueGivenDocblockType'],
             ],
             'uninitializedPropertyReadWhereItIsNull' => [
                 'code' => '<?php
@@ -18652,7 +18677,44 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:38',
-                'error_levels' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType'],
+                'error_levels' => ['NoValueGivenDocblockType'],
+            ],
+            'propertyThatAMethodSetIsComparedToNullInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->init();
+                            if ($this->foo === null) {
+                                echo 1;
+                            }
+                        }
+
+                        private function init(): void {
+                            $this->foo = "foo";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'propertyIsComparedToNullAgainInTheConstructorAfterItIsSet' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct(string $foo) {
+                            if ($this->foo === null) {
+                                $this->foo = $foo;
+                            }
+                            if ($this->foo !== null) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:10:33',
             ],
             'propertyOnlyComparedToNullIsNotSetInTheConstructor' => [
                 'code' => '<?php
@@ -18667,7 +18729,7 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
-                'error_levels' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType'],
+                'error_levels' => ['NoValueGivenDocblockType'],
             ],
             'propertyOnlyComparedToNullInAMethodIsNotSetInTheConstructor' => [
                 'code' => '<?php
@@ -18895,7 +18957,6 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:37',
-                'error_levels' => ['DocblockTypeContradiction'],
             ],
             'uninitializedPropertyMayBeNullAfterAComparisonToNullAndAnIsset' => [
                 'code' => '<?php

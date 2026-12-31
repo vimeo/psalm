@@ -723,7 +723,17 @@ final class InstancePropertyFetchAnalyzer
             }
         }
 
-        $statements_analyzer->node_data->setType($stmt, $stmt_type);
+        $statements_analyzer->node_data->setType(
+            $stmt,
+            !$was_initialized
+                && $prop_name !== null
+                && $stmt_var_type !== null
+                && $stmt_var_id === '$this'
+                && $stmt->getAttribute(self::COMPARED_TO_NULL) === true
+                && self::startsAsNull($statements_analyzer->codebase, $stmt_var_type, $prop_name)
+                ? Type::combineUnionTypes($stmt_type, Type::getNull())
+                : $stmt_type,
+        );
 
         // isset() on a property doesn't initialize it where it is false: the branch where it is true does (see
         // SimpleAssertionReconciler), so the context keeps what it knew, as after the read of a property that a write
@@ -734,6 +744,24 @@ final class InstancePropertyFetchAnalyzer
                 && InstancePropertyAssignmentAnalyzer::isPossiblyInitialized($context, $prop_name, false))
             ? $stmt_type->setProperties(['initialized' => $was_initialized])
             : $stmt_type;
+    }
+
+    /**
+     * Whether the property has no native type: PHP starts it at null
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function startsAsNull(Codebase $codebase, Union $object_type, string $prop_name): bool
+    {
+        foreach ($object_type->getAtomicTypes() as $object) {
+            if ($object instanceof TNamedObject) {
+                $storage = $codebase->properties->findStorage($object->value . '::$' . $prop_name);
+
+                return $storage !== null && $storage->signature_type === null;
+            }
+        }
+
+        return false;
     }
 
     /**

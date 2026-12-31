@@ -226,23 +226,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 return CloneAnalyzer::analyzeFuncCall($statements_analyzer, $stmt, $context);
             }
 
-            if ($args[0]->value instanceof PhpParser\Node\Expr\PropertyFetch
-                && $codebase->functions->getCalledFunctionAmong(
-                    $function_name,
-                    $statements_analyzer,
-                    ['is_null'],
-                ) !== null
-            ) {
+            $builtin_function = $codebase->functions->getCalledFunctionAmong(
+                $function_name,
+                $statements_analyzer,
+                ['call_user_func', 'call_user_func_array', 'is_null'],
+            );
+
+            if ($builtin_function === 'is_null' && $args[0]->value instanceof PhpParser\Node\Expr\PropertyFetch) {
                 $args[0]->value->setAttribute(InstancePropertyFetchAnalyzer::COMPARED_TO_NULL, true);
             }
 
-            $builtin_caller = $codebase->functions->getCalledFunctionAmong(
-                $function_name,
-                $statements_analyzer,
-                ['call_user_func', 'call_user_func_array'],
-            );
-
-            if ($builtin_caller === 'call_user_func') {
+            if ($builtin_function === 'call_user_func') {
                 $other_args = array_slice($args, 1);
 
                 $function_name = $args[0]->value;
@@ -254,7 +248,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            if ($builtin_caller === 'call_user_func_array' && isset($args[1])) {
+            if ($builtin_function === 'call_user_func_array' && isset($args[1])) {
                 $function_name = $args[0]->value;
 
                 $list = $args[1]->value;
