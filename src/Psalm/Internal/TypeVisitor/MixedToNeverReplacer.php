@@ -23,9 +23,6 @@ use Psalm\Type\Union;
  */
 final class MixedToNeverReplacer extends MutableTypeVisitor
 {
-    /**
-     * @psalm-pure
-     */
     public static function replace(Union $type): Union
     {
         (new self())->traverse($type);
