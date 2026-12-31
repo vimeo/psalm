@@ -179,22 +179,28 @@ final class IfConditionalAnalyzer
 
         $if_conditional_context = null;
         $enclosing_if_body_context = $outer_context->if_body_context;
+        $was_inside_general_use = $outer_context->inside_general_use;
 
         if ($analyzes_first_operand_once && $if_context !== null) {
             $if_conditional_context = clone $if_context;
             $outer_context->if_body_context = $if_context;
+            // as BinaryOpAnalyzer does for the operands of an `&&`
+            $outer_context->inside_general_use = true;
         }
 
-        if (ExpressionAnalyzer::analyze(
+        $was_analyzed = ExpressionAnalyzer::analyze(
             $statements_analyzer,
             $externally_applied_if_cond_expr,
             $outer_context,
-        ) === false) {
-            throw new ScopeAnalysisException();
-        }
+        );
 
         $context_after_first_operand = $analyzes_first_operand_once ? clone $outer_context : null;
         $outer_context->if_body_context = $enclosing_if_body_context;
+        $outer_context->inside_general_use = $was_inside_general_use;
+
+        if (!$was_analyzed) {
+            throw new ScopeAnalysisException();
+        }
 
         $first_cond_assigned_var_ids = $outer_context->assigned_var_ids;
         $outer_context->assigned_var_ids = array_merge(
