@@ -9692,6 +9692,27 @@ final class CallableTest extends TestCase
                         }
                     }',
             ],
+            'callOfAShapeWhoseMethodIsATemplateOfATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @template U of T
+                     * @param array{0: ArrayObject, 1?: U, 2?: int} $pair
+                     */
+                    function f(array $pair): void {
+                        $pair();
+                    }',
+            ],
+            'callOfAShapeWhoseOtherKeysAreATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template K of array-key
+                     * @param array{0: ArrayObject, ...<K, string>} $pair
+                     */
+                    function f(array $pair): void {
+                        $pair();
+                    }',
+            ],
             'callOfAUnionOfShapesOfWhichOneMayBeACallableArray' => [
                 'code' => '<?php
                     /** @param array{0: ArrayObject, 2: int}|array{0: ArrayObject, 1: string} $pair */
@@ -12723,6 +12744,17 @@ final class CallableTest extends TestCase
             'shapeWhoseOtherKeysAreAboveOneIsNotCalled' => [
                 'code' => '<?php
                     /** @param array{0: ArrayObject, ...<int<2, max>, string>} $pair */
+                    function f(array $pair): void {
+                        $pair();
+                    }',
+                'error_message' => 'InvalidFunctionCall',
+            ],
+            'shapeWhoseOtherKeysAreATemplateOfStringIsNotCalled' => [
+                'code' => '<?php
+                    /**
+                     * @template K of string
+                     * @param array{0: ArrayObject, ...<K, string>} $pair
+                     */
                     function f(array $pair): void {
                         $pair();
                     }',
