@@ -243,7 +243,12 @@ final class TypeIntersectionTest extends TestCase
             ['array{a: mixed, ...<string, mixed>}', 'array<string, int>', 'array{a: int, ...<string, int>}'],
             ['array{a: string}', 'array<string, int>', null],
             ['array{a: mixed}', 'array<int, int>', null],
-            ['array{a?: mixed}', 'non-empty-array<string, int>', null],
+            ['array{a?: mixed}', 'non-empty-array<string, int>', 'array{a: int}'],
+            ['array{a?: mixed, b?: mixed}', 'non-empty-array<string, int>', 'non-empty-array<\'a\'|\'b\', int>'],
+            ['array{a?: string, ...<int, int|string>}', 'array<array-key, int>', 'array<int, int>'],
+            ['array{a?: string}', 'array<string, int>', 'array<never, never>'],
+            ['array{a?: string}', 'non-empty-array<string, int>', null],
+            ['array{Foo::class: mixed}', 'array<class-string, int>', 'array{Foo::class: int}'],
         ] as [$type_1, $type_2, $expected]) {
             foreach ([[$type_1, $type_2], [$type_2, $type_1]] as [$left, $right]) {
                 $intersection = Type::intersectUnionTypes(Type::parseString($left), Type::parseString($right), $codebase);

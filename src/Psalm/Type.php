@@ -73,6 +73,7 @@ use UnexpectedValueException;
 use function array_any;
 use function array_key_exists;
 use function array_key_first;
+use function array_map;
 use function array_merge;
 use function array_pop;
 use function array_replace;
@@ -1528,10 +1529,7 @@ abstract class Type
         bool $allow_interface_equality,
         bool $allow_float_int_equality,
     ): TKeyedArray|TArray|null {
-        if ($shape->disjoint_shapes !== null
-            || $shape->disjoint_shapes_beside_empty !== null
-            || ($other instanceof TNonEmptyArray && !$shape->isNonEmpty())
-        ) {
+        if ($shape->disjoint_shapes !== null || $shape->disjoint_shapes_beside_empty !== null) {
             return null;
         }
 
@@ -1539,7 +1537,11 @@ abstract class Type
         $properties = [];
 
         foreach ($shape->properties as $key => $value) {
-            $key_type = new Union([is_int($key) ? new TLiteralInt($key) : TLiteralString::make($key)]);
+            $key_type = new Union([match (true) {
+                is_int($key) => new TLiteralInt($key),
+                isset($shape->class_strings[$key]) => new TLiteralClassString($key),
+                default => TLiteralString::make($key),
+            }]);
             $value_intersection = UnionTypeComparator::isContainedBy($codebase, $key_type, $other_key_type)
                 ? self::intersectUnionTypes(
                     $value,
@@ -1583,7 +1585,31 @@ abstract class Type
                 : null;
         }
 
-        return $properties === [] ? null : $shape->withItems($properties, $fallback_params);
+        $other_is_non_empty = $other instanceof TNonEmptyArray;
+
+        if ($properties === []) {
+            if ($fallback_params !== null) {
+                return $other_is_non_empty ? new TNonEmptyArray($fallback_params) : new TArray($fallback_params);
+            }
+
+            return $other_is_non_empty ? null : self::getEmptyArrayAtomic();
+        }
+
+        $intersection = $shape->withItems($properties, $fallback_params);
+
+        if (!$other_is_non_empty || !$intersection instanceof TKeyedArray || $intersection->isNonEmpty()) {
+            return $intersection;
+        }
+
+        // the only key that is left is the one a non-empty array has
+        if ($fallback_params === null && count($properties) === 1) {
+            return $intersection->withItems(
+                array_map(static fn(Union $value): Union => $value->setPossiblyUndefined(false), $properties),
+                null,
+            );
+        }
+
+        return new TNonEmptyArray($intersection->getGenericArrayType()->type_params);
     }
 
     /**

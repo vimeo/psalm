@@ -799,24 +799,45 @@ final class ConditionalReturnTypeTest extends TestCase
                     }
 
                     /**
-                     * @template T as array<int>|null
+                     * @template T as non-empty-array<string, int>|null
                      * @param T $t
-                     * @param-out (T is null ? null : array<int>) $t
+                     * @return (T is null ? null : non-empty-array<string, int>)
                      */
-                    function out(?array &$t): void {}
+                    function keepNonEmpty(?array $t): ?array {
+                        return $t;
+                    }
 
-                    /** @param array<string>|null $strings */
-                    function f(mixed $m, bool $b, ?array $strings): void {
+                    /**
+                     * @template T as array<int>|null
+                     * @param T|array<string> $ignored
+                     * @param T $value
+                     * @return T
+                     */
+                    function pick(?array $ignored, ?array $value): ?array {
+                        return $value;
+                    }
+
+                    /**
+                     * @param array<string>|null $strings
+                     * @param non-empty-array<string>|null $nonEmptyStrings
+                     * @param array{a?: mixed}|null $optional
+                     */
+                    function f(mixed $m, bool $b, ?array $strings, ?array $nonEmptyStrings, ?array $optional): void {
                         $shape = $b ? [$m] : null;
                         /** @psalm-suppress MixedArgumentTypeCoercion */
                         $kept = keep($shape);
                         /** @psalm-check-type-exact $kept = array<array-key, int>|null */;
                         /** @psalm-suppress MixedArgumentTypeCoercion */
-                        out($shape);
-                        /** @psalm-check-type-exact $shape = array<array-key, int>|null */;
+                        $keptNonEmpty = keepNonEmpty($optional);
+                        /** @psalm-check-type-exact $keptNonEmpty = non-empty-array<string, int>|null */;
+                        $picked = pick(["a"], null);
+                        /** @psalm-check-type-exact $picked = null */;
                         /** @psalm-suppress InvalidScalarArgument */
                         $fromStrings = keep($strings);
                         /** @psalm-check-type-exact $fromStrings = array<array-key, int>|null */;
+                        /** @psalm-suppress InvalidScalarArgument */
+                        $fromNonEmptyStrings = keep($nonEmptyStrings);
+                        /** @psalm-check-type-exact $fromNonEmptyStrings = null */;
                         /** @psalm-suppress InvalidArgument */
                         $fromAnInt = keep(rand(0, 1) ? 1 : null);
                         /** @psalm-check-type-exact $fromAnInt = null */;
