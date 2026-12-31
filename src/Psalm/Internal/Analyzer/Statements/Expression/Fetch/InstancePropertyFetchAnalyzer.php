@@ -62,7 +62,7 @@ use function strtolower;
 final class InstancePropertyFetchAnalyzer
 {
     /**
-     * Set on a fetch that takes a reference, which reads nothing: a property without a native type is null until then
+     * Set on a fetch that takes a reference, which reads nothing: an uninitialized property that can hold null gets it
      */
     public const REFERENCE_TO_NULL_ATTRIBUTE = 'psalmReferenceToNull';
 
@@ -792,8 +792,6 @@ final class InstancePropertyFetchAnalyzer
                 && $property_storage?->native_readonly === false
             )
             || ($context->inside_assignment && $stmt_type->isNullable())
-            || ($stmt->getAttribute(self::REFERENCE_TO_NULL_ATTRIBUTE) === true
-                && $property_storage?->signature_type === null)
         ) {
             return $stmt_type->setProperties(['initialized' => true, 'ignore_isset' => true]);
         }
@@ -806,17 +804,23 @@ final class InstancePropertyFetchAnalyzer
             return $in_assignment ? $stmt_type : $stmt_type->setProperties(['initialized' => true]);
         }
 
-        IssueBuffer::maybeAdd(
-            new UninitializedProperty(
-                'Cannot use uninitialized property ' . $var_id,
-                new CodeLocation($statements_analyzer, $stmt),
-                $var_id,
-            ),
-            $statements_analyzer->getSuppressedIssues(),
-        );
+        $signature_type = $property_storage?->signature_type;
+        $is_set_to_null = $stmt->getAttribute(self::REFERENCE_TO_NULL_ATTRIBUTE) === true
+            && ($signature_type === null || $signature_type->isNullable() || $signature_type->hasMixed());
+
+        if (!$is_set_to_null) {
+            IssueBuffer::maybeAdd(
+                new UninitializedProperty(
+                    'Cannot use uninitialized property ' . $var_id,
+                    new CodeLocation($statements_analyzer, $stmt),
+                    $var_id,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
 
         // reading a property with a native type throws, only one without starts as null
-        return $property_storage?->signature_type === null
+        return $signature_type === null || $is_set_to_null
             ? $stmt_type->getBuilder()->addType(new TNull)->freeze()
             : $stmt_type;
     }
