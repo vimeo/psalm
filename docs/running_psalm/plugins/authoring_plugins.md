@@ -337,101 +337,85 @@ Only plugins enabled with `<pluginClass>` (or enabled automatically because the 
 
 ## Changing the config `psalm --init` creates
 
-A plugin class can add what it needs to the new config:
+Implement `PluginInitInterface` to edit the `psalm.xml` that `psalm --init` creates. This requires `psalm/psalm-plugin-api` `^0.5.11`.
 
 ```php
-<?php
-
-namespace Acme;
-
-use Override;
-use Psalm\Plugin\PluginEntryPointInterface;
-use Psalm\Plugin\PluginInitInterface;
-use Psalm\Plugin\RegistrationInterface;
-use SimpleXMLElement;
-
 final class Plugin implements PluginEntryPointInterface, PluginInitInterface
 {
-    #[Override]
-    public function __invoke(RegistrationInterface $registration, ?SimpleXMLElement $config = null): void
-    {
-        // register the hooks and the stubs of the plugin
-    }
+    // __invoke() as in every plugin
 
     #[Override]
-    public function configureInit(SimpleXMLElement $psalm, string $projectDir): void
+    public function configureInit(SimpleXMLElement $psalmXml, string $projectDir): void
     {
         if (!is_file($projectDir . '/artisan')) {
-            return; // not a project of this plugin: the config stays as it is
+            return; // not a Laravel project: change nothing
         }
 
-        $psalm['findUnusedCode'] = 'false';
+        $psalmXml['findUnusedCode'] = 'false';
+        $psalmXml->issueHandlers->ClassMustBeFinal['errorLevel'] = 'info';
 
-        // the config may not have the section: find it or create it
-        $ignored = $psalm->projectFiles->ignoreFiles ?? $psalm->projectFiles->addChild('ignoreFiles');
-        $ignored['allowMissingFiles'] = 'true';
-        $ignored->addChild('directory')['name'] = 'storage';
+        $directory = $psalmXml->projectFiles->ignoreFiles->addChild('directory');
+        $directory['name'] = 'storage';
 
-        $handlers = $psalm->issueHandlers ?? $psalm->addChild('issueHandlers');
-        $handler = $handlers->ClassMustBeFinal ?? $handlers->addChild('ClassMustBeFinal');
-        $handler['errorLevel'] = 'info';
-
-        // an option of the plugin itself: the config doesn't list the plugins that Psalm enables itself
-        $plugins = $psalm->plugins ?? $psalm->addChild('plugins');
-        $options = null;
-        foreach ($plugins->pluginClass as $plugin) {
-            if ((string) $plugin['class'] === self::class) {
-                $options = $plugin;
-            }
-        }
-        if ($options === null) {
-            $options = $plugins->addChild('pluginClass');
-            $options['class'] = self::class;
-        }
-        $options->addChild('experimental')['value'] = 'false';
-
-        echo "Run php artisan ide-helper:models for the types of the models\n";
+        echo "storage/ is not analyzed\n"; // shown to the user
     }
 }
 ```
 
-In a project with its code in `app`, `psalm --init` then writes:
+`$psalmXml` is the `<psalm>` element: `->foo` is a child element, `['foo']` an attribute. `$projectDir` is the directory `psalm.xml` is created in. The example adds this to the new config:
 
 ```xml
-    findUnusedCode="false"
->
+<psalm findUnusedCode="false">
     <projectFiles>
-        <directory name="app" />
-        <ignoreFiles allowMissingFiles="true">
-            <directory name="vendor" />
+        <ignoreFiles>
             <directory name="storage" />
         </ignoreFiles>
     </projectFiles>
-    <plugins>
-        <pluginClass class="Acme\Plugin">
-            <experimental value="false" />
-        </pluginClass>
-    </plugins>
     <issueHandlers>
         <ClassMustBeFinal errorLevel="info" />
     </issueHandlers>
 </psalm>
 ```
 
-Psalm asks the plugins in the order of their package names, and each one sees the changes of those before it. It keeps all changes of a plugin or none. It keeps none, and says why, if the plugin throws, if PHP warns, or if the config then
+Setting an attribute creates the missing elements, like `<issueHandlers>` above. `addChild()` doesn't, so create the section first:
 
-- has an unknown name or value, or a section twice, or doesn't load
-- has another `errorLevel`, or an `errorBaseline`
-- ignores or no longer lists the source: the directory given to `psalm --init`, or else `src`, or else the autoload directories of `composer.json`. A wildcard like `**/cache` ignores it too, as it may match there later
-- lowers the level of a security issue, or of an issue that isn't one of Psalm's
-- turns off the taint analysis or a part of it, e.g. with `<mockClasses>` or a type for `$_GET` in `<globals>`
-- no longer lists another plugin
+```php
+$functions = $psalmXml->forbiddenFunctions ?? $psalmXml->addChild('forbiddenFunctions');
+$function = $functions->addChild('function');
+$function['name'] = 'dd';
+```
 
-If the source is the project directory, as in `psalm --init .`, or if `composer.json` names no directory, a plugin can ignore directories in it. With `psalm --init <dir>`, Psalm leaves out the paths that a plugin adds outside of `<dir>`, and keeps its other changes.
+The `<pluginClass>` of your plugin is already there. Add options to it:
 
-An `exit()` or a fatal error in the plugin ends `psalm --init`, and no config is written. Psalm may call the method twice in one run, so only read the files of the project.
+```php
+foreach ($psalmXml->plugins->pluginClass as $plugin) {
+    if ((string) $plugin['class'] === self::class) {
+        $plugin->cache['dir'] = 'build'; // $config->cache['dir'] in __invoke()
+    }
+}
+```
 
-Psalm asks the plugins that it enables itself, that `composer.json` requires, or that are installed next to it, in `tools/psalm` for example. It adds the ones that `composer.json` requires to `<plugins>`, unless it enables them itself, and the last ones only if they change something. They need `psalm/psalm-plugin-api` `^0.5.11`.
+To try it, install the plugin in a project. `psalm-plugin enable` isn't needed:
+
+```bash
+composer require --dev acme/plugin
+vendor/bin/psalm --init --force # replaces an existing psalm.xml
+```
+
+### Changes Psalm rejects
+
+Psalm rejects each of these lines. It then drops all changes of the plugin and prints the reason:
+
+```php
+$psalmXml['errorLevel'] = '8'; // plugins can't set the global level
+$psalmXml->issueHandlers->TaintedHtml['errorLevel'] = 'info'; // hides security issues
+$psalmXml->projectFiles->ignoreFiles->addChild('directory')['name'] = 'app/Models'; // hides code of the project
+```
+
+An exception, a PHP warning or an invalid config also drops all changes.
+
+- Don't write files: Psalm may call the method twice.
+- Don't call `exit()`: it ends `psalm --init` without a config.
 
 ## Reporting issues in files Psalm doesn't analyze
 

@@ -68,7 +68,7 @@ final class PsalmInitPluginsEndToEndTest extends TestCase
 
                     final class Plugin implements \Psalm\Plugin\PluginInitInterface
                     {
-                        public function configureInit(\SimpleXMLElement $psalm, string $projectDir): void
+                        public function configureInit(\SimpleXMLElement $psalmXml, string $projectDir): void
                         {
                             %code
                         }
@@ -129,10 +129,10 @@ final class PsalmInitPluginsEndToEndTest extends TestCase
     {
         mkdir($this->dir . '/tests');
         $this->installPlugins($this->dir . '/vendor', ['Strict' => <<<'PHP'
-            $psalm['strictBinaryOperands'] = 'false';
-            $psalm->projectFiles->ignoreFiles->addChild('directory')['name'] = 'tests';
-            $handlers = $psalm->issueHandlers ?? $psalm->addChild('issueHandlers');
-            $handlers->addChild('ClassMustBeFinal')['errorLevel'] = 'info';
+            $psalmXml['strictBinaryOperands'] = 'false';
+            $psalmXml->issueHandlers->ClassMustBeFinal['errorLevel'] = 'info';
+            $directory = $psalmXml->projectFiles->ignoreFiles->addChild('directory');
+            $directory['name'] = 'tests';
             echo "tests/ is not analyzed\n";
             PHP]);
 
@@ -177,12 +177,12 @@ final class PsalmInitPluginsEndToEndTest extends TestCase
     {
         mkdir($this->dir . '/tests');
         $this->installPlugins($this->dir . '/vendor', [
-            'B' => 'echo "note of B\n"; $psalm["allConstantsGlobal"] = $psalm["findUnusedCode"];',
+            'B' => 'echo "note of B\n"; $psalmXml["allConstantsGlobal"] = $psalmXml["findUnusedCode"];',
             'A' => <<<'PHP'
-                $psalm['errorLevel'] = '01';
-                $psalm->projectFiles->ignoreFiles->addChild('directory')['name'] = 'tests';
-                $psalm['findUnusedCode'] = 'false';
-                $psalm->addChild('issueHandlers')->addChild('MixedAssignment')->addAttribute('errorLevel', 'info');
+                $psalmXml['errorLevel'] = '01';
+                $psalmXml->projectFiles->ignoreFiles->addChild('directory')['name'] = 'tests';
+                $psalmXml['findUnusedCode'] = 'false';
+                $psalmXml->addChild('issueHandlers')->addChild('MixedAssignment')->addAttribute('errorLevel', 'info');
                 PHP,
         ]);
 
@@ -215,8 +215,8 @@ It also has 1 info issue, which --show-info=true shows.
     public function testAPluginThatFailsChangesNothing(): void
     {
         $this->installPlugins($this->dir . '/vendor', [
-            'Fails' => '$psalm["findUnusedCode"] = "false"; $psalm->issueHandlers->addChild("MixedAssignment");',
-            'Other' => '$psalm["allConstantsGlobal"] = "true";',
+            'Fails' => '$psalmXml["findUnusedCode"] = "false"; $psalmXml->issueHandlers->addChild("MixedAssignment");',
+            'Other' => '$psalmXml["allConstantsGlobal"] = "true";',
         ]);
 
         $output = $this->init(['--error-level=3'])->getOutput();
@@ -264,7 +264,7 @@ It also has 1 info issue, which --show-info=true shows.
         rename($this->dir . '/src', $this->dir . '/includes');
         $tools = $this->dir . '/tools/psalm';
         $this->installPlugins($tools . '/vendor', [
-            'Known' => '$psalm->projectFiles->addChild("directory")->addAttribute("name", "includes");',
+            'Known' => '$psalmXml->projectFiles->addChild("directory")->addAttribute("name", "includes");',
             'Silent' => '',
         ]);
         $psalm = $this->installPsalm($tools . '/vendor');

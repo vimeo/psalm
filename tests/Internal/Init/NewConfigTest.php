@@ -128,9 +128,9 @@ final class NewConfigTest extends TestCase
      */
     private static function ignore(string $name): Closure
     {
-        return static function (SimpleXMLElement $psalm) use ($name): void {
-            self::add($psalm, 'projectFiles/ignoreFiles/directory', ['name' => $name]);
-            $files = self::find($psalm, 'projectFiles');
+        return static function (SimpleXMLElement $psalmXml) use ($name): void {
+            self::add($psalmXml, 'projectFiles/ignoreFiles/directory', ['name' => $name]);
+            $files = self::find($psalmXml, 'projectFiles');
             self::assertNotNull($files);
             self::find($files, 'ignoreFiles')?->addAttribute('allowMissingFiles', 'true');
         };
@@ -145,18 +145,18 @@ final class NewConfigTest extends TestCase
     public function testEachPluginSeesTheChangesOfTheOnesBefore(): void
     {
         [$contents, $report] = $this->pipe([
-            'acme/a' => static function (SimpleXMLElement $psalm): void {
-                dom_import_simplexml($psalm)->setAttribute('findUnusedCode', 'false');
-                self::ignore('tests')($psalm);
-                $plugin = self::add($psalm, 'plugins/pluginClass', ['class' => InitPlugin::class]);
+            'acme/a' => static function (SimpleXMLElement $psalmXml): void {
+                dom_import_simplexml($psalmXml)->setAttribute('findUnusedCode', 'false');
+                self::ignore('tests')($psalmXml);
+                $plugin = self::add($psalmXml, 'plugins/pluginClass', ['class' => InitPlugin::class]);
                 $plugin->addChild('path', 'R&amp;D "&lt;a/&gt;"');
                 dom_import_simplexml($plugin)->appendChild(new DOMComment(" see <a/>\n  the docs "));
                 $plugin->addChild('flag');
             },
             'acme/b' => static fn(): null => null,
-            'acme/c' => static function (SimpleXMLElement $psalm, string $dir): void {
-                self::assertSame('false', (string) $psalm['findUnusedCode']);
-                self::add($psalm, 'projectFiles/directory', ['name' => 'tést']);
+            'acme/c' => static function (SimpleXMLElement $psalmXml, string $dir): void {
+                self::assertSame('false', (string) $psalmXml['findUnusedCode']);
+                self::add($psalmXml, 'projectFiles/directory', ['name' => 'tést']);
                 self::assertFileExists($dir . '/lib/a.php');
             },
         ]);
@@ -204,13 +204,13 @@ final class NewConfigTest extends TestCase
     public function testAnExceptionDropsTheChangesOfThePlugin(): void
     {
         [$contents, $report] = $this->pipe([
-            'acme/a' => static function (SimpleXMLElement $psalm): void {
-                dom_import_simplexml($psalm)->setAttribute('findUnusedCode', 'false');
+            'acme/a' => static function (SimpleXMLElement $psalmXml): void {
+                dom_import_simplexml($psalmXml)->setAttribute('findUnusedCode', 'false');
 
                 throw new RuntimeException("no\ndatabase\e[31m");
             },
-            'acme/b' => static function (SimpleXMLElement $psalm): void {
-                dom_import_simplexml($psalm)->setAttribute('allConstantsGlobal', 'true');
+            'acme/b' => static function (SimpleXMLElement $psalmXml): void {
+                dom_import_simplexml($psalmXml)->setAttribute('allConstantsGlobal', 'true');
             },
         ]);
 
@@ -257,9 +257,9 @@ final class NewConfigTest extends TestCase
         yield 'the directory given to --init is ignored' => [self::ignore('lib'), 'it cannot ignore ', 'lib'];
         yield 'all of the project is ignored' => [self::ignore('*'), 'it cannot ignore ', '.'];
         yield 'the source is removed' => [
-            static function (SimpleXMLElement $psalm): void {
-                self::add($psalm, 'projectFiles/directory', ['name' => 'lib']);
-                $source = $psalm->xpath('//*[@name="src"]')[0] ?? self::fail();
+            static function (SimpleXMLElement $psalmXml): void {
+                self::add($psalmXml, 'projectFiles/directory', ['name' => 'lib']);
+                $source = $psalmXml->xpath('//*[@name="src"]')[0] ?? self::fail();
                 self::remove($source);
             },
             'it cannot remove ',
@@ -268,21 +268,21 @@ final class NewConfigTest extends TestCase
         $add =
             /** @param array<string, string> $attributes */
             static fn(string $path, array $attributes): Closure
-                => static fn(SimpleXMLElement $psalm): SimpleXMLElement => self::add($psalm, $path, $attributes);
+                => static fn(SimpleXMLElement $psalmXml): SimpleXMLElement => self::add($psalmXml, $path, $attributes);
         yield 'taints of the source are ignored' => [
             $add('taintAnalysis/ignoreFiles/directory', ['name' => 'src']),
             'it cannot ignore ',
         ];
         yield 'a section is there twice' => [
-            static function (SimpleXMLElement $psalm): void {
-                self::add($psalm, 'forbiddenFunctions/function', ['name' => 'dd']);
-                self::add($psalm, 'forbiddenFunctions')->addChild('function')?->addAttribute('name', 'dump');
+            static function (SimpleXMLElement $psalmXml): void {
+                self::add($psalmXml, 'forbiddenFunctions/function', ['name' => 'dd']);
+                self::add($psalmXml, 'forbiddenFunctions')->addChild('function')?->addAttribute('name', 'dump');
             },
             'is there twice',
         ];
         yield 'an <ignoreFiles> is there twice' => [
-            static function (SimpleXMLElement $psalm): void {
-                self::add($psalm, 'projectFiles/ignoreFiles')->addChild('directory')?->addAttribute('name', 'tests');
+            static function (SimpleXMLElement $psalmXml): void {
+                self::add($psalmXml, 'projectFiles/ignoreFiles')->addChild('directory')?->addAttribute('name', 'tests');
             },
             'is there twice',
         ];
@@ -302,8 +302,8 @@ final class NewConfigTest extends TestCase
             'it cannot lower the level of WeakHash',
         ];
         yield 'a security issue is suppressed somewhere' => [
-            static function (SimpleXMLElement $psalm): void {
-                $level = self::add($psalm, 'issueHandlers/TaintedHtml/errorLevel', ['type' => 'suppress']);
+            static function (SimpleXMLElement $psalmXml): void {
+                $level = self::add($psalmXml, 'issueHandlers/TaintedHtml/errorLevel', ['type' => 'suppress']);
                 self::add($level, 'directory', ['name' => 'tests']);
             },
             'it cannot lower the level of TaintedHtml',
@@ -363,8 +363,8 @@ final class NewConfigTest extends TestCase
     #[DataProvider('provideRefusedAttributes')]
     public function testRefusesAnAttribute(string $name, string $value): void
     {
-        [$contents, $report] = $this->pipe(['acme/a' => static function (SimpleXMLElement $psalm) use ($name, $value): void {
-            dom_import_simplexml($psalm)->setAttribute($name, $value);
+        [$contents, $report] = $this->pipe(['acme/a' => static function (SimpleXMLElement $psalmXml) use ($name, $value): void {
+            dom_import_simplexml($psalmXml)->setAttribute($name, $value);
         }]);
 
         self::assertStringStartsWith('Not changed by acme/a: ', $report);
@@ -374,9 +374,9 @@ final class NewConfigTest extends TestCase
     public function testAPluginCannotRemoveAnother(): void
     {
         [$contents, $report] = $this->pipe([
-            'acme/a' => static fn(SimpleXMLElement $psalm): SimpleXMLElement
-                => self::add($psalm, 'plugins/pluginClass', ['class' => InitPlugin::class]),
-            'acme/b' => static fn(SimpleXMLElement $psalm) => self::remove(self::find($psalm, 'plugins') ?? self::fail()),
+            'acme/a' => static fn(SimpleXMLElement $psalmXml): SimpleXMLElement
+                => self::add($psalmXml, 'plugins/pluginClass', ['class' => InitPlugin::class]),
+            'acme/b' => static fn(SimpleXMLElement $psalmXml) => self::remove(self::find($psalmXml, 'plugins') ?? self::fail()),
         ]);
 
         self::assertSame("Changed by acme/a\nNot changed by acme/b: it cannot remove another plugin\n", $report);
@@ -393,23 +393,23 @@ final class NewConfigTest extends TestCase
         yield 'a wildcard cannot match the source' => [self::ignore('tests*/a')];
         yield 'a directory in the project is ignored if it is the source' => [self::ignore('**/Billing'), '.'];
         yield 'a directory in the one given to --init' => [
-            static fn(SimpleXMLElement $psalm): SimpleXMLElement
-                => self::add($psalm, 'projectFiles/directory', ['name' => 'src/Billing']),
+            static fn(SimpleXMLElement $psalmXml): SimpleXMLElement
+                => self::add($psalmXml, 'projectFiles/directory', ['name' => 'src/Billing']),
             'src',
         ];
         yield 'an option of a plugin that has the name of a setting' => [
-            static function (SimpleXMLElement $psalm): void {
-                $plugin = self::add($psalm, 'plugins/pluginClass', ['class' => InitPlugin::class]);
+            static function (SimpleXMLElement $psalmXml): void {
+                $plugin = self::add($psalmXml, 'plugins/pluginClass', ['class' => InitPlugin::class]);
                 self::add($plugin, 'ignoreFiles/directory', ['name' => 'src']);
             },
         ];
         yield 'an issue is info' => [
-            static fn(SimpleXMLElement $psalm): SimpleXMLElement
-                => self::add($psalm, 'issueHandlers/MixedAssignment', ['errorLevel' => 'info']),
+            static fn(SimpleXMLElement $psalmXml): SimpleXMLElement
+                => self::add($psalmXml, 'issueHandlers/MixedAssignment', ['errorLevel' => 'info']),
         ];
         yield 'a security issue is an error at every level' => [
-            static fn(SimpleXMLElement $psalm): SimpleXMLElement
-                => self::add($psalm, 'issueHandlers/WeakHash', ['errorLevel' => 'error']),
+            static fn(SimpleXMLElement $psalmXml): SimpleXMLElement
+                => self::add($psalmXml, 'issueHandlers/WeakHash', ['errorLevel' => 'error']),
         ];
     }
 
@@ -424,13 +424,13 @@ final class NewConfigTest extends TestCase
 
     public function testAPathOutsideTheDirectoryGivenToInitIsLeftOut(): void
     {
-        $add_lib = static fn(SimpleXMLElement $psalm): SimpleXMLElement
-            => self::add($psalm, 'projectFiles/directory', ['name' => 'lib']);
+        $add_lib = static fn(SimpleXMLElement $psalmXml): SimpleXMLElement
+            => self::add($psalmXml, 'projectFiles/directory', ['name' => 'lib']);
         self::assertSame([$this->getDefault('src'), ''], $this->pipe(['acme/a' => $add_lib], 'src'));
 
-        [$contents, $report] = $this->pipe(['acme/a' => static function (SimpleXMLElement $psalm) use ($add_lib): void {
-            $add_lib($psalm);
-            dom_import_simplexml($psalm)->setAttribute('allConstantsGlobal', 'true');
+        [$contents, $report] = $this->pipe(['acme/a' => static function (SimpleXMLElement $psalmXml) use ($add_lib): void {
+            $add_lib($psalmXml);
+            dom_import_simplexml($psalmXml)->setAttribute('allConstantsGlobal', 'true');
         }], 'src');
         self::assertSame("Changed by acme/a\n", $report);
         self::assertStringContainsString('allConstantsGlobal="true"', $contents);
@@ -449,8 +449,8 @@ final class NewConfigTest extends TestCase
 
         [, $report] = $this->pipe([
             'acme/a' => self::ignore('node_modules'),
-            'acme/b' => static function (SimpleXMLElement $psalm): void {
-                foreach ($psalm->xpath('/*/*/*[@name]') ?: [] as $directory) {
+            'acme/b' => static function (SimpleXMLElement $psalmXml): void {
+                foreach ($psalmXml->xpath('/*/*/*[@name]') ?: [] as $directory) {
                     self::remove($directory);
                 }
             },

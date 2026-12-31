@@ -87,10 +87,10 @@ final class ConfigGuard
     /**
      * The directory given to `psalm --init` wins over what a plugin adds, which can't know it
      */
-    public function removeOtherPaths(SimpleXMLElement $psalm): void
+    public function removeOtherPaths(SimpleXMLElement $psalmXml): void
     {
         $source_dir = Path::makeAbsolute($this->source_dir ?? '/', $this->dir);
-        foreach ($psalm->xpath(self::SOURCES . '/..') ?: [] as $path) {
+        foreach ($psalmXml->xpath(self::SOURCES . '/..') ?: [] as $path) {
             if ($this->source_dir !== null
                 && !Path::isBasePath($source_dir, Path::makeAbsolute((string) $path['name'], $this->dir))
             ) {
@@ -246,9 +246,12 @@ final class ConfigGuard
      */
     private static function findRepeatedSection(string $contents): ?string
     {
-        $psalm = new SimpleXMLElement($contents);
-        $names = array_map(static fn(SimpleXMLElement $node): string => $node->getName(), $psalm->xpath('/*/*') ?: []);
-        $ignored = $psalm->xpath('/*/*/*[local-name()="ignoreFiles"][2]') ?: [];
+        $psalmXml = new SimpleXMLElement($contents);
+        $names = array_map(
+            static fn(SimpleXMLElement $node): string => $node->getName(),
+            $psalmXml->xpath('/*/*') ?: [],
+        );
+        $ignored = $psalmXml->xpath('/*/*/*[local-name()="ignoreFiles"][2]') ?: [];
 
         return $names === array_unique($names) && $ignored === []
             ? null

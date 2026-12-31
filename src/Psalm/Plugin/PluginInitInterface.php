@@ -18,8 +18,8 @@ interface PluginInitInterface extends PluginInterface
      * Called by `psalm --init` alone, before the plugin is used. Psalm keeps all the changes or, if they break the
      * config or hide a part of the project or security issues, none. Print what the user has to know.
      *
-     * @param SimpleXMLElement $psalm a copy of the config so far, with the changes of the plugins before this one
+     * @param SimpleXMLElement $psalmXml a copy of the config so far, with the changes of the plugins before this one
      * @param string $projectDir the absolute path of the directory the config is created in
      */
-    public function configureInit(SimpleXMLElement $psalm, string $projectDir): void;
+    public function configureInit(SimpleXMLElement $psalmXml, string $projectDir): void;
 }

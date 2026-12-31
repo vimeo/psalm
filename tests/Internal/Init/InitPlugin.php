@@ -20,11 +20,11 @@ final class InitPlugin implements PluginInitInterface
     public static array $hooks = [];
 
     #[Override]
-    public function configureInit(SimpleXMLElement $psalm, string $projectDir): void
+    public function configureInit(SimpleXMLElement $psalmXml, string $projectDir): void
     {
         $hook = array_shift(self::$hooks);
         if ($hook !== null) {
-            $hook($psalm, $projectDir);
+            $hook($psalmXml, $projectDir);
         }
     }
 }

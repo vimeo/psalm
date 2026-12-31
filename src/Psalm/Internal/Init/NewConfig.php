@@ -146,18 +146,18 @@ final class NewConfig
         string $dir,
         ConfigGuard $guard,
     ): ?string {
-        $psalm = new SimpleXMLElement($contents);
-        $before = $psalm->asXML();
+        $psalmXml = new SimpleXMLElement($contents);
+        $before = $psalmXml->asXML();
         ErrorHandler::runProjectCode(
             'the plugin ' . $class . ' was changing the new config',
-            static function () use ($plugin, $psalm, $dir): void {
-                $plugin->configureInit($psalm, $dir);
+            static function () use ($plugin, $psalmXml, $dir): void {
+                $plugin->configureInit($psalmXml, $dir);
             },
         );
 
-        $guard->removeOtherPaths($psalm);
+        $guard->removeOtherPaths($psalmXml);
 
-        return $psalm->asXML() === $before ? null : self::format($psalm);
+        return $psalmXml->asXML() === $before ? null : self::format($psalmXml);
     }
 
     /**
@@ -166,11 +166,11 @@ final class NewConfig
      */
     private static function enable(string $contents, string $class): string
     {
-        $psalm = new SimpleXMLElement($contents);
-        $plugins = $psalm->plugins ?? $psalm->addChild('plugins');
+        $psalmXml = new SimpleXMLElement($contents);
+        $plugins = $psalmXml->plugins ?? $psalmXml->addChild('plugins');
         $plugins?->addChild('pluginClass')?->addAttribute('class', $class);
 
-        return self::format($psalm);
+        return self::format($psalmXml);
     }
 
     /**
@@ -178,13 +178,13 @@ final class NewConfig
      *
      * @return non-empty-string
      */
-    private static function format(SimpleXMLElement $psalm): string
+    private static function format(SimpleXMLElement $psalmXml): string
     {
         $document = new DOMDocument();
         $document->preserveWhiteSpace = false;
         $document->formatOutput = true;
         /** @var non-empty-string */
-        $xml = preg_replace('~>\s+</~', '></', (string) $psalm->asXML());
+        $xml = preg_replace('~>\s+</~', '></', (string) $psalmXml->asXML());
         $document->loadXML($xml);
         // names stay readable
         $document->encoding = 'UTF-8';
