@@ -60,7 +60,6 @@ use function chdir;
 use function count;
 use function defined;
 use function dirname;
-use function escapeshellarg;
 use function extension_loaded;
 use function file_exists;
 use function file_get_contents;
@@ -225,7 +224,7 @@ final class Psalm
         ErrorHandler::install($argv);
 
         $overlay_mode = OverlayExitGuard::installIfRequested($argv);
-        // overlay paths are relative to where psalm was started, before it changes to the project root
+        // where psalm was started, before it changes to the project root: overlay paths are relative to it
         $overlay_cwd = (string) getcwd();
 
         $args = array_slice($argv, 1);
@@ -627,7 +626,8 @@ final class Psalm
             ErrorHandler::setNoteOfUnfinishedRun(
                 'No config was written: the analysis that picks the errorLevel did not finish.' . PHP_EOL
                     . 'To write one without analyzing the project, run: '
-                    . self::getInitCommandWithLevel($options, $init_source_dir),
+                    . CliUtils::getCommand($argv[0] ?? '', $overlay_cwd)
+                    . self::getInitArgumentsWithLevel($options, $init_source_dir),
             );
         }
 
@@ -1352,11 +1352,11 @@ final class Psalm
     }
 
     /**
-     * The --init of this run, for a POSIX shell or cmd.exe, with a level: it needs no analysis
+     * The arguments of this --init with a level, which needs no analysis
      *
      * @psalm-pure
      */
-    private static function getInitCommandWithLevel(array $options, ?string $source_dir): string
+    private static function getInitArgumentsWithLevel(array $options, ?string $source_dir): string
     {
         $is_like_an_option = $source_dir !== null && str_starts_with($source_dir, '-');
         $args = [
@@ -1367,10 +1367,7 @@ final class Psalm
             ...($is_like_an_option ? ['--', $source_dir] : []),
         ];
 
-        return 'psalm --init ' . implode(' ', array_map(
-            static fn(string $arg): string => preg_match('~^[\w=:,./-]+\z~', $arg) ? $arg : escapeshellarg($arg),
-            $args,
-        ));
+        return ' --init ' . implode(' ', array_map(CliUtils::escapeArgument(...), $args));
     }
 
     private static function autoGenerateConfig(

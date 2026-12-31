@@ -30,6 +30,7 @@ use function tempnam;
 use function unlink;
 
 use const DIRECTORY_SEPARATOR;
+use const PATH_SEPARATOR;
 use const STDOUT;
 
 final class CliUtilsTest extends TestCase
@@ -545,6 +546,34 @@ final class CliUtilsTest extends TestCase
         self::assertSame($expected, CliUtils::getFixedPhpVersion($php_version_id));
     }
 
+    #[DataProvider('provideStartedScripts')]
+    public function testCommandThatStartsPsalmAgain(string $script, string $expected): void
+    {
+        if (DIRECTORY_SEPARATOR === '\\') {
+            $this->markTestSkipped('The paths are those of a POSIX shell');
+        }
+
+        $this->withEnv(
+            ['PATH' => '/project/vendor/bin' . PATH_SEPARATOR . '/global/bin'],
+            fn() => $this->assertSame($expected, CliUtils::getCommand($script, '/project')),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function provideStartedScripts(): iterable
+    {
+        yield 'as typed' => ['./vendor/bin/psalm', './vendor/bin/psalm'];
+        yield 'as typed outside the project' => ['../tools/vendor/bin/psalm', '../tools/vendor/bin/psalm'];
+        // Composer adds vendor/bin to the PATH of its scripts only
+        yield 'by a script of Composer' => ['/project/vendor/bin/psalm', 'vendor/bin/psalm'];
+        yield 'a global installation in the PATH' => ['/global/bin/psalm', 'psalm'];
+        yield 'an installation elsewhere' => ['/other tools/psalm', "'/other tools/psalm'"];
+        yield 'a phar given to php' => ['psalm.phar', 'php psalm.phar'];
+    }
+
     #[DataProvider('provideVendorDirs')]
     public function testVendorDir(?string $composer_json, string|false $variable, string $expected): void
     {
@@ -667,8 +696,7 @@ final class CliUtilsTest extends TestCase
      */
     private function withEnv(array $env, callable $test): void
     {
-        $names = array_keys(self::agentEnvVarsToUnset());
-        $names[] = 'TERM';
+        $names = array_keys(self::agentEnvVarsToUnset() + ['TERM' => false] + $env);
 
         $saved = [];
         foreach ($names as $name) {

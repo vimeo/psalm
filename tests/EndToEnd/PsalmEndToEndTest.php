@@ -6,6 +6,7 @@ namespace Psalm\Tests\EndToEnd;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhp;
+use Psalm\Internal\CliUtils;
 use Psalm\Tests\TemporaryDirectory;
 use Symfony\Component\Process\Process;
 
@@ -878,7 +879,8 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame($exit_code, $process->getExitCode(), $error_output);
         $this->assertStringContainsString($cause, $error_output);
         $this->assertSame(1, substr_count($error_output, 'No config was written'), $error_output);
-        $this->assertStringEndsWith('run: psalm --init --error-level=4' . PHP_EOL, $error_output);
+        $command = CliUtils::getCommand($this->psalm, $project_dir);
+        $this->assertStringEndsWith('run: ' . $command . ' --init --error-level=4' . PHP_EOL, $error_output);
         $this->assertFileDoesNotExist($project_dir . '/psalm.xml');
     }
 
@@ -927,7 +929,11 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
         $this->assertSame(1, $process->getExitCode(), $process->getErrorOutput());
         $this->assertSame('old', file_get_contents($project_dir . '/psalm.xml'));
-        $this->assertStringEndsWith('run: psalm ' . $suggested_arguments . PHP_EOL, $process->getErrorOutput());
+        $command = CliUtils::getCommand($this->psalm, $project_dir);
+        $this->assertStringEndsWith(
+            'run: ' . $command . ' ' . $suggested_arguments . PHP_EOL,
+            $process->getErrorOutput(),
+        );
 
         $init = Process::fromShellCommandline(
             escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($this->psalm) . ' ' . $suggested_arguments,
