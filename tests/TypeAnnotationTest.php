@@ -2972,6 +2972,7 @@ final class TypeAnnotationTest extends TestCase
                      * @psalm-type Wrapped = Price
                      * @psalm-type Maybe = Price|array{amount: int}
                      * @psalm-type Same<T> = T
+                     * @psalm-type Bound<T of Price> = T
                      */
                     final class Product {}
 
@@ -3001,7 +3002,13 @@ final class TypeAnnotationTest extends TestCase
                      * @psalm-import-type Same from Product
                      * @implements Box<key-of<Same<Price>>>
                      */
-                    final class SameBox implements Box {}',
+                    final class SameBox implements Box {}
+
+                    /**
+                     * @psalm-import-type Bound from Product
+                     * @implements Box<key-of<Bound>>
+                     */
+                    final class BoundBox implements Box {}',
                 'assertions' => [],
                 'ignored_issues' => ['InvalidTypeImport'],
             ],
@@ -3025,6 +3032,22 @@ final class TypeAnnotationTest extends TestCase
                             }
                         }
 
+                        /**
+                         * @template T of Price
+                         * @param list<T> $prices
+                         * @psalm-assert !T $value
+                         */
+                        public function isNoneOf(mixed $value, array $prices): void {
+                            if (in_array($value, $prices, true)) {
+                                throw new Exception();
+                            }
+                        }
+
+                        /** @psalm-assert-if-true Price["amount"] $value */
+                        public function isTheAmount(mixed $value): bool {
+                            return is_array($value);
+                        }
+
                         /** @psalm-assert-if-true Price $value */
                         public function is(mixed $value): bool {
                             return is_array($value);
@@ -3044,6 +3067,7 @@ final class TypeAnnotationTest extends TestCase
                     function f(Checks $checks, int|array $value): int {
                         $checks->isNot($value);
                         $checks->isNoAmount($value);
+                        $checks->isNoneOf($value, []);
 
                         return is_int($value) ? $value : 0;
                     }
@@ -3054,6 +3078,10 @@ final class TypeAnnotationTest extends TestCase
                         }
 
                         return "price";
+                    }
+
+                    function i(Checks $checks, int|string $value): int {
+                        return $checks->isTheAmount($value) ? 0 : strlen((string) $value);
                     }
 
                     function h(Checks $checks, int|string $value): int {
