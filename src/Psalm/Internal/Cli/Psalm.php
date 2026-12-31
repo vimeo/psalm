@@ -288,6 +288,11 @@ final class Psalm
             exit(1);
         }
 
+        if (isset($options['f'], $options['i'])) {
+            fwrite(STDERR, '-f cannot be combined with --init, which analyzes the whole project' . PHP_EOL);
+            exit(1);
+        }
+
         if (array_key_exists('h', $options)) {
             echo self::getHelpText();
             exit;
@@ -402,7 +407,11 @@ final class Psalm
             $config->min_type_coverage = null;
         }
 
-        $paths_to_check = CliUtils::getPathsToCheck($options['f'] ?? null, !$overlay_mode);
+        // the arguments of --init are its source directory and level: checking them as paths would skip the checks
+        // that need the whole project, and `.` would analyze vendor/
+        $paths_to_check = isset($options['i'])
+            ? null
+            : CliUtils::getPathsToCheck($options['f'] ?? null, !$overlay_mode);
 
         if ($overlay_mode && $paths_to_check !== null) {
             OverlayExitGuard::fail(

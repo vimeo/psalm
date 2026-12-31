@@ -641,6 +641,38 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
     /**
      * @param list<string> $args
      */
+    #[DataProvider('provideInitSourceDirectories')]
+    public function testInitAnalyzesTheProjectFilesOfTheConfigItWrites(string $cwd, array $args): void
+    {
+        $project_dir = self::createNestedProject('return $loader;');
+        file_put_contents($project_dir . '/vendor/dependency.php', "<?php\n");
+        file_put_contents($project_dir . '/src/a.php', "<?php\n");
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, ...$args, '--debug', '--no-cache'],
+            self::$tmpDir . $cwd,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertStringContainsString(DIRECTORY_SEPARATOR . 'a.php', $process->getErrorOutput());
+        $this->assertDoesNotMatchRegularExpression('/^Analyzing .*dependency\.php$/m', $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideInitSourceDirectories(): iterable
+    {
+        yield 'the project itself' => ['/src/project', ['--init', '.']];
+        yield 'relative to --root' => ['/src', ['--root=project', '--init', 'src']];
+    }
+
+    /**
+     * @param list<string> $args
+     */
     #[DataProvider('provideInvalidInitArguments')]
     public function testInitRejectsInvalidArguments(array $args, string $message): void
     {
@@ -679,6 +711,10 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             '--init takes no value: use psalm --init [source_dir] [--error-level=LEVEL]',
         ];
         yield 'force without init' => [['--force'], '--force needs --init'];
+        yield 'a file to check' => [
+            ['--init', '-f', 'src/FileWithErrors.php'],
+            '-f cannot be combined with --init, which analyzes the whole project',
+        ];
         yield 'two roots' => [
             ['--init', '--error-level=3', '--root=src', '--root=src'],
             'Only one --root can be given',

@@ -558,10 +558,57 @@ final class FunctionCallTest extends TestCase
                 'code' => '<?php
                     $accented = strtolower("ÄRGER");',
                 'assertions' => [
-                    '$accented===' => 'non-empty-lowercase-string',
+                    '$accented===' => 'lowercase-string&non-falsy-string',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'strtolowerOfANonFalsyStringIsNonFalsy' => [
+                'code' => '<?php
+                    /**
+                     * @param non-falsy-string $non_falsy
+                     * @param non-empty-string $non_empty
+                     */
+                    function f(string $non_falsy, string $non_empty, string $any): void {
+                        $from_non_falsy = strtolower($non_falsy);
+                        /** @psalm-check-type-exact $from_non_falsy = lowercase-string&non-falsy-string */
+                        $from_non_empty = strtolower($non_empty);
+                        /** @psalm-check-type-exact $from_non_empty = non-empty-lowercase-string */
+                        $from_any = strtolower($any);
+                        /** @psalm-check-type-exact $from_any = lowercase-string */
+                    }',
+            ],
+            'mb_strtolowerOfANonFalsyStringIsNonFalsy' => [
+                'code' => '<?php
+                    /**
+                     * @param non-falsy-string $non_falsy
+                     * @param non-empty-string $non_empty
+                     */
+                    function f(string $non_falsy, string $non_empty): void {
+                        $from_non_falsy = mb_strtolower($non_falsy);
+                        /** @psalm-check-type-exact $from_non_falsy = lowercase-string&non-falsy-string */
+                        $from_non_empty = mb_strtolower($non_empty);
+                        /** @psalm-check-type-exact $from_non_empty = non-empty-lowercase-string */
+                    }',
+            ],
+            'trimKeepsALowercaseStringOrAClassString' => [
+                'code' => '<?php
+                    /**
+                     * @param non-falsy-string $name
+                     * @param class-string $class
+                     */
+                    function f(string $name, string $class, string $any): void {
+                        $both = trim(strtolower($name));
+                        /** @psalm-check-type-exact $both = lowercase-string */
+                        $left = ltrim(strtolower($name), "\\\\");
+                        /** @psalm-check-type-exact $left = lowercase-string */
+                        $class_name = ltrim($class, "\\\\");
+                        /** @psalm-check-type-exact $class_name = class-string */
+                        $trimmed_class = trim($class);
+                        /** @psalm-check-type-exact $trimmed_class = string */
+                        $trimmed = trim($any);
+                        /** @psalm-check-type-exact $trimmed = string */
+                    }',
             ],
             'negatedArrayIsListKeepsAnArrayThatMayBeAList' => [
                 'code' => '<?php
@@ -7337,6 +7384,20 @@ final class FunctionCallTest extends TestCase
                     '$named===' => 'array{0: non-empty-string, 1: non-empty-string|null, x: non-empty-string|null}',
                 ],
             ],
+            'pregMatchGroupsAfterAnExitWhereItDoesNotReturnOne' => [
+                'code' => '<?php
+                    $s = (string) getenv("S");
+
+                    if (preg_match("/\\A0*([0-9]+)(?:\\.([0-9]{1,2})0{0,4})?\\z/", $s, $sum, PREG_UNMATCHED_AS_NULL) !== 1) {
+                        exit;
+                    }
+                    [, $rubles, $kopecks] = $sum;',
+                'assertions' => [
+                    '$sum===' => 'list{non-empty-string, non-empty-string, non-empty-string|null}',
+                    '$rubles===' => 'non-empty-string',
+                    '$kopecks===' => 'non-empty-string|null',
+                ],
+            ],
             'pregMatchOptionalGroupThatCanBeEmptyIsAlwaysThere' => [
                 'code' => '<?php
                     function more(string $post): string {
@@ -8819,10 +8880,10 @@ final class FunctionCallTest extends TestCase
                     }
                 ',
                 'assertions' => [
-                    '$d===' => 'non-empty-lowercase-string',
+                    '$d===' => 'lowercase-string&non-falsy-string',
                     '$e===' => 'non-empty-lowercase-string',
                     '$f===' => 'lowercase-string',
-                    '$g===' => 'non-empty-lowercase-string',
+                    '$g===' => 'lowercase-string&non-falsy-string',
                 ],
             ],
             'count_charsProducesArrayOrString' => [
@@ -9810,6 +9871,112 @@ final class FunctionCallTest extends TestCase
 
                         return lookup($name);
                     }',
+            ],
+            'pureFunctionCalledInATraitWithAnObjectOfOneClassIsNotRemembered' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?int $n = null;
+                    }
+
+                    /** @psalm-pure */
+                    function lookup(Box|string $v): ?int {
+                        return $v instanceof Box ? null : 1;
+                    }
+
+                    trait T {
+                        public function run(): void {
+                            $v = $this->data();
+
+                            if (lookup($v) === null) {
+                                return;
+                            }
+
+                            $this->change($v);
+
+                            if (lookup($v) === null) {
+                                echo "changed";
+                            }
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        private function data(): string {
+                            return "a";
+                        }
+
+                        private function change(string &$v): void {
+                            $v .= "b";
+                        }
+                    }
+
+                    final class B {
+                        use T;
+
+                        private function data(): Box {
+                            return new Box();
+                        }
+
+                        private function change(Box $box): void {
+                            $box->n = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'pureFunctionCalledInALoopConditionOfATraitWithAnObjectOfOneClassIsNotRemembered' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?int $n = null;
+                    }
+
+                    /** @psalm-pure */
+                    function lookup(Box|string $v): ?int {
+                        return $v instanceof Box ? null : 1;
+                    }
+
+                    trait T {
+                        public function run(): void {
+                            $v = $this->data();
+
+                            while (lookup($v) === null) {
+                                $this->change($v);
+
+                                if (lookup($v) === null) {
+                                    echo "still";
+                                }
+                            }
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        private function data(): string {
+                            return "a";
+                        }
+
+                        private function change(string &$v): void {
+                            $v .= "b";
+                        }
+                    }
+
+                    final class B {
+                        use T;
+
+                        private function data(): Box {
+                            return new Box();
+                        }
+
+                        private function change(Box $box): void {
+                            $box->n = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'builtinCalledWithVariablesRemembersWhatTheConditionTold' => [
                 'code' => '<?php

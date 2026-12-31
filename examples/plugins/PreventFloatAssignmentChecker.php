@@ -16,8 +16,6 @@ final class PreventFloatAssignmentChecker implements AfterExpressionAnalysisInte
 {
     /**
      * Called after an expression has been checked
-     *
-     * @return null
      */
     #[\Override]
     public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
