@@ -4301,15 +4301,20 @@ final class Config
      *
      * @internal
      */
-    public function reportUserStubDocblockIssues(Codebase $codebase): void
+    public function reportUserStubIssues(Codebase $codebase): void
     {
         $file_paths = array_keys($this->user_stub_paths);
 
         self::reportStubDocblockIssues($codebase, $file_paths);
 
         foreach ($file_paths as $file_path) {
-            // docblock issues are stored, but parse errors are only reported while the statements are read
-            $codebase->getStatementsForFile($file_path);
+            // a plugin may add a stub that doesn't exist, which the scan skips
+            if ($codebase->file_provider->fileExists($file_path)
+                && !$codebase->file_provider->isDirectory($file_path)
+            ) {
+                // docblock issues are stored, but parse errors are only reported while the statements are read
+                $codebase->getStatementsForFile($file_path);
+            }
         }
     }
 

@@ -6222,6 +6222,8 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, $context);
 
         $this->assertArrayHasKey('$length', $context->vars_in_scope);
+
+        $config->reportUserStubIssues($this->project_analyzer->getCodebase());
     }
 
     /**
