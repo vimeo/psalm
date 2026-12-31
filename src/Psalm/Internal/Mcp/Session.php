@@ -1147,7 +1147,7 @@ final class Session
         IssueBuffer::recordAcceptedIssueFiles();
 
         $this->codebase->reloadFiles($this->project_analyzer, [...$file_paths, ...$rescanned]);
-        $this->config->reportUserStubDocblockIssues($this->codebase);
+        $this->config->reportUserStubIssues($this->codebase);
         $this->config->eventDispatcher->dispatchAfterCodebasePopulated(
             new AfterCodebasePopulatedEvent($this->codebase),
         );
