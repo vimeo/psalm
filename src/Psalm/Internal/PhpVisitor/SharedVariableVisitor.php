@@ -12,6 +12,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 
+use function in_array;
 use function is_string;
 
 /**
@@ -39,6 +40,18 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
      * How many functions with their own copy of the variable the current node is in: they use it, but don't write it
      */
     private int $copy_depth = 0;
+
+    /**
+     * The copy_depth at which a copy was written: it no longer holds the value of the variable
+     */
+    private ?int $written_copy_depth = null;
+
+    /**
+     * Where the operands of `unset()` start: `unset($x['k'])` is no error on null
+     *
+     * @var list<int>
+     */
+    private array $unset_starts = [];
 
     /**
      * Where the variable is first used in a way that is an error on null
@@ -198,23 +211,36 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
             ++$this->repeated_depth;
         }
 
+        if ($node instanceof Stmt\Unset_) {
+            foreach ($node->vars as $var) {
+                $this->unset_starts[] = $var->getStartFilePos();
+            }
+        }
+
         $used = match (true) {
             $node instanceof Expr\FuncCall => $node->name,
-            $node instanceof Expr\MethodCall,
-            $node instanceof Expr\PropertyFetch,
-            $node instanceof Expr\ArrayDimFetch => $node->var,
+            $node instanceof Expr\MethodCall, $node instanceof Expr\PropertyFetch => $node->var,
+            $node instanceof Expr\ArrayDimFetch => in_array($node->getStartFilePos(), $this->unset_starts, true)
+                ? null
+                : $node->var,
             $node instanceof Expr\StaticPropertyFetch => $node->class,
             $node instanceof Stmt\Foreach_, $node instanceof Expr\Clone_ => $node->expr,
             default => null,
         };
 
-        if ($used instanceof Expr\Variable && $used->name === $this->var_name) {
+        if ($this->written_copy_depth === null
+            && $used instanceof Expr\Variable
+            && $used->name === $this->var_name
+        ) {
             $this->first_use ??= $node->getStartFilePos();
         }
 
-        if ($this->copy_depth === 0
-            && ($this->isReferenceTo($node)
-                || ($this->isWrite($node) && ($this->repeated_depth > 0 || $this->runsAfterTheClosureIsMade($node))))
+        if ($this->copy_depth > 0) {
+            if ($this->isWrite($node)) {
+                $this->written_copy_depth ??= $this->copy_depth;
+            }
+        } elseif ($this->isReferenceTo($node)
+            || ($this->isWrite($node) && ($this->repeated_depth > 0 || $this->runsAfterTheClosureIsMade($node)))
         ) {
             $this->writes[] = $node;
         }
@@ -229,6 +255,10 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
     public function leaveNode(PhpParser\Node $node): ?int
     {
         if ($this->hasCopy($node)) {
+            if ($this->written_copy_depth === $this->copy_depth) {
+                $this->written_copy_depth = null;
+            }
+
             --$this->copy_depth;
         }
 

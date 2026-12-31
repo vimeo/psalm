@@ -3749,6 +3749,75 @@ final class ClosureTest extends TestCase
                         echo $add();
                     }',
             ],
+            'nullCapturedByRefWhoseOffsetTheClosureUnsetsDoesNotBecomeMixed' => [
+                'code' => '<?php
+                    final class Foo {
+                        /** @return array<string, string> */
+                        public function all(): array {
+                            return ["a" => "b"];
+                        }
+                    }
+
+                    function f(Foo $foo): void {
+                        $a = null;
+                        $run = function () use (&$a): ?array {
+                            unset($a["k"], $a["j"]);
+
+                            return $a;
+                        };
+                        $a = $foo->all();
+                        $run();
+                    }',
+            ],
+            'nullCapturedByRefWhoseOffsetACallInTheClosureFillsDoesNotBecomeMixed' => [
+                'code' => '<?php
+                    final class Foo {
+                        /** @return array<string, array<string>> */
+                        public function all(): array {
+                            return [];
+                        }
+                    }
+
+                    function f(Foo $foo, string $s): void {
+                        $a = null;
+                        $run = function () use (&$a, $s): void {
+                            preg_match("/x/", $s, $a["m"]);
+                        };
+                        $a = $foo->all();
+                        $run();
+                    }',
+            ],
+            'nullCapturedByRefWhoseCopyIsWrittenBeforeItIsUsedDoesNotBecomeMixed' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    /** @param list<Foo> $list */
+                    function f(Foo $foo, array $list): void {
+                        $a = null;
+                        $run = function () use (&$a, $foo, $list): ?string {
+                            $assigned = function () use ($a, $foo): string {
+                                $a = $foo;
+
+                                return $a->name();
+                            };
+                            $iterated = function () use ($a, $list): void {
+                                foreach ($list as $a) {
+                                    echo $a->name();
+                                }
+                            };
+                            $iterated();
+                            echo $assigned();
+
+                            return $a;
+                        };
+                        $a = $foo->name();
+                        echo $run() ?? "";
+                    }',
+            ],
             'nullCapturedByRefThatTheClosureFillsItselfDoesNotBecomeMixed' => [
                 'code' => '<?php
                     function load(): string {
@@ -8454,6 +8523,27 @@ final class ClosureTest extends TestCase
                         $run();
                     }',
                 'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:38',
+            ],
+            'nullCapturedByRefThenAssignedHasAMethodCalledAfterACopyIsWritten' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    function f(): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            $copy = fn(): Foo => $a = new Foo();
+                            echo $copy()->name();
+                            $items = ["a" => 1];
+                            unset($items[$a->name()]);
+                        };
+                        $a = new Foo();
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:46',
             ],
             'nullCapturedByRefOnlyAssignedInTheCopyOfAFunctionHasAMethodCalled' => [
                 'code' => '<?php
