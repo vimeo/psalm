@@ -610,7 +610,11 @@ final class ClassLikeNodeScanner
             }
 
             $storage->sealed_properties = $docblock_info->sealed_properties ?? $storage->sealed_properties;
+            $storage->explicitly_sealed_properties = $docblock_info->explicitly_sealed_properties
+                || ($storage->explicitly_sealed_properties && $docblock_info->sealed_properties !== false);
             $storage->sealed_methods = $docblock_info->sealed_methods ?? $storage->sealed_methods;
+            $storage->explicitly_sealed_methods = $docblock_info->explicitly_sealed_methods
+                || ($storage->explicitly_sealed_methods && $docblock_info->sealed_methods !== false);
 
             if ($docblock_info->inheritors) {
                 try {

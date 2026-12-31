@@ -6116,6 +6116,64 @@ final class MagicMethodAnnotationTest extends TestCase
                     B::foo();',
                 'error_message' => 'UndefinedMagicMethod',
             ],
+            'sealMethodsOfAClassWinsOverItsUnsealedParent' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-methods */
+                    class Proxy {
+                        public function __call(string $_name, array $_arguments): void {}
+                    }
+
+                    /** @psalm-seal-methods */
+                    final class Strict extends Proxy {}
+
+                    (new Strict())->typo();',
+                'error_message' => 'UndefinedMagicMethod',
+            ],
+            'sealMethodsOfAnInterfaceWinsOverItsUnsealedParent' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-methods */
+                    interface Proxy {
+                        public function __call(string $_name, array $_arguments): void;
+                    }
+
+                    /** @psalm-seal-methods */
+                    interface Strict extends Proxy {}
+
+                    function call(Strict $strict): void {
+                        $strict->typo();
+                    }',
+                'error_message' => 'UndefinedMagicMethod',
+            ],
+            'sealMethodsOfAClassWinsOverAnUnsealedTrait' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-methods */
+                    trait Proxy {
+                        public function __call(string $_name, array $_arguments): void {}
+                    }
+
+                    /** @psalm-seal-methods */
+                    final class Strict {
+                        use Proxy;
+                    }
+
+                    (new Strict())->typo();',
+                'error_message' => 'UndefinedMagicMethod',
+            ],
+            'childOfAnExplicitlySealedClassInheritsSealedMethods' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-methods */
+                    class Proxy {
+                        public function __call(string $_name, array $_arguments): void {}
+                    }
+
+                    /** @psalm-seal-methods */
+                    class Strict extends Proxy {}
+
+                    final class StrictChild extends Strict {}
+
+                    (new StrictChild())->typo();',
+                'error_message' => 'UndefinedMagicMethod',
+            ],
             'lonelyMethod' => [
                 'code' => '<?php
                     /**

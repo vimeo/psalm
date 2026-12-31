@@ -2395,6 +2395,23 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'propertyTagOfAChildOfAnUnsealedClassDoesNotSealIt' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    class OpenParent {
+                        public function __get(string $name): mixed { return $name; }
+                    }
+                    /** @property int $known */
+                    class Child extends OpenParent {}
+
+                    /** @psalm-suppress MixedAssignment */
+                    $value = (new Child())->anything;',
+                'assertions' => [
+                    '$value' => 'mixed',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             /**
              * With a magic setter and no annotations specifying properties or types, we can
              * set anything we want on any variable name. The magic setter is trusted to figure
@@ -4361,6 +4378,22 @@ final class MagicPropertyTest extends TestCase
                     }
 
                     echo (new OrganizationObject)->errors;',
+                'error_message' => 'UndefinedMagicPropertyFetch',
+            ],
+            'sealPropertiesOfAClassWinsOverItsUnsealedParent' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    class Proxy {
+                        public function __get(string $_name): string
+                        {
+                            return "";
+                        }
+                    }
+
+                    /** @psalm-seal-properties */
+                    final class Strict extends Proxy {}
+
+                    echo (new Strict())->typo;',
                 'error_message' => 'UndefinedMagicPropertyFetch',
             ],
             'invalidPropertyFetchWithNullCoalesce' => [
