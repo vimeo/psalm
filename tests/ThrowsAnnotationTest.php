@@ -648,7 +648,10 @@ final class ThrowsAnnotationTest extends TestCase
         $this->testConfig->setCustomErrorLevel('MissingDependency', Config::REPORT_SUPPRESS);
 
         $this->assertSame(
-            ['InvalidThrow 13: Class supplied for @throws NotThrowable does not implement Throwable'],
+            [
+                'InvalidThrow 13: Class supplied for @throws NotThrowable does not implement Throwable',
+                'InvalidThrow 17: Class supplied for @throws NotThrowable&Failure does not implement Throwable',
+            ],
             $this->analyzeThrows('<?php
                 class EngineException extends Vendor\BuildException {}
 
@@ -663,7 +666,12 @@ final class ThrowsAnnotationTest extends TestCase
                 /**
                  * @throws NotThrowable
                  */
-                function run(): void {}'),
+                function run(): void {}
+
+                /** @throws NotThrowable&Failure */
+                function runAll(): void {}
+
+                interface Failure extends Vendor\Failure {}'),
         );
     }
 
