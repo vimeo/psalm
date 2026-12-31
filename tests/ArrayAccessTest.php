@@ -6717,6 +6717,23 @@ final class ArrayAccessTest extends TestCase
                     '$third===' => 'non-empty-string',
                 ],
             ],
+            'templateOffsetOfAStringThatHoldsAnInt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of decimal-int-string
+                     * @param T $digits
+                     */
+                    function f(string $s, string $digits): string {
+                        return $s[$digits];
+                    }',
+            ],
+            'offsetOfAStringOrAListThatHoldsAnInt' => [
+                'code' => '<?php
+                    /** @param list<string>|string $s */
+                    function f($s): string {
+                        return $s["1"];
+                    }',
+            ],
             'shortLiteralStringReadAtARandomOffsetIsAString' => [
                 'code' => '<?php
                     function octalDigit(): string {
@@ -9900,6 +9917,33 @@ final class ArrayAccessTest extends TestCase
                         return $s[$n];
                     }',
                 'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'templateOfNumericStringMayNotBeAnOffsetOfAString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of numeric-string
+                     * @param T $n
+                     */
+                    function f(string $s, string $n): string {
+                        return $s[$n];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'oneOfTheStringsHoldsNoInt' => [
+                'code' => '<?php
+                    /** @param "1"|"x" $offset */
+                    function f(string $s, string $offset): string {
+                        return $s[$offset];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'stringHoldingAnIntReadFromAnEmptyArrayOrAString' => [
+                'code' => '<?php
+                    /** @param array{}|string $s */
+                    function f($s): string {
+                        return $s["1"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
             'floatStringIsNotAnOffsetOfAString' => [
                 'code' => '<?php

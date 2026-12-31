@@ -2147,9 +2147,8 @@ final class ArrayFetchAnalyzer
      */
     private static function hasOffsetsOutsideArrays(Codebase $codebase, Union $array_type, Union $offset_type): bool
     {
-        $offset_type = self::replaceTemplatesWithBounds($offset_type);
-
         // the offsets of a string are integers
+        $offset_type = self::getOffsetOfStringAsInt($offset_type);
         $may_be_in_string = $offset_type->hasInt() || $offset_type->hasMixed();
 
         return array_any(
@@ -4036,7 +4035,7 @@ final class ArrayFetchAnalyzer
     {
         $offset_types = [];
 
-        foreach ($offset_type->getAtomicTypes() as $atomic_type) {
+        foreach (self::replaceTemplatesWithBounds($offset_type)->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TLiteralString
                 && is_numeric($atomic_type->value)
                 && is_int(+$atomic_type->value)
