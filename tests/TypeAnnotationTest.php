@@ -3618,6 +3618,19 @@ final class TypeAnnotationTest extends TestCase
                     }',
                 'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:44',
             ],
+            'typeAliasThatNamesItselfThroughAnImportFromSelf' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type Row = array{kids: list<Line>}
+                     * @psalm-import-type Row from self as Line
+                     */
+                    final class Rows {
+                        /** @param Row $row */
+                        public function read(array $row): void {}
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:43 - Docblock-defined class, interface or enum named self does not exist',
+            ],
             'typeAliasImportedFromCallableWithoutNamespace' => [
                 'code' => '<?php
                     /** @psalm-import-type Price from callable */
@@ -3932,6 +3945,22 @@ final class TypeAnnotationTest extends TestCase
                     . 'somefile.php:2:44 - Type alias Line imported from Importing is not defined on the source class',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'typeAliasImportedFromAClassThatImportsItFromAnImportCycle' => [
+                'code' => '<?php
+                    /** @psalm-import-type Row from Importing */
+                    final class Reader {}
+
+                    /** @psalm-import-type Row from First */
+                    final class Importing {}
+
+                    /** @psalm-import-type Row from Second */
+                    final class First {}
+
+                    /** @psalm-import-type Row from First */
+                    final class Second {}',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:2:44 - Type alias Row imported from Importing is circular',
             ],
             'typeAliasesThatAClassImportsFromItselfInACycle' => [
                 'code' => '<?php

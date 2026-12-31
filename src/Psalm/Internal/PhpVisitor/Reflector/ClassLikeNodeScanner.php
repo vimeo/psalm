@@ -1461,7 +1461,17 @@ final class ClassLikeNodeScanner
             );
         }
 
-        $classlike_storage->type_aliases = $converted_aliases + $classlike_storage->type_aliases;
+        $imports = [];
+
+        foreach ($this->type_aliases as $alias_name => $type_alias) {
+            // a recursive alias of the class itself is no import, and has no line
+            if ($type_alias instanceof LinkableTypeAlias && $type_alias->line_number !== 0) {
+                $import = new TTypeAlias($type_alias->declaring_fq_classlike_name, $type_alias->alias_name);
+                $imports[$alias_name] = new ClassTypeAlias([$import], import: $import);
+            }
+        }
+
+        $classlike_storage->type_aliases = $converted_aliases + $imports + $classlike_storage->type_aliases;
 
         return $classlike_storage;
     }
@@ -2662,7 +2672,6 @@ final class ClassLikeNodeScanner
     ): array {
         /** @var array<string, LinkableTypeAlias> $results */
         $results = [];
-        $passed_on = [];
 
         foreach ($imported_types as $import_type_entry) {
             $imported_type_data = $import_type_entry['parts'];
@@ -2732,20 +2741,7 @@ final class ClassLikeNodeScanner
                 $import_type_entry['end_offset'],
                 Type::getFQCLNFromString($as_alias_name, $this->aliases),
             );
-
-            // `self` is not a class to import from, and an alias the class imports from itself under the same name is
-            // the one it declares
-            if (strtolower($declaring_fq_classlike_name) !== 'self'
-                && ($as_alias_name !== $type_alias_name
-                    || strtolower($declaring_fq_classlike_name) !== strtolower($fq_classlike_name))
-            ) {
-                $import = new TTypeAlias($declaring_fq_classlike_name, $type_alias_name);
-                $passed_on[$as_alias_name] = new ClassTypeAlias([$import], import: $import);
-            }
         }
-
-        // the docblock next to the class is read first, and wins over those before it
-        $storage->type_aliases += $passed_on;
 
         return $results;
     }
