@@ -7924,8 +7924,13 @@ final class TaintTest extends TestCase
         array $suppressed_issues,
         array $expected_issues,
         array $expected_steps,
-        ?string $setting = null,
+        ?string $setting,
+        bool $track_unused_variables,
     ): void {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
         foreach ($suppressed_issues as $issue_type) {
             $this->testConfig->setCustomErrorLevel($issue_type, Config::REPORT_SUPPRESS);
         }
@@ -7939,6 +7944,9 @@ final class TaintTest extends TestCase
             $this->testConfig->addUnsuppressibleIssue('TaintedInput');
         } elseif ($setting === 'plugin') {
             $this->testConfig->eventDispatcher->registerClass((new class implements BeforeAddIssueInterface {
+                /**
+                 * @psalm-pure
+                 */
                 #[Override]
                 public static function beforeAddIssue(BeforeAddIssueEvent $event): ?bool
                 {
@@ -7963,7 +7971,7 @@ final class TaintTest extends TestCase
         Collector::start(null, []);
         try {
             $this->analyzeFile($file_path, new Context(), false);
-            $steps = array_column(Collector::finish(0, 0)['steps'], 'name');
+            $measurements = Collector::finish(0, 0);
         } finally {
             Collector::reset();
         }
@@ -7977,14 +7985,15 @@ final class TaintTest extends TestCase
         sort($issues);
 
         self::assertSame($expected_issues, $issues);
-        self::assertSame(
-            $expected_steps,
-            array_values(array_intersect($steps, ['taint.prepare.follow_secrets', 'taint.hardcoded_secrets'])),
-        );
+        self::assertNotNull($measurements);
+        self::assertSame($expected_steps, array_values(array_intersect(
+            array_column($measurements['steps'], 'name'),
+            ['taint.prepare.follow_secrets', 'taint.hardcoded_secrets', 'taint.prepare.mac_keys'],
+        )));
     }
 
     /**
-     * @return array<string, array{0: list<string>, 1: list<string>, 2: list<string>, 3?: string}>
+     * @return array<string, array{list<string>, list<string>, list<string>, string|null, bool}>
      * @psalm-pure
      */
     public static function providerDisabledSecretIssues(): array
@@ -7992,9 +8001,9 @@ final class TaintTest extends TestCase
         $both = ['TaintedHardcodedSecret', 'TaintedTimingComparison'];
         $secrets = ['TaintedHardcodedSecret:6', 'TaintedHardcodedSecret:7'];
         $all = [...$secrets, 'TaintedSystemSecret:8', 'TaintedTimingComparison:5'];
-        $steps = ['taint.prepare.follow_secrets', 'taint.hardcoded_secrets'];
+        $steps = ['taint.prepare.follow_secrets', 'taint.hardcoded_secrets', 'taint.prepare.mac_keys'];
 
-        return [
+        $cases = [
             'none' => [[], $all, $steps],
             'both' => [$both, ['TaintedSystemSecret:8'], []],
             'hardcodedSecrets' => [
@@ -8008,6 +8017,14 @@ final class TaintTest extends TestCase
             'bothUnsuppressible' => [$both, $all, $steps, 'unsuppressible'],
             'bothWithAPluginToldOfTheIssues' => [$both, ['TaintedSystemSecret:8'], $steps, 'plugin'],
         ];
+
+        $provider = [];
+        foreach ($cases as $name => $case) {
+            $provider[$name] = [$case[0], $case[1], $case[2], $case[3] ?? null, false];
+            $provider[$name . ' TrackingUnusedVariables'] = [$case[0], $case[1], $case[2], $case[3] ?? null, true];
+        }
+
+        return $provider;
     }
 
     #[DataProvider('providerTrackUnusedVariables')]

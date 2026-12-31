@@ -3314,6 +3314,9 @@ final class TaintFlowGraph extends DataFlowGraph
      * Before, it reports the strings written in the code the sinks of keys $key_sinks may be given, and finds the keys
      * of MACs, with one HardcodedSecretSearch: it is built for the first, and kept only for the second.
      *
+     * Skips the search of the strings and keys if TaintedHardcodedSecret is disabled (see Config::isIssueDisabled()),
+     * and does nothing but remove the paths if TaintedTimingComparison is too.
+     *
      * @param array<string, DataFlowNode> $key_sinks
      */
     private function connectTimingComparisons(Codebase $codebase, array $key_sinks): void
@@ -3325,6 +3328,7 @@ final class TaintFlowGraph extends DataFlowGraph
         $reports_hardcoded_secrets = !$codebase->config->isIssueDisabled('TaintedHardcodedSecret');
 
         if (!$reports_hardcoded_secrets && $codebase->config->isIssueDisabled('TaintedTimingComparison')) {
+            Perf\Collector::step('taint.prepare.secret_paths');
             $this->removePathsOfSecrets($reached, $leaving_paths_of_secrets);
             $this->comparison_paths = [];
             $this->hashes = [];
@@ -3370,23 +3374,24 @@ final class TaintFlowGraph extends DataFlowGraph
 
         // A plain hash compared with user input is a MAC if what it hashes has a string written in the code (see
         // HardcodedSecretSearch::findKeyOfMac()), whatever the time of the comparison
-        Perf\Collector::step('taint.prepare.mac_keys');
         $mac_keys = [];
-        $searched_hashes = $reports_hardcoded_secrets ? $compared_hashes : [];
-        foreach ($searched_hashes as $index => [$operand, $hash, $hash_id, $is_direct]) {
-            // a MAC is checked for equality, and compared itself, not as what a parameter or a property holds
-            if ($hash['data'] === null || !$is_direct || !isset($this->equality_operands[$operand])) {
-                continue;
-            }
-            $operand_node = $this->table->decode($operand, $this->comparison_operands[$operand]);
-            $found = $operand_node->code_location === null ? null : $this->getSecretSearch($codebase)->findKeyOfMac(
-                $hash_id,
-                $operand,
-                $operand_node->code_location,
-                array_keys($this->comparison_paths[$operand]),
-            );
-            if ($found !== null) {
-                $mac_keys[$index] = [$this->getFlowOfFound(...$found, to_id: $operand), $operand_node];
+        if ($reports_hardcoded_secrets) {
+            Perf\Collector::step('taint.prepare.mac_keys');
+            foreach ($compared_hashes as $index => [$operand, $hash, $hash_id, $is_direct]) {
+                // a MAC is checked for equality, and compared itself, not as what a parameter or a property holds
+                if ($hash['data'] === null || !$is_direct || !isset($this->equality_operands[$operand])) {
+                    continue;
+                }
+                $operand_node = $this->table->decode($operand, $this->comparison_operands[$operand]);
+                $found = $operand_node->code_location === null ? null : $this->getSecretSearch($codebase)->findKeyOfMac(
+                    $hash_id,
+                    $operand,
+                    $operand_node->code_location,
+                    array_keys($this->comparison_paths[$operand]),
+                );
+                if ($found !== null) {
+                    $mac_keys[$index] = [$this->getFlowOfFound(...$found, to_id: $operand), $operand_node];
+                }
             }
         }
 
