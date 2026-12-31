@@ -280,7 +280,7 @@ class FileAnalyzer extends SourceAnalyzer
         $event = new AfterFileAnalysisEvent($this, $this->context, $file_storage, $codebase, $stmts);
         $codebase->config->eventDispatcher->dispatchAfterFileAnalysis($event);
 
-        $taint_flow_graph?->endFile($outer_paths);
+        $taint_flow_graph?->endAnalysis($outer_paths);
 
         $this->clearClassLikeAnalyzers();
     }

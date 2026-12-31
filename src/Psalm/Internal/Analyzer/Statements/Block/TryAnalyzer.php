@@ -1332,10 +1332,13 @@ final class TryAnalyzer
     ): void {
         $statements_analyzer->node_data->startTrial();
         $edits_before = IssueBuffer::startDiscardedRecording();
+        $taint_flow_graph = $statements_analyzer->codebase->taint_flow_graph;
+        $outer_paths = $taint_flow_graph?->startOtherState();
 
         try {
             $statements_analyzer->analyze($finally->stmts, $context);
         } finally {
+            $taint_flow_graph?->endAnalysis($outer_paths);
             IssueBuffer::stopDiscardedRecording($edits_before);
             $statements_analyzer->node_data->rollbackTrial();
         }
