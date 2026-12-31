@@ -49,6 +49,17 @@ final class FileStorageProvider
     }
 
     /**
+     * Like get(), but null for a file that is not scanned, or no longer: the storages of the files that reached it
+     * still name it when it is deleted
+     *
+     * @psalm-external-mutation-free
+     */
+    public function find(string $file_path): ?FileStorage
+    {
+        return self::$storage[strtolower($file_path)] ?? null;
+    }
+
+    /**
      * @psalm-capabilities read-props|write-props|write-refs|read-globals|write-globals
      */
     public function remove(string $file_path): void

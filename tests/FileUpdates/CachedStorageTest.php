@@ -282,6 +282,17 @@ final class CachedStorageTest extends TestCase
                 [$x => 'helpers_x.php', 'Y.php' => 'helpers_y.php'],
             ];
 
+            yield 'an include further away than a class, X in ' . $x => [
+                [
+                    'helpers_x.php' => $helpers['helpers_x.php'],
+                    'load_x.php' => '<?php require_once __DIR__ . "/helpers_x.php"; function load_x(X $x): void {}',
+                    $x => '<?php require_once __DIR__ . "/load_x.php"; class X { public function with(Y $other): void {} }',
+                    'Y.php' => '<?php class Y { public function with(X $other): void {} }
+                        function shared(): string { return ""; } const SHARED = "";',
+                ],
+                [$x => 'helpers_x.php', 'load_x.php' => 'helpers_x.php', 'Y.php' => 'Y.php'],
+            ];
+
             yield 'helpers included by another file of the cycle, X in ' . $x => [
                 $helpers + [
                     $x => '<?php require_once __DIR__ . "/load_x.php"; class X { public function with(Y $other): void {} }',
@@ -321,16 +332,23 @@ final class CachedStorageTest extends TestCase
         self::assertSame(['bar'], $declared);
     }
 
-    #[DataProvider('providerChangesRemovingAConstant')]
-    public function testConstantRemovedFromTheFileOfAReferencedClassIsUndefined(?string $new_code): void
-    {
+    #[DataProvider('providerRemovedDeclarations')]
+    public function testDeclarationRemovedFromTheFileOfAReferencedClassIsUndefined(
+        string $declaration,
+        string $use,
+        ?string $new_code,
+        string $issue_type,
+    ): void {
         $codebase = $this->project_analyzer->getCodebase();
         $codebase->diff_methods = true;
         $declaring = (string) getcwd() . DIRECTORY_SEPARATOR . 'Declaring.php';
         $user = (string) getcwd() . DIRECTORY_SEPARATOR . 'user.php';
 
-        $this->file_provider->registerFile($declaring, '<?php class Declaring {} const REMOVED = 1;');
-        $this->file_provider->registerFile($user, '<?php function f(Declaring $_d): void {} function g(): void { echo REMOVED; }');
+        $this->file_provider->registerFile($declaring, '<?php class Declaring {} ' . $declaration);
+        $this->file_provider->registerFile(
+            $user,
+            '<?php function f(Declaring $_d): void {} function g(): void { ' . $use . ' }',
+        );
         $codebase->addFilesToAnalyze([$declaring => $declaring, $user => $user]);
         $codebase->scanFiles();
         $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
@@ -348,19 +366,50 @@ final class CachedStorageTest extends TestCase
         $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
 
         self::assertContains(
-            'UndefinedConstant',
+            $issue_type,
             array_column(IssueBuffer::getIssuesDataForFile($user), 'type'),
         );
     }
 
     /**
-     * @return iterable<string, array{?string}>
+     * @return iterable<string, array{string, string, ?string, string}>
      * @psalm-pure
      */
-    public static function providerChangesRemovingAConstant(): iterable
+    public static function providerRemovedDeclarations(): iterable
     {
-        yield 'the constant is removed' => ['<?php class Declaring {}'];
-        yield 'the file is deleted' => [null];
+        foreach (['the declaration is removed' => '<?php class Declaring {}', 'the file is deleted' => null] as $case => $code) {
+            yield 'constant, ' . $case => ['const REMOVED = 1;', 'echo REMOVED;', $code, 'UndefinedConstant'];
+            yield 'function, ' . $case => ['function removed(): void {}', 'removed();', $code, 'UndefinedFunction'];
+        }
+    }
+
+    public function testReloadedFileDoesNotGetBackWhatItLostThroughACycle(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $paths = [];
+
+        foreach (['A' => 'B', 'B' => 'C', 'C' => 'A'] as $class => $next) {
+            $path = $directory . $class . '.php';
+            $paths[$path] = $path;
+            $this->file_provider->registerFile($path, '<?php
+                class ' . $class . ' { public function with(' . $next . ' $next): void {} }
+                function of_' . $class . '(): void {}
+                const OF_' . $class . ' = 1;');
+        }
+
+        $codebase->addFilesToAnalyze($paths);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $reloaded = $directory . 'A.php';
+        $this->file_provider->registerFile($reloaded, '<?php class A { public function with(B $next): void {} }');
+        $codebase->reloadFiles($this->project_analyzer, [$reloaded]);
+
+        $storage = $codebase->file_storage_provider->get($reloaded);
+        self::assertEqualsCanonicalizing(['of_b', 'of_c'], array_keys($storage->declaring_function_ids));
+        self::assertEqualsCanonicalizing(['OF_B', 'OF_C'], array_keys($storage->declaring_constants));
     }
 
     public function testDeletedFileOpenInTheEditorIsNotScannedAgainAfterItIsClosed(): void

@@ -78,6 +78,8 @@ use function strpos;
 use function strtolower;
 use function substr;
 
+use const ARRAY_FILTER_USE_BOTH;
+
 /**
  * @internal
  *
@@ -2748,6 +2750,25 @@ final class Populator
         $index = count($indexes);
         $lowest = $index;
         $indexes[$path] = $index;
+
+        // the files it reaches were completed with it, but may have been scanned again or deleted since
+        if ($storage->populated) {
+            $functions[$path] = array_filter(
+                $storage->declaring_function_ids,
+                fn(string $declaring_path, string $function_id): bool
+                    => isset($this->file_storage_provider->find($declaring_path)?->functions[$function_id]),
+                ARRAY_FILTER_USE_BOTH,
+            );
+            $constants[$path] = array_filter(
+                $storage->declaring_constants,
+                fn(string $declaring_path, string $const_name): bool
+                    => isset($this->file_storage_provider->find($declaring_path)?->constants[$const_name]),
+                ARRAY_FILTER_USE_BOTH,
+            );
+
+            return $index;
+        }
+
         $reached = $this->getDirectlyReachedFiles($storage);
         $open[$path] = [$storage, $reached];
 
@@ -2772,34 +2793,45 @@ final class Populator
 
         $own_functions = [];
         $own_constants = [];
+        $included_by = [];
         $reached_by = [];
 
         do {
             $member_path = (string) array_key_last($open);
             [$member_storage, $reached_by[$member_path]] = $open[$member_path];
             unset($open[$member_path]);
+            $included_by[$member_path] = array_intersect_key(
+                $reached_by[$member_path],
+                $member_storage->required_file_paths,
+            );
             $own_functions[$member_path] = $member_storage->declaring_function_ids;
             $own_constants[$member_path] = $member_storage->declaring_constants;
         } while ($member_path !== $path);
 
-        $functions += self::mergeDeclaringTables($own_functions, $reached_by, $functions);
-        $constants += self::mergeDeclaringTables($own_constants, $reached_by, $constants);
+        $functions += self::mergeDeclaringTables($own_functions, $included_by, $reached_by, $functions);
+        $constants += self::mergeDeclaringTables($own_constants, $included_by, $reached_by, $constants);
 
         return $lowest;
     }
 
     /**
      * Completes the tables of files that all reach each other. If several files declare the same name, each file
-     * gets the declaration it reaches in the fewest steps.
+     * gets the declaration it reaches through includes only, if there is one, and the one the fewest of these files
+     * away otherwise.
      *
      * @param array<string, array<string, string>> $tables what each of the files declares itself
-     * @param array<string, array<string, FileStorage>> $reached_by the files each of them reaches directly
+     * @param array<string, array<string, FileStorage>> $included_by the files each of them includes
+     * @param array<string, array<string, FileStorage>> $reached_by those and the other ones it reaches directly
      * @param array<string, array<string, string>> $completed the tables of the files completed earlier
      * @return array<string, array<string, string>>
      * @psalm-pure
      */
-    private static function mergeDeclaringTables(array $tables, array $reached_by, array $completed): array
-    {
+    private static function mergeDeclaringTables(
+        array $tables,
+        array $included_by,
+        array $reached_by,
+        array $completed,
+    ): array {
         $sources = $tables;
         foreach ($reached_by as $reached) {
             foreach ($reached as $next_path => $_) {
@@ -2821,15 +2853,17 @@ final class Populator
             $nearest[$path] = array_intersect_key($source, $ambiguous);
         }
 
-        // each round goes one step further
-        do {
-            $previous = $nearest;
-            foreach ($reached_by as $path => $reached) {
-                foreach ($reached as $next_path => $_) {
-                    $nearest[$path] += $previous[$next_path];
+        foreach ([$included_by, $reached_by] as $edges) {
+            // each round goes one step further
+            do {
+                $previous = $nearest;
+                foreach ($edges as $path => $reached) {
+                    foreach ($reached as $next_path => $_) {
+                        $nearest[$path] += $previous[$next_path];
+                    }
                 }
-            }
-        } while ($nearest !== $previous);
+            } while ($nearest !== $previous);
+        }
 
         foreach ($tables as $path => $_) {
             $tables[$path] = $nearest[$path] === [] ? $all : $nearest[$path] + $all;
