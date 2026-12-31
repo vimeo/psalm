@@ -174,6 +174,35 @@ final class IntersectionTypeTest extends TestCase
                         return $o->id;
                     }',
             ],
+            'objectShapeIntersectedWithATemplateOrAClassFitsInAnyOrder' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /**
+                     * @template T of object
+                     * @param object{a: int}&T $o
+                     * @return T
+                     */
+                    function template(object $o): object {
+                        return $o;
+                    }
+
+                    /**
+                     * @param object{a: int}&A $o
+                     * @return A&object{a: int}
+                     */
+                    function classFirst(object $o): object {
+                        return $o;
+                    }
+
+                    /**
+                     * @param A&object{a: int} $o
+                     * @return object{a: int}&A
+                     */
+                    function shapeFirst(object $o): object {
+                        return $o;
+                    }',
+            ],
             'objectShapesIntersectedByAnAssertionAreMerged' => [
                 'code' => '<?php
                     class Card {}
@@ -2049,6 +2078,45 @@ final class IntersectionTypeTest extends TestCase
                     /** @param object{id: int}&object{id: string} $o */
                     function id(object $o): void {}',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'objectShapeIntersectedWithAClassWithoutAPropertyOfTheReturnTypeIsReported' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /**
+                     * @param object{a: int}&A $o
+                     * @return object{a: int, b: int}&A
+                     */
+                    function f(object $o): object {
+                        return $o;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'objectShapeIntersectedWithAClassWithoutAPropertyOfAClassFirstReturnTypeIsReported' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /**
+                     * @param object{a: int}&A $o
+                     * @return A&object{a: int, b: int}
+                     */
+                    function f(object $o): object {
+                        return $o;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'objectShapeIntersectedWithAnotherTemplateIsReported' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @template U of object
+                     * @param object{a: int}&T $o
+                     * @return U
+                     */
+                    function f(object $o): object {
+                        return $o;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'incompatibleObjectShapeAssertedOnAnInterfaceIsReported' => [
                 'code' => '<?php
