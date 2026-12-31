@@ -2496,6 +2496,16 @@ final class AssignmentInConditionalTest extends TestCase
                         }
                     }',
             ],
+            'variableCheckedByANestedOrThatExitsOtherwiseIsNarrowedInIf' => [
+                'code' => '<?php
+                    function f(?string $a, bool $b): void {
+                        if ((is_string($a) || exit()) || $b) {
+                            echo strlen($a);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
             'offsetAssignedInRightOperandOfOrHasItsNewTypeInIf' => [
                 'code' => '<?php
                     /** @return int|string|null */
@@ -3067,6 +3077,15 @@ final class AssignmentInConditionalTest extends TestCase
                         $has_c = $c !== null;
 
                         if (($z || ($has_c = rand(0, 1) === 1)) && $has_c && strlen($c) > 0) {
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'variableCheckedByASkippedOrThatExitsOtherwiseIsNotNarrowedInIf' => [
+                'code' => '<?php
+                    function f(?string $a, bool $b, bool $c): void {
+                        if (($b && (is_string($a) || exit())) || $c) {
+                            echo strlen($a);
                         }
                     }',
                 'error_message' => 'PossiblyNullArgument',

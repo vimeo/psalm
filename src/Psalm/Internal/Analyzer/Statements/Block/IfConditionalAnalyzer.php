@@ -198,6 +198,11 @@ final class IfConditionalAnalyzer
         $outer_context->if_body_context = $enclosing_if_body_context;
         $outer_context->inside_general_use = $was_inside_general_use;
 
+        if ($if_context !== null) {
+            // the operands analysed from now on only write to this body, not to that of the enclosing condition
+            $if_context->if_body_context = null;
+        }
+
         if (!$was_analyzed) {
             throw new ScopeAnalysisException();
         }

@@ -366,10 +366,13 @@ final class OrAnalyzer
         $context->cond_referenced_var_ids = [...$context->cond_referenced_var_ids, ...$right_referenced_var_ids];
         $context->assigned_var_ids = [...$context->assigned_var_ids, ...$right_assigned_var_ids];
 
-        if ($context->if_body_context) {
+        // in `($a || exit()) || $b`, the body of the enclosing condition gets what the nested one leaves too
+        $body_context = $context->if_body_context;
+
+        while ($body_context !== null) {
             self::mergeIntoIfBody(
                 $statements_analyzer,
-                $context->if_body_context,
+                $body_context,
                 $context,
                 $left_context,
                 $right_context,
@@ -380,6 +383,8 @@ final class OrAnalyzer
                 $pre_left_remove_vars,
                 $pre_right_remove_vars,
             );
+
+            $body_context = $body_context->if_body_context;
         }
 
         $context->vars_possibly_in_scope = [
