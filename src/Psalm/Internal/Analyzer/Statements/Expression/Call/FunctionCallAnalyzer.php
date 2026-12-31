@@ -1550,6 +1550,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     ): void {
         $codebase = $statements_analyzer->codebase;
         $has_new_function_name = $function_call_info->new_function_name !== null;
+        $called_capabilities = Capabilities::NONE;
 
         // a literal string names a function, whose params and type are those of the call
         if ($potential_method_id || !$var_type_part instanceof TLiteralString) {
@@ -1586,6 +1587,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $function_name,
                 $potential_method_storage->capabilities,
             );
+            $called_capabilities = $capabilities;
 
             $function_call_info->addCallable(
                 $capabilities,
@@ -1625,6 +1627,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
 
                 $function_call_info->addCallable($capabilities);
+                $called_capabilities |= $capabilities;
 
                 $statements_analyzer->signalMutation(
                     $capabilities,
@@ -1663,6 +1666,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 ImpureFunctionCall::class,
                 $stmt,
             );
+        }
+
+        if (!$stmt->isFirstClassCallable() && ($called_capabilities & Capabilities::READ_GLOBALS) !== 0) {
+            $real_stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
         }
     }
 
@@ -3401,10 +3408,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $statements_analyzer->removeSuppressedIssues(['InternalMethod']);
         }
 
-        // what `__invoke` returns from global state, the call returns
-        if ($fake_method_call->getAttribute(GlobalStateAnalyzer::ATTRIBUTE) === true) {
-            $real_stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
-        }
+        GlobalStateAnalyzer::forwardCall($fake_method_call, $real_stmt);
 
         $fake_method_call_type = $statements_analyzer->node_data->getType($fake_method_call);
 
