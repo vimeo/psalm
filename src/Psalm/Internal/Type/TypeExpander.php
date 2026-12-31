@@ -66,6 +66,7 @@ use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
+use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TTypeVariable;
@@ -666,6 +667,23 @@ final class TypeExpander
                 }
 
                 continue;
+            }
+
+            if ($atomic instanceof TTemplatePropertiesOf) {
+                $properties_types = TemplateInferredTypeReplacer::getPropertiesOfTypes($atomic, $atomic->as->as);
+
+                if ($properties_types !== []) {
+                    $builder ??= $type->getBuilder();
+                    $builder->removeType($atomic_key);
+
+                    $properties_type = self::expandUnion($codebase, new Union($properties_types), null, null, null);
+                    $expanded_type = self::expandTemplateKeyOfAndValueOf($codebase, $properties_type);
+                    foreach ($expanded_type->getAtomicTypes() as $bound_atomic) {
+                        $builder->addType($bound_atomic);
+                    }
+
+                    continue;
+                }
             }
 
             // T[K] is one of the values of T

@@ -599,6 +599,42 @@ final class PropertiesOfTemplateTest extends TestCase
                     }
                 ',
             ],
+            'propertiesOfATemplateAreAnArrayInTheGenericClass' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    abstract class Holder {
+                        /** @var array<array-key, mixed> */
+                        public array $all = [];
+
+                        /** @param properties-of<T> $row */
+                        public function set(array $row): void {
+                            if (isset($row["name"])) {
+                                echo "x";
+                            }
+                            $this->all = [...$row];
+                        }
+                    }
+
+                    class Row {
+                        public int $id = 0;
+                    }
+
+                    /** @template T of Row */
+                    abstract class RowHolder {
+                        /** @var array<array-key, mixed> */
+                        public array $all = [];
+
+                        /** @param properties-of<T> $row */
+                        public function set(array $row): void {
+                            $id = $row["id"];
+                            /** @psalm-check-type-exact $id = int */;
+                            $this->all = [...$row];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'propertiesOfATemplateGivenATemplate' => [
                 'code' => '<?php
                     class A {

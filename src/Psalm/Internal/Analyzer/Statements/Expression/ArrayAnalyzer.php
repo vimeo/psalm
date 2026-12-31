@@ -24,6 +24,7 @@ use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeCombiner;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\DuplicateArrayKey;
 use Psalm\Issue\InvalidArrayOffset;
 use Psalm\Issue\InvalidOperand;
@@ -636,6 +637,7 @@ final class ArrayAnalyzer
             return $shape_creation_infos;
         }
 
+        $unpacked_array_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $unpacked_array_type);
         $unpacked_array_type = self::getUnpackedType($codebase, $unpacked_array_type);
 
         $next_shape_creation_infos = self::addUnpackedArrayToShapes(
