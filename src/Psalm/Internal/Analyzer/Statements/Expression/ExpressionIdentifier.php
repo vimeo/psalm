@@ -47,7 +47,6 @@ use function str_ends_with;
 use function str_starts_with;
 use function stripslashes;
 use function strlen;
-use function strpbrk;
 use function strtolower;
 use function substr;
 use function var_export;
@@ -953,14 +952,20 @@ final class ExpressionIdentifier
     }
 
     /**
-     * A string given to a method call as its id writes it, or null when it holds a character that separates the parts
-     * of the id. The exact form of the literal tells `1`, `1.0` and `'1'` apart and keeps any bytes of a string.
+     * A string given to a method call as its id writes it, with the characters that separate the parts of the id
+     * encoded. The exact form of the literal tells `1`, `1.0` and `'1'` apart and keeps any bytes of a string.
      *
      * @psalm-pure
      */
-    public static function getMethodCallStringArgumentId(string $value): ?string
+    public static function getMethodCallStringArgumentId(string $value): string
     {
-        return strpbrk($value, self::METHOD_CALL_ARGUMENT_SEPARATORS) === false ? var_export($value, true) : null;
+        $value = (string) preg_replace_callback(
+            '/[' . preg_quote(self::METHOD_CALL_ARGUMENT_SEPARATORS, '/') . ']/',
+            static fn(array $match): string => '\x' . bin2hex($match[0]),
+            $value,
+        );
+
+        return var_export($value, true);
     }
 
     /**
