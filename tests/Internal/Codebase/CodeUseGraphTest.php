@@ -173,29 +173,38 @@ final class CodeUseGraphTest extends TestCase
         $class_node = CodeUseGraph::classNode('child');
         $property_node = CodeUseGraph::propertyNode('child', 'name');
 
-        foreach ([false, true] as $replay_first) {
+        foreach ([[true, false], [false, true]] as $replayed_in_turn) {
             $graph = new CodeUseGraph();
-            $use = static function () use ($graph, $class_node): void {
-                $graph->addReference($class_node, null, file_path: 'a.php');
-            };
-            $write = static function () use ($graph, $property_node): void {
-                $graph->addReference($property_node, null, null, CodeUseGraph::EDGE_WRITE, 'a.php');
-            };
-            $replay = static function () use ($graph, $class_node, $property_node): void {
-                $graph->enterReplayedCode();
-                $graph->addReference($class_node, null, file_path: 'a.php');
-                $graph->addReference($property_node, null, file_path: 'a.php');
-                $graph->leaveReplayedCode();
-            };
 
-            foreach ($replay_first ? [$replay, $use, $write] : [$use, $write, $replay] as $record) {
-                $record();
+            foreach ($replayed_in_turn as $replayed) {
+                if ($replayed) {
+                    $graph->enterReplayedCode();
+                    $graph->addReference($class_node, null, file_path: 'a.php');
+                    $graph->addReference($property_node, null, file_path: 'a.php');
+                    $graph->leaveReplayedCode();
+                } else {
+                    $graph->addReference($class_node, null, file_path: 'a.php');
+                    $graph->addReference($property_node, null, null, CodeUseGraph::EDGE_WRITE, 'a.php');
+                }
             }
 
             $graph->resolve(self::notExternal());
             self::assertTrue($graph->isUsed($class_node));
             self::assertTrue($graph->isUsed($property_node));
         }
+    }
+
+    public function testReplayedUseIsAReferenceToTheMember(): void
+    {
+        $graph = new CodeUseGraph();
+        $context = new Context('Base');
+        $context->calling_method_id = 'base::greet';
+
+        $graph->enterReplayedCode();
+        $graph->addReference(CodeUseGraph::functionLikeNode('child::sign'), $context);
+        $graph->leaveReplayedCode();
+
+        self::assertSame(['child::sign' => ['base::greet' => true]], $graph->getFunctionLikeReferencesToMembers());
     }
 
     public function testPotentialCallFromDeadMethodReachesNothing(): void
