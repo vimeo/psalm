@@ -1355,6 +1355,31 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 '$a->sourced = "a"; $sourced = $a->sourced;',
                 ['$sourced' => "'a'"],
             ],
+            'write only known with its location' => [
+                '$a->located = 1;',
+            ],
+            'read after a call that writes it' => [
+                'class Bar extends Foo { public function set(): void { $this->typed = "a"; } }
+
+                $bar = new Bar();
+                $bar->set();
+                $typed = $bar->typed;',
+                ['$typed' => 'string'],
+            ],
+            'read after a call that writes it for one of the types of the object' => [
+                'class Bar extends Foo { public function set(): void { $this->typed = "a"; } }
+                class Declared {
+                    /** @var "x"|"y" */
+                    public string $typed = "x";
+                    public function set(): void { $this->typed = "y"; }
+                }
+
+                $c = rand(0, 1) === 1 ? new Bar() : new Declared();
+                $c->typed = "x";
+                $c->set();
+                $typed = $c->typed;',
+                ['$typed' => 'string'],
+            ],
             'invalid write' => [
                 '$a->typed = 5;',
                 [],
@@ -1461,6 +1486,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 return match ($event->getPropertyName()) {
                     'typed', 'untyped' => true,
                     'sourced' => $event->getSource() !== null ? true : null,
+                    'located' => $event->getCodeLocation() !== null ? true : null,
                     'readable' => $event->isReadMode() ? true : null,
                     default => null,
                 };
@@ -1472,7 +1498,9 @@ final class PluginTest extends DeferredAnalyzerTestCase
             #[Override]
             public static function getPropertyType(PropertyTypeProviderEvent $event): ?Union
             {
-                return $event->getPropertyName() === 'untyped' ? null : new Union([new TString()]);
+                return in_array($event->getPropertyName(), ['untyped', 'located'], true)
+                    ? null
+                    : new Union([new TString()]);
             }
         };
 

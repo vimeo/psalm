@@ -2512,12 +2512,14 @@ final class InstancePropertyAssignmentAnalyzer
             );
         }
 
+        $code_location = new CodeLocation($statements_analyzer, $stmt);
+
         if (!$codebase->propertyExists(
             $property_id,
             false,
             $statements_analyzer,
             $context,
-            new CodeLocation($statements_analyzer, $stmt),
+            $code_location,
         )
         // when property existence is asserted by a plugin it doesn't necessarily has storage
         || $codebase->properties->findStorage($property_id)?->is_static === true
@@ -2557,7 +2559,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $property_id,
                 $context,
                 $statements_analyzer,
-                new CodeLocation($statements_analyzer, $stmt),
+                $code_location,
                 $statements_analyzer->getSuppressedIssues(),
                 true,
                 true,
@@ -2629,6 +2631,7 @@ final class InstancePropertyAssignmentAnalyzer
             true,
             $statements_analyzer,
             $context,
+            $code_location,
         );
 
         if (!$class_property_type || ($property_storage !== null && !$property_storage->type_location)) {
