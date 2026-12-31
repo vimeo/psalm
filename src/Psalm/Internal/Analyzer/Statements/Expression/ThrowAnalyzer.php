@@ -233,13 +233,14 @@ final class ThrowAnalyzer
                 return false;
             }
 
-            $thrown_class = $atomic_type->value;
-
             if (!array_any(
-                $catch_classes,
-                static fn(string $catch_class): bool => strtolower($thrown_class) === $catch_class
-                    || ($codebase->classOrInterfaceExists($catch_class)
-                        && TypeExpander::isOrExtends($codebase, $thrown_class, $catch_class)),
+                self::getThrownClassNames($atomic_type),
+                static fn(string $thrown_class): bool => array_any(
+                    $catch_classes,
+                    static fn(string $catch_class): bool => strtolower($thrown_class) === $catch_class
+                        || ($codebase->classOrInterfaceExists($catch_class)
+                            && TypeExpander::isOrExtends($codebase, $thrown_class, $catch_class)),
+                ),
             )) {
                 return false;
             }
@@ -257,14 +258,40 @@ final class ThrowAnalyzer
         foreach ($thrown_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TNamedObject
                 || !$codebase->classOrInterfaceExists($atomic_type->value)
-                || TypeExpander::isOrExtends($codebase, $atomic_type->value, $catch_class)
-                // a thrown supertype may be an instance of the caught class
-                || TypeExpander::isOrExtends($codebase, $catch_class, $atomic_type->value)
             ) {
                 return true;
+            }
+
+            foreach (self::getThrownClassNames($atomic_type) as $thrown_class) {
+                if (!$codebase->classOrInterfaceExists($thrown_class)
+                    || TypeExpander::isOrExtends($codebase, $thrown_class, $catch_class)
+                    // a thrown supertype may be an instance of the caught class
+                    || TypeExpander::isOrExtends($codebase, $catch_class, $thrown_class)
+                ) {
+                    return true;
+                }
             }
         }
 
         return false;
+    }
+
+    /**
+     * The classes of a thrown type and its intersection parts
+     *
+     * @return non-empty-list<string>
+     * @psalm-pure
+     */
+    private static function getThrownClassNames(TNamedObject $atomic_type): array
+    {
+        $class_names = [$atomic_type->value];
+
+        foreach ($atomic_type->getIntersectionTypes() as $extra_type) {
+            if ($extra_type instanceof TNamedObject) {
+                $class_names[] = $extra_type->value;
+            }
+        }
+
+        return $class_names;
     }
 }
