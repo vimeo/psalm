@@ -2705,7 +2705,7 @@ final class AssertionFinder
         }
 
         $is_running_version = $version instanceof PhpParser\Node\Expr\ConstFetch
-            ? $version->name->toString() === 'PHP_VERSION'
+            ? self::isPhpVersionConstant($version, $source)
             : $version instanceof PhpParser\Node\Expr\FuncCall
                 && $version->args === []
                 && self::getCalledFunctionId($version, $source) === 'phpversion';
@@ -2718,7 +2718,7 @@ final class AssertionFinder
         // `8.2.0` is greater than `8.2` and `8.2.0-dev`
         $is_below_release = ($matches[3] ?? '') === '' || isset($matches[4]);
 
-        $assertion = match (strtolower($operator->value)) {
+        $assertion = match ($operator->value) {
             '>=', 'ge' => new IsGreaterThanOrEqualTo($version_id),
             '<', 'lt' => new IsLessThan($version_id),
             '>', 'gt' => $is_below_release
@@ -2729,6 +2729,19 @@ final class AssertionFinder
         };
 
         return $assertion !== null ? [Context::PHP_VERSION_ID_VAR_ID => [[$assertion]]] : [];
+    }
+
+    /**
+     * Whether the constant is PHP_VERSION of PHP, not one of that name the namespace declares or imports
+     */
+    private static function isPhpVersionConstant(PhpParser\Node\Expr\ConstFetch $expr, FileSource $source): bool
+    {
+        [$name, $global_name] = ConstFetchAnalyzer::resolveName($expr->name, $source->getAliases());
+
+        return $name === 'PHP_VERSION'
+            || ($global_name === 'PHP_VERSION'
+                && $source instanceof StatementsAnalyzer
+                && ConstFetchAnalyzer::getConstType($source, $name, null) === null);
     }
 
     /**
