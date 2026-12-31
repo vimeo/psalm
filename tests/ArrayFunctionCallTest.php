@@ -2612,16 +2612,14 @@ final class ArrayFunctionCallTest extends TestCase
                     '$a===' => 'non-empty-list<1|2|null>',
                 ],
             ],
-            'arrayMapPadsEmptyArrayForStaticMethod' => [
+            'arrayMapPadsEmptyArrayForParameterByReference' => [
                 'code' => '<?php
-                    final class Mapper {
-                        public static function pick(int $value, ?int $fallback): int {
-                            return $fallback ?? $value;
-                        }
+                    function pick(?int &$first, int $second): int {
+                        return $first ?? $second;
                     }
 
                     $empty = [];
-                    $a = array_map("Mapper::pick", [1, 2], $empty);',
+                    $a = array_map("pick", $empty, [1, 2]);',
                 'assertions' => [
                     '$a===' => 'non-empty-list<int>',
                 ],
@@ -13988,16 +13986,6 @@ final class ArrayFunctionCallTest extends TestCase
                     $empty = [];
                     $a = array_map("add", $empty, [1, 2]);',
                 'error_message' => 'NullArgument',
-            ],
-            'arrayMapRejectsNullPaddingForParameterByReference' => [
-                'code' => '<?php
-                    function pick(?int &$first, int $second): int {
-                        return $first ?? $second;
-                    }
-
-                    $empty = [];
-                    $a = array_map("pick", $empty, [1, 2]);',
-                'error_message' => 'InvalidPassByReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:44 - Parameter 1 of pick expects a variable',
             ],
             'arrayMapWithAnInvokableObjectChecksTheElements' => [
                 'code' => '<?php

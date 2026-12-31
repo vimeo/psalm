@@ -34,7 +34,6 @@ use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
-use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\Expr\VirtualPipeValue;
@@ -939,7 +938,6 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         // Derived from the call's position, so that the names of the synthetic variables (and the ids of the taint
         // graph nodes built from them) are the same across runs and threads.
         $fake_var_discriminator = $function_call_arg->getStartFilePos();
-        $offset_var_name = "__fake_{$fake_var_discriminator}_offset_var__";
 
         // PHP evaluates the arrays once, and they are analysed already
         $evaluated_arrays = [];
@@ -973,13 +971,13 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 foreach ($mapping_function_id_parts as $mapping_function_id_part) {
                     $call = self::createFakeCall(
                         $statements_source,
+                        $context,
                         $mapping_function_id_part,
                         $function_call_arg,
                         $array_args,
-                        $offset_var_name,
+                        $fake_var_discriminator,
                     );
 
-                    $context->vars_in_scope['$' . $offset_var_name] = Type::getMixed();
                     $function_id_return_type = self::executeFakeCall(
                         $statements_source,
                         $call,
@@ -1002,6 +1000,21 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             }
         } finally {
             $statements_source->node_data->unmarkEvaluated($evaluated_arrays);
+        }
+
+        // The synthetic padding variables share the original arguments' source locations.
+        $codebase = $statements_source->codebase;
+        if ($codebase->store_node_types && !$context->collect_initializations) {
+            foreach ($array_args as $array_arg) {
+                $array_type = $statements_source->node_data->getType($array_arg->value);
+                if (!$array_arg->unpack && self::isKnownEmptyArray($array_type)) {
+                    $codebase->analyzer->addNodeType(
+                        $statements_source->getFilePath(),
+                        $array_arg->value,
+                        $array_type->getId(),
+                    );
+                }
+            }
         }
 
         return $mapping_return_type;
@@ -1031,6 +1044,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
     /**
      * @psalm-pure
+     * @psalm-assert-if-true !null $array_type
      */
     private static function isKnownEmptyArray(?Union $array_type): bool
     {
@@ -1044,14 +1058,17 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
      */
     private static function createFakeCall(
         StatementsAnalyzer $statements_analyzer,
+        Context $context,
         string $function_id,
         PhpParser\Node\Arg $function_call_arg,
         array $array_args,
-        string $offset_var_name,
+        int $fake_var_discriminator,
     ): VirtualFuncCall|VirtualMethodCall|VirtualStaticCall {
+        $offset_var_name = "__fake_{$fake_var_discriminator}_offset_var__";
+        $context->vars_in_scope['$' . $offset_var_name] = Type::getMixed();
         $fake_args = [];
 
-        foreach ($array_args as $array_arg) {
+        foreach ($array_args as $i => $array_arg) {
             $attributes = $array_arg->value->getAttributes();
 
             if ($array_arg->unpack) {
@@ -1061,7 +1078,9 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 );
             } elseif (self::isKnownEmptyArray($statements_analyzer->node_data->getType($array_arg->value))) {
                 // PHP pads the shorter arrays with null
-                $value = new VirtualConstFetch(new VirtualFullyQualified('null', $attributes), $attributes);
+                $null_var_name = "__fake_{$fake_var_discriminator}_null_var_{$i}__";
+                $context->vars_in_scope['$' . $null_var_name] = Type::getNull();
+                $value = new VirtualVariable($null_var_name, $attributes);
             } else {
                 $value = new VirtualArrayDimFetch(
                     $array_arg->value,
