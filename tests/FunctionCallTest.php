@@ -7352,7 +7352,7 @@ final class FunctionCallTest extends TestCase
                     '$delimiters===' => 'list{non-empty-string, non-empty-string}',
                     '$groupKinds===' => 'list{non-empty-string, string, non-empty-string, non-empty-string, non-empty-string}',
                     '$nested===' => 'list{non-empty-string, string, string, non-empty-string}',
-                    '$named===' => 'array{0: non-empty-string, 1: non-empty-string, 2: string, 3?: non-empty-string, day?: non-empty-string, month: string, year: non-empty-string}',
+                    '$named===' => 'array{0: non-empty-string, 1: non-empty-string, 2: string, 3: non-empty-string, day: non-empty-string, month: string, year: non-empty-string}|array{0: non-empty-string, 1: non-empty-string, 2: string, month: string, year: non-empty-string}',
                     '$lookaround===' => 'list{non-empty-string, non-empty-string, string, non-empty-string}',
                     '$notGroups===' => 'list{non-empty-string, non-empty-string, string, non-empty-string}',
                     '$extended===' => 'list{non-empty-string, non-empty-string, non-empty-string}',
@@ -7363,6 +7363,16 @@ final class FunctionCallTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'pregMatchNamedGroupSetImpliesTheEarlierGroupsAreSet' => [
+                'code' => '<?php
+                    function named(string $s): string {
+                        if (preg_match("/a(?<x>b)?(?<y>c)?/", $s, $m) !== 1 || !isset($m["y"])) {
+                            return "";
+                        }
+                        /** @psalm-check-type-exact $m = array{0: non-empty-string, 1: string, 2: non-empty-string, x: string, y: non-empty-string} */;
+                        return $m["x"] . $m[1];
+                    }',
             ],
             'pregMatchGroupsOfALiteralPatternWithFlags' => [
                 'code' => '<?php
@@ -10917,6 +10927,18 @@ final class FunctionCallTest extends TestCase
                 'code' => '<?php
                     function f(int $page): void { preg_match("/a/", $page); }',
                 'error_message' => 'InvalidScalarArgument',
+            ],
+            'pregMatchMissingNamedGroupCanStillBeUndefined' => [
+                'code' => '<?php
+                    function f(string $s): string {
+                        if (preg_match("/a(?<x>b)?(?<y>c)?/", $s, $m) !== 1) {
+                            return "";
+                        }
+                        return $m["x"];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'pregMatchAllSubjectOfAnIntIsInvalidScalarArgument' => [
                 'code' => '<?php
