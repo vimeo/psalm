@@ -2520,23 +2520,36 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArgument'],
             ],
-            'optionalMixedItemOfShapeCheckedByItsValueIsNotPossiblyUndefinedOnTheNextRead' => [
+            'optionalItemOfShapeThatIsNotNullIsNotPossiblyUndefinedOnTheNextRead' => [
                 'code' => '<?php
                     /** @param array{a?: mixed} $shape */
-                    function f(array $shape): void {
+                    function checked(array $shape): void {
                         /** @psalm-suppress PossiblyUndefinedArrayOffset */
-                        if ($shape["a"] === false) {
+                        if ($shape["a"] === null) {
                             return;
                         }
 
-                        $item = $shape["a"];
-                        /** @psalm-check-type-exact $item = mixed */
-                        /** @psalm-check-type-exact $shape = array{a?: mixed} */
+                        strlen($shape["a"]);
+                    }
+
+                    /**
+                     * @param array{a?: ?string} $shape
+                     * @psalm-assert-if-true !null $shape[\'a\']
+                     */
+                    function hasItem(array $shape): bool {
+                        return isset($shape["a"]);
+                    }
+
+                    /** @param array{a?: ?string} $shape */
+                    function asserted(array $shape): void {
+                        if (hasItem($shape)) {
+                            strlen($shape["a"]);
+                        }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['MixedAssignment'],
+                'ignored_issues' => ['MixedArgument'],
             ],
-            'falsyMixedItemOfShapeMayStillBeMissing' => [
+            'falsyMixedItemKeepsTheShapeKeyOptional' => [
                 'code' => '<?php
                     /** @return array{a?: mixed} */
                     function shape(): array {
@@ -13772,6 +13785,25 @@ final class ConditionalTest extends TestCase
                 'error_message' => 'PossiblyUndefinedArrayOffset',
                 'error_levels' => ['RiskyTruthyFalsyComparison'],
             ],
+            'itemOfShapeAssertedNotToBeFalseMayBeMissing' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: mixed} $shape
+                     * @psalm-assert-if-true !false $shape[\'a\']
+                     */
+                    function notFalse(array $shape): bool {
+                        return ($shape["a"] ?? null) !== false;
+                    }
+
+                    /** @param array{a?: mixed} $shape */
+                    function f(array $shape): void {
+                        if (notFalse($shape)) {
+                            strlen($shape["a"]);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:36',
+                'error_levels' => ['MixedArgument', 'PossiblyNullArgument'],
+            ],
             'mixedItemOfListComparedThroughACoalesceMayBeMissing' => [
                 'code' => '<?php
                     /** @param list<mixed> $values */
@@ -13794,12 +13826,25 @@ final class ConditionalTest extends TestCase
                 'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36',
                 'error_levels' => ['MixedArgument', 'PossiblyNullArgument'],
             ],
-            'mixedItemOfShapeWhoseKeyDoesNotExistOrHasAnotherValueMayBeMissing' => [
+            'mixedItemOfListThatIsSetOrHasAnotherValueMayBeMissing' => [
                 'code' => '<?php
-                    /** @param array{a?: mixed} $shape */
-                    function f(array $shape): void {
-                        if (!array_key_exists("a", $shape) || $shape["a"] !== false) {
-                            strlen($shape["a"]);
+                    /** @param list<mixed> $values */
+                    function f(array $values, int $i): void {
+                        /** @psalm-suppress PossiblyUndefinedArrayOffset */
+                        if (!isset($values[$i]) && $values[$i] === false) {
+                            return;
+                        }
+                        strlen($values[$i]);
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
+                'error_levels' => ['MixedArgument', 'PossiblyNullArgument', 'TypeDoesNotContainType'],
+            ],
+            'mixedItemOfListWhoseKeyDoesNotExistOrHasAnotherValueMayBeMissing' => [
+                'code' => '<?php
+                    /** @param list<mixed> $values */
+                    function f(array $values, int $i): void {
+                        if (!array_key_exists($i, $values) || $values[$i] !== false) {
+                            strlen($values[$i]);
                         }
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36',
