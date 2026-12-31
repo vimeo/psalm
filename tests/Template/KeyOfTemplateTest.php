@@ -208,6 +208,43 @@ final class KeyOfTemplateTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MissingParamType'],
             ],
+            'inheritedParamsOfTheKeysAndValuesOfTwoTemplatesOfTheSameNameKeepBoth' => [
+                'code' => '<?php
+                    /** @template TArray of array */
+                    interface Store {
+                        /**
+                         * @template T of array{n: int}
+                         * @param T $other
+                         * @param key-of<T>|key-of<TArray> $offset
+                         * @param value-of<T>|value-of<TArray> $value
+                         */
+                        public function set(array $other, $offset, $value): void;
+                    }
+
+                    /**
+                     * @template T of array{id: string}
+                     * @implements Store<T>
+                     */
+                    abstract class Middle implements Store {
+                        public function set(array $other, $offset, $value): void {
+                            self::takesBoth($offset, $value);
+                        }
+
+                        /** @param "id"|"n" $offset */
+                        private static function takesBoth(string $offset, string|int $value): void {
+                            echo $offset, $value;
+                        }
+                    }
+
+                    /** @param Middle<array{id: string}> $middle */
+                    function f(Middle $middle): void {
+                        $middle->set(["n" => 1], "id", "a");
+                        $middle->set(["n" => 1], "n", 1);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingParamType'],
+                'php_version' => '8.0',
+            ],
             'issetOfAnItemOfATemplateBoundedByAShapeAtATemplateKeyOfIt' => [
                 'code' => '<?php
                     /**
