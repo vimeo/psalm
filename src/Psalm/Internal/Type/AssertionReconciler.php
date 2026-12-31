@@ -889,16 +889,18 @@ final class AssertionReconciler extends Reconciler
             $failed_reconciliation,
         );
 
-        // an object of a value known only as `object` may be of any class too
+        $is_class_equal = $assertion instanceof IsClassEqual;
+
+        // an object of a value known only as `object` may be of any class too, unless its own class is compared
         if ($new_type_part instanceof TNamedObject
-            && !array_any(
+            && ($is_class_equal || !array_any(
                 $existing_var_type->getAtomicTypes(),
                 static fn(Atomic $part): bool => $part instanceof TNamedObject || $part instanceof TTemplateParam,
-            )
+            ))
         ) {
             $refined_parts = [];
             foreach ($refined_type->getAtomicTypes() as $part) {
-                $refined_parts[] = $part instanceof TNamedObject ? $part->setFromMixed(true) : $part;
+                $refined_parts[] = $part instanceof TNamedObject ? $part->setFromMixed(!$is_class_equal) : $part;
             }
             $refined_type = $refined_type->setTypes($refined_parts);
         }
@@ -914,6 +916,82 @@ final class AssertionReconciler extends Reconciler
             false,
             true,
         );
+    }
+
+    /**
+     * `$object instanceof S` doesn't check the type arguments of S, unlike `S` in a docblock: the object may be of a
+     * child of S that has any
+     */
+    private static function filterTypeWithAsserted(
+        Codebase $codebase,
+        Union $existing_type,
+        Union $asserted_type,
+        bool &$any_scalar_type_match_found,
+        bool $is_identity,
+        bool $is_loose_equality,
+    ): ?Union {
+        $filtered_type = self::filterTypeWithAnother(
+            $codebase,
+            $existing_type,
+            $asserted_type,
+            $any_scalar_type_match_found,
+            $is_identity,
+            $is_loose_equality,
+        );
+
+        if ($filtered_type !== null || $existing_type->from_docblock) {
+            return $filtered_type;
+        }
+
+        $unchecked_types = [];
+
+        foreach ($existing_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TGenericObject
+                && $atomic_type->from_mixed
+                && in_array(TypeArgumentProjection::Omitted, $atomic_type->getProjections(), true)
+            ) {
+                $unchecked_types[] = self::replaceProjections(
+                    $atomic_type,
+                    TypeArgumentProjection::Omitted,
+                    TypeArgumentProjection::Star,
+                );
+            }
+        }
+
+        $filtered_type = $unchecked_types === [] ? null : self::filterTypeWithAnother(
+            $codebase,
+            new Union($unchecked_types),
+            $asserted_type,
+            $any_scalar_type_match_found,
+            $is_identity,
+            $is_loose_equality,
+        );
+
+        // the child is left to its own type arguments, not to a `*`
+        return $filtered_type?->setTypes(array_map(
+            static fn(Atomic $type): Atomic => match (true) {
+                $type instanceof TGenericObject => self::replaceProjections(
+                    $type,
+                    TypeArgumentProjection::Star,
+                    TypeArgumentProjection::Omitted,
+                )->setFromMixed(true),
+                $type instanceof TNamedObject => $type->setFromMixed(true),
+                default => $type,
+            },
+            $filtered_type->getAtomicTypes(),
+        ));
+    }
+
+    private static function replaceProjections(
+        TGenericObject $type,
+        TypeArgumentProjection $replaced,
+        TypeArgumentProjection $replacement,
+    ): TGenericObject {
+        return $type->setProjections(array_map(
+            static fn(TypeArgumentProjection $projection): TypeArgumentProjection
+                => $projection === $replaced ? $replacement : $projection,
+            $type->getProjections(),
+        ));
     }
 
     /**
@@ -1595,7 +1673,7 @@ final class AssertionReconciler extends Reconciler
             }
 
             $template_type_map = $statements_analyzer->getTemplateTypeMap() ?? [];
-            $intersection_type = self::filterTypeWithAnother(
+            $intersection_type = self::filterTypeWithAsserted(
                 $codebase,
                 self::withEveryTemplateBoundClass($existing_var_type, $template_type_map),
                 self::withEveryTemplateBoundClass(new Union([$new_type_part]), $template_type_map),
@@ -1603,7 +1681,6 @@ final class AssertionReconciler extends Reconciler
                 $assertion instanceof IsIdentical,
                 $assertion instanceof IsLooselyEqual,
             );
-
             // a key or a value of the bound of T can be one of key-of<T> or value-of<T>, and the same for
             // key-of<properties-of<T>> and value-of<properties-of<T>>
             if (!$intersection_type
@@ -2325,7 +2402,7 @@ final class AssertionReconciler extends Reconciler
             $child->is_static,
             $child->extra_types,
             $child->from_docblock,
-        ))->setProjections($projections);
+        ))->setProjections($projections)->setFromMixed($parent->from_mixed);
 
         // a `*` passed down holds the bound of the child's template, with the child's other arguments applied
         return StarProjection::resolve(

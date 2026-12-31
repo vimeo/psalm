@@ -5113,6 +5113,120 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'instanceofChildAfterInstanceofItsGenericParent' => [
+                'code' => '<?php
+                    class Att {}
+                    final class PAtt extends Att {}
+
+                    /** @template T of Att */
+                    abstract class S {}
+
+                    /** @extends S<PAtt> */
+                    final class Project extends S {}
+
+                    function f(object $e): void {
+                        if (!$e instanceof S) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $e = S<Att> */;
+
+                        if ($e instanceof Project) {
+                            /** @psalm-check-type-exact $e = Project */;
+                        }
+                    }',
+            ],
+            'instanceofChildrenInTurnAfterInstanceofTheirGenericParent' => [
+                'code' => '<?php
+                    class Att {}
+                    final class PAtt extends Att {}
+
+                    /**
+                     * @template A of Att
+                     * @template B of Att
+                     */
+                    abstract class P {}
+
+                    /**
+                     * @template T of Att
+                     * @extends P<Att, T>
+                     */
+                    abstract class Passing extends P {}
+
+                    /** @extends Passing<PAtt> */
+                    final class OfPassing extends Passing {}
+
+                    /**
+                     * @template T of Att
+                     * @extends P<PAtt, T>
+                     */
+                    abstract class Fixing extends P {
+                        /** @param T $att */
+                        abstract public function set(Att $att): void;
+                    }
+
+                    /** @extends Fixing<PAtt> */
+                    abstract class OfFixing extends Fixing {}
+
+                    function f(object $e): void {
+                        if ($e instanceof P && $e instanceof Passing) {
+                            /** @psalm-check-type-exact $e = Passing<Att> */;
+
+                            if ($e instanceof OfPassing) {
+                                /** @psalm-check-type-exact $e = OfPassing */;
+                            }
+                        }
+                    }
+
+                    function g(object $e): void {
+                        if ($e instanceof P && $e instanceof Fixing) {
+                            $e->set(new Att());
+
+                            if ($e instanceof OfFixing) {
+                                /** @psalm-check-type-exact $e = OfFixing */;
+                            }
+                        }
+                    }',
+            ],
+            'instanceofChildAfterInstanceofItsGenericParentAndAnInterface' => [
+                'code' => '<?php
+                    class Att {}
+                    final class PAtt extends Att {}
+
+                    /** @template T of Att */
+                    abstract class S {}
+
+                    /** @extends S<PAtt> */
+                    class Project extends S {}
+
+                    interface I {
+                        public function ping(): void;
+                    }
+
+                    function f(object $e): void {
+                        if ($e instanceof S && $e instanceof I && $e instanceof Project) {
+                            /** @psalm-check-type-exact $e = Project&I */;
+                            $e->ping();
+                        }
+                    }',
+            ],
+            'isAChildAfterIsAOfItsGenericParent' => [
+                'code' => '<?php
+                    class Att {}
+                    final class PAtt extends Att {}
+
+                    /** @template T of Att */
+                    abstract class S {}
+
+                    /** @extends S<PAtt> */
+                    final class Project extends S {}
+
+                    function f(object $e): void {
+                        if (is_a($e, S::class) && is_a($e, Project::class)) {
+                            /** @psalm-check-type-exact $e = Project */;
+                        }
+                    }',
+            ],
             'instanceofInterfaceNarrowsClassTemplateBoundedByUnion' => [
                 'code' => '<?php
                     /** @template-covariant T */
@@ -10441,6 +10555,82 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:34',
+            ],
+            'instanceofChildOfAWrittenGenericParentWithOtherArguments' => [
+                'code' => '<?php
+                    class Att {}
+                    final class PAtt extends Att {}
+
+                    /** @template T of Att */
+                    abstract class S {}
+
+                    /** @extends S<PAtt> */
+                    final class Project extends S {}
+
+                    function f(S $e): void {
+                        if ($e instanceof Project) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'instanceofChildOfTheExactGenericClassOfAnObject' => [
+                'code' => '<?php
+                    class Att {}
+                    final class PAtt extends Att {}
+
+                    /** @template T of Att */
+                    class S {}
+
+                    /** @extends S<PAtt> */
+                    final class Project extends S {}
+
+                    function f(object $e): void {
+                        if (get_class($e) === S::class) {
+                            if ($e instanceof Project) {}
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'instanceofChildOfTheExactGenericClassAfterInstanceofIt' => [
+                'code' => '<?php
+                    class Att {}
+                    final class PAtt extends Att {}
+
+                    /** @template T of Att */
+                    class S {}
+
+                    /** @extends S<PAtt> */
+                    final class Project extends S {}
+
+                    function f(object $e): void {
+                        if ($e instanceof S && get_class($e) === S::class) {
+                            if ($e instanceof Project) {}
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'instanceofChildAfterAnAssertedGenericParentWithOtherArguments' => [
+                'code' => '<?php
+                    class Att {}
+                    final class PAtt extends Att {}
+
+                    /** @template T of Att */
+                    abstract class S {}
+
+                    /** @extends S<PAtt> */
+                    final class Project extends S {}
+
+                    /** @psalm-assert S $e */
+                    function assertS(object $e): void {
+                        if (!$e instanceof S) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(object $e): void {
+                        assertS($e);
+                        if ($e instanceof Project) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'classTemplateDoesNotFitAnInvariantPropertyHoldingItsBound' => [
                 'code' => '<?php
