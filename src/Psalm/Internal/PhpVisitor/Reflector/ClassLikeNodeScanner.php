@@ -2737,7 +2737,7 @@ final class ClassLikeNodeScanner
     /**
      * @psalm-pure
      */
-    private static function isRefusedTypeAlias(TypeAlias $type_alias): bool
+    public static function isRefusedTypeAlias(TypeAlias $type_alias): bool
     {
         return ($type_alias instanceof InlineTypeAlias || $type_alias instanceof LinkableTypeAlias)
             && $type_alias->is_refused;

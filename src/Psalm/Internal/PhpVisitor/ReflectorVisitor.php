@@ -52,6 +52,7 @@ use UnexpectedValueException;
 
 use function array_any;
 use function array_filter;
+use function array_intersect_key;
 use function array_key_last;
 use function array_pop;
 use function array_search;
@@ -162,6 +163,13 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
      * @var array<string, TypeAlias>
      */
     private array $type_aliases = [];
+
+    /**
+     * For each class-like being scanned, the aliases to use again after it: those its refused aliases replace
+     *
+     * @var list<array<string, TypeAlias>>
+     */
+    private array $hidden_type_aliases = [];
 
     /**
      * The class-like entered last, if its scanner rejected it
@@ -490,6 +498,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             ? count($this->functionlike_node_scanners)
             : $this->getHiddenFunctionLikeCount();
 
+        $this->hidden_type_aliases[] = array_intersect_key(
+            $this->type_aliases,
+            array_filter($classlike_node_scanner->type_aliases, ClassLikeNodeScanner::isRefusedTypeAlias(...)),
+        );
         $this->type_aliases = [...$this->type_aliases, ...$classlike_node_scanner->type_aliases];
 
         foreach ($classlike_node_scanner->type_aliases as $type_alias) {
@@ -1492,6 +1504,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
         $classlike_node_scanner = array_pop($this->classlike_node_scanners);
         array_pop($this->hidden_functionlike_counts);
+        $this->type_aliases = ClassLikeNodeScanner::addTypeAliases(
+            array_pop($this->hidden_type_aliases) ?? [],
+            $this->type_aliases,
+        );
 
         $classlike_storage = $classlike_node_scanner->finish($node);
 
