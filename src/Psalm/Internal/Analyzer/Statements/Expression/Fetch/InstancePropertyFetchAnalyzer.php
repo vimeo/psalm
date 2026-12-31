@@ -791,7 +791,10 @@ final class InstancePropertyFetchAnalyzer
         if ($context->inside_isset
             // writing an offset creates an uninitialized property that accepts an array, unless it is readonly
             || ($in_assignment
-                && ($stmt_type->hasArray() || $stmt_type->hasIterable() || $stmt_type->hasMixed())
+                && ($stmt_type->hasArray()
+                    || $stmt_type->hasIterable()
+                    || $stmt_type->hasMixed()
+                    || ($stmt_type->isNull() && $declared_type?->hasArray() === true))
                 && $property_storage?->native_readonly === false
             )
             || ($context->inside_assignment && $stmt_type->isNullable() && $declared_nullable)
