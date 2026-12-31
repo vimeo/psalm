@@ -2600,10 +2600,8 @@ final class MethodComparator
             return $unknown_classes !== [] && $child_name_lc !== $parent_name_lc;
         }
 
-        // it is one: only their type params differ
-        if ($child_name_lc === $parent_name_lc
-            || isset($child_storage->parent_classes[$parent_name_lc])
-            || isset($child_storage->class_implements[$parent_name_lc])
+        // it implements it: only the type params differ
+        if (isset($child_storage->class_implements[$parent_name_lc])
             || isset($child_storage->parent_interfaces[$parent_name_lc])
         ) {
             return false;
@@ -2614,7 +2612,7 @@ final class MethodComparator
             $unknown_classes = array_intersect_key($unknown_classes, $child_storage->parent_classes);
         }
 
-        // a class that the parent extends doesn't extend it
+        // an unknown class that the parent extends too doesn't extend it
         return !$parent_storage->final
             && array_diff_key($unknown_classes, $parent_storage->invalid_dependencies) !== [];
     }

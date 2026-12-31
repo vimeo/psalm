@@ -5485,6 +5485,23 @@ final class MethodSignatureTest extends TestCase
                 'error_message' => 'MethodSignatureMismatch',
                 'error_levels' => ['UndefinedClass', 'UndefinedDocblockClass', 'MissingDependency'],
             ],
+            'overrideWithATypeWhoseInterfaceIsUnknownForItsOwnChildInterface' => [
+                'code' => '<?php
+                    interface Broad extends Vendor\HasId {}
+                    interface Narrow extends Broad {}
+
+                    interface Exporter {
+                        public function export(): Narrow;
+                    }
+
+                    final class CsvExporter implements Exporter {
+                        public function export(): Broad {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
+            ],
             'overrideWithATypeWhoseParentIsUnknownForStatic' => [
                 'code' => '<?php
                     interface Exporter {
