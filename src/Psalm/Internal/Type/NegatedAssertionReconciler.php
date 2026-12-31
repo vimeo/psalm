@@ -164,11 +164,6 @@ final class NegatedAssertionReconciler extends Reconciler
             );
         }
 
-        // a property that is not set and may be read is null
-        if ($assertion_type instanceof TNull) {
-            $existing_var_type = $existing_var_type->setProperties(['initialized' => true]);
-        }
-
         $simple_negated_type = SimpleNegatedAssertionReconciler::reconcile(
             $codebase,
             $assertion,

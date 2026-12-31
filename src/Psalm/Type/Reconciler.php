@@ -824,9 +824,12 @@ class Reconciler
                 ]);
             }
 
-            // a property that is not set stays uninitialized where it may be null
-            if ($before_adjustment?->initialized === false && $result_type->isNullable()) {
-                $result_type = $result_type->setProperties(['initialized' => false]);
+            if ($before_adjustment?->initialized === false
+                && ($null_check = self::getNullCheck($new_type_parts)) !== null
+                && self::mayHoldNull($before_adjustment)
+                && self::startsAsNull($key, $statements_analyzer)
+            ) {
+                $result_type = $result_type->setProperties(['initialized' => $null_check->isNegation()]);
             }
 
             if ($undefined_reads_as_null) {
@@ -4199,6 +4202,36 @@ class Reconciler
                 $changed_var_ids[$base_key] = true;
             }
         }
+    }
+
+    /**
+     * The assertion that the value is null, or is not, among those that all hold
+     *
+     * @param array<array<Assertion>> $assertions
+     * @psalm-mutation-free
+     */
+    private static function getNullCheck(array $assertions): ?Assertion
+    {
+        foreach ($assertions as $alternatives) {
+            foreach ($alternatives as $assertion) {
+                if (count($alternatives) === 1 && $assertion->getAtomicType() instanceof TNull) {
+                    return $assertion;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether this is a property of `$this` without native type: PHP starts it at null
+     */
+    private static function startsAsNull(string $key, StatementsAnalyzer $statements_analyzer): bool
+    {
+        return preg_match('/^\$this->(\w+)$/D', $key, $matches) === 1
+            && $statements_analyzer->codebase->properties->findStorage(
+                $statements_analyzer->getFQCLN() . '::$' . $matches[1],
+            )?->signature_type === null;
     }
 
     /**

@@ -774,13 +774,17 @@ final class InstancePropertyFetchAnalyzer
             return $stmt_type->setProperties(['initialized' => true]);
         }
 
+        // reading a property with a native type throws, only one without starts as null
+        $starts_as_null = $property_storage?->signature_type === null;
+        $is_null_check = $starts_as_null && $stmt->getAttribute(self::COMPARED_TO_NULL) === true;
+
         $source = $statements_analyzer->getSource();
 
         if (!$source instanceof FunctionLikeAnalyzer
             || $source->getMethodName() !== '__construct'
             || $context->inside_unset
         ) {
-            return $stmt_type;
+            return $is_null_check ? $stmt_type->getBuilder()->addType(new TNull)->freeze() : $stmt_type;
         }
 
         if ($context->inside_isset
@@ -802,10 +806,7 @@ final class InstancePropertyFetchAnalyzer
             return $in_assignment ? $stmt_type : $stmt_type->setProperties(['initialized' => true]);
         }
 
-        // reading a property with a native type throws, only one without starts as null
-        $starts_as_null = $property_storage?->signature_type === null;
-
-        if (!$starts_as_null || $stmt->getAttribute(self::COMPARED_TO_NULL) !== true) {
+        if (!$is_null_check) {
             IssueBuffer::maybeAdd(
                 new UninitializedProperty(
                     'Cannot use uninitialized property ' . $var_id,
