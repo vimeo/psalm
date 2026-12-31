@@ -44,6 +44,17 @@ final class KeyOfTemplateTest extends TestCase
                     '$b===' => '1',
                 ],
             ],
+            'keyOfATemplateBoundIsComparedWithAKeyOfItsArrayBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{a: 1, b: 2}
+                     * @template K of key-of<T>
+                     * @param K $k
+                     */
+                    function viaTemplate(string $k): int {
+                        return $k === "a" ? 1 : 2;
+                    }',
+            ],
             'itemOfAClassTemplateBoundedByAShapeAtAMethodTemplateKeyOfIt' => [
                 'code' => '<?php
                     /**

@@ -41,6 +41,17 @@ final class ValueOfTemplateTest extends TestCase
                         }
                     }',
             ],
+            'valueOfATemplateBoundIsComparedWithAValueOfItsArrayBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{a: 1, b: 2}
+                     * @template V of value-of<T>
+                     * @param V $v
+                     */
+                    function viaValueTemplate(int $v): int {
+                        return $v === 1 ? 1 : 2;
+                    }',
+            ],
             'assertionOfValueOfABackedEnumTemplateNarrowsAnIntOrString' => [
                 'code' => '<?php
                     /** @template T of BackedEnum */

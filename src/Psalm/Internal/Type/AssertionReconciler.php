@@ -4412,7 +4412,10 @@ final class AssertionReconciler extends Reconciler
                 continue;
             }
 
-            $as = $existing_var_atomic_type->as->setProperties([
+            $as = TypeExpander::expandTemplateKeyOfAndValueOf(
+                $statements_analyzer->codebase,
+                $existing_var_atomic_type->as,
+            )->setProperties([
                 'from_docblock' => $existing_var_type->from_docblock,
             ]);
 
