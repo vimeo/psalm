@@ -9161,15 +9161,6 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:29 - Type Money for $right is always Money',
             ],
-            'instanceofThatAlwaysHoldsInAReturnIsRedundant' => [
-                'code' => '<?php
-                    final class A {}
-
-                    function f(A $a): bool {
-                        return $a instanceof A;
-                    }',
-                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - Type A for $a is always A',
-            ],
             'instanceofThatAlwaysHoldsInAnAssignmentIsRedundant' => [
                 'code' => '<?php
                     final class A {}
@@ -9197,6 +9188,67 @@ final class RedundantConditionTest extends TestCase
                         return in_array($s, $ints, true);
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Type string for $s is never in-array-int',
+            ],
+            'isAThatAlwaysHoldsInAReturnIsRedundant' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function f(A $a): bool {
+                        return is_a($a, A::class);
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - Type A for $a is always isa-A',
+            ],
+            'namespacedIsFunctionWithAnAssertionThatAlwaysHoldsInAReturnIsRedundant' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /**
+                     * @param mixed $x
+                     * @psalm-assert-if-true string $x
+                     */
+                    function is_valid($x): bool {
+                        return is_string($x);
+                    }
+
+                    function f(string $s): bool {
+                        return is_valid($s);
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:32 - Type string for $s is always string',
+            ],
+            'methodCallWithAnAssertionThatAlwaysHoldsInAReturnIsRedundant' => [
+                'code' => '<?php
+                    interface IStorage {
+                        /**
+                         * @template T of IStorage
+                         * @param class-string<T> $class
+                         * @psalm-assert-if-true T $this
+                         */
+                        public function instanceOfStorage(string $class): bool;
+                    }
+
+                    interface ISharedStorage extends IStorage {}
+
+                    function f(ISharedStorage $storage): bool {
+                        return $storage->instanceOfStorage(ISharedStorage::class);
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:32 - Type ISharedStorage for $storage is always ISharedStorage',
+            ],
+            'staticCallWithAnAssertionThatAlwaysHoldsInAReturnIsRedundant' => [
+                'code' => '<?php
+                    final class Check {
+                        /**
+                         * @param mixed $x
+                         * @psalm-assert-if-true string $x
+                         */
+                        public static function isString($x): bool {
+                            return is_string($x);
+                        }
+                    }
+
+                    function f(string $s): bool {
+                        return Check::isString($s);
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:32 - Type string for $s is always string',
             ],
             'assignedArrayOffsetCheckedTwice' => [
                 'code' => '<?php

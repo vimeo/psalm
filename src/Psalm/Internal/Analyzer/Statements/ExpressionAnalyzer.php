@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\CallableStringResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\NamedFunctionCallHandler;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\PartialApplicationAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
@@ -99,7 +100,6 @@ use function is_string;
 use function preg_match;
 use function spl_object_id;
 use function str_contains;
-use function str_starts_with;
 use function strpos;
 use function strtolower;
 
@@ -236,7 +236,12 @@ final class ExpressionAnalyzer
         if (!$context->inside_conditional
             && (AssertionFinder::isComparison($stmt)
                 || $stmt instanceof PhpParser\Node\Expr\Instanceof_
-                || $stmt instanceof PhpParser\Node\Expr\FuncCall)
+                || $stmt instanceof PhpParser\Node\Expr\FuncCall
+                || (($stmt instanceof PhpParser\Node\Expr\MethodCall
+                        || $stmt instanceof PhpParser\Node\Expr\NullsafeMethodCall
+                        || $stmt instanceof PhpParser\Node\Expr\StaticCall)
+                    && ($statements_analyzer->node_data->getIfTrueAssertions($stmt) !== null
+                        || $statements_analyzer->node_data->getIfFalseAssertions($stmt) !== null)))
             && $statements_analyzer->node_data->getAssertions($stmt) === null
         ) {
             $anded_assertions = AssertionFinder::scrapeAssertions(
@@ -264,18 +269,9 @@ final class ExpressionAnalyzer
     }
 
     /**
-     * @psalm-pure
-     */
-    private static function isBoolType(?Union $type): bool
-    {
-        return $type !== null
-            && array_all($type->getAtomicTypes(), static fn(Atomic $atomic): bool => $atomic instanceof TBool);
-    }
-
-    /**
-     * Reports an `instanceof` or a call with assertions (`in_array()`) that always or never holds where it is not a
-     * condition (`return $a instanceof A;`), as in an `if`. A comparison is reported where its assertions are found,
-     * and an `is_*()` call where it is analysed.
+     * Reports an `instanceof` or a call with assertions (`in_array()`, `$o->isFoo()`) that always or never holds where
+     * it is not a condition (`return $a instanceof A;`), as in an `if`. A comparison is reported where its assertions
+     * are found, and the `is_*()` calls NamedFunctionCallHandler reconciles where they are analysed.
      *
      * @param list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>> $anded_assertions
      */
@@ -285,14 +281,14 @@ final class ExpressionAnalyzer
         Context $context,
         array $anded_assertions,
     ): void {
-        if ($context->inside_negation
+        if ($anded_assertions === []
+            || $context->inside_negation
             || $context->inside_assert
-            || !($stmt instanceof PhpParser\Node\Expr\Instanceof_ || $stmt instanceof PhpParser\Node\Expr\FuncCall)
-            || ($stmt instanceof PhpParser\Node\Expr\FuncCall
-                && (($stmt->name instanceof PhpParser\Node\Name
-                        && str_starts_with($stmt->name->toLowerString(), 'is_'))
-                    // what a call that gives a value, such as `strlen($s)`, asserts holds only when it is a condition
-                    || !self::isBoolType($statements_analyzer->node_data->getType($stmt))))
+            || !($stmt instanceof PhpParser\Node\Expr\Instanceof_ || $stmt instanceof PhpParser\Node\Expr\CallLike)
+            || $stmt->getAttribute(NamedFunctionCallHandler::RECONCILED_HERE) === true
+            // what a call that gives a value, such as `strlen($s)`, asserts holds only when it is a condition
+            || ($stmt instanceof PhpParser\Node\Expr\CallLike
+                && !($statements_analyzer->node_data->getType($stmt)?->isBool() ?? false))
         ) {
             return;
         }
