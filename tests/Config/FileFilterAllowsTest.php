@@ -85,6 +85,52 @@ final class FileFilterAllowsTest extends BaseTestCase
         $this->assertTrue($filter->allows($listed_file, true));
     }
 
+    public function testDirectoryAddedAfterACallForTheSameFile(): void
+    {
+        $ds = DIRECTORY_SEPARATOR;
+        $filter = self::createFilter(false);
+        $file = "{$ds}project{$ds}tests{$ds}A.php";
+
+        $this->assertTrue($filter->allows($file));
+        $filter->addDirectory("{$ds}project{$ds}tests");
+        $this->assertFalse($filter->allows($file));
+    }
+
+    public function testFileAddedAfterACallForTheSameFile(): void
+    {
+        $ds = DIRECTORY_SEPARATOR;
+        $filter = self::createFilter(false);
+        $file = "{$ds}project{$ds}tests{$ds}A.php";
+
+        $this->assertTrue($filter->allows($file));
+        $filter->addFile($file);
+        $this->assertFalse($filter->allows($file));
+    }
+
+    public function testDirectoryAddedToACloneAfterACall(): void
+    {
+        $ds = DIRECTORY_SEPARATOR;
+        $filter = self::createFilter(false);
+        $file = "{$ds}project{$ds}tests{$ds}A.php";
+
+        $this->assertTrue($filter->allows($file));
+        $clone = clone $filter;
+        $clone->addDirectory("{$ds}project{$ds}tests");
+        $this->assertFalse($clone->allows($file));
+        $this->assertTrue($filter->allows($file));
+    }
+
+    public function testSameFileAskedWithAndWithoutItsCase(): void
+    {
+        $ds = DIRECTORY_SEPARATOR;
+        $filter = self::createFilter(true);
+        $file = "{$ds}PROJECT{$ds}Src{$ds}A.php";
+
+        $this->assertTrue($filter->allows($file));
+        $this->assertFalse($filter->allows($file, true));
+        $this->assertTrue($filter->allows($file));
+    }
+
     public function testReferencesWithALeadingBackslash(): void
     {
         $filter = FileFilter::loadFromArray(
