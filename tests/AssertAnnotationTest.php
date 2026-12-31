@@ -22,6 +22,27 @@ final class AssertAnnotationTest extends TestCase
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
 
+    public function testAssertionOnPhpDocPropertyWithConfigOption(): void
+    {
+        Config::getInstance()->use_phpdoc_property_without_magic_or_parent = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @property ?string $maybe */
+                class Bag {}
+
+                /** @psalm-assert-if-true !null $a->maybe */
+                function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                function readValue(Bag $a): string {
+                    return hasValue($a) ? $a->maybe : "";
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testDontForgetAssertionAfterMutationFreeCall(): void
     {
         Config::getInstance()->remember_property_assignments_after_call = false;
@@ -7479,6 +7500,93 @@ final class AssertAnnotationTest extends TestCase
                     function requiresString(string $_str): void {}
                 ',
             ],
+            'assertionOnPhpDocPropertyWithAllowDynamicProperties' => [
+                'code' => '<?php
+                    /** @property ?string $maybe */
+                    #[\AllowDynamicProperties]
+                    class Bag {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'assertionOnPhpDocPropertyWithInheritedAllowDynamicProperties' => [
+                'code' => '<?php
+                    #[\AllowDynamicProperties]
+                    class ParentBag {}
+
+                    /** @property ?string $maybe */
+                    class Bag extends ParentBag {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'assertionOnMagicPropertyWithInheritedMutationFreeGet' => [
+                'code' => '<?php
+                    class ParentBag {
+                        /** @psalm-capabilities read-props */
+                        public function __get(string $key): ?string { return null; }
+                    }
+
+                    /** @property ?string $maybe */
+                    class Bag extends ParentBag {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+            ],
+            'assertionOnMagicPropertyWithTraitMutationFreeGet' => [
+                'code' => '<?php
+                    trait BagGetter {
+                        /** @psalm-capabilities read-props */
+                        public function __get(string $key): ?string { return null; }
+                    }
+
+                    /** @property ?string $maybe */
+                    class Bag {
+                        use BagGetter;
+                    }
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+            ],
+            'assertionOnMagicPropertyWithMutationFreeGetOfInterface' => [
+                'code' => '<?php
+                    interface Getter {
+                        /** @psalm-mutation-free */
+                        public function __get(string $key): ?string;
+                    }
+
+                    /** @property ?string $maybe */
+                    abstract class Bag implements Getter {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+            ],
             'assertionOnPropertyReturnedByMethod' => [
                 'code' => '<?php
                     class a {
@@ -12654,6 +12762,71 @@ final class AssertAnnotationTest extends TestCase
                     function requiresString(string $_str): void {}
                 ',
                 'error_message' => 'A::__get needs more than read-props',
+            ],
+            'assertionOnMagicPropertyWithInheritedImpureGet' => [
+                'code' => '<?php
+                    class ParentBag {
+                        public function __get(string $key): ?string { return null; }
+                    }
+
+                    /** @property ?string $maybe */
+                    #[\AllowDynamicProperties]
+                    class Bag extends ParentBag {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag $a): bool { return hasValue($a); }',
+                'error_message' => 'Bag::__get needs more than read-props, so the assertion cannot be applied',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'assertionOnMagicPropertyWithImpureGetOfInterface' => [
+                'code' => '<?php
+                    interface Getter {
+                        public function __get(string $key): ?string;
+                    }
+
+                    /** @property ?string $maybe */
+                    #[\AllowDynamicProperties]
+                    abstract class Bag implements Getter {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag $a): bool { return hasValue($a); }',
+                'error_message' => 'Bag::__get needs more than read-props, so the assertion cannot be applied',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'assertionOnMagicPropertyWithImpureGetOfIntersection' => [
+                'code' => '<?php
+                    interface Getter {
+                        public function __get(string $key): ?string;
+                    }
+
+                    /** @property ?string $maybe */
+                    #[\AllowDynamicProperties]
+                    class Bag {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag&Getter $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag&Getter $a): bool { return hasValue($a); }',
+                'error_message' => 'Bag::__get needs more than read-props, so the assertion cannot be applied',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'assertionOnPhpDocPropertyWithoutGetterOrPermission' => [
+                'code' => '<?php
+                    /** @property ?string $maybe */
+                    class Bag {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag $a): bool { return isset($a->maybe); }
+
+                    function readValue(Bag $a): bool { return hasValue($a); }',
+                'error_message' => 'Bag::__get needs more than read-props, so the assertion cannot be applied',
             ],
             'randomValueFromMagicGetterIsNotMutationFree' => [
                 'code' => '<?php
