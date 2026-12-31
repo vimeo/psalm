@@ -2487,6 +2487,31 @@ final class AssignmentInConditionalTest extends TestCase
                         /** @psalm-check-type-exact $b = int|null */
                     }',
             ],
+            'variableReassignedAfterTheSameCheckInAnOrIsNarrowedInNextAndOperand' => [
+                'code' => '<?php
+                    function get(): ?string { return rand(0, 1) ? "a" : null; }
+
+                    function f(?string $a, bool $z): void {
+                        if ($a === null || ((($a = get()) !== null && strlen($a) > 0) || $z)) {
+                        }
+                    }',
+            ],
+            'offsetAssignedInRightOperandOfOrHasItsNewTypeInIf' => [
+                'code' => '<?php
+                    /** @return int|string|null */
+                    function get() { return [1, "a", null][rand(0, 2)]; }
+
+                    /** @var array{k: string|null} $l */
+                    $l = ["k" => null];
+                    $in_if = null;
+
+                    if (rand(0, 1) === 1 || ($l["k"] = get()) !== null) {
+                        $in_if = $l;
+                    }',
+                'assertions' => [
+                    '$in_if' => 'array{k: int|null|string}|null',
+                ],
+            ],
             'variableAssignedInAMiddleOperandOfALogicalOrChainIsTypedInTheNextOperands' => [
                 'code' => '<?php
                     final class User {
@@ -3035,6 +3060,16 @@ final class AssignmentInConditionalTest extends TestCase
                         return ($d || check($x = $s)) && $b && $x === "a";
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'checkKeptInAVariableASkippedOperandOfOrReassignsSaysNothingInNextAndOperand' => [
+                'code' => '<?php
+                    function f(?string $c, bool $z): void {
+                        $has_c = $c !== null;
+
+                        if (($z || ($has_c = rand(0, 1) === 1)) && $has_c && strlen($c) > 0) {
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
             ],
             'variableAssignedInRightAndOperandIsPossiblyUndefinedAfterIt' => [
                 'code' => '<?php
