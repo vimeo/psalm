@@ -27,6 +27,8 @@ use const JSON_PRETTY_PRINT;
  */
 final class JsonFunctionTainter implements RemoveTaintsInterface
 {
+    public const FUNCTION_IDS = ['json_encode'];
+
     /**
      * JSON_HEX_TAG and JSON_HEX_AMP escape every <, > and & as <, > and &: the JSON syntax has none
      * of them, so they could only come from a string. Without JSON_HEX_AMP, an attribute decoding its entities
@@ -50,7 +52,7 @@ final class JsonFunctionTainter implements RemoveTaintsInterface
             || $statements_analyzer->codebase->functions->getCalledFunctionAmong(
                 $item->name,
                 $statements_analyzer,
-                ['json_encode'],
+                self::FUNCTION_IDS,
             ) === null
             || array_any($item->getArgs(), static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)
         ) {

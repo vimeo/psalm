@@ -58,7 +58,6 @@ use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualNode;
-use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -2798,8 +2797,12 @@ final class ArgumentAnalyzer
             return [$added_taints, $removed_taints];
         }
 
-        [$call_added_taints, $call_removed_taints] = $dispatcher->dispatchAddRemoveCallTaints(
-            new AddRemoveCallTaintsEvent($codebase, $cased_method_id, $argument_offset, $input_type, $arg_location),
+        [$call_added_taints, $call_removed_taints] = $dispatcher->getCallTaints(
+            $codebase,
+            $cased_method_id,
+            $argument_offset,
+            $input_type,
+            $arg_location,
         );
 
         // an int the code capped to a delay (min($seconds, 5)) can't make a parameter that sleeps wait for as long as
