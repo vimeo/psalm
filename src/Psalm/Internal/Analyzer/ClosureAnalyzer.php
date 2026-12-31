@@ -812,9 +812,9 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         foreach (SharedVariableVisitor::getWrites($stmt->stmts, $var_name, $stmt) as $write) {
             $written_type = self::getWrittenType($statements_analyzer, $write, $var_name, $context);
             $leaves_it_as_captured = $null_at_capture ? $written_type->isNull() : $written_type->isEmptyArray();
-            // a call may fill it for the use that follows
+            // a call may fill it for the use that follows, or that is what it is given (`preg_match($r, $s, $x['k'])`)
             $counts = !SharedVariableVisitor::isPossibleWrite($write)
-                || ($first_use !== null && $write->getEndFilePos() < $first_use);
+                || ($first_use !== null && $write->getStartFilePos() < $first_use);
 
             if ($counts && !$leaves_it_as_captured) {
                 $closure_fills_it = true;
