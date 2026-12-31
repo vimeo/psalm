@@ -13420,6 +13420,17 @@ final class ArrayAssignmentTest extends TestCase
                 'error_message' => 'PossiblyNullArrayOffset',
                 'error_levels' => ['MixedArrayOffset'],
             ],
+            'arrayCreateOffsetFalseThatIsNotIgnored' => [
+                'code' => '<?php
+                    /** @return string|false */
+                    function f() {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    $a = [f() => 1];',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:26'
+                    . ' - Cannot create offset of type false|string',
+            ],
             'ArrayCreateOffsetObjectWithToString' => [
                 'code' => '<?php
                     /** @param object{a: int} $a */
