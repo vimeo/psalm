@@ -736,6 +736,31 @@ final class MagicPropertyTest extends TestCase
         ];
     }
 
+    public function testWriteOnlyPropertyWithoutMagicSetterIsReadAsWritten(): void
+    {
+        Config::getInstance()->use_phpdoc_property_without_magic_or_parent = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Prop {}
+
+                /** @property-write string $start */
+                final class Event {
+                    public function __get(string $name): ?Prop {
+                        return $name === "" ? null : new Prop();
+                    }
+                }
+
+                $event = new Event();
+                $event->start = "a";
+                $start = $event->start;
+                /** @psalm-check-type-exact $start = \'a\' */',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testPhpDocPropertyAssignmentWithoutSetInheritedFromParent(): void
     {
         Config::getInstance()->use_phpdoc_property_without_magic_or_parent = true;

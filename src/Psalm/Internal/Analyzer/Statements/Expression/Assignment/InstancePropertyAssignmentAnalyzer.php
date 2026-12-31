@@ -2964,8 +2964,8 @@ final class InstancePropertyAssignmentAnalyzer
         ClassLikeStorage $class_storage,
         Union $value_type,
     ): ?Union {
-        // `__set()` may create the property, which is then read without `__get()`
-        if (!isset($class_storage->declaring_method_ids['__get'])
+        // PHP creates the property if there is no `__set()`, and `__set()` may do so: it is then read without `__get()`
+        if (!isset($class_storage->declaring_method_ids['__get'], $class_storage->declaring_method_ids['__set'])
             || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase)
         ) {
             return null;
