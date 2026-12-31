@@ -414,7 +414,7 @@ Psalm rejects each of these lines. It then drops all changes of the plugin and p
 ```php
 $psalmXml['errorLevel'] = '8'; // plugins can't set the global level
 $psalmXml->issueHandlers->TaintedHtml['errorLevel'] = 'info'; // hides security issues
-$psalmXml->projectFiles->ignoreFiles->addChild('directory')['name'] = 'app/Models'; // hides code of the project
+$psalmXml->projectFiles->ignoreFiles->addChild('directory')['name'] = 'app/Models'; // app is the source: Psalm has to analyze all of it
 ```
 
 An exception, a PHP warning or an invalid config also drops all changes.
