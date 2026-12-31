@@ -125,7 +125,6 @@ use function is_int;
 use function is_string;
 use function preg_match;
 use function preg_replace;
-use function reset;
 use function spl_object_id;
 use function str_contains;
 use function str_ends_with;
@@ -926,38 +925,6 @@ abstract class CallAnalyzer
                 }
 
                 $atomic = $atomic->setProperties($properties)->setSealed(false);
-                $changed = true;
-            }
-
-            $atomic_types[] = $atomic;
-        }
-
-        return $changed ? $object_type->setTypes($atomic_types) : $object_type;
-    }
-
-    /**
-     * The type without the property in the shapes of objects of a class that takes any property, once it is unset
-     *
-     * @psalm-mutation-free
-     */
-    public static function removePropertyFromCreationShape(Codebase $codebase, Union $object_type, string $name): Union
-    {
-        $atomic_types = [];
-        $changed = false;
-
-        foreach ($object_type->getAtomicTypes() as $atomic) {
-            if ($atomic instanceof TObjectWithProperties
-                && isset($atomic->properties[$name])
-                && self::isCreationShape($codebase, $atomic, $name)
-            ) {
-                $properties = $atomic->properties;
-                unset($properties[$name]);
-                $extra_types = $atomic->extra_types;
-                // with no property known, the object is just of its class
-                $atomic = $properties === [] && !$atomic->is_sealed && count($extra_types) === 1
-                    && ($class = reset($extra_types)) instanceof TNamedObject
-                        ? $class
-                        : $atomic->setProperties($properties);
                 $changed = true;
             }
 

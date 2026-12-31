@@ -229,22 +229,6 @@ final class UnsetAnalyzer
             $context->remove($var_id);
             $context->forgetFoundProperty($var_id);
 
-            if ($var instanceof PhpParser\Node\Expr\PropertyFetch && $var->name instanceof PhpParser\Node\Identifier) {
-                $object_id = ExpressionIdentifier::getExtendedVarId(
-                    $var->var,
-                    $statements_analyzer->getFQCLN(),
-                    $statements_analyzer,
-                );
-
-                if ($object_id !== null && isset($context->vars_in_scope[$object_id])) {
-                    $context->vars_in_scope[$object_id] = CallAnalyzer::removePropertyFromCreationShape(
-                        $statements_analyzer->codebase,
-                        $context->vars_in_scope[$object_id],
-                        $var->name->name,
-                    );
-                    CallAnalyzer::updateEnclosingCreationShapes($statements_analyzer->codebase, $context, $object_id);
-                }
-            }
             // unsetting `$o->{$p}` unsets one of the properties `$p` names
             $context->forgetPropertiesAliasedBy($var_id);
             // "possibly assigned" also stands for "possibly unset": either way it differs from the outer scope
@@ -264,6 +248,11 @@ final class UnsetAnalyzer
                     $context->vars_in_scope[$object_var_id] = self::markShapePropertyUnset(
                         $context->vars_in_scope[$object_var_id],
                         $property_name,
+                    );
+                    CallAnalyzer::updateEnclosingCreationShapes(
+                        $statements_analyzer->codebase,
+                        $context,
+                        $object_var_id,
                     );
                 }
             }

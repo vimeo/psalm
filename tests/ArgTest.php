@@ -5137,7 +5137,7 @@ final class ArgTest extends TestCase
                     $o->foo = "a";
                     unset($o->foo);
                     takesObject($o);',
-                'error_message' => 'ArgumentTypeCoercion',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Argument 1 of takesObject expects object{foo:string}, but object{foo?:never}&stdClass provided',
             ],
             'unsetPropertyOfAStdClassByAnUnknownNameMayBeAnyOfItsShape' => [
                 'code' => '<?php
