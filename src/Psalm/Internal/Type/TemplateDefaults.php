@@ -56,32 +56,59 @@ final class TemplateDefaults
         ClassLikeStorage $storage,
         Codebase $codebase,
     ): TGenericObject {
-        [$type_args, $purity_args] = PurityArguments::split($type->type_params);
+        if (!$type->from_docblock || $type->getProjections() !== []) {
+            return $type;
+        }
+
+        $type_params = self::readTheOnlyTypeArgumentAsTheValue($type->type_params, $storage, $codebase);
+
+        return $type_params === null
+            ? $type
+            : $type->setTypeParams($type_params)->setProjections([0 => TypeArgumentProjection::Omitted]);
+    }
+
+    /**
+     * The arguments written for a class with a template for its keys and one for its values (in a use or in
+     * `@extends`), with the key left to its bound when the only type argument can't be a key, or null
+     *
+     * @param list<Union> $type_params
+     * @return non-empty-list<Union>|null
+     */
+    public static function readTheOnlyTypeArgumentAsTheValue(
+        array $type_params,
+        ClassLikeStorage $storage,
+        Codebase $codebase,
+    ): ?array {
+        if (PurityArguments::countTypeTemplates($storage) !== 2) {
+            return null;
+        }
+
+        [$type_args, $purity_args] = PurityArguments::split($type_params);
         $template_types = $storage->template_types ?? [];
         $template_names = array_keys($template_types);
 
-        if (!$type->from_docblock
-            || $type->getProjections() !== []
-            || count($type_args) !== 1
-            || PurityArguments::countTypeTemplates($storage) !== 2
+        if (count($type_args) !== 1
             || !isset($template_names[0], $template_names[1])
             || isset($storage->template_defaults[$template_names[1]])
         ) {
-            return $type;
+            return null;
         }
 
         $key_bound = reset($template_types[$template_names[0]]);
 
         if ($key_bound->isMixed()
             || !UnionTypeComparator::isContainedBy($codebase, $key_bound, Type::getArrayKey())
-            || UnionTypeComparator::canBeContainedBy($codebase, $type_args[0], Type::getArrayKey())
+            // a type with a value in common with array-key (key-of<...>, scalar) may be the key
+            || Type::intersectUnionTypes(
+                TypeExpander::expandUnion($codebase, $type_args[0], null, null, null),
+                Type::getArrayKey(),
+                $codebase,
+            ) !== null
         ) {
-            return $type;
+            return null;
         }
 
-        return $type
-            ->setTypeParams([PurityArguments::getOmittedArgument($key_bound), $type_args[0], ...$purity_args])
-            ->setProjections([0 => TypeArgumentProjection::Omitted]);
+        return [PurityArguments::getOmittedArgument($key_bound), $type_args[0], ...$purity_args];
     }
 
     /**
