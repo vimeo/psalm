@@ -3634,9 +3634,12 @@ final class ArrayAssignmentAnalyzer
         // as one of an array that exists, as the key may come from it (`foreach ($a['k'] ?? [] as $i =>`)
         $items_may_be_missing = [];
         $item_above_may_be_missing = false;
+        $known_path = true;
         for ($i = count($child_stmts) - 1; $i >= 0; $i--) {
-            $item_above_may_be_missing = self::isKeyWrittenInTheCode($child_stmts[$i]->dim)
-                && count(self::getDimKeyValues($statements_analyzer, $child_stmts[$i]->dim)) === 1
+            $known_key = self::isKeyWrittenInTheCode($child_stmts[$i]->dim)
+                && count(self::getDimKeyValues($statements_analyzer, $child_stmts[$i]->dim)) === 1;
+            $known_path = $known_path && $known_key;
+            $item_above_may_be_missing = $known_key
                 && ($item_above_may_be_missing
                     || ($statements_analyzer->node_data->getType($child_stmts[$i])->possibly_undefined ?? false));
             $items_may_be_missing[$i] = $item_above_may_be_missing;
@@ -3668,6 +3671,7 @@ final class ArrayAssignmentAnalyzer
                 $root_var_id !== null && $current_dim ? $root_var_id . implode('', $var_id_additions) : null,
                 $root_var_id . implode('', array_slice($var_id_additions, 0, -1)),
                 $items_may_be_missing[$i],
+                !$is_nested && $is_string_offset_write && $known_path && !$items_may_be_missing[$i],
             );
 
             // the same write, for the item of one key when the array is written under one of several keys
@@ -3841,6 +3845,7 @@ final class ArrayAssignmentAnalyzer
         ?string $item_var_id = null,
         ?string $array_var_id = null,
         bool $item_may_be_missing = false,
+        bool $can_write_character = false,
     ): Union {
         $key_values = self::getDimKeyValues($statements_analyzer, $current_dim);
 
@@ -3854,6 +3859,10 @@ final class ArrayAssignmentAnalyzer
                 $context->inside_loop,
                 $item_may_be_missing,
             );
+        }
+
+        if ($can_write_character && $child_stmt_type->isString()) {
+            return self::writeCharacterAtAnUnknownOffset($child_stmt_type, $current_type);
         }
 
         $array_before_item_writes = self::getArrayBeforeItemWrites($context, $item_var_id, $child_stmt_type);
