@@ -9,11 +9,9 @@ use Psalm\Config;
 use Psalm\Exception\ConfigCreationException;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Composer;
-use SimpleXMLElement;
 use Symfony\Component\Filesystem\Path;
 
 use function array_filter;
-use function array_map;
 use function array_merge;
 use function array_sum;
 use function array_unique;
@@ -133,8 +131,7 @@ final class Creator
 
     /**
      * @param array<IssueData>  $issues
-     * @param array<string, true> $handled_types the issues whose level the config sets, so that it is the same at every
-     *     errorLevel
+     * @param array<array-key, mixed> $handled_types by the types of the issues that the config has a handler for
      * @psalm-mutation-free
      */
     public static function getLevel(array $issues, int $counted_types, array $handled_types = []): int
@@ -149,13 +146,10 @@ final class Creator
             $issue_type = $issue->type;
             $issue_level = $issue->error_level;
 
-            if ($issue_level < 1 || isset($handled_types[$issue_type])) {
-                continue;
-            }
-
-            // an issue takes the level of its parent if that is not an error
-            if ($issue->severity === IssueData::SEVERITY_INFO
-                && isset($handled_types[(string) Config::getParentIssueType($issue_type)])
+            // the config sets the level of these, and of those they are the parent of, for every errorLevel
+            if ($issue_level < 1
+                || isset($handled_types[$issue_type])
+                || isset($handled_types[(string) Config::getParentIssueType($issue_type)])
             ) {
                 continue;
             }
@@ -194,26 +188,9 @@ final class Creator
     }
 
     /**
-     * The source as the command, the src directory or composer.json name it, without what is guessed from the files
-     *
-     * @return list<string>
-     */
-    public static function getDeclaredPaths(string $current_dir, ?string $suggested_dir): array
-    {
-        try {
-            $nodes = self::getPaths($current_dir, $suggested_dir, false);
-        } catch (ConfigCreationException) {
-            return [];
-        }
-
-        return array_map(static fn(string $node): string => (string) (new SimpleXMLElement($node))['name'], $nodes);
-    }
-
-    /**
-     * @param bool $guesses whether to look for PHP files if composer.json names no directory
      * @return non-empty-list<string>
      */
-    public static function getPaths(string $current_dir, ?string $suggested_dir, bool $guesses = true): array
+    public static function getPaths(string $current_dir, ?string $suggested_dir): array
     {
         $replacements = [];
 
@@ -260,7 +237,7 @@ final class Creator
                 throw new ConfigCreationException('Invalid composer.json at ' . $composer_json_location);
             }
 
-            $replacements = self::getPsr4Or0Paths($current_dir, $composer_json, $guesses);
+            $replacements = self::getPsr4Or0Paths($current_dir, $composer_json);
 
             if ($replacements === []) {
                 throw new ConfigCreationException(
@@ -277,7 +254,7 @@ final class Creator
      * @psalm-suppress MixedAssignment
      * @psalm-suppress MixedArgument
      */
-    private static function getPsr4Or0Paths(string $current_dir, array $composer_json, bool $guesses): array
+    private static function getPsr4Or0Paths(string $current_dir, array $composer_json): array
     {
         $psr_paths = array_merge(
             $composer_json['autoload']['psr-4'] ?? [],
@@ -285,7 +262,7 @@ final class Creator
         );
 
         if ($psr_paths === []) {
-            return $guesses ? self::guessPhpFileDirs($current_dir) : [];
+            return self::guessPhpFileDirs($current_dir);
         }
 
         $nodes = [];
@@ -301,7 +278,7 @@ final class Creator
                 }
 
                 if ($path === '') {
-                    $nodes = [...$nodes, ...($guesses ? self::guessPhpFileDirs($current_dir) : [])];
+                    $nodes = [...$nodes, ...self::guessPhpFileDirs($current_dir)];
 
                     continue;
                 }

@@ -42,12 +42,11 @@ final class ProcessGroup
 
     /**
      * @param list<string> $command
-     * @param array<string, string> $env in addition to the variables of this process
      * @psalm-taint-sink shell $command
      */
-    public static function start(array $command, ?string $directory = null, array $env = []): Process
+    public static function start(array $command, ?string $directory = null): Process
     {
-        return Process::start($command, $directory, [...getenv(), ...$env, self::ENV => '1']);
+        return Process::start($command, $directory, [...getenv(), self::ENV => '1']);
     }
 
     public static function kill(Process $process): void

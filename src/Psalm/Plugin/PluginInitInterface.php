@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Psalm\Plugin;
 
+use SimpleXMLElement;
+
 /**
  * A plugin that changes the config file `psalm --init` creates
  *
@@ -13,9 +15,11 @@ namespace Psalm\Plugin;
 interface PluginInitInterface extends PluginInterface
 {
     /**
-     * Only called by `psalm --init`, in a process that all plugins share and that is not the one of the init. Each
-     * plugin has 10 seconds. Read the files of the project, but don't boot it: it may be broken. A plugin that finds
-     * nothing it knows changes nothing.
+     * Called by `psalm --init` alone, before the plugin is used. Psalm keeps all the changes or, if they break the
+     * config or hide a part of the project or security issues, none. Print what the user has to know.
+     *
+     * @param SimpleXMLElement $psalm a copy of the config so far, with the changes of the plugins before this one
+     * @param string $projectDir the absolute path of the directory the config is created in
      */
-    public function configureInit(InitConfig $init): void;
+    public function configureInit(SimpleXMLElement $psalm, string $projectDir): void;
 }

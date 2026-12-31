@@ -20,7 +20,7 @@ Psalm will scan your project and figure out an appropriate [error level](error_l
 ./vendor/bin/psalm --init --force              # replaces the existing config file
 ```
 
-The [plugins](plugins/using_plugins.md) that your `composer.json` requires can add what they need to the new config, and Psalm prints what each of them changed.
+The [plugins](plugins/using_plugins.md) that your `composer.json` requires can add what they need to the new config, and Psalm says which of them did.
 
 Then run Psalm:
 

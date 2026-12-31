@@ -200,29 +200,20 @@ final class CreatorTest extends TestCase
         $issues = [
             self::createIssue('RedundantCondition', 4),
             // takes the level of its parent, RedundantCondition
-            self::createIssue('RedundantConditionGivenDocblockType', 2, IssueData::SEVERITY_INFO),
+            self::createIssue('RedundantConditionGivenDocblockType', 2),
         ];
 
         $this->assertSame(5, Creator::getLevel($issues, 1));
         $this->assertSame(1, Creator::getLevel($issues, 1, ['RedundantCondition' => true]));
-        $this->assertSame(3, Creator::getLevel(
-            [self::createIssue('RedundantConditionGivenDocblockType', 2)],
-            1,
-            ['RedundantCondition' => true],
-        ));
     }
 
     /**
-     * @param IssueData::SEVERITY_* $severity
      * @psalm-pure
      */
-    private static function createIssue(
-        string $type,
-        int $error_level,
-        string $severity = IssueData::SEVERITY_ERROR,
-    ): IssueData {
+    private static function createIssue(string $type, int $error_level): IssueData
+    {
         return new IssueData(
-            $severity,
+            IssueData::SEVERITY_ERROR,
             1,
             1,
             $type,
