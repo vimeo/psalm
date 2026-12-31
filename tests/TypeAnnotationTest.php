@@ -377,15 +377,23 @@ final class TypeAnnotationTest extends TestCase
              * @param Row \$a
              */
             function g(\$a): void { $check }"];
-        yield 'valid on a function, then refused on a class' => ["
-            /** $valid */
-            function f(): void {}
-
-            /** $refused */
+        yield 'refused on a class, after a class with a valid one' => ["
+            /**
+             * $valid
+             * @psalm-type Rows = list<Row>
+             */
             final class A {}
 
-            /** @param Row \$a */
-            function g(\$a): void { $check }"];
+            /**
+             * $refused
+             * @psalm-type Rows = array{count: int, rows: list<Row>}
+             */
+            final class B {
+                /** @param Rows \$a */
+                public function g(\$a): void {
+                    /** @psalm-check-type-exact \$a = array{count: int, rows: list<mixed>} */;
+                }
+            }"];
         yield 'refused, then valid in another docblock of the class' => ["
             /** $refused */
             /** $valid */
@@ -426,6 +434,47 @@ final class TypeAnnotationTest extends TestCase
              * @param Rows \$a
              */
             function g(\$a): void { /** @psalm-check-type-exact \$a = list<array{id: int}> */; }"];
+        yield 'alias using the refused one, then another one using it' => ["
+            /**
+             * $refused
+             * @psalm-type Rows = list<Row>
+             */
+            function f(): void {}
+
+            /**
+             * @psalm-type Rows = array{n: int, r: Row}
+             * @param Rows \$a
+             */
+            function g(\$a): void { /** @psalm-check-type-exact \$a = array{n: int, r: mixed} */; }"];
+        yield 'template bound using the refused one, then both valid' => ["
+            /** $refused */
+            /** @psalm-type Rows<T of Row> = list<T> */
+            /**
+             * $valid
+             * @psalm-type Rows = list<Row>
+             */
+            final class A {
+                /** @param Rows \$a */
+                public function g(\$a): void { /** @psalm-check-type-exact \$a = list<array{id: int}> */; }
+            }"];
+        yield 'refused, then valid and referring to each other with another alias' => ["
+            /** $refused */
+            /**
+             * @psalm-type Parent_ = array{rows?: list<Row>, i: int}
+             * @psalm-type Row = array{parents?: list<Parent_>, s: string}
+             */
+            final class A {
+                /**
+                 * @param Parent_ \$a
+                 * @param Row \$b
+                 */
+                public function g(\$a, \$b): void {
+                    \$i = \$a['i'];
+                    \$s = \$b['s'];
+                    /** @psalm-check-type-exact \$i = int */;
+                    /** @psalm-check-type-exact \$s = string */;
+                }
+            }"];
     }
 
     #[DataProvider('providerRefusedTypeAliasDeclaredAgain')]

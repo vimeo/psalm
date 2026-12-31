@@ -91,7 +91,6 @@ use function array_column;
 use function array_diff;
 use function array_diff_key;
 use function array_fill_keys;
-use function array_filter;
 use function array_key_exists;
 use function array_keys;
 use function array_map;
@@ -2716,7 +2715,7 @@ final class ClassLikeNodeScanner
     }
 
     /**
-     * The first declaration of a name wins, unless it was refused
+     * The first declaration of a name wins, unless it was refused or uses a refused alias
      *
      * @template T as TypeAlias
      * @param array<string, T> $type_aliases
@@ -2727,9 +2726,7 @@ final class ClassLikeNodeScanner
     public static function addTypeAliases(array $type_aliases, array $new_type_aliases): array
     {
         foreach ($new_type_aliases as $name => $type_alias) {
-            if (!isset($type_aliases[$name])
-                || (self::isRefusedTypeAlias($type_aliases[$name]) && !self::isRefusedTypeAlias($type_alias))
-            ) {
+            if (!isset($type_aliases[$name]) || self::isRefusedTypeAlias($type_aliases[$name])) {
                 $type_aliases[$name] = $type_alias;
             }
         }
@@ -2740,7 +2737,7 @@ final class ClassLikeNodeScanner
     /**
      * @psalm-pure
      */
-    public static function isRefusedTypeAlias(TypeAlias $type_alias): bool
+    private static function isRefusedTypeAlias(TypeAlias $type_alias): bool
     {
         return ($type_alias instanceof InlineTypeAlias || $type_alias instanceof LinkableTypeAlias)
             && $type_alias->is_refused;
@@ -2755,7 +2752,7 @@ final class ClassLikeNodeScanner
     public static function getTypeAliasesFromComment(
         PhpParser\Comment\Doc $comment,
         Aliases $aliases,
-        ?array $type_aliases,
+        array $type_aliases,
         ?string $self_fqcln,
         Closure $report,
     ): array {
@@ -2814,7 +2811,7 @@ final class ClassLikeNodeScanner
     private static function getTypeAliasesFromCommentLines(
         array $type_alias_comment_lines,
         Aliases $aliases,
-        ?array $type_aliases,
+        array $type_aliases,
         ?string $self_fqcln,
         array $template_names,
         Closure $report,
@@ -2833,13 +2830,18 @@ final class ClassLikeNodeScanner
             }
         }
 
-        $refused_aliases = array_filter($type_aliases, self::isRefusedTypeAlias(...));
+        foreach ($declarations as $name => $_) {
+            if (isset($type_aliases[$name]) && self::isRefusedTypeAlias($type_aliases[$name])) {
+                unset($type_aliases[$name]);
+            }
+        }
+
         $recursive_names = [];
         $declarations = self::orderTypeAliasDeclarationsByDependency(
             $declarations,
             $alias_template_params,
             $aliases,
-            array_diff_key($type_aliases, $refused_aliases),
+            $type_aliases,
             $self_fqcln,
             $recursive_names,
         );
@@ -2865,17 +2867,10 @@ final class ClassLikeNodeScanner
                 continue;
             }
 
-            $known_type_aliases = $linked_aliases + $type_alias_tokens + $type_aliases;
-            unset($refused_aliases[$type_alias]);
-            $uses_refused_alias = self::usesTypeAlias(
-                [$type_string, ...$own_template_params],
-                $aliases,
-                $refused_aliases,
-                $known_type_aliases,
-                $self_fqcln,
-            );
+            $previous_type_aliases = $type_alias_tokens + $type_aliases;
+            $known_type_aliases = $linked_aliases + $previous_type_aliases;
             // what a refused alias stays
-            $type_alias_tokens[$type_alias] = $refused_aliases[$type_alias] = new InlineTypeAlias(
+            $type_alias_tokens[$type_alias] = new InlineTypeAlias(
                 [['mixed', 0]],
                 isset($recursive_names[$type_alias]),
                 array_fill_keys(array_keys($own_template_params), [['mixed', 0]]),
@@ -2959,6 +2954,17 @@ final class ClassLikeNodeScanner
                 }
             }
 
+            $uses_refused_alias = false;
+
+            foreach ([$type_tokens, ...array_values($template_param_tokens)] as $tokens) {
+                foreach ($tokens as $token) {
+                    // the name of an alias, also where its type replaces it
+                    $used_alias = $previous_type_aliases[$token[2] ?? ''] ?? null;
+                    $uses_refused_alias = $uses_refused_alias
+                        || ($used_alias !== null && self::isRefusedTypeAlias($used_alias));
+                }
+            }
+
             $inline_type_alias = new InlineTypeAlias(
                 $type_tokens,
                 isset($recursive_names[$type_alias]),
@@ -2992,10 +2998,6 @@ final class ClassLikeNodeScanner
             }
 
             $type_alias_tokens[$type_alias] = $inline_type_alias;
-
-            if (!$uses_refused_alias) {
-                unset($refused_aliases[$type_alias]);
-            }
         }
 
         return $type_alias_tokens;
@@ -3249,38 +3251,6 @@ final class ClassLikeNodeScanner
         } while (count($declarations) < $remaining_count);
 
         return $ordered + $declarations;
-    }
-
-    /**
-     * @param array<string> $types
-     * @param array<string, TypeAlias> $searched_aliases
-     * @param array<string, TypeAlias> $type_aliases
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    private static function usesTypeAlias(
-        array $types,
-        Aliases $aliases,
-        array $searched_aliases,
-        array $type_aliases,
-        ?string $self_fqcln,
-    ): bool {
-        if ($searched_aliases === []) {
-            return false;
-        }
-
-        $placeholders = [];
-
-        foreach ($searched_aliases as $name => $_) {
-            $placeholders[$name] = new InlineTypeAlias([[self::LOCAL_ALIAS_DEP_MARKER . $name, 0]]);
-        }
-
-        foreach ($types as $type) {
-            if (self::getLocalTypeAliasReferences($type, $aliases, $placeholders, $type_aliases, $self_fqcln)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**
