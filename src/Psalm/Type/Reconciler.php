@@ -1231,6 +1231,14 @@ class Reconciler
                 || ($is_surely_absent && $result_type->isNever())
             ) {
                 $result_type = $result_type->setPossiblyUndefined(true);
+            } elseif ($result_type->possibly_undefined
+                && str_ends_with($key, ']')
+                && !$has_inverted_isset
+                && !$has_inverted_key_exists
+                && !$has_empty
+            ) {
+                // the condition read the item to check its value, and reported there that it may be undefined
+                $result_type = $result_type->setPossiblyUndefined(false);
             }
 
             if (!$has_object_array_access) {

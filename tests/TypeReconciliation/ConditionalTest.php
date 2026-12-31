@@ -2478,6 +2478,84 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedReturnStatement'],
             ],
+            'mixedItemOfListCheckedAgainstNullOrFalseIsNotPossiblyUndefinedOnTheNextRead' => [
+                'code' => '<?php
+                    /** @param list<mixed> $values */
+                    function notNull(array $values, int $i): void {
+                        if ($values[$i] !== null) {
+                            strlen($values[$i]);
+                        }
+                    }
+
+                    /** @param list<mixed> $values */
+                    function inLoop(array $values): void {
+                        foreach ([1, 2] as $i) {
+                            if ($values[$i] !== null) {
+                                strlen($values[$i]);
+                            }
+                        }
+                    }
+
+                    /** @param list<mixed> $values */
+                    function earlyReturn(array $values, int $i): void {
+                        if ($values[$i] === null) {
+                            return;
+                        }
+                        strlen($values[$i]);
+                    }
+
+                    /** @param list<mixed> $values */
+                    function notFalse(array $values, int $i): void {
+                        if ($values[$i] !== false) {
+                            strlen($values[$i]);
+                        }
+                    }
+
+                    /** @param list<list<mixed>> $values */
+                    function nested(array $values, int $i, int $j): void {
+                        if ($values[$i][$j] !== null) {
+                            strlen($values[$i][$j]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+            ],
+            'optionalMixedItemOfShapeCheckedByItsValueIsNotPossiblyUndefinedOnTheNextRead' => [
+                'code' => '<?php
+                    /** @param array{a?: mixed} $shape */
+                    function f(array $shape): void {
+                        /** @psalm-suppress PossiblyUndefinedArrayOffset */
+                        if ($shape["a"] === false) {
+                            return;
+                        }
+
+                        $item = $shape["a"];
+                        /** @psalm-check-type-exact $item = mixed */
+                        /** @psalm-check-type-exact $shape = array{a?: mixed} */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'falsyMixedItemOfShapeMayStillBeMissing' => [
+                'code' => '<?php
+                    /** @return array{a?: mixed} */
+                    function shape(): array {
+                        return [];
+                    }
+
+                    $shape = shape();
+
+                    if ($shape["a"]) {
+                        exit;
+                    }
+
+                    $item = $shape["a"];',
+                'assertions' => [
+                    '$item===' => 'empty-mixed',
+                    '$shape===' => 'array{a?: empty-mixed}',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'PossiblyUndefinedArrayOffset'],
+            ],
             'mixedArrayItemIssetInLoopDoesNotKeepNull' => [
                 'code' => '<?php
                     /**
@@ -13693,6 +13771,66 @@ final class ConditionalTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
                 'error_levels' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'mixedItemOfListComparedThroughACoalesceMayBeMissing' => [
+                'code' => '<?php
+                    /** @param list<mixed> $values */
+                    function f(array $values, int $i): void {
+                        if (($values[$i] ?? null) !== false) {
+                            strlen($values[$i]);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36',
+                'error_levels' => ['MixedArgument', 'PossiblyNullArgument'],
+            ],
+            'mixedItemOfListThatIsNotSetOrHasAnotherValueMayBeMissing' => [
+                'code' => '<?php
+                    /** @param list<mixed> $values */
+                    function f(array $values, int $i): void {
+                        if (!isset($values[$i]) || $values[$i] !== false) {
+                            strlen($values[$i]);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36',
+                'error_levels' => ['MixedArgument', 'PossiblyNullArgument'],
+            ],
+            'mixedItemOfShapeWhoseKeyDoesNotExistOrHasAnotherValueMayBeMissing' => [
+                'code' => '<?php
+                    /** @param array{a?: mixed} $shape */
+                    function f(array $shape): void {
+                        if (!array_key_exists("a", $shape) || $shape["a"] !== false) {
+                            strlen($shape["a"]);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36',
+                'error_levels' => ['MixedArgument', 'PossiblyNullArgument'],
+            ],
+            'emptyMixedItemOfShapeMayBeMissing' => [
+                'code' => '<?php
+                    /** @param array{a?: mixed} $shape */
+                    function f(array $shape): void {
+                        if (empty($shape["a"])) {
+                            strlen($shape["a"]);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36',
+                'error_levels' => ['MixedArgument', 'PossiblyNullArgument'],
+            ],
+            'possiblyUndefinedMixedVariableCheckedByItsValueMayStillBeUndefined' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f(bool $b, $m): void {
+                        if ($b) {
+                            $x = $m;
+                        }
+                        /** @psalm-suppress PossiblyUndefinedVariable */
+                        if ($x === false) {
+                            return;
+                        }
+                        strlen($x);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
+                'error_levels' => ['MixedAssignment', 'MixedArgument', 'PossiblyNullArgument'],
             ],
             'typeLeftByNegatedTypeChecksStaysFromDocblock' => [
                 'code' => '<?php
