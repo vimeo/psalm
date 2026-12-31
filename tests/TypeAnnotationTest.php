@@ -198,6 +198,11 @@ final class TypeAnnotationTest extends TestCase
             'array{id: int name: string} is not a valid type: Unexpected space after int, in a type name',
         ];
         yield 'unfinished type' => ['Refused = list<int', 'Refused', 'Unterminated bracket'];
+        yield 'mismatched brackets' => [
+            'Refused = array{a: int)',
+            'Refused',
+            'array{a: int) is not a valid type: Invalid string array{a: int)',
+        ];
         yield 'unfinished recursive type' => ['Refused = list<Refused', 'Refused', 'Unterminated bracket'];
         yield 'template of the class' => [
             'Refused = list<T>',
@@ -333,6 +338,27 @@ final class TypeAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
 
         $this->assertRefusedTypeAliasIsTheOnlyIssue($message);
+    }
+
+    public function testTypeAliasOfAFunctionNamedLikeAClassLeavesTheClass(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace {
+                    final class Foo {}
+                }
+                namespace NS {
+                    /**
+                     * @psalm-type Foo = int
+                     * @psalm-type Bar = \Foo
+                     */
+                    function f(): void {}
+                }',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame([], IssueBuffer::getIssuesDataForFile('somefile.php'));
     }
 
     private function assertRefusedTypeAliasIsTheOnlyIssue(string $message): void

@@ -16,7 +16,6 @@ use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\Codebase;
 use Psalm\DocComment;
 use Psalm\Exception\CodeException;
-use Psalm\Exception\DocblockParseException;
 use Psalm\FileSource;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -438,17 +437,13 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             );
         };
 
-        try {
-            $this->type_aliases += ClassLikeNodeScanner::getTypeAliasesFromComment(
-                $comment,
-                $this->aliases,
-                $this->type_aliases,
-                null,
-                $report,
-            );
-        } catch (DocblockParseException $e) {
-            $report($e);
-        }
+        $this->type_aliases += ClassLikeNodeScanner::getTypeAliasesFromComment(
+            $comment,
+            $this->aliases,
+            $this->type_aliases,
+            null,
+            $report,
+        );
     }
 
     /**
