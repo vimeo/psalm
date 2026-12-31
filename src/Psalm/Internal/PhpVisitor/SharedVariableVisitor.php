@@ -15,8 +15,8 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use function is_string;
 
 /**
- * Tells whether a closure tests a variable it captures by reference, and finds the nodes that may write the variable
- * between the creation of the closure and a call of it: those of the scope of the variable that run after the
+ * Tells whether a closure tests or uses a variable it captures by reference, and finds the nodes that may write the
+ * variable between the creation of the closure and a call of it: those of the scope of the variable that run after the
  * creation, and those of the other closures sharing the variable, which may be called at any time. A call that is
  * passed the variable is one of them, as it may take it by reference.
  *
@@ -46,7 +46,8 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
     }
 
     /**
-     * Whether the closure, or one in it, tests the variable: what it holds then decides what runs
+     * Whether the closure, or one in it, tests the variable, calls it or reads a member of it: what it holds then
+     * decides what runs, or whether it fails
      */
     public static function isTested(Expr\Closure $closure, string $var_name): bool
     {
@@ -132,6 +133,17 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
 
         if ($node instanceof Expr\NullsafeMethodCall || $node instanceof Expr\NullsafePropertyFetch) {
             return [$node->var];
+        }
+
+        // `$x->a`, `$x->a()` and `$x()` are errors on null
+        if (($node instanceof Expr\MethodCall || $node instanceof Expr\PropertyFetch)
+            && $node->var instanceof Expr\Variable
+        ) {
+            return [$node->var];
+        }
+
+        if ($node instanceof Expr\FuncCall && $node->name instanceof Expr\Variable) {
+            return [$node->name];
         }
 
         return $node instanceof Expr\Isset_ ? $node->vars : [];
