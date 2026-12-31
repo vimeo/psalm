@@ -2662,6 +2662,7 @@ final class ClassLikeNodeScanner
     ): array {
         /** @var array<string, LinkableTypeAlias> $results */
         $results = [];
+        $passed_on = [];
 
         foreach ($imported_types as $import_type_entry) {
             $imported_type_data = $import_type_entry['parts'];
@@ -2732,12 +2733,17 @@ final class ClassLikeNodeScanner
                 Type::getFQCLNFromString($as_alias_name, $this->aliases),
             );
 
-            // an import from the class itself has nothing to pass on
-            if (!in_array(strtolower($declaring_fq_classlike_name), ['self', strtolower($fq_classlike_name)], true)) {
+            // an alias the class imports from itself under the same name is the one it declares
+            if ($as_alias_name !== $type_alias_name
+                || strtolower($declaring_fq_classlike_name) !== strtolower($fq_classlike_name)
+            ) {
                 $import = new TTypeAlias($declaring_fq_classlike_name, $type_alias_name);
-                $storage->type_aliases[$as_alias_name] = new ClassTypeAlias([$import], import: $import);
+                $passed_on[$as_alias_name] = new ClassTypeAlias([$import], import: $import);
             }
         }
+
+        // the docblock next to the class is read first, and wins over those before it
+        $storage->type_aliases += $passed_on;
 
         return $results;
     }

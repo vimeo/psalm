@@ -1597,6 +1597,72 @@ final class TypeAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'typeAliasImportedInTwoDocblocksIsTheSameForTheClassesThatImportIt' => [
+                'code' => '<?php
+                    /** @psalm-type Row = array{one: int} */
+                    final class First {}
+
+                    /** @psalm-type Row = array{two: int} */
+                    final class Second {}
+
+                    /** @psalm-import-type Row from First */
+                    /** @psalm-import-type Row from Second */
+                    final class Importing {
+                        /** @param Row $row */
+                        public static function read(array $row): void {
+                            /** @psalm-check-type-exact $row = array{two: int} */;
+                        }
+                    }
+
+                    /** @psalm-import-type Row from Importing */
+                    final class Reader {
+                        /** @param Row $row */
+                        public function read(array $row): void {
+                            /** @psalm-check-type-exact $row = array{two: int} */;
+                        }
+                    }',
+            ],
+            'typeAliasRenamedByTheClassThatDeclaresIt' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type Row = array{id: int}
+                     * @psalm-import-type Row from Declaring as Line
+                     */
+                    final class Declaring {}
+
+                    /** @psalm-import-type Line from Declaring */
+                    final class Reader {
+                        /** @param Line $line */
+                        public function read(array $line): void {
+                            /** @psalm-check-type-exact $line = array{id: int} */;
+                        }
+                    }',
+            ],
+            'recursiveTypeAliasIsTheSameThroughAClassThatImportsIt' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-import-type Tree from Importing as Branch
+                     * @psalm-type Tree = array{left: Tree|null, right: Branch|null}
+                     */
+                    final class Declaring {}
+
+                    /** @psalm-import-type Tree from Declaring */
+                    final class Importing {}
+
+                    /** @psalm-import-type Tree from Declaring */
+                    final class Reader {
+                        /** @return Tree */
+                        public static function read(): array {
+                            return ["left" => null, "right" => null];
+                        }
+                    }
+
+                    $tree = Reader::read();
+                    $child = rand(0, 1) ? $tree["left"] : $tree["right"];',
+                'assertions' => [
+                    '$child===' => 'Declaring::Tree|null',
+                ],
+            ],
             'recursiveTypeAliasThatNamesItselfThroughAClassThatImportsIt' => [
                 'code' => '<?php
                     /**
@@ -3836,6 +3902,18 @@ final class TypeAnnotationTest extends TestCase
                     final class B {}',
                 'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:2:44 - Type alias Row imported from B is circular',
+            ],
+            'typeAliasImportedFromAClassThatImportsOneThatDoesNotExist' => [
+                'code' => '<?php
+                    /** @psalm-import-type Gone from Importing */
+                    final class Reader {}
+
+                    /** @psalm-import-type Gone from Declaring */
+                    final class Importing {}
+
+                    final class Declaring {}',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:2:44 - Type alias Gone imported from Importing is not defined on the source class',
             ],
             'typeAliasImportedFromAClassOfAnImportCycle' => [
                 'code' => '<?php

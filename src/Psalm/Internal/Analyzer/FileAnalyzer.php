@@ -37,6 +37,7 @@ use Psalm\Plugin\EventHandler\Event\AfterFileAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeFileAnalysisEvent;
 use Psalm\Storage\FileStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -474,9 +475,9 @@ class FileAnalyzer extends SourceAnalyzer
             );
         }
 
-        $source_storage = $codebase->classlike_storage_provider->get($source_classlike);
+        $source_alias = new TTypeAlias($source_classlike, $alias->alias_name);
 
-        if (!isset($source_storage->type_aliases[$alias->alias_name])) {
+        if (TypeExpander::getClassTypeAlias($codebase, $source_alias, null) === null) {
             IssueBuffer::maybeAdd(
                 new InvalidTypeImport($imported_alias . ' is not defined on the source class', $location),
                 $suppressed_issues,
