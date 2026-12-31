@@ -5345,6 +5345,18 @@ final class ArrayAssignmentTest extends TestCase
                     '$a===' => "array{a?: 1|2, b?: 1|2, c: null, t: 'x'}|array{a?: 1|2, b?: 1|2, t: 1}",
                 ],
             ],
+            'writeUnderOneOfSeveralKeysOfDisjointShapesLeavesAnItem' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: int}|array{b?: int} $a
+                     * @param "a"|"b" $k
+                     * @return non-empty-array<string, int>
+                     */
+                    function f(array $a, string $k): array {
+                        $a[$k] = 5;
+                        return $a;
+                    }',
+            ],
             'loopWritingEachLiteralKeyOfDisjointShapesWritesAllOfThem' => [
                 'code' => '<?php
                     $a = rand(0, 1) ? ["t" => 1] : ["t" => "x", "c" => null];
