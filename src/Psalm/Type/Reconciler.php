@@ -2821,6 +2821,7 @@ class Reconciler
                     );
 
                     $offset_is_set = true;
+                    $sealed_part_without_offset = false;
 
                     while ($atomic_types) {
                         $existing_key_type_part = array_shift($atomic_types);
@@ -3036,8 +3037,12 @@ class Reconciler
                             }
 
                             if ($new_base_type_candidate === null) {
+                                // a sealed shape has nothing under the key, the other parts may have
                                 if (count($lookup_keys) === 1) {
-                                    return null;
+                                    $sealed_part_without_offset = true;
+                                    $offset_is_set = false;
+
+                                    continue;
                                 }
 
                                 // none of the keys is in this sealed shape: what it holds, as for an unknown key
@@ -3057,6 +3062,11 @@ class Reconciler
                             TypeVariableResolver::resolveTopLevel($new_base_type_candidate, $codebase),
                             $codebase,
                         );
+                    }
+
+                    // nothing but a null, false or an object may have the offset that the shape doesn't list
+                    if ($sealed_part_without_offset && (!$has_array_part || $new_base_type === null)) {
+                        return null;
                     }
 
                     // next to an object, only what an array (or a string) gives is known of the offset:
@@ -4871,13 +4881,20 @@ class Reconciler
                             $offset_type = $offset_type->setTypes($common_type->getAtomicTypes());
                         }
 
-                        // a key the array always has cannot be left without a value: no array of that shape can be
+                        // a key the array always has cannot be left without a value, and a sealed shape next to
+                        // other types has no key it doesn't list: no array of that shape can be
                         $shape_is_impossible = $offset_is_never_set
                             || ($base_atomic_type instanceof TKeyedArray
                                 && count($array_key_offsets) === 1
                                 && $offset_type->isNever()
                                 && isset($base_atomic_type->properties[$array_key_offset])
-                                && !$base_atomic_type->properties[$array_key_offset]->possibly_undefined);
+                                && !$base_atomic_type->properties[$array_key_offset]->possibly_undefined)
+                            || ($base_atomic_type instanceof TKeyedArray
+                                && count($array_key_offsets) === 1
+                                && $key_is_set
+                                && $base_atomic_type->fallback_params === null
+                                && !isset($base_atomic_type->properties[$array_key_offset])
+                                && self::hasOtherNonNullType($new_base_type, $base_atomic_type));
 
                         if ($shape_is_impossible) {
                             // the array is left out below

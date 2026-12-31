@@ -4410,6 +4410,51 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => ['PossiblyInvalidArrayOffset', 'PossiblyNullArrayAssignment'],
                 'php_version' => '8.0',
             ],
+            'checkedKeyOfAShapeWithoutItOrArrayAccessHasTheValueOfTheObject' => [
+                'code' => '<?php
+                    /** @param ArrayObject<string, int>|array{a: 1} $values */
+                    function f(ArrayObject|array $values): void {
+                        $v = $values["b"] ?? null;
+                        /** @psalm-check-type-exact $v = int|null */;
+                    }
+
+                    /** @param ArrayObject<string, int>|array{a: 1} $values */
+                    function g(ArrayObject|array $values): void {
+                        if (isset($values["b"])) {
+                            /** @psalm-check-type-exact $values = ArrayObject<string, int> */;
+                            $v = $values["b"];
+                            /** @psalm-check-type-exact $v = int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'checkedKeyOfAShapeWithoutItOrArrayAccessLeavesTheShapeWhereItIsNotSet' => [
+                'code' => '<?php
+                    /** @param ArrayObject<string, int>|array{a: 1} $values */
+                    function f(ArrayObject|array $values): void {
+                        if (!isset($values["b"])) {
+                            /** @psalm-check-type-exact $values = ArrayObject<string, int>|array{a: 1} */;
+                        }
+                    }
+
+                    /** @param ArrayObject<string, array<string, int>>|array{a: 1} $values */
+                    function g(ArrayObject|array $values): void {
+                        if (isset($values["b"]["c"])) {
+                            /** @psalm-check-type-exact $values = ArrayObject<string, array<string, int>> */;
+                        }
+                    }
+
+                    /** @param ArrayObject<string, int>|array{a: 1}|array{b: 2} $values */
+                    function h(ArrayObject|array $values): void {
+                        $v = $values["b"] ?? null;
+                        /** @psalm-check-type-exact $v = int|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'offsetAnArrayMayHaveOrArrayAccessKeepsTheMixedValueOfTheArray' => [
                 'code' => '<?php
                     /** @param array<int, mixed>|ArrayObject<array-key, int> $values */
