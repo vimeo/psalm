@@ -2733,9 +2733,11 @@ final class ClassLikeNodeScanner
                 Type::getFQCLNFromString($as_alias_name, $this->aliases),
             );
 
-            // an alias the class imports from itself under the same name is the one it declares
-            if ($as_alias_name !== $type_alias_name
-                || strtolower($declaring_fq_classlike_name) !== strtolower($fq_classlike_name)
+            // `self` is not a class to import from, and an alias the class imports from itself under the same name is
+            // the one it declares
+            if (strtolower($declaring_fq_classlike_name) !== 'self'
+                && ($as_alias_name !== $type_alias_name
+                    || strtolower($declaring_fq_classlike_name) !== strtolower($fq_classlike_name))
             ) {
                 $import = new TTypeAlias($declaring_fq_classlike_name, $type_alias_name);
                 $passed_on[$as_alias_name] = new ClassTypeAlias([$import], import: $import);

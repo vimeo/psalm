@@ -3915,6 +3915,37 @@ final class TypeAnnotationTest extends TestCase
                 'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:2:44 - Type alias Gone imported from Importing is not defined on the source class',
             ],
+            'typeAliasImportedFromAClassThatImportsItFromSelf' => [
+                'code' => '<?php
+                    /** @psalm-import-type Line from Importing */
+                    final class Reader {
+                        /** @param Line $line */
+                        public function read(mixed $line): void {}
+                    }
+
+                    /**
+                     * @psalm-type Row = array{id: int}
+                     * @psalm-import-type Row from self as Line
+                     */
+                    final class Importing {}',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:2:44 - Type alias Line imported from Importing is not defined on the source class',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'typeAliasesThatAClassImportsFromItselfInACycle' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-import-type Row from Importing as Line
+                     * @psalm-import-type Line from Importing as Row
+                     */
+                    final class Importing {
+                        /** @param Row $row */
+                        public function read(array $row): void {}
+                    }',
+                'error_message' => 'InvalidTypeImport - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:43 - Type alias Row imported from Importing is circular',
+            ],
             'typeAliasImportedFromAClassOfAnImportCycle' => [
                 'code' => '<?php
                     /** @psalm-import-type Row from Importing */
