@@ -826,8 +826,7 @@ class Reconciler
 
             if ($before_adjustment?->initialized === false
                 && ($null_check = self::getNullCheck($new_type_parts)) !== null
-                && self::mayHoldNull($before_adjustment)
-                && self::startsAsNull($key, $statements_analyzer)
+                && self::startsAsNull($key, $existing_types['$this'] ?? null, $codebase)
             ) {
                 $result_type = $result_type->setProperties(['initialized' => $null_check->isNegation()]);
             }
@@ -4208,7 +4207,7 @@ class Reconciler
      * The assertion that the value is null, or is not, among those that all hold
      *
      * @param array<array<Assertion>> $assertions
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getNullCheck(array $assertions): ?Assertion
     {
@@ -4225,13 +4224,24 @@ class Reconciler
 
     /**
      * Whether this is a property of `$this` without native type: PHP starts it at null
+     *
+     * @psalm-capabilities read-props
      */
-    private static function startsAsNull(string $key, StatementsAnalyzer $statements_analyzer): bool
+    private static function startsAsNull(string $key, ?Union $this_type, Codebase $codebase): bool
     {
-        return preg_match('/^\$this->(\w+)$/D', $key, $matches) === 1
-            && $statements_analyzer->codebase->properties->findStorage(
-                $statements_analyzer->getFQCLN() . '::$' . $matches[1],
-            )?->signature_type === null;
+        if ($this_type === null || preg_match('/^\$this->(\w+)$/D', $key, $matches) !== 1) {
+            return false;
+        }
+
+        foreach ($this_type->getAtomicTypes() as $this_object) {
+            if ($this_object instanceof TNamedObject) {
+                $storage = $codebase->properties->findStorage($this_object->value . '::$' . $matches[1]);
+
+                return $storage !== null && $storage->signature_type === null;
+            }
+        }
+
+        return false;
     }
 
     /**
