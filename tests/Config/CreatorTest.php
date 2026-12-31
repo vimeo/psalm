@@ -57,6 +57,48 @@ final class CreatorTest extends TestCase
 ', $lib_contents);
     }
 
+    public function testEscapesThePathsOfTheConfig(): void
+    {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm_creator_', true);
+        mkdir($dir . DIRECTORY_SEPARATOR . 'R&D', 0777, true);
+        mkdir($dir . DIRECTORY_SEPARATOR . "ven'dor");
+
+        try {
+            $contents = Creator::getContents($dir, 'R&D', 1, "ven'dor");
+        } finally {
+            rmdir($dir . DIRECTORY_SEPARATOR . 'R&D');
+            rmdir($dir . DIRECTORY_SEPARATOR . "ven'dor");
+            rmdir($dir);
+        }
+
+        $this->assertStringContainsString('<directory name="R&amp;D" />', $contents);
+        $this->assertStringContainsString('<directory name="ven&apos;dor" />', $contents);
+    }
+
+    public function testRejectsAMissingSourceDirectoryNamedZero(): void
+    {
+        $this->expectException(ConfigCreationException::class);
+        $this->expectExceptionMessage('does not appear to be a directory');
+
+        Creator::getPaths(
+            dirname(__DIR__, 1)
+                . DIRECTORY_SEPARATOR . 'fixtures'
+                . DIRECTORY_SEPARATOR . 'config_discovery'
+                . DIRECTORY_SEPARATOR . 'files_in_lib',
+            '0',
+        );
+    }
+
+    public function testAnEmptySourceDirectoryIsNone(): void
+    {
+        $dir = dirname(__DIR__, 1)
+            . DIRECTORY_SEPARATOR . 'fixtures'
+            . DIRECTORY_SEPARATOR . 'config_discovery'
+            . DIRECTORY_SEPARATOR . 'files_in_lib';
+
+        $this->assertSame(Creator::getPaths($dir, null), Creator::getPaths($dir, ''));
+    }
+
     public function testSkipsMissingAutoloadDirectories(): void
     {
         $contents = Creator::getContents(

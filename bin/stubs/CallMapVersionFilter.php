@@ -11,10 +11,10 @@ use function explode;
  *
  * @internal
  */
-final class CallMapVersionFilter
+final readonly class CallMapVersionFilter
 {
     /** @param array<string, array<string, true>> $bundledOwners */
-    public function __construct(private readonly array $bundledOwners)
+    public function __construct(private array $bundledOwners)
     {
     }
 

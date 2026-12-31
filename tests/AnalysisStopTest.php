@@ -633,6 +633,69 @@ final class AnalysisStopTest extends TestCase
                     }',
                 ['UndefinedClass 9', 'UnanalyzedCode 10'],
             ],
+            'variableBoundByReferenceWrittenByExtractAfterAStopInALoop' => [
+                '<?php
+                    function f(array $a): void {
+                        $b = &$a;
+                        for ($i = 0; $i < 3; $i++) {
+                            new Missing();
+                            extract($a);
+                        }
+                    }',
+                ['UndefinedClass 5', 'UnanalyzedCode 6'],
+            ],
+            'variableBoundByReferenceWrittenByIncludeAfterAStopInALoop' => [
+                '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, array $a): void {
+                        $b = &$a;
+                        foreach ($l as $_) {
+                            new Missing();
+                            include "a.php";
+                        }
+                    }',
+                ['UndefinedClass 6', 'UnanalyzedCode 7'],
+            ],
+            'variableBoundByReferenceWrittenByAVariableVariableAfterAStopInALoop' => [
+                '<?php
+                    function f(array $a, string $name): void {
+                        $b = &$a;
+                        while (rand(0, 1)) {
+                            new Missing();
+                            $$name = 1;
+                        }
+                    }',
+                ['UndefinedClass 5', 'UnanalyzedCode 6'],
+            ],
+            'variableBoundByReferenceInAMethodWrittenByExtractAfterAStopInALoop' => [
+                '<?php
+                    final class A {
+                        public ?int $p = null;
+                        public function f(array $a): void {
+                            $b = null;
+                            $c = &$b;
+                            for ($i = 0; $i < 3; $i++) {
+                                if ($b !== null) { echo 1; }
+                                if ($c !== null) { echo 1; }
+                                $this->p = 1;
+                                new Missing();
+                                extract($a);
+                            }
+                        }
+                    }',
+                ['UndefinedClass 11', 'UnanalyzedCode 12'],
+            ],
+            'variableBoundByReferenceWrittenByExtractAfterAStopInTheLastExpressionsOfAFor' => [
+                '<?php
+                    function f(array $a): void {
+                        $b = &$a;
+                        for ($i = 0; $i < 3; $i++, new Missing(), extract($a)) {
+                            echo $i;
+                        }
+                        echo 1;
+                    }',
+                ['UndefinedClass 4', 'UnanalyzedCode 7'],
+            ],
             'matchOnAVariableAssignedAfterAStopInALoop' => [
                 '<?php
                     /** @param list<int> $l */
@@ -679,6 +742,7 @@ final class AnalysisStopTest extends TestCase
                     'UndefinedClass 5',
                     'UndefinedClass 6',
                 ],
+                '8.3',
             ],
             'cloneOfAnObjectOfAMissingClassStops' => [
                 '<?php
@@ -914,6 +978,7 @@ final class AnalysisStopTest extends TestCase
                     'NullReference 9',
                     'InvalidArgument 10',
                 ],
+                '8.1',
             ],
             'propertyOfNullIsNull' => [
                 '<?php
@@ -1617,6 +1682,7 @@ final class AnalysisStopTest extends TestCase
                     'UndefinedClass 34', 'UndefinedClass 35', 'UnanalyzedCode 36',
                     'UndefinedClass 40', 'UndefinedClass 41', 'UnanalyzedCode 42',
                 ],
+                '8.3',
             ],
             'callOfAnObjectThatMayBeOfAMissingClassThatIsSuppressedDoesNotStop' => [
                 '<?php
@@ -1851,6 +1917,7 @@ final class AnalysisStopTest extends TestCase
                     'UndefinedDocblockClass 20', 'InvalidArgument 21',
                     'InvalidArgument 26', 'InvalidArgument 31', 'InvalidArgument 36', 'InvalidArgument 41',
                 ],
+                '8.3',
             ],
             'memberTheMissingClassOfAnIntersectionMayHaveInAnyOrderStops' => [
                 '<?php
@@ -1904,6 +1971,7 @@ final class AnalysisStopTest extends TestCase
                     'UndefinedDocblockClass 35', 'UnanalyzedCode 36',
                     'UndefinedDocblockClass 40', 'UnanalyzedCode 41',
                 ],
+                '8.3',
             ],
             'staticMemberOfAnIntersectionKnownInAnyOrderDoesNotStop' => [
                 '<?php
@@ -1952,6 +2020,7 @@ final class AnalysisStopTest extends TestCase
                     'UndefinedDocblockClass 9', 'UndefinedDocblockClass 11', 'InvalidArgument 16', 'InvalidArgument 21',
                     'InvalidArgument 26', 'InvalidArgument 31', 'InvalidArgument 36', 'InvalidArgument 41',
                 ],
+                '8.3',
             ],
             'pseudoStaticMethodOfAnIntersectionKnownInAnyOrderDoesNotStop' => [
                 '<?php
@@ -2205,6 +2274,63 @@ final class AnalysisStopTest extends TestCase
                         }
                     }',
                 ['UndefinedClass 2', 'MissingDependency 3', 'UnanalyzedCode 4'],
+            ],
+            'methodWritingAPropertyOfAMissingAncestorIsCalled' => [
+                '<?php
+                    class A extends Missing {
+                        public function f(): void {
+                            $this->p = [];
+                        }
+                    }
+                    /** @psalm-suppress MissingDependency */
+                    function g(): void {
+                        $a = new A();
+                        $a->f();
+                        echo strlen([]);
+                    }',
+                ['InvalidArgument 11', 'UndefinedClass 2', 'UnanalyzedCode 3'],
+            ],
+            'staticPropertyOfATraitUsedByATraitOfAClassWithAMissingAncestorIsAssigned' => [
+                '<?php
+                    trait T {
+                        public static ?string $s = null;
+                    }
+                    trait U {
+                        use T;
+                    }
+                    class A extends Missing {
+                        use U;
+                    }
+                    class B extends A {}
+                    /** @psalm-suppress MissingDependency */
+                    function g(): void {
+                        B::$s = "a";
+                        A::$s = "b";
+                        echo strlen([]);
+                    }',
+                ['InvalidArgument 16', 'UndefinedClass 8', 'UnanalyzedCode 9', 'MissingDependency 11'],
+            ],
+            'magicPropertyOfAClassWithAMissingAncestorIsReadInATrait' => [
+                '<?php
+                    class A extends Missing {
+                        private ?string $p = null;
+                        public function __get(string $name): ?string {
+                            return $this->p;
+                        }
+                    }
+                    trait T {
+                        /** @psalm-suppress MissingDependency */
+                        public function f(A $a): void {
+                            if ($a->p !== null) {
+                                return;
+                            }
+                            echo strlen([]);
+                        }
+                    }
+                    final class B {
+                        use T;
+                    }',
+                ['UndefinedClass 2', 'UnanalyzedCode 3', 'InaccessibleProperty 11', 'InvalidArgument 14'],
             ],
             'classWithoutAnAbstractMethodIsAnalysed' => [
                 '<?php

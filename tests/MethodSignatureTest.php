@@ -5282,6 +5282,30 @@ final class MethodSignatureTest extends TestCase
                     }',
                 'error_message' => 'MethodSignatureMismatch',
             ],
+            'narrowerBoolParamOfANativeMethod' => [
+                'code' => '<?php
+                    class Date extends DateTime {
+                        /** @param true $absolute */
+                        public function diff(DateTimeInterface $targetObject, bool $absolute = true): DateInterval {
+                            return parent::diff($targetObject, $absolute);
+                        }
+                    }',
+                'error_message' => 'MoreSpecificImplementedParamType',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'narrowerIntRangeParamOfANativeMethod' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int<0, max>, bool> */
+                    final class Flags implements ArrayAccess {
+                        /** @param positive-int $offset */
+                        public function offsetExists($offset): bool { return $offset > 1; }
+                        public function offsetGet($offset): bool { return true; }
+                        public function offsetSet($offset, $value): void {}
+                        public function offsetUnset($offset): void {}
+                    }',
+                'error_message' => 'MoreSpecificImplementedParamType',
+            ],
             'nativeMysqliRequiresReturnSignature' => [
                 'code' => '<?php
                     final class Connection extends mysqli {
@@ -5503,6 +5527,28 @@ final class MethodSignatureTest extends TestCase
                 'error_message' => 'MethodSignatureMustProvideReturnType',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'conditionalReturnOnOneShapeOfAUnionWithAnotherTypeThanTheInheritedOne' => [
+                'code' => '<?php
+                    interface Guide {
+                        /**
+                         * @param array{a: int, b: int}|array{z: int} $p
+                         * @return string
+                         */
+                        public function get(array $p): mixed;
+                    }
+
+                    abstract class Impl implements Guide {
+                        /**
+                         * @param array{a: int, b: int}|array{z: int} $p
+                         * @return ($p is array{a: int, b: int} ? int : string)
+                         */
+                        #[Override]
+                        abstract public function get(array $p): mixed;
+                    }',
+                'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:36',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'toStringObjectDocblockReturnForStringDocblockReturn' => [
                 'code' => '<?php

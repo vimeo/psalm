@@ -15,9 +15,6 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Union;
 
-/**
- * @psalm-suppress UnusedClass registered as a plugin via test config, instantiated by reflection
- */
 final class MagicFunctionProvider implements
     FunctionExistenceProviderInterface,
     FunctionParamsProviderInterface,
@@ -37,7 +34,7 @@ final class MagicFunctionProvider implements
      * @psalm-mutation-free
      */
     #[Override]
-    public static function doesFunctionExist(FunctionExistenceProviderEvent $event): ?bool
+    public static function doesFunctionExist(FunctionExistenceProviderEvent $event): bool
     {
         $function_id = $event->getFunctionId();
         return $function_id === 'magicfunction';
@@ -53,7 +50,7 @@ final class MagicFunctionProvider implements
     }
 
     #[Override]
-    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
+    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): Union
     {
         return Type::getString();
     }

@@ -10,6 +10,7 @@ use Override;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeAlias;
@@ -667,7 +668,8 @@ abstract class Atomic implements TypeNode, Stringable
             || $this instanceof TKeyedArray
             || $this instanceof TClassStringMap
             || $this->hasArrayAccessInterface($codebase)
-            || $this->isSimpleXmlElement($codebase);
+            || $this->isSimpleXmlElement($codebase)
+            || $this->hasDomCollectionReadOffset(true);
     }
 
     /**
@@ -700,7 +702,25 @@ abstract class Atomic implements TypeNode, Stringable
     public function isArrayAccessibleWithIntOrStringKey(Codebase $codebase): bool
     {
         return $this instanceof TString
-            || $this->isArrayAccessibleWithStringKey($codebase);
+            || $this->isArrayAccessibleWithStringKey($codebase)
+            || $this->hasDomCollectionReadOffset(false);
+    }
+
+    /**
+     * DOM node lists have positional read offsets. DOM maps and HTML collections also have named offsets.
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    private function hasDomCollectionReadOffset(bool $by_name): bool
+    {
+        if (!$this instanceof TNamedObject) {
+            return false;
+        }
+
+        $accessor = $this->getDomCollectionOffsetAccessor($by_name);
+
+        return $accessor !== null && (!$by_name || $accessor['method'] !== 'item');
     }
 
     public function hasArrayAccessInterface(Codebase $codebase): bool
@@ -1123,7 +1143,8 @@ abstract class Atomic implements TypeNode, Stringable
                 || $this->value === 'SimpleXMLIterator'
                 // false when the number is 0
                 || $this->value === 'BcMath\\Number'
-                || $this->value === 'GMP')
+                || $this->value === 'GMP'
+                || $this->isChildOfSimpleXmlElement())
         ) {
             return true;
         }
@@ -1147,6 +1168,21 @@ abstract class Atomic implements TypeNode, Stringable
         }
 
         return false;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function isChildOfSimpleXmlElement(): bool
+    {
+        if (!$this instanceof TNamedObject) {
+            return false;
+        }
+
+        $storage_provider = new ClassLikeStorageProvider();
+
+        return $storage_provider->has($this->value)
+            && isset($storage_provider->get($this->value)->parent_classes['simplexmlelement']);
     }
 
     /**

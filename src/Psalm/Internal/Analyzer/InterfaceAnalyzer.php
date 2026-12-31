@@ -12,6 +12,7 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Issue\DeprecatedInterface;
 use Psalm\Issue\ParseError;
 use Psalm\Issue\UndefinedInterface;
 use Psalm\IssueBuffer;
@@ -47,7 +48,6 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
 
         $project_analyzer = $this->file_analyzer->project_analyzer;
         $codebase = $project_analyzer->getCodebase();
-        $config = $project_analyzer->getConfig();
 
         self::registerDocblockSuppressions($this->storage, $this->getFilePath(), $codebase);
 
@@ -138,6 +138,27 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
+            if ($extended_interface_storage->deprecated
+                || $codebase->classlikes->isDeprecatedAlias($extended_interface_name)
+            ) {
+                IssueBuffer::maybeAdd(
+                    new DeprecatedInterface(
+                        $extended_interface_name . ' is marked deprecated',
+                        $code_location,
+                        $extended_interface_name,
+                    ),
+                    $suppressed_issues,
+                );
+            }
+
+            self::checkInternalInheritance(
+                $extended_interface_storage,
+                $extended_interface_name,
+                $fq_interface_name,
+                $code_location,
+                $suppressed_issues,
+            );
+
             if ($codebase->store_node_types && $extended_interface_name) {
                 $bounds = $parent_reference_location->getSelectionBounds();
 
@@ -163,6 +184,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
         );
 
         $interface_context = new Context($this->getFQCLN());
+        $interface_context->in_cli_only_class = $class_context->in_cli_only_class;
 
         AttributesAnalyzer::analyze(
             $this,
@@ -210,10 +232,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
 
                 $method_analyzer->analyze($interface_context, $type_provider);
 
-                if ($stmt->name->name !== '__construct'
-                    && $stmt->name->name !== '__destruct'
-                    && $config->reportIssueInFile('InvalidReturnType', $this->getFilePath())
-                ) {
+                if ($stmt->name->name !== '__construct' && $stmt->name->name !== '__destruct') {
                     $actual_method_id = $method_analyzer->getMethodId();
 
                     ClassAnalyzer::analyzeClassMethodReturnType(
@@ -257,7 +276,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 }
 
                 $member_stmts[] = $stmt;
-                AttributesAnalyzer::reportPlaceholders($this, $stmt->attrGroups, $suppressed_issues);
+                AttributesAnalyzer::reportArgumentErrors($this, $stmt->attrGroups, $suppressed_issues);
                 self::checkDeprecatedConstantNames(
                     $this,
                     $stmt,

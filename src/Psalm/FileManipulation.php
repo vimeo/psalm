@@ -7,6 +7,7 @@ namespace Psalm;
 use function hash;
 use function strlen;
 use function strrpos;
+use function strspn;
 use function substr;
 use function trim;
 
@@ -55,10 +56,10 @@ final class FileManipulation
             }
         }
 
-        if ($this->remove_trailing_newline
-            && strlen($existing_contents) > $this->end
-            && $existing_contents[$this->end] === "\n"
-        ) {
+        $newline_pos = $this->end + strspn($existing_contents, "\r", $this->end, 1);
+
+        if ($this->remove_trailing_newline && ($existing_contents[$newline_pos] ?? '') === "\n") {
+            $end = $newline_pos + 1;
             $newline_pos = strrpos($existing_contents, "\n", $this->start - strlen($existing_contents));
 
             $newline_pos = $newline_pos !== false ? $newline_pos + 1 : 0;
@@ -67,7 +68,7 @@ final class FileManipulation
 
             if (trim($indentation) === '') {
                 $this->start -= strlen($indentation);
-                $this->end++;
+                $this->end = $end;
             }
         }
 

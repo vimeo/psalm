@@ -9,6 +9,6 @@ namespace Psalm\Issue;
  */
 final class InvalidInterfaceImplementation extends ClassIssue
 {
-    final public const ERROR_LEVEL = -1;
-    final public const SHORTCODE = 317;
+    public const ERROR_LEVEL = -1;
+    public const SHORTCODE = 317;
 }

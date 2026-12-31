@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use Psalm\Context;
-use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
-use Psalm\Storage\MethodStorage;
 
 /**
  * @internal
@@ -24,32 +22,25 @@ final class NoDiscardAnalyzer
      * static contract that is routinely polyfilled onto older codebases, so it is enforced on
      * any version. `@psalm-suppress` silences a report.
      *
+     * PHP reads the attribute of the method that runs and does not inherit it. A call that resolves to an
+     * interface or abstract method is reported from that declaration, the only one known here. A call that
+     * resolves to an implementation without the attribute is not reported.
+     *
      * `(void)` needs no special case here: it analyses its operand with `inside_general_use`,
      * so `$context->insideUse()` is already true by the time the call is reached.
      *
-     * @param ?ClassLikeStorage $class_storage the class the call resolved through, for methods
      * @psalm-mutation-free
      */
     public static function isDiscardReported(
         Context $context,
         FunctionLikeStorage $storage,
         bool $is_first_class_callable,
-        ?ClassLikeStorage $class_storage = null,
     ): bool {
         if (!$storage->no_discard
             || $is_first_class_callable
             || $context->collect_initializations
             || $context->inside_unset
             || $context->insideUse()
-        ) {
-            return false;
-        }
-
-        // PHP does not inherit #[\NoDiscard] onto an implementation, so a call that resolves to
-        // an interface or abstract declaration does not report; the implementation must carry
-        // the attribute itself.
-        if ($class_storage?->is_interface === true
-            || ($storage instanceof MethodStorage && $storage->abstract)
         ) {
             return false;
         }

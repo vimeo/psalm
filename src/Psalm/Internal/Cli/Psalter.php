@@ -71,7 +71,7 @@ final class Psalter
 
     public const LONG_OPTIONS = [
         'help', 'debug', 'debug-by-line', 'debug-emitted-issues', 'config:', 'file:', 'root:', 'monochrome',
-        'plugin:', 'issues:', 'list-supported-issues', 'php-version:', 'dry-run', 'no-diff', 'safe-types',
+        'plugin:', 'issues:', 'list-supported-issues', 'php-version:', 'dry-run', 'no-diff', 'safe-types::',
         'find-unused-code', 'threads:', 'scan-threads:', 'codeowner:',
         'allow-backwards-incompatible-changes:',
         'add-newline-between-docblock-annotations:',
@@ -133,7 +133,8 @@ final class Psalter
                     Use PHP-provided ini defaults for memory and error display
 
                 --memory-limit=LIMIT
-                    Use a specific memory limit. Cannot be combined with --use-ini-defaults
+                    Use a specific memory limit for each process. Cannot be combined with --use-ini-defaults.
+                    Without it, the PSALM_MEMORY_LIMIT environment variable sets the limit, else there is none
 
                 -m, --monochrome
                     Enable monochrome output.
@@ -159,9 +160,11 @@ final class Psalter
                 --no-diff
                     Does not print the diff, only the list of changed files
 
-                --safe-types
+                --safe-types[=BOOL]
                     Only update PHP types when the new type information comes from other PHP types,
-                    as opposed to type information that just comes from docblocks
+                    as opposed to type information that just comes from docblocks.
+                    LooseEqualityComparison keeps the comparisons of docblock types by default: use
+                    --safe-types=false to replace them too.
 
                 --php-version=PHP_MAJOR_VERSION.PHP_MINOR_VERSION
 
@@ -358,7 +361,8 @@ final class Psalter
 
         $project_analyzer->alterCodeAfterCompletion(
             array_key_exists('dry-run', $options),
-            array_key_exists('safe-types', $options),
+            // without a value it means true
+            ($options['safe-types'] ?? null) === false ? true : self::parseBoolOption($options, 'safe-types'),
             !array_key_exists('no-diff', $options),
         );
 
@@ -482,7 +486,7 @@ final class Psalter
             }
         }
 
-        if (!$codeowner_files) {
+        if ($codeowner_files === []) {
             fwrite(STDERR, 'Could not find any available entries in CODEOWNERS' . PHP_EOL);
             exit(1);
         }
@@ -551,7 +555,7 @@ final class Psalter
             },
         ));
 
-        if (!$files) {
+        if ($files === []) {
             fwrite(STDERR, 'No PHP file in the given paths is owned by the requested --codeowner' . PHP_EOL);
             exit(1);
         }

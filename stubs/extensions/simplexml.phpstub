@@ -1,41 +1,47 @@
 <?php
 
 /**
- * @param class-string<SimpleXMLElement> $class_name
- * @return SimpleXMLElement|false
+ * @template T of SimpleXMLElement = SimpleXMLElement
+ * @param class-string<T>|null $class_name
+ * @return ($class_name is null ? SimpleXMLElement : T)|false
  */
 function simplexml_load_file(string $filename, ?string $class_name = SimpleXMLElement::class, int $options = 0, string $namespace_or_prefix = '', bool $is_prefix = false) {}
 
 /**
- * @param class-string<SimpleXMLElement> $class_name
- * @return SimpleXMLElement|false
+ * @template T of SimpleXMLElement = SimpleXMLElement
+ * @param class-string<T>|null $class_name
+ * @return ($class_name is null ? SimpleXMLElement : T)|false
  * @psalm-flow ($data) -> return
  */
 function simplexml_load_string(string $data, ?string $class_name = 'SimpleXMLElement', int $options = 0, string $namespace_or_prefix = '', bool $is_prefix = false) {}
 
 /**
- * @param class-string<SimpleXMLElement> $class_name
+ * @template T of SimpleXMLElement = SimpleXMLElement
+ * @param class-string<T>|null $class_name
+ * @return ($class_name is null ? SimpleXMLElement : T)|null
  * @psalm-flow ($node) -> return
  * @psalm-taint-specialize
- */
-function simplexml_import_dom(DOMNode $node, ?string $class_name = 'SimpleXMLElement'): ?SimpleXMLElement {}
-
-/**
- * @param class-string<SimpleXMLElement> $class_name
- * @psalm-flow ($node) -> return
- * @psalm-taint-specialize
- * @since 8.1
  */
 function simplexml_import_dom(SimpleXMLElement|DOMNode $node, ?string $class_name = 'SimpleXMLElement'): ?SimpleXMLElement {}
 
 /**
- * @implements Traversable<string, SimpleXMLElement>
+ * @template T of SimpleXMLElement = SimpleXMLElement
+ * @param class-string<T>|null $class_name
+ * @return ($class_name is null ? SimpleXMLElement : T)|null
+ * @psalm-flow ($node) -> return
+ * @psalm-taint-specialize
+ * @since 8.4
+ */
+function simplexml_import_dom(SimpleXMLElement|DOMNode|Dom\Node $node, ?string $class_name = 'SimpleXMLElement'): ?SimpleXMLElement {}
+
+/**
+ * @implements Traversable<string, static>
  * @psalm-no-seal-properties
  */
 class SimpleXMLElement implements Traversable, Countable
 {
     /**
-     * @return array<array-key, SimpleXMLElement>|null|false
+     * @return array<array-key, static>|null|false
      * @psalm-taint-sink xpath $expression
      */
     public function xpath(string $expression) {}
@@ -57,8 +63,10 @@ class SimpleXMLElement implements Traversable, Countable
     /** @return array<string, string>|false */
     public function getDocNamespaces(bool $recursive = false, bool $fromRoot = true) {}
 
+    /** @return static|null */
     public function children(?string $namespaceOrPrefix = null, bool $isPrefix = false): ?SimpleXMLElement {}
 
+    /** @return static|null */
     public function attributes(?string $namespaceOrPrefix = null, bool $isPrefix = false): ?SimpleXMLElement {}
 
     /**
@@ -68,6 +76,7 @@ class SimpleXMLElement implements Traversable, Countable
     final public function __construct(string $data, int $options = 0, bool $dataIsURL = false, string $namespaceOrPrefix = '', bool $isPrefix = false) {}
 
     /**
+     * @return static|null
      * @psalm-ignore-nullable-return
      * @psalm-flow ($value) -> return
      * @psalm-taint-specialize
@@ -82,13 +91,14 @@ class SimpleXMLElement implements Traversable, Countable
 
     public function count(): int {}
 
+    /** @return static|null */
     public function __get(string $name): SimpleXMLElement|SimpleXMLIterator|null {}
 
     public function __set(string $name, $value): void {}
 }
 
 /**
- * @implements RecursiveIterator<string, SimpleXMLElement>
+ * @implements RecursiveIterator<string, static>
  */
 class SimpleXMLIterator extends SimpleXMLElement implements RecursiveIterator, Countable
 {
@@ -98,6 +108,7 @@ class SimpleXMLIterator extends SimpleXMLElement implements RecursiveIterator, C
 
     public function valid(): bool {}
 
+    /** @return static */
     public function current(): SimpleXMLIterator {}
 
     public function key(): ?string {}
@@ -106,11 +117,12 @@ class SimpleXMLIterator extends SimpleXMLElement implements RecursiveIterator, C
 
     public function hasChildren(): bool {}
 
+    /** @return static */
     public function getChildren(): SimpleXMLIterator {}
 }
 
 /**
- * @implements RecursiveIterator<string, SimpleXMLElement>
+ * @implements RecursiveIterator<string, static>
  * @since 8.0
  */
 class SimpleXMLElement implements Stringable, Countable, RecursiveIterator
@@ -121,6 +133,7 @@ class SimpleXMLElement implements Stringable, Countable, RecursiveIterator
 
     public function valid(): bool {}
 
+    /** @return static */
     public function current(): SimpleXMLElement {}
 
     public function key(): ?string {}
@@ -129,13 +142,16 @@ class SimpleXMLElement implements Stringable, Countable, RecursiveIterator
 
     public function hasChildren(): bool {}
 
+    /** @return static|null */
     public function getChildren(): ?SimpleXMLElement {}
 }
 
 /** @since 8.0 */
 class SimpleXMLIterator extends SimpleXMLElement
 {
+    /** @return static */
     public function current(): SimpleXMLElement {}
 
+    /** @return static|null */
     public function getChildren(): ?SimpleXMLElement {}
 }

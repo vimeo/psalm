@@ -34,7 +34,9 @@ foreach (array_slice($argv, 1) as $arg) {
     if ($arg === '-h' || $arg === '--help') {
         fwrite(STDOUT, USAGE);
         exit(0);
-    } elseif (preg_match('/^--php=(\d+\.\d+)$/', $arg, $m)) {
+    }
+
+    if (preg_match('/^--php=(\d+\.\d+)$/', $arg, $m)) {
         $php = $m[1];
     } elseif ($arg === '--types') {
         $types = true;
