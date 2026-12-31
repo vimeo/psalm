@@ -2056,6 +2056,16 @@ final class AtomicPropertyFetchAnalyzer
         if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])
             && PropertyAccessAnalyzer::hasPseudoPropertiesWithoutMagicMethod($codebase, $class_storage)
         ) {
+            self::signalFetchMutation(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $stmt_var_id,
+                $class_storage->pseudo_property_get_types['$' . $prop_name],
+                $class_storage,
+                false,
+            );
+
             self::addPseudoPropertyType(
                 $statements_analyzer,
                 $codebase,
