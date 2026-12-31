@@ -131,6 +131,19 @@ final class FileFilterAllowsTest extends BaseTestCase
         $this->assertTrue($filter->allows($file));
     }
 
+    public function testFilesAskedInTurn(): void
+    {
+        $ds = DIRECTORY_SEPARATOR;
+        $filter = self::createFilter(true);
+
+        for ($i = 0; $i < 2; $i++) {
+            $this->assertTrue($filter->allows("{$ds}project{$ds}src{$ds}A.php"));
+            $this->assertTrue($filter->allows("{$ds}project{$ds}src{$ds}A.php"));
+            $this->assertFalse($filter->allows("{$ds}project{$ds}tests{$ds}A.php"));
+            $this->assertFalse($filter->allows("{$ds}project{$ds}tests{$ds}A.php"));
+        }
+    }
+
     public function testReferencesWithALeadingBackslash(): void
     {
         $filter = FileFilter::loadFromArray(
