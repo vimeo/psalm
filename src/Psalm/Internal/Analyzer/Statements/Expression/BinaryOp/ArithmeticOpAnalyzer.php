@@ -293,7 +293,7 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isIncrementOrDecrement(PhpParser\Node $operation): bool
     {
