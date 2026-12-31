@@ -3934,6 +3934,40 @@ final class UnusedCodeTest extends TestCase
                     echo (new Child())->name();',
                 'ignored_issues' => ['MixedMethodCall'],
             ],
+            'staticMethodThatOnlyTheInheritedConstructorOfAClassCreatedByNewStaticCalls' => [
+                'code' => '<?php
+                    abstract class Provider {
+                        protected string $name;
+                        final public function __construct() {
+                            $this->name = "a";
+                            if (method_exists($this, "label")) { echo (string) static::label(); }
+                        }
+                        public static function create(): static { return new static(); }
+                        public function name(): string { return $this->name; }
+                    }
+                    final class Child extends Provider {
+                        public static function label(): string { return "l"; }
+                    }
+                    echo Child::create()->name();',
+                'ignored_issues' => ['MixedMethodCall'],
+            ],
+            'staticMethodThatOnlyTheInheritedConstructorOfAnApiClassCalls' => [
+                'code' => '<?php
+                    /** @psalm-api */
+                    abstract class Provider {
+                        protected string $name;
+                        public function __construct() {
+                            $this->name = "a";
+                            if (method_exists($this, "label")) { echo (string) static::label(); }
+                        }
+                        public function name(): string { return $this->name; }
+                    }
+                    /** @psalm-api */
+                    final class Child extends Provider {
+                        protected static function label(): string { return "l"; }
+                    }',
+                'ignored_issues' => ['MixedMethodCall'],
+            ],
             'methodOfAChildThatOnlyTheConstructorOfItsParentGivesAsACallable' => [
                 'code' => '<?php
                     abstract class Provider {

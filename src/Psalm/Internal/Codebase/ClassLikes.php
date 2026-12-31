@@ -1333,6 +1333,16 @@ final class ClassLikes
                 continue;
             }
 
+            // what an inherited constructor uses of the class is recorded as used by the constructor of the class, but
+            // `new static()`, `new $class()` and the code outside of the project only call the inherited one
+            if (strtolower($constructor_id->fq_class_name) !== $fq_class_name_lc) {
+                $code_use_graph->addEdge(
+                    $class_node,
+                    CodeUseGraph::functionLikeNode($fq_class_name_lc . '::__construct'),
+                    CodeUseGraph::EDGE_IMPLICIT_CALL,
+                );
+            }
+
             // `new $class()` with the name of a class-like, or `new static()` in it, may run that of a child
             foreach ($classlike_storage->class_implements + $classlike_storage->parent_classes as $ancestor_lc => $_) {
                 $code_use_graph->addEdge(

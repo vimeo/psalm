@@ -1307,7 +1307,10 @@ final class CodeUseGraph
             }
 
             foreach ($sources as $source_node => $type) {
-                if (($type === self::EDGE_USE || $type === self::EDGE_ESCAPE || $type === self::EDGE_WRITE)
+                if (($type === self::EDGE_USE
+                        || $type === self::EDGE_ESCAPE
+                        || $type === self::EDGE_REPLAY
+                        || $type === self::EDGE_WRITE)
                     && self::getKind($source_node) === self::KIND_FUNCTION_LIKE
                 ) {
                     $result[$member_id][substr($source_node, 5)] = true;
