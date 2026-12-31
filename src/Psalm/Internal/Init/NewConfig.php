@@ -6,10 +6,7 @@ namespace Psalm\Internal\Init;
 
 use Composer\Autoload\ClassLoader;
 use Composer\InstalledVersions;
-use DOMComment;
 use DOMDocument;
-use DOMElement;
-use DOMText;
 use Psalm\Config;
 use Psalm\Config\Creator;
 use Psalm\Exception\ConfigCreationException;
@@ -23,18 +20,15 @@ use function array_change_key_case;
 use function file_get_contents;
 use function is_array;
 use function is_file;
-use function iterator_to_array;
 use function json_decode;
 use function ltrim;
 use function ob_get_clean;
 use function ob_start;
 use function preg_replace;
 use function preg_replace_callback;
-use function str_contains;
 use function str_replace;
 use function strcasecmp;
 use function strtolower;
-use function trim;
 use function uksort;
 
 use const PHP_EOL;
@@ -110,9 +104,7 @@ final class NewConfig
         $report = '';
         foreach ($plugins as $package => $plugin_info) {
             $class = $plugin_info['class'];
-            $listed = $plugin_info['is_enabled'] || str_contains($contents, 'class="' . $class . '"')
-                ? $contents
-                : self::enable($contents, $class);
+            $listed = $plugin_info['is_enabled'] ? $contents : self::enable($contents, $class);
             $changed = null;
             $is_loaded = false;
             $result = '';
@@ -122,7 +114,7 @@ final class NewConfig
                 $plugin = $config->loadPlugin(null, $class);
                 $is_loaded = true;
                 if ($plugin instanceof PluginInitInterface) {
-                    $changed = self::ask($plugin, $class, $listed, $config->base_dir);
+                    $changed = self::ask($plugin, $class, $listed, $config->base_dir, $guard);
                 }
                 if ($changed !== null) {
                     $guard->check($listed, $changed);
@@ -147,8 +139,13 @@ final class NewConfig
      * @param non-empty-string $contents
      * @return ?non-empty-string the new contents, or null if the plugin changed nothing
      */
-    private static function ask(PluginInitInterface $plugin, string $class, string $contents, string $dir): ?string
-    {
+    private static function ask(
+        PluginInitInterface $plugin,
+        string $class,
+        string $contents,
+        string $dir,
+        ConfigGuard $guard,
+    ): ?string {
         $psalm = new SimpleXMLElement($contents);
         $before = $psalm->asXML();
         ErrorHandler::runProjectCode(
@@ -157,6 +154,8 @@ final class NewConfig
                 $plugin->configureInit($psalm, $dir);
             },
         );
+
+        $guard->removeOtherPaths($psalm);
 
         return $psalm->asXML() === $before ? null : self::format($psalm);
     }
@@ -183,15 +182,18 @@ final class NewConfig
     {
         $document = new DOMDocument();
         $document->preserveWhiteSpace = false;
+        $document->formatOutput = true;
         /** @var non-empty-string */
-        $xml = (string) $psalm->asXML();
+        $xml = preg_replace('~>\s+</~', '></', (string) $psalm->asXML());
         $document->loadXML($xml);
-        $root = $document->documentElement;
-        if ($root !== null) {
-            self::indent($root, "\n");
-        }
-
-        $xml = (string) preg_replace('~<!--.*?-->(*SKIP)(*FAIL)|/>~s', ' />', (string) $document->saveXML($root));
+        // names stay readable
+        $document->encoding = 'UTF-8';
+        // four spaces instead of two, and one before "/>" but not in a comment
+        $xml = (string) preg_replace(
+            ['~^(?:  )+(?=<)~m', '~<!--.*?-->(*SKIP)(*FAIL)|/>~s'],
+            ['$0$0', ' />'],
+            (string) $document->saveXML($document->documentElement),
+        );
 
         // each attribute of the root element on a line of its own
         return '<?xml version="1.0"?>' . "\n" . (string) preg_replace_callback(
@@ -199,26 +201,6 @@ final class NewConfig
             static fn(array $match): string => (string) preg_replace('~ (?=[\w:]+=")~', "\n    ", $match[0]) . "\n",
             $xml,
         ) . "\n";
-    }
-
-    private static function indent(DOMElement $element, string $line): void
-    {
-        $is_parent = false;
-        foreach (iterator_to_array($element->childNodes, false) as $child) {
-            if ($child instanceof DOMElement || $child instanceof DOMComment) {
-                $is_parent = true;
-                $element->insertBefore(new DOMText($line . '    '), $child);
-            }
-            if ($child instanceof DOMElement) {
-                self::indent($child, $line . '    ');
-            } elseif (trim($child->textContent) === '') {
-                // DOM keeps white space that is alone in an element
-                $element->removeChild($child);
-            }
-        }
-        if ($is_parent) {
-            $element->appendChild(new DOMText($line));
-        }
     }
 
     /**

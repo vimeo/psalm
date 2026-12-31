@@ -366,12 +366,19 @@ final class Plugin implements PluginEntryPointInterface, PluginInitInterface
         $handler = $handlers->ClassMustBeFinal ?? $handlers->addChild('ClassMustBeFinal');
         $handler['errorLevel'] = 'info';
 
-        // an option of the plugin itself
-        foreach ($psalm->plugins->pluginClass ?? [] as $plugin) {
+        // an option of the plugin itself: the config doesn't list the plugins that Psalm enables itself
+        $plugins = $psalm->plugins ?? $psalm->addChild('plugins');
+        $options = null;
+        foreach ($plugins->pluginClass as $plugin) {
             if ((string) $plugin['class'] === self::class) {
-                $plugin->addChild('experimental')['value'] = 'false';
+                $options = $plugin;
             }
         }
+        if ($options === null) {
+            $options = $plugins->addChild('pluginClass');
+            $options['class'] = self::class;
+        }
+        $options->addChild('experimental')['value'] = 'false';
 
         echo "Run php artisan ide-helper:models for the types of the models\n";
     }
@@ -403,19 +410,18 @@ In a project with its code in `app`, `psalm --init` then writes:
 
 Psalm asks the plugins in the order of their package names, and each one sees the changes of those before it. It keeps all changes of a plugin or none. It keeps none, and says why, if the plugin throws, if PHP warns, or if the config then
 
-- has an unknown name or value, or doesn't load
+- has an unknown name or value, or a section twice, or doesn't load
 - has another `errorLevel`, or an `errorBaseline`
-- ignores or no longer lists the source: the directory given to `psalm --init`, or else `src`, or else the autoload directories of `composer.json`
-- lists a path outside the directory given to `psalm --init`
+- ignores or no longer lists the source: the directory given to `psalm --init`, or else `src`, or else the autoload directories of `composer.json`. A wildcard like `**/cache` ignores it too, as it may match there later
 - lowers the level of a security issue, or of an issue that isn't one of Psalm's
 - turns off the taint analysis or a part of it, e.g. with `<mockClasses>` or a type for `$_GET` in `<globals>`
 - no longer lists another plugin
 
-If the source is the project directory, as in `psalm --init .`, or if `composer.json` names no directory, a plugin can ignore directories in it.
+If the source is the project directory, as in `psalm --init .`, or if `composer.json` names no directory, a plugin can ignore directories in it. With `psalm --init <dir>`, Psalm leaves out the paths that a plugin adds outside of `<dir>`, and keeps its other changes.
 
-An `exit()` in `configureInit()` ends `psalm --init`, and no config is written. Psalm may call the method twice in one run, so only read the files of the project.
+An `exit()` or a fatal error in the plugin ends `psalm --init`, and no config is written. Psalm may call the method twice in one run, so only read the files of the project.
 
-Psalm asks the plugins that it enables itself, that `composer.json` requires, or that are installed next to it, in `tools/psalm` for example. It adds the ones that `composer.json` requires to `<plugins>`, and the last ones only if they change something. They need `psalm/psalm-plugin-api` `^0.5.11`.
+Psalm asks the plugins that it enables itself, that `composer.json` requires, or that are installed next to it, in `tools/psalm` for example. It adds the ones that `composer.json` requires to `<plugins>`, unless it enables them itself, and the last ones only if they change something. They need `psalm/psalm-plugin-api` `^0.5.11`.
 
 ## Reporting issues in files Psalm doesn't analyze
 

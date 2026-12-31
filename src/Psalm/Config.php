@@ -775,7 +775,7 @@ final class Config
      */
     public bool $debug_emitted_issues = false;
 
-    private bool $report_info = true;
+    public bool $report_info = true;
 
     public EventDispatcher $eventDispatcher;
 

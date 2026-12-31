@@ -41,7 +41,7 @@ final class NewConfigTest extends TestCase
     protected function setUp(): void
     {
         $this->dir = TemporaryDirectory::create('psalm_new_config_');
-        foreach (['src/Billing', 'lib', 'tests'] as $directory) {
+        foreach (['src/Billing', 'lib', 'tests', 'tést'] as $directory) {
             mkdir($this->dir . '/' . $directory, 0777, true);
             file_put_contents($this->dir . '/' . $directory . '/a.php', "<?php\n");
         }
@@ -156,7 +156,7 @@ final class NewConfigTest extends TestCase
             'acme/b' => static fn(): null => null,
             'acme/c' => static function (SimpleXMLElement $psalm, string $dir): void {
                 self::assertSame('false', (string) $psalm['findUnusedCode']);
-                self::add($psalm, 'projectFiles/directory', ['name' => 'lib']);
+                self::add($psalm, 'projectFiles/directory', ['name' => 'tést']);
                 self::assertFileExists($dir . '/lib/a.php');
             },
         ]);
@@ -179,7 +179,7 @@ final class NewConfigTest extends TestCase
                     <ignoreFiles allowMissingFiles="true">
                         <directory name="tests" />
                     </ignoreFiles>
-                    <directory name="lib" />
+                    <directory name="tést" />
                 </projectFiles>
                 <plugins>
                     <pluginClass class="Psalm\Tests\Internal\Init\InitPlugin">
@@ -273,10 +273,18 @@ final class NewConfigTest extends TestCase
             $add('taintAnalysis/ignoreFiles/directory', ['name' => 'src']),
             'it cannot ignore ',
         ];
-        yield 'another directory than the one given to --init' => [
-            $add('projectFiles/directory', ['name' => 'tests']),
-            'psalm --init src analyses only that directory',
-            'src',
+        yield 'a section is there twice' => [
+            static function (SimpleXMLElement $psalm): void {
+                self::add($psalm, 'forbiddenFunctions/function', ['name' => 'dd']);
+                self::add($psalm, 'forbiddenFunctions')->addChild('function')?->addAttribute('name', 'dump');
+            },
+            'is there twice',
+        ];
+        yield 'an <ignoreFiles> is there twice' => [
+            static function (SimpleXMLElement $psalm): void {
+                self::add($psalm, 'projectFiles/ignoreFiles')->addChild('directory')?->addAttribute('name', 'tests');
+            },
+            'is there twice',
         ];
         yield '.php files are not analysed' => [
             $add('fileExtensions/extension', ['name' => '.twig']),
@@ -329,6 +337,8 @@ final class NewConfigTest extends TestCase
     {
         foreach ([
             'allowFileIncludes' => 'false',
+            'autoloader' => 'src',
+            'cacheDirectory' => 'src/Billing',
             'disableSuppressAll' => 'false',
             'errorBaseline' => 'psalm-baseline.xml',
             'errorLevel' => '2',
@@ -338,8 +348,11 @@ final class NewConfigTest extends TestCase
             'ignoreIncludeSideEffects' => 'true',
             'loadLibraryPlugins' => 'false',
             'loadLibraryStubs' => 'false',
+            'phpVersion' => '7',
+            'reportInfo' => 'false',
             'resolveFromConfigFile' => 'false',
             'runTaintAnalysis' => 'false',
+            'throwExceptionOnError' => 'true',
             'triggerErrorExits' => 'always',
             'useDocblockTypes' => 'false',
         ] as $name => $value) {
@@ -384,6 +397,12 @@ final class NewConfigTest extends TestCase
                 => self::add($psalm, 'projectFiles/directory', ['name' => 'src/Billing']),
             'src',
         ];
+        yield 'an option of a plugin that has the name of a setting' => [
+            static function (SimpleXMLElement $psalm): void {
+                $plugin = self::add($psalm, 'plugins/pluginClass', ['class' => InitPlugin::class]);
+                self::add($plugin, 'ignoreFiles/directory', ['name' => 'src']);
+            },
+        ];
         yield 'an issue is info' => [
             static fn(SimpleXMLElement $psalm): SimpleXMLElement
                 => self::add($psalm, 'issueHandlers/MixedAssignment', ['errorLevel' => 'info']),
@@ -401,6 +420,21 @@ final class NewConfigTest extends TestCase
     public function testAcceptsAChange(Closure $change, ?string $source_dir = null): void
     {
         self::assertSame("Changed by acme/a\n", $this->pipe(['acme/a' => $change], $source_dir)[1]);
+    }
+
+    public function testAPathOutsideTheDirectoryGivenToInitIsLeftOut(): void
+    {
+        $add_lib = static fn(SimpleXMLElement $psalm): SimpleXMLElement
+            => self::add($psalm, 'projectFiles/directory', ['name' => 'lib']);
+        self::assertSame([$this->getDefault('src'), ''], $this->pipe(['acme/a' => $add_lib], 'src'));
+
+        [$contents, $report] = $this->pipe(['acme/a' => static function (SimpleXMLElement $psalm) use ($add_lib): void {
+            $add_lib($psalm);
+            dom_import_simplexml($psalm)->setAttribute('allConstantsGlobal', 'true');
+        }], 'src');
+        self::assertSame("Changed by acme/a\n", $report);
+        self::assertStringContainsString('allConstantsGlobal="true"', $contents);
+        self::assertStringNotContainsString('name="lib"', $contents);
     }
 
     /**

@@ -1361,7 +1361,9 @@ final class Psalm
             );
         }
 
-        $contents = (string) preg_replace('/errorLevel="1"/', 'errorLevel="' . $init_level . '"', $contents, 1);
+        // of the root element, however a plugin writes its value
+        $pattern = '/^(<\?xml[^>]*>\s*<psalm[^>]*\serrorLevel=")[^"]*/';
+        $contents = (string) preg_replace($pattern, '${1}' . $init_level, $contents);
         $config_name = self::writeConfig($current_dir, $contents, $force);
 
         fwrite(STDOUT, 'Created ' . $config_name . ' with errorLevel ' . $init_level

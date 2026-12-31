@@ -146,10 +146,10 @@ final class Creator
             $issue_type = $issue->type;
             $issue_level = $issue->error_level;
 
-            // the config sets the level of these, and of those they are the parent of, for every errorLevel
+            // a handler sets the level of these at every errorLevel: at level 1, one for the parent makes an issue info
             if ($issue_level < 1
                 || isset($handled_types[$issue_type])
-                || isset($handled_types[(string) Config::getParentIssueType($issue_type)])
+                || ($handled_types !== [] && $issue->severity === IssueData::SEVERITY_INFO)
             ) {
                 continue;
             }

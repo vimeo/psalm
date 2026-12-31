@@ -7,6 +7,7 @@ namespace Psalm\Internal\Init;
 use DOMDocument;
 use Psalm\Config;
 use Psalm\Exception\ConfigException;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Composer;
 use Psalm\Issue\CodeIssue;
@@ -18,12 +19,15 @@ use function array_diff;
 use function array_filter;
 use function array_keys;
 use function array_map;
+use function array_unique;
 use function array_values;
 use function dirname;
+use function dom_import_simplexml;
 use function file_get_contents;
 use function in_array;
 use function is_a;
 use function is_dir;
+use function is_file;
 use function json_decode;
 use function libxml_clear_errors;
 use function libxml_get_errors;
@@ -46,8 +50,10 @@ use const DIRECTORY_SEPARATOR;
 final class ConfigGuard
 {
     /** Finds the elements, whatever the namespace */
-    private const PLUGINS = '//*[local-name()="pluginClass"]/@class';
-    private const IGNORED = '//*[local-name()="ignoreFiles"]/*/@name';
+    private const PLUGINS = '/*/*[local-name()="plugins"]/*[local-name()="pluginClass"]/@class';
+    /** Psalm doesn't analyse its cache either */
+    private const IGNORED = '/*/@cacheDirectory | /*/*[local-name()="projectFiles" or local-name()="taintAnalysis"]'
+        . '/*[local-name()="ignoreFiles"]/*/@name';
     private const SOURCES = '/*/*[local-name()="projectFiles"]/*/@name';
     private const HANDLERS = '/*/*[local-name()="issueHandlers"]/*';
     private const LOWERED = 'descendant-or-self::*[@errorLevel!="error" or @type!="error"]';
@@ -79,6 +85,22 @@ final class ConfigGuard
     }
 
     /**
+     * The directory given to `psalm --init` wins over what a plugin adds, which can't know it
+     */
+    public function removeOtherPaths(SimpleXMLElement $psalm): void
+    {
+        $source_dir = Path::makeAbsolute($this->source_dir ?? '/', $this->dir);
+        foreach ($psalm->xpath(self::SOURCES . '/..') ?: [] as $path) {
+            if ($this->source_dir !== null
+                && !Path::isBasePath($source_dir, Path::makeAbsolute((string) $path['name'], $this->dir))
+            ) {
+                $node = dom_import_simplexml($path);
+                $node->parentNode?->removeChild($node);
+            }
+        }
+    }
+
+    /**
      * @param non-empty-string $before the contents without the changes of the plugin
      * @param non-empty-string $after
      * @throws ConfigException if the plugin can't change this
@@ -88,9 +110,15 @@ final class ConfigGuard
         self::checkNames($after);
 
         $config = Config::loadFromXML($this->config->base_dir, $after);
+        $version = $config->getPhpVersionFromConfig();
+        if ($version !== null) {
+            ProjectAnalyzer::checkPhpVersion($version);
+        }
+
         $problem = $this->findForbiddenSetting($config)
             ?? $this->findLostSource($config, $before, $after)
-            ?? self::findLoweredIssue($after);
+            ?? self::findLoweredIssue($after)
+            ?? self::findRepeatedSection($after);
         $removed_plugins = array_diff(self::find(self::PLUGINS, $before), self::find(self::PLUGINS, $after));
         if ($removed_plugins !== []) {
             $problem ??= 'it cannot remove another plugin';
@@ -122,7 +150,7 @@ final class ConfigGuard
     }
 
     /**
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|io
      */
     private function findForbiddenSetting(Config $config): ?string
     {
@@ -131,6 +159,7 @@ final class ConfigGuard
             !$config->resolve_from_config_file => 'the paths would depend on where Psalm runs',
             !$config->load_library_plugins => 'it cannot turn off the other plugins',
             !in_array('php', $config->getFileExtensions(), true) => 'Psalm would not analyse .php files',
+            $config->autoloader !== null && !is_file($config->autoloader) => 'the autoloader has to be a file',
             !$config->run_taint_analysis => 'Psalm would not look for tainted input',
             !$config->use_docblock_types => 'Psalm would not read the taint annotations',
             !$config->load_library_stubs => 'Psalm would not know the taints of the libraries',
@@ -143,6 +172,8 @@ final class ConfigGuard
             $config->ignore_include_side_effects => 'Psalm would not look for security issues in included files',
             $config->trigger_error_exits === 'always' => 'Psalm would not analyse the code after trigger_error()',
             !$config->allow_includes => 'Psalm would stop at the first include',
+            $config->throw_exception => 'Psalm would stop at the first issue',
+            !$config->report_info => 'it hides the security issues that a lenient errorLevel makes info',
             !$config->disable_suppress_all => 'it lets @psalm-suppress all hide security issues',
             $config->hide_external_errors => 'it hides the security issues outside of <projectFiles>',
             $config->hide_all_errors_except_passed_files => 'it hides the security issues of included files',
@@ -155,17 +186,8 @@ final class ConfigGuard
      */
     private function findLostSource(Config $config, string $before, string $after): ?string
     {
-        $paths = $this->getPaths(self::SOURCES, $after);
-        if ($paths === [] && $this->getPaths(self::SOURCES, $before) !== []) {
+        if ($this->getPaths(self::SOURCES, $after) === [] && $this->getPaths(self::SOURCES, $before) !== []) {
             return '<projectFiles> has no path';
-        }
-
-        foreach ($paths as $path) {
-            if ($this->source_dir !== null
-                && !Path::isBasePath(Path::makeAbsolute($this->source_dir, $this->dir), $path)
-            ) {
-                return 'psalm --init ' . $this->source_dir . ' analyses only that directory';
-            }
         }
 
         $ignored = array_diff($this->getPaths(self::IGNORED, $after), $this->getPaths(self::IGNORED, $before));
@@ -217,6 +239,20 @@ final class ConfigGuard
         }
 
         return null;
+    }
+
+    /**
+     * config.xsd can't refuse it
+     */
+    private static function findRepeatedSection(string $contents): ?string
+    {
+        $psalm = new SimpleXMLElement($contents);
+        $names = array_map(static fn(SimpleXMLElement $node): string => $node->getName(), $psalm->xpath('/*/*') ?: []);
+        $ignored = $psalm->xpath('/*/*/*[local-name()="ignoreFiles"][2]') ?: [];
+
+        return $names === array_unique($names) && $ignored === []
+            ? null
+            : 'a section or <ignoreFiles> is there twice, and Psalm reads only the first one';
     }
 
     /**

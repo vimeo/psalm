@@ -24,7 +24,7 @@ use const PHP_BINARY;
 use const PHP_EOL;
 
 /**
- * Plugins that change the config `psalm --init` creates, or fail to: Psalm asks them in a process of its own
+ * Plugins that change the config `psalm --init` creates, or fail to
  */
 final class PsalmInitPluginsEndToEndTest extends TestCase
 {
@@ -130,6 +130,7 @@ final class PsalmInitPluginsEndToEndTest extends TestCase
         $this->installPlugins($this->dir . '/vendor', [
             'B' => 'echo "note of B\n"; $psalm["allConstantsGlobal"] = $psalm["findUnusedCode"];',
             'A' => <<<'PHP'
+                $psalm['errorLevel'] = '01';
                 $psalm['findUnusedCode'] = 'false';
                 $psalm->addChild('issueHandlers')->addChild('MixedAssignment')->addAttribute('errorLevel', 'info');
                 PHP,
@@ -147,11 +148,10 @@ Run Psalm again to analyze the project
 ',
             str_replace(PHP_EOL, "\n", $output),
         );
-        $analysed = (string) file_get_contents($this->dir . '/psalm.xml');
-        self::assertStringContainsString('allConstantsGlobal="false"', $analysed);
-
-        $this->init(['--force', '--error-level=1']);
-        self::assertSame($analysed, file_get_contents($this->dir . '/psalm.xml'));
+        $contents = (string) file_get_contents($this->dir . '/psalm.xml');
+        self::assertStringContainsString('    errorLevel="1"' . "\n", $contents);
+        self::assertStringContainsString('allConstantsGlobal="false"', $contents);
+        self::assertStringContainsString('<MixedAssignment errorLevel="info" />', $contents);
     }
 
     /**
