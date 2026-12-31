@@ -8448,6 +8448,55 @@ final class AssertAnnotationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['InheritorViolation'],
             ],
+            'negatedInstanceofClosedInheritanceKeepsTheProjectionsOfTheTypeArguments' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-inheritors W<T>|X
+                     */
+                    interface Wr {
+                        /** @param T $t */
+                        public function set($t): void;
+                    }
+                    /**
+                     * @template T
+                     * @implements Wr<T>
+                     */
+                    abstract class W implements Wr {}
+                    /**
+                     * @template T
+                     * @implements Wr<T>
+                     */
+                    abstract class X implements Wr {}
+
+                    /** @param Wr<covariant int> $n */
+                    function covariant(Wr $n): void {
+                        if (!$n instanceof X) {
+                            /** @psalm-check-type-exact $n = W<covariant int> */;
+                        }
+                    }
+
+                    /** @param Wr<contravariant int> $n */
+                    function contravariant(Wr $n): void {
+                        if (!$n instanceof X) {
+                            /** @psalm-check-type-exact $n = W<contravariant int> */;
+                        }
+                    }
+
+                    /** @param Wr<*> $n */
+                    function star(Wr $n): void {
+                        if (!$n instanceof X) {
+                            /** @psalm-check-type-exact $n = W<*> */;
+                        }
+                    }
+
+                    /** @param Wr<int> $n */
+                    function invariant(Wr $n): void {
+                        if (!$n instanceof X) {
+                            /** @psalm-check-type-exact $n = W<int> */;
+                        }
+                    }',
+            ],
             'negatedInstanceofClosedInheritanceOfAClassKeepsTheTypeArguments' => [
                 'code' => '<?php
                     /**
@@ -11989,6 +12038,35 @@ final class AssertAnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'negatedInstanceofClosedInheritanceKeepsACovariantArgumentFromBeingWritten' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-inheritors W<T>|X
+                     */
+                    interface Wr {
+                        /** @param T $t */
+                        public function set($t): void;
+                    }
+                    /**
+                     * @template T
+                     * @implements Wr<T>
+                     */
+                    abstract class W implements Wr {}
+                    /**
+                     * @template T
+                     * @implements Wr<T>
+                     */
+                    abstract class X implements Wr {}
+
+                    /** @param Wr<covariant int> $n */
+                    function h(Wr $n): void {
+                        if (!$n instanceof X) {
+                            $n->set(1);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'assertArrayKeyExistsNeedsParametersForBothVariables' => [
                 'code' => '<?php
