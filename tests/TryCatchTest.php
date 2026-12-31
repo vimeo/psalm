@@ -20,6 +20,112 @@ final class TryCatchTest extends TestCase
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
 
+    public function testAThrownIntersectionIsCaughtByAnyOfItsClasses(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface Marker {}
+
+                function markerFirst(Marker $m): void {
+                    $a = 0;
+                    $s = 0;
+                    try {
+                        if ($m instanceof RuntimeException) {
+                            $s = 1;
+                            throw $m;
+                        }
+                    } catch (RuntimeException $e) {
+                        $a = $s;
+                    }
+                    /** @psalm-trace $a */
+                    echo $a;
+                }
+
+                /** @param RuntimeException&Marker $m */
+                function exceptionFirst(object $m, bool $b): void {
+                    $a = 0;
+                    $s = 0;
+                    try {
+                        if ($b) {
+                            $s = 1;
+                            throw $m;
+                        }
+                    } catch (RuntimeException $e) {
+                        $a = $s;
+                    }
+                    /** @psalm-trace $a */
+                    echo $a;
+                }
+
+                function catchOrder(Marker $m): void {
+                    $s = 0;
+                    try {
+                        if ($m instanceof RuntimeException) {
+                            $s = 1;
+                            throw $m;
+                        }
+                    } catch (RuntimeException $e) {
+                        /** @psalm-trace $s */
+                        echo $s;
+                    } catch (Exception $e) {
+                        /** @psalm-trace $s */
+                        echo $s;
+                    }
+                }
+
+                function caughtByParent(Marker $m): void {
+                    $a = 0;
+                    $s = 0;
+                    try {
+                        if ($m instanceof RuntimeException) {
+                            $s = 1;
+                            throw $m;
+                        }
+                    } catch (Exception $e) {
+                        $a = $s;
+                    }
+                    /** @psalm-trace $a */
+                    echo $a;
+                }
+
+                function caughtByChild(Marker $m): void {
+                    $a = 0;
+                    $s = 0;
+                    try {
+                        if ($m instanceof RuntimeException) {
+                            $s = 1;
+                            throw $m;
+                        }
+                    } catch (UnexpectedValueException $e) {
+                        $a = $s;
+                    }
+                    /** @psalm-trace $a */
+                    echo $a;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'Trace $a: 0|1',
+                'Trace $a: 0|1',
+                'Trace $s: 0|1',
+                'Trace $s: 0',
+                'Trace $a: 0|1',
+                'Trace $a: 0|1',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testAPureCallOnAnArgumentReassignedInAReturningBranchIsNotRememberedInTheCatch(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
