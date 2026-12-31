@@ -108,6 +108,106 @@ final class KeyOfTemplateTest extends TestCase
                 ],
                 'ignored_issues' => ['MissingParamType'],
             ],
+            'inheritedReturnOfAnItemAtAKeyOfTheMethodIsTheItemOfTheTemplateTheClassGives' => [
+                'code' => '<?php
+                    /** @template TArray of array */
+                    interface Response {
+                        /** @return TArray */
+                        public function toArray(): array;
+
+                        /**
+                         * @template K of key-of<TArray>
+                         * @param K $offset
+                         * @return TArray[K]
+                         */
+                        public function get($offset);
+                    }
+
+                    /**
+                     * @template U of array{id: string}
+                     * @implements Response<U>
+                     */
+                    abstract class Middle implements Response {
+                        public function get($offset) {
+                            return $this->toArray()[$offset];
+                        }
+                    }
+
+                    /** @extends Middle<array{id: "a"}> */
+                    final class Created extends Middle {
+                        public function toArray(): array {
+                            return ["id" => "a"];
+                        }
+                    }
+
+                    $id = (new Created())->get("id");',
+                'assertions' => [
+                    '$id===' => "'a'",
+                ],
+                'ignored_issues' => ['MissingParamType'],
+            ],
+            'inheritedReturnOfAnItemAtAKeyOfTheMethodThroughTemplatesOfTheSameName' => [
+                'code' => '<?php
+                    /** @template T of array */
+                    interface Response {
+                        /** @return T */
+                        public function toArray(): array;
+
+                        /**
+                         * @template K of key-of<T>
+                         * @param K $offset
+                         * @return T[K]
+                         */
+                        public function get($offset);
+                    }
+
+                    /**
+                     * @template T of array{id: string}
+                     * @extends Response<T>
+                     */
+                    interface IdResponse extends Response {}
+
+                    /**
+                     * @template T of array{id: string}
+                     * @implements IdResponse<T>
+                     */
+                    abstract class Middle implements IdResponse {
+                        public function get($offset) {
+                            return $this->toArray()[$offset];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingParamType'],
+            ],
+            'inheritedParamsOfTheKeysAndValuesOfAnArrayAreThoseOfTheTemplateTheClassGives' => [
+                'code' => '<?php
+                    /** @template TArray of array */
+                    interface Store {
+                        /**
+                         * @param key-of<TArray> $offset
+                         * @param value-of<TArray> $value
+                         */
+                        public function set($offset, $value): void;
+                    }
+
+                    /**
+                     * @template U of array{id: string}
+                     * @implements Store<U>
+                     */
+                    abstract class Middle implements Store {
+                        public function set($offset, $value): void {
+                            self::takesId($offset);
+                            echo strlen($value);
+                        }
+
+                        /** @param "id" $offset */
+                        private static function takesId(string $offset): void {
+                            echo $offset;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingParamType'],
+            ],
             'issetOfAnItemOfATemplateBoundedByAShapeAtATemplateKeyOfIt' => [
                 'code' => '<?php
                     /**
@@ -1272,6 +1372,58 @@ final class KeyOfTemplateTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:41 - The declared return type \'int|string\' for Wrong::get is incorrect',
                 'error_levels' => ['MissingParamType'],
+            ],
+            'inheritedReturnOfAnItemAtAKeyOfTheTemplateTheClassGivesStillChecksTheValue' => [
+                'code' => '<?php
+                    /** @template TArray of array */
+                    interface Response {
+                        /**
+                         * @template K of key-of<TArray>
+                         * @param K $offset
+                         * @return TArray[K]
+                         */
+                        public function get($offset);
+                    }
+
+                    /**
+                     * @template U of array{id: string}
+                     * @implements Response<U>
+                     */
+                    abstract class Wrong implements Response {
+                        public function get($offset) {
+                            return 1.5;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:41 - The declared return type \'U[K]\' for Wrong::get is incorrect',
+                'error_levels' => ['MissingParamType'],
+            ],
+            'offsetOfAKeyOfAnotherTemplateThanTheClassGivesIsInvalid' => [
+                'code' => '<?php
+                    /** @template TArray of array */
+                    interface Response {
+                        /**
+                         * @template K of key-of<TArray>
+                         * @param K $offset
+                         * @return TArray[K]
+                         */
+                        public function get($offset);
+                    }
+
+                    /**
+                     * @template A of array{id: string}
+                     * @template B of array{n: int}
+                     * @implements Response<B>
+                     */
+                    abstract class Two implements Response {
+                        /** @return A */
+                        abstract public function other(): array;
+
+                        public function get($offset) {
+                            return $this->other()[$offset];
+                        }
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:36',
+                'error_levels' => ['MissingParamType', 'MixedReturnStatement'],
             ],
             'offsetOfAKeyOfATemplateThatTheArrayMayNotHaveIsPossiblyInvalid' => [
                 'code' => '<?php
