@@ -1232,12 +1232,16 @@ class Reconciler
             ) {
                 $result_type = $result_type->setPossiblyUndefined(true);
             } elseif ($result_type->possibly_undefined
-                && str_ends_with($key, ']')
-                && !$has_inverted_isset
-                && !$has_inverted_key_exists
-                && !$has_empty
+                && !self::missingOffsetPassesAssertions(
+                    $new_type_parts,
+                    $key,
+                    $statements_analyzer,
+                    $inside_loop,
+                    $template_type_map,
+                    $negated,
+                )
             ) {
-                // the condition read the item to check its value, and reported there that it may be undefined
+                // it is defined: when it is not, it reads as null, which would fail the assertions
                 $result_type = $result_type->setPossiblyUndefined(false);
             }
 
@@ -3006,9 +3010,11 @@ class Reconciler
                                 return null;
                             }
 
-                            // the offset is possibly undefined only if an assertion is about it: as the array of a
-                            // nested offset, it is what a read of it gives, like the offset of a generic array
-                            $possibly_undefined = isset($new_assertions[$new_base_key]);
+                            // the offset is possibly undefined only if an assertion is about whether it is set: as the
+                            // array of a nested offset, or checked by its value, it is what a read of it gives, like
+                            // the offset of a generic array
+                            $possibly_undefined = isset($new_assertions[$new_base_key])
+                                && ($has_isset || $has_inverted_isset || $has_inverted_key_exists);
                             $new_base_type_candidate = (isset($existing_keys[$lookup_key])
                                 ? ArrayFetchAnalyzer::getValueTypeForIntOffset(
                                     $existing_key_type_part,
