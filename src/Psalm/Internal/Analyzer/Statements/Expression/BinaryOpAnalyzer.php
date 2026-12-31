@@ -879,7 +879,10 @@ final class BinaryOpAnalyzer
         if ($operand instanceof PhpParser\Node\Expr\PropertyFetch
             && $other_operand instanceof PhpParser\Node\Expr\ConstFetch
             && $other_operand->name->toLowerString() === 'null'
-            && self::isComparison($stmt)
+            && ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
+                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
+                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual)
         ) {
             $operand->setAttribute(InstancePropertyFetchAnalyzer::COMPARED_TO_NULL, true);
         }

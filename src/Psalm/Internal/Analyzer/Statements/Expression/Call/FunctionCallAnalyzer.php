@@ -226,7 +226,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 return CloneAnalyzer::analyzeFuncCall($statements_analyzer, $stmt, $context);
             }
 
-            if ($original_function_id === 'is_null' && $args[0]->value instanceof PhpParser\Node\Expr\PropertyFetch) {
+            if ($args[0]->value instanceof PhpParser\Node\Expr\PropertyFetch
+                && $codebase->functions->getCalledFunctionAmong(
+                    $function_name,
+                    $statements_analyzer,
+                    ['is_null'],
+                ) !== null
+            ) {
                 $args[0]->value->setAttribute(InstancePropertyFetchAnalyzer::COMPARED_TO_NULL, true);
             }
 
