@@ -4,35 +4,58 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Internal\Scanner;
 
+use Closure;
+use LogicException;
 use Psalm\CodeLocation;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Scanner\UnresolvedConstantComponent;
+use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
+use Psalm\Storage\Assertion;
+use Psalm\Storage\AttributeStorage;
+use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 use ReflectionClass;
+use UnitEnum;
 
 use function array_any;
 use function is_a;
 use function is_array;
 use function is_object;
+use function serialize;
 use function spl_object_id;
 
 /**
- * Copies the storages of a stub, sharing the immutable objects they hold: most are types and locations, and
- * unserializing them all for each test case takes far longer.
+ * Copies the storages of a stub, sharing the types, the locations and the other objects of SHARED_CLASSES: they are
+ * most of the objects, and unserializing them all for each test case takes far longer.
+ *
+ * The analysis changes nothing of the shared objects but their CACHES, which each copy resets.
  */
 final class StorageCopier
 {
-    private const IMMUTABLE_CLASSES = [
+    private const SHARED_CLASSES = [
+        Assertion::class,
         Atomic::class,
+        AttributeStorage::class,
         CodeLocation::class,
+        LinkableTypeAlias::class,
         MethodIdentifier::class,
         Union::class,
+        UnitEnum::class,
+        UnresolvedConstantComponent::class,
+    ];
+
+    /** The properties of the shared objects that are written after the scan */
+    private const CACHES = [
+        Atomic::class => ['checked'],
+        CodeLocation::class => ['located_code'],
+        Union::class => ['checked', 'exact_id', 'id'],
     ];
 
     /** @var array<class-string, bool> */
-    private static array $is_immutable = [];
+    private static array $is_shared = [];
 
     /** @var array<int, list<string>> the id of an original object => its properties that hold an object to copy */
     private array $properties_to_copy = [];
@@ -41,10 +64,20 @@ final class StorageCopier
     private array $copies = [];
 
     /**
-     * @param array{FileStorage, array<string, ClassLikeStorage>} $storages never changed, so the ids stay the same
+     * The shared objects with the same first values of their caches, together
+     *
+     * @var array<string, array{class-string, array<string, mixed>, list<object>}>
+     */
+    private array $caches = [];
+
+    /**
+     * @param array{FileStorage, array<string, ClassLikeStorage>} $storages only their caches change, so the ids stay
+     *                                                                      the same
      */
     public function __construct(private readonly array $storages)
     {
+        $seen = [];
+        $this->findCaches($storages, $seen);
     }
 
     /**
@@ -52,6 +85,7 @@ final class StorageCopier
      */
     public function copy(): array
     {
+        $this->resetCaches();
         $this->copies = [];
         /** @var array{FileStorage, array<string, ClassLikeStorage>} $storages */
         $storages = $this->copyArray($this->storages);
@@ -78,7 +112,7 @@ final class StorageCopier
 
     private function copyObject(object $object): object
     {
-        if (self::isImmutable($object)) {
+        if (self::isShared($object)) {
             return $object;
         }
 
@@ -87,7 +121,7 @@ final class StorageCopier
             return $this->copies[$id];
         }
 
-        $copy = clone $object;
+        $copy = self::cloneObject($object);
         $this->copies[$id] = $copy;
 
         // a property that isn't public would fail here, instead of being shared
@@ -121,18 +155,98 @@ final class StorageCopier
     {
         return is_array($value)
             ? array_any($value, self::holdsMutableObject(...))
-            : is_object($value) && !self::isImmutable($value);
+            : is_object($value) && !self::isShared($value);
+    }
+
+    private static function isShared(object $object): bool
+    {
+        return self::$is_shared[$object::class] ??= array_any(
+            self::SHARED_CLASSES,
+            static fn(string $class): bool => is_a($object, $class),
+        );
+    }
+
+    private static function cloneObject(object $object): object
+    {
+        $reflection = new ReflectionClass($object);
+
+        if ($reflection->isCloneable()) {
+            return clone $object;
+        }
+
+        // its types are written when the constant is resolved
+        if ($object instanceof ClassConstantStorage) {
+            $copy = $reflection->newInstanceWithoutConstructor();
+            $copy->__unserialize((array) $object);
+
+            return $copy;
+        }
+
+        throw new LogicException(
+            $object::class . ' can\'t be cloned: copy it another way, or share it if it never changes',
+        );
     }
 
     /**
-     * The classes that can't be cloned are the enums and those of ImmutableNonCloneableTrait
+     * @param array<int, true> $seen the ids of the objects already visited
      */
-    private static function isImmutable(object $object): bool
+    private function findCaches(array $values, array &$seen): void
     {
-        return self::$is_immutable[$object::class] ??= !(new ReflectionClass($object))->isCloneable()
-            || array_any(
-                self::IMMUTABLE_CLASSES,
-                static fn(string $class): bool => is_a($object, $class),
-            );
+        /** @var mixed $value */
+        foreach ($values as $value) {
+            if (is_array($value)) {
+                $this->findCaches($value, $seen);
+            } elseif (is_object($value) && !isset($seen[spl_object_id($value)])) {
+                $seen[spl_object_id($value)] = true;
+                $this->addCaches($value);
+                $this->findCaches((array) $value, $seen);
+            }
+        }
+    }
+
+    private function addCaches(object $object): void
+    {
+        foreach (self::CACHES as $class => $names) {
+            if (!$object instanceof $class) {
+                continue;
+            }
+
+            /** @var array<string, mixed> $values */
+            $values = Closure::bind(
+                static function () use ($object, $names): array {
+                    $values = [];
+                    foreach ($names as $name) {
+                        /** @var mixed */
+                        $values[$name] = $object->{$name};
+                    }
+
+                    return $values;
+                },
+                null,
+                $class,
+            )();
+
+            $key = $class . serialize($values);
+            $this->caches[$key] ??= [$class, $values, []];
+            $this->caches[$key][2][] = $object;
+        }
+    }
+
+    private function resetCaches(): void
+    {
+        foreach ($this->caches as [$class, $values, $objects]) {
+            Closure::bind(
+                static function () use ($values, $objects): void {
+                    /** @var mixed $value */
+                    foreach ($values as $name => $value) {
+                        foreach ($objects as $object) {
+                            $object->{$name} = $value;
+                        }
+                    }
+                },
+                null,
+                $class,
+            )();
+        }
     }
 }

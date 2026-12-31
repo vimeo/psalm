@@ -69,8 +69,8 @@ use const T_VARIABLE;
  * later scans from the same state what that one produced: every test case scans the same stubs again, which takes
  * most of its time.
  *
- * What a scan produces is kept serialized, and each test case gets its own copy of the storages: it shares only
- * immutable objects with another one (see StorageCopier). The key holds all that the scan reads:
+ * What a scan produces is kept serialized, and each test case gets its own copy of the storages. The copies share their
+ * types and locations, whose caches are reset for each one (see StorageCopier). The key holds all that the scan reads:
  *  - the contents and the path of the stub, the settings of the config and of the codebase;
  *  - the storages, as they are before the scan, of the classes the stub declares and of the parents and interfaces of
  *    those that reflection registers first. The scanned snippet, the classes it made reflected and the earlier stubs
@@ -101,6 +101,9 @@ final class MemoizedStubScanner extends FileScanner
 {
     /** In bytes of serialized storages: the least recently used scans go first */
     private const MAX_SIZE = 150_000_000;
+
+    /** In bytes of serialized storages too, which take 3 to 4 times more once unserialized: the same for $copiers */
+    private const MAX_COPIERS_SIZE = 30_000_000;
 
     /** The tags that hold a type, then a description */
     private const TAGS_WITH_A_DESCRIPTION = [
@@ -140,8 +143,10 @@ final class MemoizedStubScanner extends FileScanner
 
     private static int $size = 0;
 
-    /** @var array<string, StorageCopier> by the key of the scan, for those reused at least once */
+    /** @var array<string, StorageCopier> by the key of the scan, for those reused lately, the last one used at the end */
     private static array $copiers = [];
+
+    private static int $copiers_size = 0;
 
     /** @var array<string, array{array<lowercase-string, list<lowercase-string>>, array<string, int>}> see readStub() */
     private static array $stubs = [];
@@ -184,8 +189,7 @@ final class MemoizedStubScanner extends FileScanner
             unset(self::$scans[$key]);
             self::$scans[$key] = $scan;
             $progress?->debug('Deep scanning ' . $this->file_path . "\n");
-            $copier = self::$copiers[$key] ??= self::getCopier($scan);
-            $this->restore($codebase, $file_storage, $scan, $copier);
+            $this->restore($codebase, $file_storage, $scan, self::getCopier($key, $scan));
             self::$restored_scans++;
 
             return;
@@ -198,8 +202,9 @@ final class MemoizedStubScanner extends FileScanner
             self::$size += strlen($scan['storages']);
 
             while (self::$size > self::MAX_SIZE && ($oldest_key = array_key_first(self::$scans)) !== null) {
+                self::removeCopier($oldest_key);
                 self::$size -= strlen(self::$scans[$oldest_key]['storages']);
-                unset(self::$scans[$oldest_key], self::$copiers[$oldest_key]);
+                unset(self::$scans[$oldest_key]);
             }
         }
     }
@@ -686,12 +691,37 @@ final class MemoizedStubScanner extends FileScanner
     /**
      * @param Scan $scan
      */
-    private static function getCopier(array $scan): StorageCopier
+    private static function getCopier(string $key, array $scan): StorageCopier
     {
+        $copier = self::$copiers[$key] ?? null;
+
+        if ($copier !== null) {
+            unset(self::$copiers[$key]);
+            self::$copiers[$key] = $copier;
+
+            return $copier;
+        }
+
+        self::$copiers_size += strlen($scan['storages']);
+
+        while (self::$copiers_size > self::MAX_COPIERS_SIZE
+            && ($oldest_key = array_key_first(self::$copiers)) !== null
+        ) {
+            self::removeCopier($oldest_key);
+        }
+
         /** @var array{FileStorage, array<string, ClassLikeStorage>} $storages */
         $storages = unserialize(self::getSerializedStorages($scan));
 
-        return new StorageCopier($storages);
+        return self::$copiers[$key] = new StorageCopier($storages);
+    }
+
+    private static function removeCopier(string $key): void
+    {
+        if (isset(self::$copiers[$key])) {
+            self::$copiers_size -= strlen(self::$scans[$key]['storages']);
+            unset(self::$copiers[$key]);
+        }
     }
 
     /**
