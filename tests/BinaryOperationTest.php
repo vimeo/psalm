@@ -1477,6 +1477,61 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'arrayUnionWithAnAccumulatorInALoop' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function plus(array $ids): ?int {
+                        $r = null;
+                        foreach ($ids as $id) {
+                            $r = $r === null ? ["a" => $id] : $r + ["b" => "x"];
+                        }
+                        $a = $r === null ? null : $r["a"];
+                        /** @psalm-check-type-exact $a = int|null */;
+                        return $a;
+                    }',
+            ],
+            'arrayUnionAssignmentWithAnAccumulatorInALoop' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function plusAssign(array $ids): ?int {
+                        $r = null;
+                        foreach ($ids as $id) {
+                            if ($r === null) {
+                                $r = ["a" => $id];
+                            } else {
+                                $r += ["b" => "x"];
+                            }
+                        }
+                        $a = $r === null ? null : $r["a"];
+                        /** @psalm-check-type-exact $a = int|null */;
+                        return $a;
+                    }',
+            ],
+            'arrayUnionWithAnAccumulatorOnTheRightInALoop' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function plusOnRight(array $ids): ?int {
+                        $r = null;
+                        foreach ($ids as $id) {
+                            $r = $r === null ? ["a" => $id] : ["b" => "x"] + $r;
+                        }
+                        $a = $r === null ? null : $r["a"];
+                        /** @psalm-check-type-exact $a = int|null */;
+                        return $a;
+                    }',
+            ],
+            'arrayUnionWithAnArrayBoundTemplateAndNever' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @param T $array
+                     */
+                    function plusTemplate(bool $skip, array $array, ?array $bottom): void {
+                        /** @var never $bottom */
+                        $r = $skip ? ["fallback"] : $bottom + $array;
+                        /** @psalm-check-type-exact $r = list{\'fallback\'} */;
+                    }',
+            ],
             'unionOfAClassStringKeyedArrayAndAShapeMayHaveTheKey' => [
                 'code' => '<?php
                     /** @param array<class-string, int> $arr */
@@ -7094,6 +7149,17 @@ final class BinaryOperationTest extends TestCase
                 'code' => '<?php
                     $a = [1] + 1;',
                 'error_message' => 'InvalidOperand',
+            ],
+            'arrayUnionWithWhatADocblockRulesOutHasNoValue' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function plus($list): void {
+                        if (!is_array($list)) {
+                            $sum = $list + [1];
+                        }
+                    }',
+                'error_message' => 'NoValueGivenDocblockType',
+                'error_levels' => ['DocblockTypeContradiction'],
             ],
             'concatenateNegativeIntRightSideIsNotNumeric' => [
                 'code' => '<?php

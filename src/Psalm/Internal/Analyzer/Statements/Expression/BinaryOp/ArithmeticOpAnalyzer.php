@@ -16,6 +16,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
+use Psalm\Internal\Type\SimpleAssertionReconciler;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
@@ -198,7 +199,9 @@ final class ArithmeticOpAnalyzer
 
             self::combineLiteralResults($literal_results, $result_type);
 
-            if (self::alwaysThrows($parent, $right_type)) {
+            if (self::alwaysThrows($parent, $right_type)
+                || self::isArrayUnionWithNever($parent, $nodes->getType($left), $nodes->getType($right), $left_type)
+            ) {
                 $result_type = Type::getNever();
             }
 
@@ -239,6 +242,24 @@ final class ArithmeticOpAnalyzer
         }
 
         return [$left_type, $right_type];
+    }
+
+    /**
+     * Whether an array is added to an operand that is never: in the first pass over a loop, whose other passes give
+     * the operand a type
+     *
+     * @param Union $array_type the type of the other operand, taken by both of them (see getOperandTypes())
+     * @psalm-pure
+     */
+    private static function isArrayUnionWithNever(
+        PhpParser\Node $parent,
+        ?Union $left_type,
+        ?Union $right_type,
+        Union $array_type,
+    ): bool {
+        return $parent instanceof PhpParser\Node\Expr\BinaryOp\Plus
+            && ($left_type?->isNever() || $right_type?->isNever())
+            && SimpleAssertionReconciler::withTemplatesAsTheirBounds($array_type)->isArray();
     }
 
     private static function reportStringIncrement(

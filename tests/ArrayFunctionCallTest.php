@@ -8954,6 +8954,36 @@ final class ArrayFunctionCallTest extends TestCase
                 ],
                 'ignored_issues' => ['PossiblyFalseArgument'],
             ],
+            'arrayPadOfAnAccumulatorInALoop' => [
+                'code' => '<?php
+                    /** @param list<list<int>> $rows */
+                    function pad(array $rows): void {
+                        $r = null;
+                        foreach ($rows as $row) {
+                            $r = $r === null ? $row : array_pad($r, 10, 0);
+                        }
+                        /** @psalm-check-type-exact $r = list<int>|null */;
+                    }',
+            ],
+            'arrayPadOfANeverLengthForAShape' => [
+                'code' => '<?php
+                    /** @param list<list{1, 2}> $lengths */
+                    function padToLength(array $lengths): void {
+                        $r = null;
+                        foreach ($lengths as $next) {
+                            $r = $r === null ? $next : array_pad([1, 2], $r[0], 0);
+                        }
+                        /** @psalm-check-type-exact $r = list{1, 2}|null */;
+                    }',
+            ],
+            'arrayPadOfANeverValueForAShape' => [
+                'code' => '<?php
+                    function padWithValue(bool $skip, string $value): void {
+                        /** @var never $value */
+                        $r = $skip ? ["fallback"] : array_pad(["a", "b"], 1, $value);
+                        /** @psalm-check-type-exact $r = list{\'fallback\'} */;
+                    }',
+            ],
             'arrayChunk' => [
                 'code' => '<?php
                     /** @var array{a: int, b: int, c: int, d: int} $arr */
@@ -12490,6 +12520,18 @@ final class ArrayFunctionCallTest extends TestCase
                         foo($d);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'arrayPadOfWhatADocblockRulesOutIsReachable' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function pad($list): void {
+                        if (!is_array($list)) {
+                            array_pad($list, 10, 0);
+                            missingFunction();
+                        }
+                    }',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType'],
             ],
             'arrayColumnIndexColumnOfAnObjectIsNotAnArrayKey' => [
                 'code' => '<?php
