@@ -3220,6 +3220,52 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'arrayFilterAndArrayMapReportAMixedArrayAsArgumentOnly' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $p */
+                    function f(array $p): int {
+                        return count(array_filter($p["x"] ?? [], is_array(...)))
+                            + count(array_filter($p["x"] ?? [], "is_array"))
+                            + count(array_filter($p["x"], "is_array"))
+                            + count(array_map("is_array", $p["x"] ?? []))
+                            + count(array_map("is_array", $p["x"]));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.1',
+            ],
+            'arrayFilterAndArrayMapReportANullableArrayAsArgumentOnly' => [
+                'code' => '<?php
+                    /** @return ?array<int, int|string> */
+                    function items(): ?array { return null; }
+
+                    /** @param ?array<int, int|string> $items */
+                    function f(?array $items): int {
+                        return count(array_filter(items(), "is_int"))
+                            + count(array_filter($items, "is_int"))
+                            + count(array_map("is_int", items()))
+                            + count(array_map("is_int", $items));
+                    }
+
+                    $none = null;
+                    array_map("strlen", $none);
+                    array_filter($none, "strlen");',
+                'assertions' => [],
+                'ignored_issues' => ['NullArgument', 'PossiblyNullArgument'],
+            ],
+            'arrayFilterAndArrayMapReportAValueThatIsNotAnArrayAsArgumentOnly' => [
+                'code' => '<?php
+                    /** @param list<int|string>|int $maybe */
+                    function f(array|int $maybe, int $never): int {
+                        return count(array_filter($maybe, "is_int"))
+                            + count(array_map("is_int", $maybe))
+                            + count(array_filter($never, "is_int"))
+                            + count(array_map("is_int", $never));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidArgument', 'PossiblyInvalidArgument'],
+                'php_version' => '8.0',
+            ],
             'arrayFilterIgnoresAPossiblePredicateThatAcceptsNoValue' => [
                 'code' => '<?php
                     final class A {}
@@ -12175,6 +12221,60 @@ final class ArrayFunctionCallTest extends TestCase
                     . 'somefile.php:4:42',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'arrayFilterNamesTheCallGivingTheArrayOfARedundantPredicate' => [
+                'code' => '<?php
+                    final class H {
+                        /** @return list<array<string, mixed>> */
+                        public static function rows(): array { return []; }
+                    }
+                    $a = array_filter(H::rows(), "is_array");',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:50 - Docblock-defined type array<string, mixed> for an item of H::rows() is always array',
+            ],
+            'arrayFilterNamesTheVariableHoldingTheArrayOfAnImpossiblePredicate' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function f(array $names): array {
+                        return array_filter($names, "is_int");
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:53 - Docblock-defined type string for an item of $names is never int',
+            ],
+            'arrayFilterNamesTheArrayOfAMethodThatAlwaysHolds' => [
+                'code' => '<?php
+                    final class Check {
+                        /** @psalm-assert-if-true string $v */
+                        public static function isString(mixed $v): bool { return is_string($v); }
+                    }
+
+                    /** @return list<string> */
+                    function names(): array { return []; }
+
+                    $a = array_filter(names(), "Check::isString");',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:48 - Docblock-defined type string for an item of names() is always string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'arrayFilterNamesThePropertyOfAnItemACallbackAsserts' => [
+                'code' => '<?php
+                    final class Box { public string $name = ""; }
+                    final class Check {
+                        /** @psalm-assert int $box->name */
+                        public static function hasId(Box $box): bool { return (bool) $box->name; }
+                    }
+
+                    /** @return list<Box> */
+                    function boxes(): array { return []; }
+
+                    $a = array_filter(boxes(), "Check::hasId");',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:48 - Type string for ->name of an item of boxes() is never int',
+            ],
+            'arrayMapNamesTheVariableHoldingTheArrayOfARedundantCheck' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function f(array $names): array {
+                        return array_map("is_string", $names);
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:42 - Docblock-defined type string for an item of $names is always string',
             ],
             'uArrayKeyCallbackNotTakingTheKeysOfEveryArray' => [
                 'code' => '<?php
