@@ -432,37 +432,20 @@ final class CallableTypeComparator
                 continue;
             }
 
-            $items = [];
+            $class = self::getPossibleItemAt($codebase, $member, 0);
+            $method = self::getPossibleItemAt($codebase, $member, 1);
 
-            foreach ([0, 1] as $offset) {
-                $item = $member->properties[$offset] ?? null;
-
-                if ($item === null
-                    && $member->fallback_params !== null
-                    && ($member->fallback_params[0]->hasTemplate()
-                        || UnionTypeComparator::isContainedBy(
-                            $codebase,
-                            Type::getInt(false, $offset),
-                            $member->fallback_params[0],
-                        ))
-                ) {
-                    $item = $member->fallback_params[1];
-                }
-
-                if ($item === null) {
-                    continue 2;
-                }
-
-                $items[$offset] = $item->setPossiblyUndefined(false);
+            if ($class === null || $method === null) {
+                continue;
             }
 
             foreach ($member->properties as $offset => $property) {
-                if (!isset($items[$offset]) && !$property->possibly_undefined) {
+                if ($offset !== 0 && $offset !== 1 && !$property->possibly_undefined) {
                     continue 2;
                 }
             }
 
-            $pair = $member->withItems($items, null);
+            $pair = $member->withItems([$class, $method], null);
 
             if ($pair instanceof TKeyedArray
                 && self::getCallableMethodIdFromTKeyedArray($pair, $codebase) !== 'not-callable'
@@ -472,6 +455,44 @@ final class CallableTypeComparator
         }
 
         return $callable_arrays;
+    }
+
+    private static function getPossibleItemAt(Codebase $codebase, TKeyedArray $shape, int $offset): ?Union
+    {
+        $item = $shape->properties[$offset] ?? null;
+
+        if ($item === null
+            && $shape->fallback_params !== null
+            && self::mayBeOffset($codebase, $offset, $shape->fallback_params[0])
+        ) {
+            $item = $shape->fallback_params[1];
+        }
+
+        return $item?->setPossiblyUndefined(false);
+    }
+
+    private static function mayBeOffset(Codebase $codebase, int $offset, Union $key_type): bool
+    {
+        return UnionTypeComparator::isContainedBy($codebase, Type::getInt(false, $offset), $key_type)
+            || array_any(
+                $key_type->getAtomicTypes(),
+                static fn(Atomic $key): bool => $key instanceof TTemplateParam
+                    && self::mayBeOffset($codebase, $offset, $key->as),
+            );
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function mayNameAMethod(Union $type): bool
+    {
+        return $type->hasMixed()
+            || $type->hasScalar()
+            || $type->hasString()
+            || array_any(
+                $type->getAtomicTypes(),
+                static fn(Atomic $name): bool => $name instanceof TTemplateParam && self::mayNameAMethod($name->as),
+            );
     }
 
     public static function isNotExplicitlyCallableTypeCallable(
@@ -1430,14 +1451,7 @@ final class CallableTypeComparator
         $rhs_low_info = $rhs->hasMixed() || $rhs->hasScalar();
 
         if ($rhs_low_info || !$rhs->isSingleStringLiteral()) {
-            if (!$rhs_low_info
-                && !$rhs->hasString()
-                && !array_any(
-                    $rhs->getAtomicTypes(),
-                    static fn(Atomic $method): bool => $method instanceof TTemplateParam
-                        && ($method->as->hasMixed() || $method->as->hasScalar() || $method->as->hasString()),
-                )
-            ) {
+            if (!self::mayNameAMethod($rhs)) {
                 return 'not-callable';
             }
 
