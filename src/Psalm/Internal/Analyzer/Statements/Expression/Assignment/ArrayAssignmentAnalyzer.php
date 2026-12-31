@@ -2837,17 +2837,21 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
-     * The type the write leaves to a variable: PHP throws for an object key written to null
+     * The type the write leaves to a variable or an item: PHP throws for an object key written to null
      */
     private static function withoutNullThatCannotBeWritten(
         StatementsAnalyzer $statements_analyzer,
         Union $type,
         ?PhpParser\Node\Expr $dim,
     ): Union {
-        $key_type = $dim !== null ? $statements_analyzer->node_data->getType($dim) : null;
+        $key_type = $dim !== null && $type->isNullable() ? $statements_analyzer->node_data->getType($dim) : null;
 
         return $key_type !== null
-            && ArrayFetchAnalyzer::isWrittenByOffsetSetOnly($statements_analyzer->codebase, $type, $key_type)
+            && ArrayFetchAnalyzer::replaceTemplatesWithBounds($key_type)->isObjectType()
+            && array_any(
+                $type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => self::takesOffsetWrites($statements_analyzer->codebase, $atomic),
+            )
                 ? self::withoutNull($type)
                 : $type;
     }
@@ -3673,6 +3677,12 @@ final class ArrayAssignmentAnalyzer
             if (!$child_stmt_type) {
                 throw new InvalidArgumentException('Should never get here');
             }
+
+            $child_stmt_type = self::withoutNullThatCannotBeWritten(
+                $statements_analyzer,
+                $child_stmt_type,
+                $current_dim,
+            );
 
             $is_nested = $previous_child_stmt !== null;
             $holds_nested_write = $is_nested && !($level === 1 && $is_string_offset_write);

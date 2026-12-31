@@ -3342,6 +3342,47 @@ final class ArrayAssignmentTest extends TestCase
 
                             return isset($this->own[$o]) ? $this->own->count() : 0;
                         }
+                    }
+
+                    final class Items {
+                        /** @var array<string, SplObjectStorage<object, int>|null> */
+                        private static array $all = [];
+
+                        /** @var array{m: SplObjectStorage<object, int>|null} */
+                        private array $own = ["m" => null];
+
+                        public static function add(string $k, stdClass $o): void {
+                            self::$all[$k][$o] = 1;
+                        }
+
+                        public function addOwn(stdClass $o): int {
+                            $this->own["m"][$o] = 1;
+
+                            return $this->own["m"]->count();
+                        }
+                    }
+
+                    /** @template T of object */
+                    final class OfATemplate {
+                        /** @var SplObjectStorage<T, int>|null */
+                        private ?SplObjectStorage $own = null;
+
+                        /** @param T $o */
+                        public function addOwn(object $o): int {
+                            $this->own[$o] = 1;
+
+                            return $this->own->count();
+                        }
+                    }
+
+                    /**
+                     * @template T of SplObjectStorage<object, int>
+                     * @param T|null $s
+                     */
+                    function ofATemplate(?SplObjectStorage $s, stdClass $o): int {
+                        $s[$o] = 1;
+
+                        return $s->count();
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidArrayOffset'],
@@ -11318,6 +11359,26 @@ final class ArrayAssignmentTest extends TestCase
                 'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'objectKeyOfATemplateWrittenIntoTheNullPartOfAnArrayAccessObject' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param SplObjectStorage<T, int>|null $s
+                     * @param T $k
+                     */
+                    function f(?SplObjectStorage $s, object $k): void {
+                        $s[$k] = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
+            ],
+            'objectKeyWrittenIntoTheArrayPartOfAnArrayAccessObject' => [
+                'code' => '<?php
+                    /** @param array<string, int>|SplObjectStorage<object, int> $s */
+                    function f($s, stdClass $k): void {
+                        $s[$k] = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
             ],
             'objectKeyWrittenIntoANullableSimpleXmlElement' => [
                 'code' => '<?php
