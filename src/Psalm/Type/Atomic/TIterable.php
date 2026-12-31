@@ -211,7 +211,7 @@ final class TIterable extends Atomic
         return new self(
             $type_params ?? $this->type_params,
             $intersection ?? $this->extra_types,
-            false,
+            $this->from_docblock,
             $purity,
         );
     }
@@ -274,7 +274,7 @@ final class TIterable extends Atomic
         return new self(
             $types ?? $this->type_params,
             $intersection ?? $this->extra_types,
-            false,
+            $this->from_docblock,
             $purity,
         );
     }

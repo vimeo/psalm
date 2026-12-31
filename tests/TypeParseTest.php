@@ -4210,6 +4210,45 @@ final class TypeParseTest extends TestCase
         $this->assertTrue($replaced->from_docblock);
     }
 
+    public function testReplacedTemplateOfAGenericObjectKeepsItsDocblockOrigin(): void
+    {
+        $type = new TGenericObject(
+            'Config',
+            [new Union([new TTemplateParam('T', Type::getMixed(), 'fn-foo')])],
+            from_docblock: true,
+        );
+        $template_result = new TemplateResult([], []);
+        $template_result->lower_bounds['T']['fn-foo'] = [new TemplateBound(Type::getString())];
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $with_arg_types = $type->replaceTemplateTypesWithArgTypes($template_result, $codebase);
+        $with_standins = $type->replaceTemplateTypesWithStandins($template_result, $codebase);
+
+        self::assertSame('Config<string>', $with_arg_types->getId());
+        self::assertTrue($with_arg_types->from_docblock);
+        self::assertSame('Config<string>', $with_standins->getId());
+        self::assertTrue($with_standins->from_docblock);
+    }
+
+    public function testReplacedTemplateOfAnIterableKeepsItsDocblockOrigin(): void
+    {
+        $type = new TIterable(
+            [Type::getArrayKey(), new Union([new TTemplateParam('T', Type::getMixed(), 'fn-foo')])],
+            from_docblock: true,
+        );
+        $template_result = new TemplateResult([], []);
+        $template_result->lower_bounds['T']['fn-foo'] = [new TemplateBound(Type::getString())];
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $with_arg_types = $type->replaceTemplateTypesWithArgTypes($template_result, $codebase);
+        $with_standins = $type->replaceTemplateTypesWithStandins($template_result, $codebase);
+
+        self::assertSame('iterable<array-key, string>', $with_arg_types->getId());
+        self::assertTrue($with_arg_types->from_docblock);
+        self::assertSame('iterable<array-key, string>', $with_standins->getId());
+        self::assertTrue($with_standins->from_docblock);
+    }
+
     public function testNamespacedStringOfAnObjectShapeWithMethodsParsesBack(): void
     {
         // an object shape gets methods from method_exists() only, a docblock cannot write them
