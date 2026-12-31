@@ -57492,7 +57492,7 @@ final class TaintTest extends TestCase
                             mayThrow();
                             $key = "y";
                         } catch (RuntimeException $_) {
-                            $key = "z";
+                            $key = "y";
                         } finally {
                             $values = [$key => $text];
                             echo $values["x"] ?? "";
