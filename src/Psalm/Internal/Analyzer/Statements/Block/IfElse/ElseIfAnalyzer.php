@@ -23,6 +23,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\IsIsset;
@@ -349,6 +350,13 @@ final class ElseIfAnalyzer
                         $elseif_cond_id,
                     )
                     : [];
+
+                // each `&&` in the condition of an elseif multiplies them
+                if (count($if_scope->reasonable_clauses) > Algebra::MAX_FORMULA_CLAUSES) {
+                    Perf\Collector::cap('elseif.too_many_clauses');
+
+                    $if_scope->reasonable_clauses = [];
+                }
             }
         } else {
             $if_scope->reasonable_clauses = [];

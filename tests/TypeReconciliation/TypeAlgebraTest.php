@@ -7,6 +7,7 @@ namespace Psalm\Tests\TypeReconciliation;
 use Override;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Clause;
 use Psalm\Internal\Perf\Collector;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\PropertyTypeProviderEvent;
@@ -324,6 +325,35 @@ final class TypeAlgebraTest extends TestCase
         );
         self::assertNotNull($result);
         self::assertSame(1, array_column($result['caps'], 'count', 'name')['assignment.too_many_clauses'] ?? 0);
+    }
+
+    public function testLongElseifChainSaysNothingAfterIt(): void
+    {
+        self::assertCount(32, $this->getClausesAfterElseifChain(6));
+        self::assertCount(0, $this->getClausesAfterElseifChain(12));
+    }
+
+    /**
+     * @return list<Clause>
+     */
+    private function getClausesAfterElseifChain(int $branch_count): array
+    {
+        $flags = '';
+        $branches = '';
+
+        // each branch doubles the clauses
+        for ($i = 0; $i < $branch_count; $i++) {
+            $flags .= '$a' . $i . ' = (bool) rand(0, 1); $b' . $i . ' = (bool) rand(0, 1);' . "\n";
+            $branches .= 'if ($a' . $i . ' && $b' . $i . ') { echo ' . $i . '; } else';
+        }
+
+        $file_name = 'elseif' . $branch_count . '.php';
+        $this->addFile($file_name, '<?php ' . $flags . $branches . ' { throw new Exception(); }');
+
+        $context = new Context();
+        $this->analyzeFile($file_name, $context);
+
+        return $context->clauses;
     }
 
     /**
