@@ -50,6 +50,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TIntRange;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -1625,6 +1626,7 @@ final class MethodComparator
             $this->codebase,
             $guide_param_signature_type,
             $implementer_param_signature_type,
+            unknown_classes_may_fit: true,
         )) {
             $message = 'Argument ' . ($i + 1) . ' of '
                 . $this->cased_implementer_method_id
@@ -1699,6 +1701,7 @@ final class MethodComparator
         Codebase $codebase,
         ?Union $guide_param_signature_type,
         Union $implementer_param_signature_type,
+        bool $unknown_classes_may_fit = false,
     ): bool {
         // a param without a type takes anything
         return $guide_param_signature_type === null
@@ -1707,6 +1710,7 @@ final class MethodComparator
                 $codebase,
                 $guide_param_signature_type,
                 $implementer_param_signature_type,
+                $unknown_classes_may_fit,
             );
     }
 
@@ -1896,14 +1900,18 @@ final class MethodComparator
 
         $comparison_result = new TypeComparisonResult();
 
-        if (UnionTypeComparator::isContainedBy(
+        if ((UnionTypeComparator::isContainedBy(
             $this->codebase,
             $guide_method_storage_param_type,
             $implementer_method_storage_param_type,
             !$this->guide_classlike_storage->user_defined,
             !$this->guide_classlike_storage->user_defined,
             $comparison_result,
-        ) && !$comparison_result->to_string_cast) {
+        ) && !$comparison_result->to_string_cast) || self::mayFitThroughUnknownClasses(
+            $this->codebase,
+            $guide_method_storage_param_type,
+            $implementer_method_storage_param_type,
+        )) {
             return;
         }
 
@@ -2088,6 +2096,7 @@ final class MethodComparator
             $guide_signature_return_type,
             $this->implementer_method_storage->signature_return_type,
             $this->implementer_called_class_name,
+            unknown_classes_may_fit: true,
         )) {
             // the types as declared, where `static` and `self` are not resolved yet
             $guide_declared_return_type = self::getNativeTypeId($this->codebase, $guide_signature_return_type);
@@ -2208,6 +2217,7 @@ final class MethodComparator
         Union $guide_signature_return_type,
         ?Union $implementer_signature_return_type,
         string $implementer_called_class_name,
+        bool $unknown_classes_may_fit = false,
     ): bool {
         // no return type never satisfies a declared one, not even `mixed`
         if ($implementer_signature_return_type === null) {
@@ -2261,6 +2271,7 @@ final class MethodComparator
             $codebase,
             $implementer_signature_return_type,
             $guide_signature_return_type,
+            $unknown_classes_may_fit,
         )
             // `void` is no value, which `mixed` does not say
             && (!$implementer_signature_return_type->isVoid() || $guide_signature_return_type->isVoid());
@@ -2436,12 +2447,16 @@ final class MethodComparator
 
         $comparison_result = new TypeComparisonResult();
 
-        if (UnionTypeComparator::isContainedBy(
+        if ((UnionTypeComparator::isContainedBy(
             $this->codebase,
             $implementer_method_storage_return_type,
             $guide_method_storage_return_type,
             union_comparison_result: $comparison_result,
-        ) && !$comparison_result->to_string_cast) {
+        ) && !$comparison_result->to_string_cast) || self::mayFitThroughUnknownClasses(
+            $this->codebase,
+            $implementer_method_storage_return_type,
+            $guide_method_storage_return_type,
+        )) {
             return;
         }
 
@@ -2520,14 +2535,66 @@ final class MethodComparator
      * PHP only accepts a native `callable` where `callable` or `mixed` is declared, not where each of its forms is
      * (`string|array|object`). Before PHP 7.4, the types have to be the same.
      */
-    private static function isNativeTypeContainedBy(Codebase $codebase, Union $input, Union $container): bool
-    {
+    private static function isNativeTypeContainedBy(
+        Codebase $codebase,
+        Union $input,
+        Union $container,
+        bool $unknown_classes_may_fit = false,
+    ): bool {
         if ($codebase->analysis_php_version_id < 7_04_00) {
             return UnionTypeComparator::isContainedByInPhp($input, $container);
         }
 
         return (!$input->getCallableTypes() || $container->getCallableTypes() || $container->hasMixed())
-            && self::isContainedWithoutStringCast($codebase, $input, $container, false);
+            && (self::isContainedWithoutStringCast($codebase, $input, $container, false)
+                || ($unknown_classes_may_fit && self::mayFitThroughUnknownClasses($codebase, $input, $container)));
+    }
+
+    /**
+     * Whether the input fits if its classes that Psalm doesn't know, or that have a parent it doesn't know, extend one
+     * of the container: they are reported where they are named
+     */
+    private static function mayFitThroughUnknownClasses(Codebase $codebase, Union $input, Union $container): bool
+    {
+        $known_types = array_filter(
+            $input->getAtomicTypes(),
+            static fn(Atomic $input_type): bool => !$input_type instanceof TNamedObject || !array_any(
+                $container->getAtomicTypes(),
+                static fn(Atomic $container_type): bool => ($container_type instanceof TNamedObject
+                        || $container_type instanceof TIterable)
+                    && self::mayExtendThroughUnknownClass(
+                        $codebase,
+                        $input_type->value,
+                        $container_type instanceof TIterable ? 'Traversable' : $container_type->value,
+                    ),
+            ),
+        );
+
+        return $known_types === []
+            || self::isContainedWithoutStringCast($codebase, new Union($known_types), $container, false);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function mayExtendThroughUnknownClass(Codebase $codebase, string $child, string $parent): bool
+    {
+        $child_storage = $codebase->classlikes->getStorageFor($child);
+        $parent_storage = $codebase->classlikes->getStorageFor($parent);
+
+        if ($child_storage?->invalid_dependencies === []) {
+            return false;
+        }
+
+        return $parent_storage === null
+            || (!$parent_storage->final
+                && !$codebase->classlikes->classExtends($parent, $child)
+                && !$codebase->classlikes->classImplements($parent, $child)
+                // an unknown interface doesn't bring a parent class
+                && ($parent_storage->is_interface
+                    || $child_storage === null
+                    || array_diff_key($child_storage->parent_classes, $child_storage->invalid_dependencies)
+                        !== $child_storage->parent_classes));
     }
 
     /**
