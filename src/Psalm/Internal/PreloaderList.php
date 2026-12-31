@@ -1262,7 +1262,7 @@ final class PreloaderList {
         \Psalm\Internal\TypeVisitor\LiteralStringHasher::class,
         \Psalm\Internal\TypeVisitor\LiteralValueGeneralizer::class,
         \Psalm\Internal\TypeVisitor\MissingTypeArgumentsChecker::class,
-        \Psalm\Internal\TypeVisitor\MixedToNeverReplacer::class,
+        \Psalm\Internal\TypeVisitor\MixedToTypeVariableReplacer::class,
         \Psalm\Internal\TypeVisitor\OverriddenTemplateReplacer::class,
         \Psalm\Internal\TypeVisitor\OwnTemplatesRemover::class,
         \Psalm\Internal\TypeVisitor\PurityWildcardBinder::class,

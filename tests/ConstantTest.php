@@ -4128,6 +4128,12 @@ final class ConstantTest extends TestCase
                         /** @var non-empty-array<string, mixed> */
                         public const NON_EMPTY_OF_MIXED = ["a" => self::UNKNOWN];
 
+                        /** @var non-empty-array<string, class-string> */
+                        public const NON_EMPTY = ["a" => self::UNKNOWN];
+
+                        /** @var array{m: class-string, n: non-empty-array<string, mixed>} */
+                        public const NON_EMPTY_OF_MIXED_IN_SHAPE = ["m" => self::UNKNOWN, "n" => ["a" => self::UNKNOWN]];
+
                         /** @var iterable<string, class-string> */
                         public const ITERABLE = ["a" => self::UNKNOWN];
 
@@ -4136,6 +4142,16 @@ final class ConstantTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedConstant'],
+            ],
+            'closureReturningAnUnknownValueMayHaveTheDeclaredType' => [
+                'code' => '<?php
+                    class A {
+                        /** @var Closure(int): int */
+                        public const CLOSURE = static function (int $_i) { return self::UNKNOWN; };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedConstant', 'MissingClosureReturnType'],
+                'php_version' => '8.5',
             ],
             'tooLongArrayInvalidConstantAssignmentValueFalsePositiveWithList' => [
                 'code' => '<?php
@@ -8670,6 +8686,15 @@ final class ConstantTest extends TestCase
                         public const B = [1 => self::UNKNOWN];
                     }',
                 'error_message' => 'cannot be assigned type array{1: mixed',
+                'error_levels' => ['UndefinedConstant'],
+            ],
+            'invalidConstantAssignmentTypeNonEmptyArrayUnderAnUnknownItem' => [
+                'code' => '<?php
+                    class A {
+                        /** @var non-empty-array<int, class-string> */
+                        public const B = ["a" => self::UNKNOWN];
+                    }',
+                'error_message' => 'cannot be assigned type array{a: mixed',
                 'error_levels' => ['UndefinedConstant'],
             ],
             'invalidConstantAssignmentTypeUndeclaredKeyBesideAnUnknownItem' => [
