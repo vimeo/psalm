@@ -643,6 +643,7 @@ final class StaticPropertyFetchAnalyzer
         $is_abandoned = false;
 
         $codebase = $statements_analyzer->codebase;
+        $stmt_class_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $stmt_class_type);
 
         $receiver_state = NullsafeChainState::of($stmt_class);
 
@@ -839,7 +840,7 @@ final class StaticPropertyFetchAnalyzer
 
     /**
      * The types of the class of `$class::$property`, with the bound of a template that is always an object of a known
-     * class in place of the template
+     * class, or a string class name, in place of the template
      *
      * @return list<Atomic>
      * @psalm-pure
@@ -853,14 +854,18 @@ final class StaticPropertyFetchAnalyzer
 
             if ($atomic_type instanceof TTemplateParam) {
                 foreach (self::getReceiverTypes($atomic_type->as) as $bound_type) {
-                    if (!$bound_type instanceof TNamedObject) {
+                    if (!$bound_type instanceof TNamedObject
+                        && !($bound_type instanceof TString && $atomic_type->extra_types === [])
+                    ) {
                         $object_types = [];
 
                         break;
                     }
 
-                    foreach ($atomic_type->extra_types as $extra_type) {
-                        $bound_type = $bound_type->addIntersectionType($extra_type);
+                    if ($bound_type instanceof TNamedObject) {
+                        foreach ($atomic_type->extra_types as $extra_type) {
+                            $bound_type = $bound_type->addIntersectionType($extra_type);
+                        }
                     }
 
                     $object_types[] = $bound_type;

@@ -1915,6 +1915,36 @@ final class FunctionClassStringTemplateTest extends TestCase
                         return $c::$count;
                     }',
             ],
+            'classStringBoundTemplateStaticPropertyFetch' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $property = 1;
+                        public static function run(): void {}
+                    }
+
+                    /**
+                     * @template T of class-string<A>
+                     * @param T $k
+                     */
+                    function templated(string $k): int {
+                        $k::run();
+                        return $k::$property;
+                    }',
+            ],
+            'keyOfBoundTemplateClassStringStaticPropertyFetch' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $property = 1;
+                    }
+
+                    /**
+                     * @template T of array<class-string<A>, int>
+                     * @param key-of<T> $k
+                     */
+                    function templated(string $k): int {
+                        return $k::$property;
+                    }',
+            ],
             'unionBoundedTemplateClassStringIsANarrowing' => [
                 'code' => '<?php
                     interface I {}
@@ -2315,6 +2345,21 @@ final class FunctionClassStringTemplateTest extends TestCase
 
                     f(C::class);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'stringBoundTemplateStaticPropertyFetch' => [
+                'code' => '<?php
+                    final class A {
+                        public static int $property = 1;
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param T $k
+                     */
+                    function templated(string $k): void {
+                        echo $k::$property;
+                    }',
+                'error_message' => 'InvalidStringClass',
             ],
             'classLiteralForInterfaceStringOfATemplate' => [
                 'code' => '<?php
