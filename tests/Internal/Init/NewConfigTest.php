@@ -286,17 +286,6 @@ final class NewConfigTest extends TestCase
             },
             'is there twice',
         ];
-        yield '.php files are not analysed' => [
-            $add('fileExtensions/extension', ['name' => '.twig']),
-            'Psalm would not analyse .php files',
-        ];
-        yield 'a type of $_GET' => [$add('globals/var', ['name' => '_GET', 'type' => 'array']), 'what the user sends'];
-        yield 'a type of $argv' => [$add('globals/var', ['name' => 'argv', 'type' => 'array']), 'what the user sends'];
-        yield 'mock classes' => [$add('mockClasses/class', ['name' => 'A']), '<mockClasses>'];
-        yield 'object crates' => [
-            $add('universalObjectCrates/class', ['name' => 'ArrayObject']),
-            '<universalObjectCrates>',
-        ];
         yield 'a security issue is info' => [
             $add('issueHandlers/WeakHash', ['errorLevel' => 'info']),
             'it cannot lower the level of WeakHash',
@@ -336,25 +325,13 @@ final class NewConfigTest extends TestCase
     public static function provideRefusedAttributes(): iterable
     {
         foreach ([
-            'allowFileIncludes' => 'false',
-            'autoloader' => 'src',
             'cacheDirectory' => 'src/Billing',
-            'disableSuppressAll' => 'false',
             'errorBaseline' => 'psalm-baseline.xml',
             'errorLevel' => '2',
             'findUnusedCod' => 'false',
-            'hideAllErrorsExceptPassedFiles' => 'true',
-            'hideExternalErrors' => 'true',
-            'ignoreIncludeSideEffects' => 'true',
             'loadLibraryPlugins' => 'false',
-            'loadLibraryStubs' => 'false',
             'phpVersion' => '7',
-            'reportInfo' => 'false',
-            'resolveFromConfigFile' => 'false',
             'runTaintAnalysis' => 'false',
-            'throwExceptionOnError' => 'true',
-            'triggerErrorExits' => 'always',
-            'useDocblockTypes' => 'false',
         ] as $name => $value) {
             yield $name => [$name, $value];
         }

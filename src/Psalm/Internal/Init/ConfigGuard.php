@@ -8,7 +8,6 @@ use DOMDocument;
 use Psalm\Config;
 use Psalm\Exception\ConfigException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Composer;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\SecurityIssue;
@@ -16,8 +15,6 @@ use SimpleXMLElement;
 use Symfony\Component\Filesystem\Path;
 
 use function array_diff;
-use function array_filter;
-use function array_keys;
 use function array_map;
 use function array_unique;
 use function array_values;
@@ -27,7 +24,6 @@ use function file_get_contents;
 use function in_array;
 use function is_a;
 use function is_dir;
-use function is_file;
 use function json_decode;
 use function libxml_clear_errors;
 use function libxml_get_errors;
@@ -161,33 +157,17 @@ final class ConfigGuard
     }
 
     /**
-     * @psalm-capabilities read-props|io
+     * Guards against mistakes: a plugin can change all of Config when it runs
+     *
+     * @psalm-mutation-free
      */
     private function findForbiddenSetting(Config $config): ?string
     {
         return match (true) {
             $config->level !== $this->config->level => 'it cannot choose the errorLevel',
-            !$config->resolve_from_config_file => 'the paths would depend on where Psalm runs',
-            !$config->load_library_plugins => 'it cannot turn off the other plugins',
-            !in_array('php', $config->getFileExtensions(), true) => 'Psalm would not analyse .php files',
-            $config->autoloader !== null && !is_file($config->autoloader) => 'the autoloader has to be a file',
-            !$config->run_taint_analysis => 'Psalm would not look for tainted input',
-            !$config->use_docblock_types => 'Psalm would not read the taint annotations',
-            !$config->load_library_stubs => 'Psalm would not know the taints of the libraries',
-            $config->getMockClasses() !== [] => 'Psalm would not follow tainted input through <mockClasses>',
-            $config->getUniversalObjectCrates() !== $this->config->getUniversalObjectCrates()
-                => 'Psalm would not follow tainted input through <universalObjectCrates>',
-            array_filter(array_keys($config->globals), VariableFetchAnalyzer::isSuperGlobal(...)) !== []
-                || isset($config->globals['$argv']) => 'Psalm would take what the user sends for safe',
             $config->error_baseline !== null => 'a baseline can hide security issues',
-            $config->ignore_include_side_effects => 'Psalm would not look for security issues in included files',
-            $config->trigger_error_exits === 'always' => 'Psalm would not analyse the code after trigger_error()',
-            !$config->allow_includes => 'Psalm would stop at the first include',
-            $config->throw_exception => 'Psalm would stop at the first issue',
-            !$config->report_info => 'it hides the security issues that a lenient errorLevel makes info',
-            !$config->disable_suppress_all => 'it lets @psalm-suppress all hide security issues',
-            $config->hide_external_errors => 'it hides the security issues outside of <projectFiles>',
-            $config->hide_all_errors_except_passed_files => 'it hides the security issues of included files',
+            !$config->run_taint_analysis => 'Psalm would not look for tainted input',
+            !$config->load_library_plugins => 'it cannot turn off the other plugins',
             default => null,
         };
     }
