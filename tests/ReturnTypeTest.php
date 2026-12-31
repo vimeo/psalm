@@ -3159,14 +3159,25 @@ final class ReturnTypeTest extends TestCase
 
                         public Dir $other;
 
-                        public function __construct() {
-                            $this->dir = new Local();
+                        /** @param MissingDir|Local $dir */
+                        public function __construct($dir, Dir $other) {
+                            $this->dir = $dir;
+                            $this->other = $other;
+                        }
+
+                        public function useDir(): void {
                             $this->other = $this->dir;
                             takesDir($this->dir);
+                            takesDirs($this->all());
                         }
 
                         public function getDir(): Dir {
                             return $this->dir;
+                        }
+
+                        /** @return array<int, MissingDir> */
+                        public function all(): array {
+                            return [];
                         }
 
                         /** @return MissingDir */
@@ -3180,7 +3191,10 @@ final class ReturnTypeTest extends TestCase
                         }
                     }
 
-                    function takesDir(Dir $dir): void {}',
+                    function takesDir(Dir $dir): void {}
+
+                    /** @param array<int, Dir> $dirs */
+                    function takesDirs(array $dirs): void {}',
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedDocblockClass'],
             ],
@@ -5683,6 +5697,83 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36',
                 'error_levels' => ['UndefinedDocblockClass', 'UnanalyzedCode'],
+            ],
+            'objectThatCannotBeTheKnownTypeOfAnIntersectionWithAnUnknownClassIsInvalid' => [
+                'code' => '<?php
+                    interface Dir {}
+                    final class Plain {}
+
+                    /** @return MissingDir&Dir */
+                    function f() {
+                        return new Plain();
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+                'error_levels' => ['UndefinedDocblockClass'],
+            ],
+            'objectCastToAStringBesideAnUnknownClassIsInvalidUnderStrictTypes' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    interface Dir {}
+
+                    final class Text {
+                        public function __toString(): string {
+                            return "";
+                        }
+                    }
+
+                    interface R {
+                        /** @return MissingDir|Text */
+                        public function get();
+                    }
+
+                    function f(R $r): string|Dir {
+                        return $r->get();
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:32',
+                'error_levels' => ['UndefinedDocblockClass'],
+                'php_version' => '8.0',
+            ],
+            'nullBesideAnUnknownClassAssignedToAPropertyIsReported' => [
+                'code' => '<?php
+                    interface Dir {}
+
+                    interface R {
+                        /** @return MissingDir|null */
+                        public function get();
+                    }
+
+                    final class A {
+                        public Dir $d;
+
+                        public function __construct(R $r) {
+                            $this->d = $r->get();
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:40',
+                'error_levels' => ['UndefinedDocblockClass'],
+            ],
+            'methodNotCallableHereBesideAnUnknownClassIsInvalid' => [
+                'code' => '<?php
+                    interface Dir {}
+
+                    interface R {
+                        /** @return MissingDir */
+                        public function one();
+                    }
+
+                    final class Priv {
+                        public function inst(): void {}
+                    }
+
+                    final class Other {
+                        /** @return callable|Dir */
+                        public static function get(R $r) {
+                            return rand(0, 1) ? [Priv::class, "inst"] : $r->one();
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:36',
+                'error_levels' => ['UndefinedDocblockClass'],
             ],
             'scalarGivenForAnUnknownClassIsInvalid' => [
                 'code' => '<?php

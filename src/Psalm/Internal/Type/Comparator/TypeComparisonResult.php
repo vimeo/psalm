@@ -30,6 +30,12 @@ final class TypeComparisonResult
     public ?bool $to_string_cast = null;
 
     /**
+     * Whether the comparison only fails for want of a class Psalm doesn't know, which may be any class: it is
+     * reported where it is named
+     */
+    public ?bool $fails_on_an_unknown_class = null;
+
+    /**
      * A callable that takes a parameter by reference was given where it is called with a value for it: it is
      * accepted, and reported where the type is checked (`CallableByReferenceMismatch`).
      */
@@ -153,6 +159,8 @@ final class TypeComparisonResult
             && $this->type_coerced_from_scalar !== false;
         $this->scalar_type_match_found = $part_comparison_result->scalar_type_match_found === true
             && $this->scalar_type_match_found !== false;
+        $this->fails_on_an_unknown_class = $part_comparison_result->fails_on_an_unknown_class === true
+            && $this->fails_on_an_unknown_class !== false;
 
         if ($reason === null) {
             $this->mismatch_reasons = null;
