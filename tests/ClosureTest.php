@@ -3629,6 +3629,29 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nullCapturedByRefThenPassedToTheCallWhoseResultIsUsedDoesNotBecomeMixed' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    function make(?string $name): Foo {
+                        echo $name ?? "";
+
+                        return new Foo();
+                    }
+
+                    function f(Foo $foo): void {
+                        $name = null;
+                        $show = function () use (&$name): void {
+                            echo make($name)->name();
+                        };
+                        $name = $foo->name();
+                        $show();
+                    }',
+            ],
             'nullCapturedByRefThatTheClosureFillsItselfDoesNotBecomeMixed' => [
                 'code' => '<?php
                     function load(): string {
@@ -8132,6 +8155,79 @@ final class ClosureTest extends TestCase
                         $get();
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33',
+            ],
+            'nullCapturedByRefThenAssignedIsCalled' => [
+                'code' => '<?php
+                    function f(): int {
+                        $expression = null;
+                        $parenthesis = function () use (&$expression): int {
+                            /** @var int */
+                            return $expression();
+                        };
+                        $expression = fn(): int => 1;
+
+                        return $parenthesis();
+                    }',
+                'error_message' => 'PossiblyNullFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
+            ],
+            'nullCapturedByRefThenAssignedHasAMethodCalled' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 1;
+
+                        public function increment(): void {
+                            $this->count++;
+                        }
+                    }
+
+                    function f(): void {
+                        $counter = null;
+                        $run = function () use (&$counter): void {
+                            $counter->increment();
+                        };
+                        $counter = new Counter();
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:39',
+            ],
+            'nullCapturedByRefThenAssignedHasAPropertyRead' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 1;
+
+                        public function increment(): void {
+                            $this->count++;
+                        }
+                    }
+
+                    function f(): void {
+                        $counter = null;
+                        $run = function () use (&$counter): void {
+                            echo $counter->count;
+                        };
+                        $counter = new Counter();
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:34',
+            ],
+            'nullCapturedByRefThatNothingAssignsHasAMethodCalled' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 1;
+
+                        public function increment(): void {
+                            $this->count++;
+                        }
+                    }
+
+                    function f(): void {
+                        $counter = null;
+                        $run = function () use (&$counter): void {
+                            $counter->increment();
+                        };
+                        $run();
+                    }',
+                'error_message' => 'NullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:39',
             ],
             'emptyArrayCapturedByRefThatNothingElseWrites' => [
                 'code' => '<?php
