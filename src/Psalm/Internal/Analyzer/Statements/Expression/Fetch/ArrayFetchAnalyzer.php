@@ -3566,11 +3566,7 @@ final class ArrayFetchAnalyzer
         return $array_type->isNullable()
             && !$offset_type->hasMixed()
             && count(self::getUncastableOffsetTypes($offset_type)) === count($offset_type->getAtomicTypes())
-            && array_any(
-                $array_type->getAtomicTypes(),
-                static fn(Atomic $type): bool => $type instanceof TNamedObject
-                    && self::isIndexableObject($codebase, $type, false),
-            );
+            && $array_type->hasArrayAccessInterface($codebase);
     }
 
     /**
