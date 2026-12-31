@@ -407,6 +407,55 @@ final class TypeAnnotationTest extends TestCase
                     '$x===' => 'array{a: int}',
                 ],
             ],
+            'aliasInADocblockOfAMethodBodyIsTheOneOfItsClass' => [
+                'code' => '<?php
+                    /** @psalm-type Row = array{id: int} */
+                    final class First {
+                        /** @param Row $row */
+                        public function read(array $row, mixed $value): void {
+                            /** @var Row */
+                            $own = $value;
+                            /** @psalm-check-type-exact $own = array{id: int} */
+                            echo 1;
+                            /** @psalm-check-type-exact $row = Row */
+                            echo 1;
+                            $f = function (mixed $value): void {
+                                /** @var Row */
+                                $in_closure = $value;
+                                /** @psalm-check-type-exact $in_closure = array{id: int} */
+                                echo 1;
+                            };
+                        }
+                    }
+
+                    /** @psalm-type Row = array{used: int} */
+                    trait Reads {
+                        public function readUsed(mixed $value): void {
+                            /** @var Row */
+                            $in_trait = $value;
+                            /** @psalm-check-type-exact $in_trait = array{used: int} */
+                            echo 1;
+                        }
+                    }
+
+                    /** @psalm-import-type Row from First */
+                    final class Imports {
+                        use Reads;
+
+                        public function read(mixed $value): void {
+                            /** @var Row */
+                            $imported = $value;
+                            /** @psalm-check-type-exact $imported = array{id: int} */
+                            echo 1;
+                        }
+                    }
+
+                    /** @psalm-type Row = array{second: int} */
+                    final class Second {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'importedTypeAliasInAnIntersectionOfAnotherAlias' => [
                 'code' => '<?php
                     /**

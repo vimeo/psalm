@@ -56,6 +56,7 @@ use Psalm\Internal\Provider\TypeVariableResolvingNodeTypeProvider;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
@@ -1361,20 +1362,19 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         );
                         $type_variable_resolver->traverse($checked_type);
 
-                        $path = $this->getFilePath();
-                        $file_storage = $this->codebase->file_storage_provider->get($path);
+                        $type_aliases = $this->getTypeAliases();
 
                         $check_tokens = TypeTokenizer::getFullyQualifiedTokens(
                             $check_type_string,
                             $this->getAliases(),
                             $this->getTemplateTypeMap(),
-                            $file_storage->type_aliases,
+                            $type_aliases,
                         );
                         $check_type = TypeParser::parseTokens(
                             $check_tokens,
                             null,
                             $this->getTemplateTypeMap() ?? [],
-                            $file_storage->type_aliases,
+                            $type_aliases,
                             true,
                         );
 
@@ -2533,6 +2533,27 @@ final class StatementsAnalyzer extends SourceAnalyzer
             && $this->parsed_doc_comment->getText() === $doc_comment->getText()
             ? $this->parsed_docblock
             : null;
+    }
+
+    /**
+     * The type aliases the docblocks of the statements see: those of the class-like the statements are in, over those
+     * of the file, which hold the aliases of all its class-likes
+     *
+     * @return array<string, TypeAlias>
+     */
+    public function getTypeAliases(): array
+    {
+        $file_storage = $this->codebase->file_storage_provider->get($this->getFilePath());
+        $fq_class_name = $this->getFQCLN();
+
+        if ($fq_class_name === null) {
+            return $file_storage->type_aliases;
+        }
+
+        return [
+            ...$file_storage->type_aliases,
+            ...$file_storage->classlike_type_aliases[strtolower($fq_class_name)] ?? [],
+        ];
     }
 
     /** @psalm-mutation-free */
