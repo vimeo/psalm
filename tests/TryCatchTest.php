@@ -3437,11 +3437,26 @@ final class TryCatchTest extends TestCase
                     } catch (RendererException $e) {
                         $sibling = $sibling_step;
                     } catch (ParserException $e) {
+                    }
+
+                    interface Failure extends Vendor\Failure {}
+
+                    $interface = 0;
+                    $interface_step = 0;
+                    try {
+                        if (rand(0, 1)) {
+                            $interface_step = 1;
+                            throw new RuntimeException();
+                        }
+                    } catch (Failure $e) {
+                        $interface = $interface_step;
+                    } catch (RuntimeException $e) {
                     }',
                 'assertions' => [
                     '$thrown===' => '0|1',
                     '$caught===' => '0|1',
                     '$sibling===' => '0',
+                    '$interface===' => '0',
                 ],
                 'ignored_issues' => ['UndefinedClass', 'MissingDependency'],
             ],
