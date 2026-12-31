@@ -730,7 +730,7 @@ final class InstancePropertyFetchAnalyzer
                 && $stmt_var_type !== null
                 && $stmt_var_id === '$this'
                 && $stmt->getAttribute(self::COMPARED_TO_NULL) === true
-                && self::startsAsNull($statements_analyzer->codebase, $stmt_var_type, $prop_name)
+                && self::startsAsNull($statements_analyzer, $stmt_var_type, $prop_name)
                 ? Type::combineUnionTypes($stmt_type, Type::getNull())
                 : $stmt_type,
         );
@@ -747,17 +747,27 @@ final class InstancePropertyFetchAnalyzer
     }
 
     /**
-     * Whether the property has no native type: PHP starts it at null
+     * Whether a property that the method has not set may be null: it has no native type, so PHP starts it at null.
+     * A closure may run once it is set.
      *
      * @psalm-capabilities read-props
      */
-    public static function startsAsNull(Codebase $codebase, Union $object_type, string $prop_name): bool
-    {
+    public static function startsAsNull(
+        StatementsAnalyzer $statements_analyzer,
+        Union $object_type,
+        string $prop_name,
+    ): bool {
+        if (!$statements_analyzer->getSource() instanceof MethodAnalyzer) {
+            return false;
+        }
+
         foreach ($object_type->getAtomicTypes() as $object) {
             if ($object instanceof TNamedObject) {
-                $storage = $codebase->properties->findStorage($object->value . '::$' . $prop_name);
+                $storage = $statements_analyzer->codebase->properties->findStorage(
+                    $object->value . '::$' . $prop_name,
+                );
 
-                return $storage !== null && $storage->signature_type === null;
+                return $storage !== null && $storage->signature_type === null && $storage->hook_get === null;
             }
         }
 
