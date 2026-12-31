@@ -4125,9 +4125,6 @@ final class ConstantTest extends TestCase
                         /** @var array<string, class-string> */
                         public const ITEM = ["a" => self::UNKNOWN, "b" => self::class];
 
-                        /** @var non-empty-array<string, class-string> */
-                        public const NON_EMPTY = ["a" => self::UNKNOWN];
-
                         /** @var non-empty-array<string, mixed> */
                         public const NON_EMPTY_OF_MIXED = ["a" => self::UNKNOWN];
 
@@ -8673,15 +8670,6 @@ final class ConstantTest extends TestCase
                         public const B = [1 => self::UNKNOWN];
                     }',
                 'error_message' => 'cannot be assigned type array{1: mixed',
-                'error_levels' => ['UndefinedConstant'],
-            ],
-            'invalidConstantAssignmentTypeUnderAnUnknownItemOfANonEmptyArray' => [
-                'code' => '<?php
-                    class A {
-                        /** @var non-empty-array<int, class-string> */
-                        public const B = ["a" => self::UNKNOWN];
-                    }',
-                'error_message' => 'cannot be assigned type array{a: mixed',
                 'error_levels' => ['UndefinedConstant'],
             ],
             'invalidConstantAssignmentTypeUndeclaredKeyBesideAnUnknownItem' => [

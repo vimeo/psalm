@@ -419,7 +419,7 @@ final class ArrayTypeComparator
             }
 
             if ($input_param->isNever()) {
-                if ($container_type_part instanceof TNonEmptyArray && !$input_type_part instanceof TNonEmptyArray) {
+                if ($container_type_part instanceof TNonEmptyArray) {
                     return false;
                 }
 

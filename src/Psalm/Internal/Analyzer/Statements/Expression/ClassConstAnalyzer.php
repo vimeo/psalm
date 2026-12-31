@@ -1206,10 +1206,9 @@ final class ClassConstAnalyzer
                     // are added to fallback_params in the assigned_type but not in const_storage_type
                     // which causes a false flag for this error to appear. Usually happens with arrays
                     && ($const_storage_type->from_docblock || $const_storage_type->from_property)
-                    && !UnionTypeComparator::isContainedBy(
+                    && !self::mayHaveType(
                         $statements_analyzer->codebase,
-                        // a value of unknown type may have the declared type
-                        MixedToNeverReplacer::replace($assigned_type),
+                        $assigned_type,
                         self::expandDeclaredType(
                             $statements_analyzer->codebase,
                             $const_storage_type,
@@ -1231,6 +1230,15 @@ final class ClassConstAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * Whether a value fits a type, its parts of unknown type left aside
+     */
+    private static function mayHaveType(Codebase $codebase, Union $value_type, Union $type): bool
+    {
+        return UnionTypeComparator::isContainedBy($codebase, $value_type, $type)
+            || UnionTypeComparator::isContainedBy($codebase, MixedToNeverReplacer::replace($value_type), $type);
     }
 
     public static function analyze(
