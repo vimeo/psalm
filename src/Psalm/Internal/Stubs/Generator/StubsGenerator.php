@@ -59,6 +59,7 @@ use function array_values;
 use function count;
 use function dirname;
 use function explode;
+use function in_array;
 use function is_int;
 use function reset;
 use function rtrim;
@@ -216,7 +217,7 @@ final class StubsGenerator
         FunctionLikeStorage $function_storage,
         string $function_name,
         string $namespace_name
-    ) : PhpParser\Node\Stmt\Function_ {
+    ) : VirtualFunction {
         return new VirtualFunction(
             $function_name,
             [
@@ -460,7 +461,7 @@ final class StubsGenerator
 
         $name_lc = strtolower($atomic_type->value);
 
-        if ($name_lc === 'static' || $name_lc === 'self' || $name_lc === 'parent') {
+        if (in_array($name_lc, ['static', 'self', 'parent'], true)) {
             return new VirtualName($name_lc);
         }
 

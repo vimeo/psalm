@@ -6,6 +6,7 @@ namespace Psalm\Tests\EndToEnd;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Tests\Config\Plugin\FixableIssuePlugin;
 use Symfony\Component\Process\Process;
 
 use function file_get_contents;
@@ -81,6 +82,45 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
         (self::newProcess([PHP_BINARY, $this->psalter, '--alter', '--issues=MissingPureAnnotation'], self::$tmpDir))->mustRun();
 
         $this->assertStringContainsString('@psalm-pure', (string) file_get_contents(self::$tmpDir . '/src/Slug.php'));
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideSafeTypes')]
+    public function testPsalterTrustsDocblocksInLooseComparisonsOnlyOnRequest(array $args, string $operator): void
+    {
+        $this->runPsalmInit();
+        $psalmXml = file_get_contents(self::$tmpDir . '/psalm.xml');
+        $psalmXml = str_replace('<psalm', '<psalm runTaintAnalysis="false"', (string)$psalmXml);
+        file_put_contents(self::$tmpDir . '/psalm.xml', $psalmXml);
+        file_put_contents(
+            self::$tmpDir . '/src/Loose.php',
+            "<?php\n\n/** @param int \$doc */\nfunction loose(\$doc, int \$native): bool\n{\n"
+            . "    return \$doc == 1 || \$native == 1;\n}\n",
+        );
+
+        (self::newProcess(
+            [PHP_BINARY, $this->psalter, '--issues=LooseEqualityComparison', ...$args, 'src/Loose.php'],
+            self::$tmpDir,
+        ))->mustRun();
+
+        $this->assertStringContainsString(
+            'return $doc ' . $operator . ' 1 || $native === 1;',
+            (string) file_get_contents(self::$tmpDir . '/src/Loose.php'),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string}>
+     * @psalm-pure
+     */
+    public static function provideSafeTypes(): iterable
+    {
+        yield 'by default' => [[], '=='];
+        yield 'without a value' => [['--safe-types'], '=='];
+        yield 'true' => [['--safe-types=true'], '=='];
+        yield 'false' => [['--safe-types=false'], '==='];
     }
 
     /**
@@ -903,7 +943,7 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
             ['<psalm', '</psalm>'],
             [
                 '<psalm runTaintAnalysis="false"',
-                '<plugins><pluginClass class="Psalm\Tests\Config\Plugin\FixableIssuePlugin" /></plugins></psalm>',
+                '<plugins><pluginClass class="' . FixableIssuePlugin::class . '" /></plugins></psalm>',
             ],
             $psalm_xml,
         ));

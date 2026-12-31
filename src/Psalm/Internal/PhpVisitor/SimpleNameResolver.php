@@ -20,6 +20,7 @@ use PhpParser\Node\Stmt;
 use PhpParser\Node\UnionType;
 use PhpParser\NodeVisitorAbstract;
 
+use function in_array;
 use function str_starts_with;
 
 /**
@@ -146,7 +147,7 @@ final class SimpleNameResolver extends NodeVisitorAbstract
         } elseif ($node instanceof Expr\ConstFetch) {
             // true, false and null are constants whatever their case, but `namespace\TRUE` is one of the namespace
             $name_lc = $node->name->toLowerString();
-            if (($name_lc === 'true' || $name_lc === 'false' || $name_lc === 'null')
+            if (in_array($name_lc, ['true', 'false', 'null'], true)
                 && !$node->name instanceof Name\Relative
                 && $node->name->toString() !== $name_lc
             ) {

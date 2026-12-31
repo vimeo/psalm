@@ -27,6 +27,7 @@ use Psalm\Issue\UnusedPsalmSuppress;
 use Psalm\Storage\ClassLikeStorage;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_column;
 use function array_diff_key;
 use function array_filter;
@@ -205,13 +206,13 @@ final class TestRun
      */
     private static function isInAny(string $path, array $directories): bool
     {
-        foreach ($directories as $directory => $_) {
-            if (str_starts_with($path . DIRECTORY_SEPARATOR, $directory . DIRECTORY_SEPARATOR)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $directories,
+            static fn(bool $_, string $directory): bool => str_starts_with(
+                $path . DIRECTORY_SEPARATOR,
+                $directory . DIRECTORY_SEPARATOR,
+            ),
+        );
     }
 
     /**
@@ -438,7 +439,8 @@ final class TestRun
             } elseif ($token->id === T_DOC_COMMENT) {
                 $docblock_line = $token->line;
             } elseif (!$token->isIgnorable() && $token->id !== T_INLINE_HTML) {
-                $next_line = $docblock_line = $token->line;
+                $next_line = $token->line;
+                $docblock_line = $token->line;
             }
         }
 

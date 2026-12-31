@@ -11,7 +11,6 @@ use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Depends;
 use PHPUnit\Framework\Attributes\Group;
-use PHPUnit\Framework\ExpectationFailedException;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -698,10 +697,7 @@ final class InternalCallMapHandlerTest extends TestCase
                 /** @var array<string, string> $callMapEntry */
                 $this->assertEntryParameters($function, $callMapEntry);
                 $this->assertEntryReturnType($function, $entryReturnType);
-            } catch (AssertionFailedError $e) {
-                $this->assertTrue(true);
-                return;
-            } catch (ExpectationFailedException $e) {
+            } catch (AssertionFailedError) {
                 $this->assertTrue(true);
                 return;
             }
@@ -710,10 +706,7 @@ final class InternalCallMapHandlerTest extends TestCase
 
         try {
             $this->assertEntryReturnType($function, $entryReturnType);
-        } catch (AssertionFailedError $e) {
-            $this->assertTrue(true);
-            return;
-        } catch (ExpectationFailedException $e) {
+        } catch (AssertionFailedError) {
             $this->assertTrue(true);
             return;
         }
@@ -771,7 +764,7 @@ final class InternalCallMapHandlerTest extends TestCase
 
             /** @var callable-string $functionName */
             return new ReflectionFunction($functionName);
-        } catch (ReflectionException $e) {
+        } catch (ReflectionException) {
             return null;
         }
     }
@@ -819,7 +812,7 @@ final class InternalCallMapHandlerTest extends TestCase
             if ($normalizedEntry['byRef']) {
                 $parts = explode(' ', $normalizedKey, 2);
                 if (count($parts) === 2) {
-                    if (!($parts[0] === 'rw' || $parts[0] === 'w' || $parts[0] === 'r')) {
+                    if (!in_array($parts[0], ['rw', 'w', 'r'], true)) {
                         throw new InvalidArgumentException('Invalid refMode: '.$parts[0]);
                     }
                     $normalizedEntry['refMode'] = $parts[0];

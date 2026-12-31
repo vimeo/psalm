@@ -8,6 +8,7 @@ use Override;
 use PhpParser;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 
+use function array_all;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
@@ -551,17 +552,14 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
      */
     private static function areLeaves(array $exprs): bool
     {
-        foreach ($exprs as $expr) {
-            if (!($expr instanceof PhpParser\Node\Expr\Variable && is_string($expr->name))
-                && !($expr instanceof PhpParser\Node\Scalar
+        return array_all(
+            $exprs,
+            static fn(PhpParser\Node\Expr $expr): bool
+                => ($expr instanceof PhpParser\Node\Expr\Variable && is_string($expr->name))
+                || ($expr instanceof PhpParser\Node\Scalar
                     && !$expr instanceof PhpParser\Node\Scalar\InterpolatedString)
-                && !$expr instanceof PhpParser\Node\Expr\ConstFetch
-            ) {
-                return false;
-            }
-        }
-
-        return true;
+                || $expr instanceof PhpParser\Node\Expr\ConstFetch,
+        );
     }
 
     /**

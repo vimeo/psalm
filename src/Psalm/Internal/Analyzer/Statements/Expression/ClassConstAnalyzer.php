@@ -15,6 +15,7 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -62,6 +63,7 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 use ReflectionProperty;
 
+use function array_any;
 use function array_intersect_key;
 use function array_values;
 use function assert;
@@ -95,33 +97,51 @@ final class ClassConstAnalyzer
         }
 
         $codebase = $statements_analyzer->codebase;
-        $trait_lc = strtolower($trait_analyzer->getFQCLN());
+        $traits = [strtolower($trait_analyzer->getFQCLN())];
         $types = [];
         $all_declared = true;
 
-        foreach ($codebase->classlike_storage_provider->getAll() as $user_storage) {
-            if (!isset($user_storage->used_traits[$trait_lc])) {
-                continue;
+        for ($i = 0; isset($traits[$i]); $i++) {
+            foreach ($codebase->classlike_storage_provider->getAll() as $user_storage) {
+                if (!isset($user_storage->used_traits[$traits[$i]])) {
+                    continue;
+                }
+
+                // `self` is never a trait: it is a class using the trait that uses this one
+                if ($user_storage->is_trait) {
+                    $user_trait_lc = strtolower($user_storage->name);
+
+                    if (!in_array($user_trait_lc, $traits, true)) {
+                        $traits[] = $user_trait_lc;
+                    }
+
+                    continue;
+                }
+
+                $user_constant = $user_storage->constants[$constant_name] ?? null;
+                $binds_late = $late_static_binding && !$user_storage->final && !$user_constant?->final;
+
+                $type = $codebase->classlikes->getClassConstantType(
+                    $user_storage->name,
+                    $constant_name,
+                    ReflectionProperty::IS_PRIVATE,
+                    $statements_analyzer,
+                    [],
+                    $binds_late,
+                );
+
+                if ($type === null) {
+                    return null;
+                }
+
+                $all_declared = $all_declared && (!$binds_late || self::hasDeclaredType($user_constant));
+                $types[] = TypeExpander::expandClassConstantType(
+                    $codebase,
+                    $type,
+                    $user_storage->name,
+                    $constant_name,
+                );
             }
-
-            $user_constant = $user_storage->constants[$constant_name] ?? null;
-            $binds_late = $late_static_binding && !$user_storage->final && !$user_constant?->final;
-
-            $type = $codebase->classlikes->getClassConstantType(
-                $user_storage->name,
-                $constant_name,
-                ReflectionProperty::IS_PRIVATE,
-                $statements_analyzer,
-                [],
-                $binds_late,
-            );
-
-            if ($type === null) {
-                return null;
-            }
-
-            $all_declared = $all_declared && (!$binds_late || self::hasDeclaredType($user_constant));
-            $types[] = TypeExpander::expandClassConstantType($codebase, $type, $user_storage->name, $constant_name);
         }
 
         if ($types === []) {
@@ -504,6 +524,8 @@ final class ClassConstAnalyzer
         // Check all union members, not just the single-type variable case below.
         if (!$codebase->config->allow_string_standin_for_class) {
             foreach ($lhs_type->getAtomicTypes() as $lhs_atomic_type) {
+                $lhs_atomic_type = NewAnalyzer::getStringPart($lhs_atomic_type);
+
                 if ($lhs_atomic_type instanceof TString
                     && !$lhs_atomic_type instanceof TClassString
                     && !$lhs_atomic_type instanceof TDependentGetClass
@@ -882,6 +904,16 @@ final class ClassConstAnalyzer
             $fq_class_name,
             $const_name,
         );
+
+        if ($const_storage?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+            ClassLikeAnalyzer::checkPrivateMemberThroughStatic(
+                $statements_analyzer,
+                $context,
+                $stmt->class,
+                'constant',
+                $const_name,
+            );
+        }
 
         $codebase->addReferenceToClassConstant(
             $fq_class_name_lc,
@@ -1445,13 +1477,10 @@ final class ClassConstAnalyzer
      */
     private static function hasOverrideAttribute(array $attributes): bool
     {
-        foreach ($attributes as $attribute) {
-            if ($attribute->fq_class_name === 'Override') {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $attributes,
+            static fn(AttributeStorage $attribute): bool => $attribute->fq_class_name === 'Override',
+        );
     }
 
     /**
@@ -1535,13 +1564,11 @@ final class ClassConstAnalyzer
         ?ClassConstantStorage $const_storage,
         Codebase $codebase,
     ): bool {
-        foreach (self::getInheritedConstants($class_storage, $const_name, $codebase) as $inherited) {
-            if ($inherited === $const_storage || $inherited->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            self::getInheritedConstants($class_storage, $const_name, $codebase),
+            static fn(ClassConstantStorage $inherited): bool => $inherited === $const_storage
+                || $inherited->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE,
+        );
     }
 
     /**

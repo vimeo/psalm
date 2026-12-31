@@ -104,7 +104,7 @@ final class Methods
      *
      * If you pass true in $is_used argument the method return is considered used
      *
-     * @param lowercase-string|null $calling_method_id
+     * @param lowercase-string&non-falsy-string|null $calling_method_id
      */
     public function methodExists(
         Codebase $codebase,
@@ -273,7 +273,7 @@ final class Methods
             return true;
         }
 
-        if (!$class_storage->user_defined && InternalCallMapHandler::inCallMap((string) $method_id)) {
+        if (self::isInCallMap($this->classlike_storage_provider, $method_id)) {
             return true;
         }
 
@@ -390,7 +390,7 @@ final class Methods
         $callmap_id = $declaring_method_id ?? $method_id;
 
         // functions
-        if (InternalCallMapHandler::inCallMap((string) $callmap_id)) {
+        if (self::isInCallMap($this->classlike_storage_provider, $callmap_id)) {
             $class_storage = $this->classlike_storage_provider->get($callmap_id->fq_class_name);
 
             $declaring_method_name = $declaring_method_id->method_name ?? $method_name;
@@ -1171,6 +1171,21 @@ final class Methods
     }
 
     /**
+     * Whether the call map describes the method: a class of the project named like a builtin one (of an extension not
+     * loaded) declares its own methods
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public static function isInCallMap(
+        ClassLikeStorageProvider $classlike_storage_provider,
+        MethodIdentifier $method_id,
+    ): bool {
+        return InternalCallMapHandler::inCallMap((string) $method_id)
+            && !($classlike_storage_provider->has($method_id->fq_class_name)
+                && $classlike_storage_provider->get($method_id->fq_class_name)->user_defined);
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function getMethodReturnsByRef(MethodIdentifier $method_id): bool
@@ -1181,9 +1196,7 @@ final class Methods
             return false;
         }
 
-        $fq_class_storage = $this->classlike_storage_provider->get($method_id->fq_class_name);
-
-        if (!$fq_class_storage->user_defined && InternalCallMapHandler::inCallMap((string) $method_id)) {
+        if (self::isInCallMap($this->classlike_storage_provider, $method_id)) {
             return false;
         }
 
@@ -1191,12 +1204,16 @@ final class Methods
     }
 
     /**
+     * @param-out ?MethodStorage $location_storage the storage of the method whose return type is at the location
+     *                                              returned, or at the one set in $defined_location
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function getMethodReturnTypeLocation(
         MethodIdentifier $method_id,
         ?CodeLocation &$defined_location = null,
+        ?MethodStorage &$location_storage = null,
     ): ?CodeLocation {
+        $location_storage = null;
         $method_id = $this->getDeclaringMethodId($method_id);
 
         if ($method_id === null) {
@@ -1219,9 +1236,12 @@ final class Methods
 
                 if ($overridden_storage->return_type_location && !$overridden_storage->stubbed) {
                     $defined_location = $overridden_storage->return_type_location;
+                    $location_storage = $overridden_storage;
                     break;
                 }
             }
+        } else {
+            $location_storage = $storage;
         }
 
         return $storage->return_type_location;
