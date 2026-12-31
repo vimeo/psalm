@@ -16,6 +16,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ConditionIssueFactory;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
@@ -52,6 +53,7 @@ use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_slice;
 use function array_values;
 use function count;
 use function in_array;
@@ -147,6 +149,16 @@ final class IfConditionalAnalyzer
             $internally_applied_if_cond_expr = $cond;
         }
 
+        $if_context_follows_cond = $internally_applied_if_cond_expr === $externally_applied_if_cond_expr;
+
+        // `$a || $b`, and `$a` in `$a && $b`, are analysed once, for the body of the if and for the code after it
+        $analyzes_first_operand_once = !$if_context_follows_cond
+            && AndAnalyzer::getFirstOperand($cond) === $externally_applied_if_cond_expr;
+
+        if ($analyzes_first_operand_once) {
+            $outer_context->calculateClauseNegations();
+        }
+
         $pre_condition_vars_in_scope = $outer_context->vars_in_scope;
 
         $referenced_var_ids = $outer_context->cond_referenced_var_ids;
@@ -160,11 +172,18 @@ final class IfConditionalAnalyzer
         // the body of `!($a || $b)` is analysed from where the condition started: both operands ran before it
         $pre_condition_context = self::isTrueOnlyAfterANegatedOr($cond) ? clone $outer_context : null;
 
-        $if_context_follows_cond = $internally_applied_if_cond_expr === $externally_applied_if_cond_expr;
         $if_context = $if_context_follows_cond ? null : clone $outer_context;
         $was_inside_conditional = $outer_context->inside_conditional;
 
         $outer_context->inside_conditional = true;
+
+        $if_conditional_context = null;
+        $enclosing_if_body_context = $outer_context->if_body_context;
+
+        if ($analyzes_first_operand_once && $if_context !== null) {
+            $if_conditional_context = clone $if_context;
+            $outer_context->if_body_context = $if_context;
+        }
 
         if (ExpressionAnalyzer::analyze(
             $statements_analyzer,
@@ -173,6 +192,10 @@ final class IfConditionalAnalyzer
         ) === false) {
             throw new ScopeAnalysisException();
         }
+
+        $outer_context->if_body_context = $enclosing_if_body_context;
+
+        $context_after_first_operand = $analyzes_first_operand_once ? clone $outer_context : null;
 
         $first_cond_assigned_var_ids = $outer_context->assigned_var_ids;
         $outer_context->assigned_var_ids = array_merge(
@@ -197,10 +220,10 @@ final class IfConditionalAnalyzer
         $analyzes_cond_apart = $internally_applied_if_cond_expr !== $cond
             || $externally_applied_if_cond_expr !== $cond;
 
-        $if_conditional_context = $if_context;
-
-        if ($analyzes_cond_apart) {
-            $if_conditional_context = clone $if_context;
+        if (!$analyzes_cond_apart) {
+            $if_conditional_context = $if_context;
+        } else {
+            $if_conditional_context ??= clone $if_context;
 
             // here we set up a context specifically for the statements in the first `if`, which can
             // be affected by statements in the if condition
@@ -238,14 +261,31 @@ final class IfConditionalAnalyzer
         $assigned_in_conditional_var_ids = $first_cond_assigned_var_ids;
 
         if ($analyzes_cond_apart) {
-            $if_conditional_context->assigned_var_ids = [];
-            $if_conditional_context->cond_referenced_var_ids = [];
-            $if_conditional_context->inside_conditional = true;
-
             $pre_cond_remove_vars = $if_conditional_context->parent_remove_vars;
 
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $cond, $if_conditional_context) === false) {
-                throw new ScopeAnalysisException();
+            if ($context_after_first_operand !== null && $externally_applied_if_cond_expr === $cond) {
+                $if_conditional_context = $context_after_first_operand;
+            } else {
+                $if_conditional_context->assigned_var_ids = [];
+                $if_conditional_context->cond_referenced_var_ids = [];
+                $if_conditional_context->inside_conditional = true;
+
+                if ($context_after_first_operand !== null) {
+                    // as AndAnalyzer, which only looks at those of the operand
+                    $context_after_first_operand->reconciled_expression_clauses = array_slice(
+                        $context_after_first_operand->reconciled_expression_clauses,
+                        count($if_conditional_context->reconciled_expression_clauses),
+                    );
+                    $context_after_first_operand->if_body_context = $if_context;
+                    $if_conditional_context->analysed_first_operand = [
+                        $externally_applied_if_cond_expr,
+                        $context_after_first_operand,
+                    ];
+                }
+
+                if (ExpressionAnalyzer::analyze($statements_analyzer, $cond, $if_conditional_context) === false) {
+                    throw new ScopeAnalysisException();
+                }
             }
 
             // the operands analysed only here may be skipped, so what they write or forget may have changed after
