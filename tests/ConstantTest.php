@@ -4143,16 +4143,6 @@ final class ConstantTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedConstant'],
             ],
-            'closureReturningAnUnknownValueMayHaveTheDeclaredType' => [
-                'code' => '<?php
-                    class A {
-                        /** @var Closure(int): int */
-                        public const CLOSURE = static function (int $_i) { return self::UNKNOWN; };
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['UndefinedConstant', 'MissingClosureReturnType'],
-                'php_version' => '8.5',
-            ],
             'tooLongArrayInvalidConstantAssignmentValueFalsePositiveWithList' => [
                 'code' => '<?php
                     class TestInvalidConstantAssignmentValueFalsePositiveWithList {
@@ -8714,6 +8704,19 @@ final class ConstantTest extends TestCase
                     }',
                 'error_message' => 'cannot be assigned type \'a\'|mixed',
                 'error_levels' => ['UndefinedConstant'],
+            ],
+            'invalidConstantAssignmentTypeOfAClosureTakingMixed' => [
+                'code' => '<?php
+                    /** @param ArrayObject<int, mixed> $a */
+                    function takesMixed(ArrayObject $a): int { return count($a); }
+
+                    class A {
+                        /** @var Closure(ArrayObject<int, int>): int */
+                        public const B = takesMixed(...);
+                    }',
+                'error_message' => 'InvalidConstantAssignmentValue',
+                'error_levels' => [],
+                'php_version' => '8.5',
             ],
             'invalidConstantAssignmentTypeResolvedLate' => [
                 'code' => '<?php

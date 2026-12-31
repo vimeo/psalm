@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Internal\TypeVisitor;
 
 use Override;
+use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\MutableTypeVisitor;
@@ -14,6 +16,8 @@ use Psalm\Type\Union;
 /**
  * Replaces the unknown parts of a type by a type variable without bounds, which fits every type, so that only the known
  * parts can fail to fit one
+ *
+ * The types of callables are left as they are: a mixed there is what the function declares, not an unknown value.
  *
  * @internal
  */
@@ -36,6 +40,6 @@ final class MixedToTypeVariableReplacer extends MutableTypeVisitor
             $type = new TTypeVariable('`_unknown');
         }
 
-        return null;
+        return $type instanceof TClosure || $type instanceof TCallable ? self::DONT_TRAVERSE_CHILDREN : null;
     }
 }
