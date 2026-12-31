@@ -87,6 +87,37 @@ class TNamedObject extends Atomic
     }
 
     /**
+     * The DOM collection member and method that handle an offset read.
+     *
+     * @return array{type: TNamedObject, method: 'item'|'getNamedItem'|'namedItem'}|null
+     * @internal
+     * @psalm-mutation-free
+     */
+    final public function getDomCollectionOffsetAccessor(bool $by_name = false): ?array
+    {
+        $method = match (strtolower($this->value)) {
+            'domnodelist', 'dom\\nodelist' => 'item',
+            'domnamednodemap', 'dom\\namednodemap', 'dom\\dtdnamednodemap' => $by_name ? 'getNamedItem' : 'item',
+            'dom\\htmlcollection' => $by_name ? 'namedItem' : 'item',
+            default => null,
+        };
+
+        if ($method !== null) {
+            return ['type' => $this, 'method' => $method];
+        }
+
+        foreach ($this->extra_types as $extra_type) {
+            if ($extra_type instanceof self
+                && ($accessor = $extra_type->getDomCollectionOffsetAccessor($by_name)) !== null
+            ) {
+                return $accessor;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * @param string $value the name of the object
      * @param bool $is_static a late static type of the analysed code, bound from the start: build the one of a
      *                        signature with setIsStatic(true, false)

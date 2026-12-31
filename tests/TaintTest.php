@@ -6293,10 +6293,19 @@ final class TaintTest extends TestCase
 
         $this->analyzeFile($file_path, new Context(), false);
 
+        $codebase = $this->project_analyzer->getCodebase();
+        $outer_sent = DataFlowNode::getForGeneratorSend(
+            'outer',
+            $codebase->functions->getStorage(null, 'outer', $file_path, $file_path),
+        )->id;
+        $inner_sent = DataFlowNode::getForGeneratorSend(
+            'inner',
+            $codebase->functions->getStorage(null, 'inner', $file_path, $file_path),
+        )->id;
         $links = array_filter(
             $graph->summarizeEdges(),
-            static fn(array $edge): bool => str_starts_with($edge[0], 'outer sent')
-                && array_any($edge, static fn(string $id): bool => str_starts_with($id, 'inner sent')),
+            static fn(array $edge): bool => str_starts_with($edge[0], $outer_sent)
+                && array_any($edge, static fn(string $id): bool => str_starts_with($id, $inner_sent)),
         );
         $this->assertSame($linked, $links !== []);
     }
