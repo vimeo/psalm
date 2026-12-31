@@ -132,8 +132,12 @@ If Psalm analyses code for PHP 7, a comparison with a `string` stays too, becaus
 Psalter treats the result of int arithmetic (`+`, `-`, `*`, `++`) as an int, but PHP gives a float if it overflows:
 Psalter replaces `$i + 1 == $i` with `$i + 1 === $i`, which is false instead of true if `$i` is `PHP_INT_MAX`.
 
-Psalter trusts the types Psalm infers, docblock types included. Reading an offset that an array doesn't have gives
-null, so Psalter counts an offset read in the comparison as possibly null, unless the array shape has the key.
+Psalter keeps a comparison if the type of an operand comes from a docblock, because `===` may change the result if the
+docblock is wrong. It still trusts an `@param int` that narrows a native `int|string`. Use `--safe-types=false` to
+replace the comparisons of docblock types too.
+
+Reading an offset that an array doesn't have gives null, so Psalter counts an offset read in the comparison as possibly
+null, unless the array shape has the key. With `--safe-types=false`:
 
 ```php
 <?php

@@ -9,6 +9,7 @@ use PhpToken;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\FileManipulation;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Issue\LooseEqualityComparison;
@@ -107,11 +108,15 @@ final class LooseEqualityAnalyzer
             return;
         }
 
-        $is_strict = !$is_compared_by_value && self::compareStrictly(
-            $left_kinds,
-            $right_kinds,
-            $codebase->analysis_php_version_id >= 8_00_00,
-        );
+        $is_strict = !$is_compared_by_value
+            && self::compareStrictly(
+                $left_kinds,
+                $right_kinds,
+                $codebase->analysis_php_version_id >= 8_00_00,
+            )
+            && (ProjectAnalyzer::getInstance()->replace_loose_comparisons_of_docblock_types
+                || (!self::isGivenByDocblock($stmt->left, $left_type, $left_kinds)
+                    && !self::isGivenByDocblock($stmt->right, $right_type, $right_kinds)));
         $suppressed_issues = $statements_analyzer->getSuppressedIssues();
 
         // the parser doesn't tell `<>` from `!=`
@@ -160,6 +165,24 @@ final class LooseEqualityAnalyzer
         $issue->dupe_key = $sigil;
 
         IssueBuffer::maybeAdd($issue, $suppressed_issues, $is_strict);
+    }
+
+    /**
+     * Whether the value may be of another kind if a docblock is wrong: PHP guarantees the kind a cast gives, but not
+     * the literals a docblock lists
+     *
+     * @psalm-pure
+     */
+    private static function isGivenByDocblock(PhpParser\Node\Expr $operand, ?Union $type, int $kinds): bool
+    {
+        $cast_kind = match (true) {
+            $operand instanceof PhpParser\Node\Expr\Cast\Int_ => self::INT,
+            $operand instanceof PhpParser\Node\Expr\Cast\Bool_ => self::BOOL,
+            $operand instanceof PhpParser\Node\Expr\Cast\String_ => self::STRING,
+            default => null,
+        };
+
+        return $kinds !== $cast_kind && $type !== null && ($type->from_docblock || $type->kind_from_docblock);
     }
 
     /**

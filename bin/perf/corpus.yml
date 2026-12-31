@@ -5,7 +5,8 @@
 # Project: repo (https URL), ref (commit SHA, never a branch), tag (release of ref), timeout (s per run),
 #   exercises (shown in the report), composer (false skips the install), before_install / after_install (shell),
 #   psalm.dirs / ignore / attributes / extensions (generate psalm-perf.xml; attributes override the fixed ones,
-#   errorLevel defaults to 1; a path ending in .php is a file, any other a directory).
+#   errorLevel defaults to 1; a path ending in .php is a file, any other a directory),
+#   library_plugins (true keeps the plugins Psalm bundles and enables by itself; they are off otherwise).
 
 php: "8.6"
 install_timeout: 180
@@ -30,6 +31,7 @@ jobs:
   small: [amphp-amp, webmozarts-assert, guzzle-promises, monolog]
   drupal: [drupal]
   wordpress: [wordpress]
+  applications: [pixelfed, part-db]
 
 projects:
   laravel:
@@ -82,6 +84,34 @@ projects:
     composer: false
     before_install: composer dump-autoload --no-scripts --no-interaction
     exercises: legacy procedural code without types (about 1600 files), long boolean and string-matching conditions, HTML built by concatenation, superglobals, large taint graph
+    psalm:
+      dirs: [src]
+
+  # The applications install from their lock file, which pins the dependencies. pixelfed also needs it: its
+  # symfony/console must have the major version Psalm itself installs (8), or booting it is a fatal error.
+  # require-dev is dropped so that the plugins of development packages stay off: they have nothing to do without
+  # the tests, and a new release of one can crash on an older base.
+  pixelfed:
+    repo: https://github.com/pixelfed/pixelfed
+    ref: "b19607f1315b45aead25bc827c5e691a62317894"
+    tag: v0.15.2
+    timeout: 300
+    library_plugins: true
+    composer: false
+    before_install: &install_locked jq 'del(."require-dev")' composer.json > composer.json.tmp && mv composer.json.tmp composer.json && composer install --no-dev --no-scripts --no-plugins --ignore-platform-reqs --no-interaction --no-progress
+    exercises: "Laravel 13 application, Laravel plugin booting it: facades, Eloquent models from migrations, request input, taint"
+    psalm:
+      dirs: [app]
+
+  part-db:
+    repo: https://github.com/Part-DB/Part-DB-server
+    ref: "3a2bb8b3d344b0708072a9f286d2a9579b1a74b2"
+    tag: v2.22.5
+    timeout: 150
+    library_plugins: true
+    composer: false
+    before_install: *install_locked
+    exercises: "Symfony 7.4 application with the Symfony and Doctrine plugins (no compiled container): API Platform, forms, repositories, Twig"
     psalm:
       dirs: [src]
 

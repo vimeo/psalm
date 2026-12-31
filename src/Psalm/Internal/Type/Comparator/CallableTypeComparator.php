@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\MethodComparator;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallableStringResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
@@ -450,7 +451,9 @@ final class CallableTypeComparator
             }
 
             return false;
-        } elseif ($input_type_part instanceof TKeyedArray) {
+        }
+
+        if ($input_type_part instanceof TKeyedArray) {
             if (($expanded_pairs = self::expandUnionBoundClassStringPair($input_type_part)) !== null) {
                 foreach ($expanded_pairs as $pair) {
                     if (!self::isNotExplicitlyCallableTypeCallable(
@@ -1320,6 +1323,7 @@ final class CallableTypeComparator
     }
 
     /**
+     * @param lowercase-string&non-falsy-string|null $calling_method_id
      * @return null|'not-callable'|MethodIdentifier
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
@@ -1736,7 +1740,13 @@ final class CallableTypeComparator
 
         return new TCallable(
             $matching_callable->params,
-            $matching_callable->return_type,
+            $matching_callable->return_type === null
+                ? null
+                : FunctionCallReturnTypeFetcher::ignoreFalse(
+                    $codebase,
+                    $function_id,
+                    $matching_callable->return_type,
+                ),
             $codebase->functions->getCallMapFunctionCapabilities(
                 $statements_analyzer,
                 $codebase,

@@ -16,9 +16,13 @@ final class ClassConstant extends UnresolvedConstantComponent
     use UnserializeMemoryUsageSuppressionTrait;
 
     /**
+     * @param bool $is_self whether the class is written `self`: the one of a trait is the class using it
      * @psalm-mutation-free
      */
-    public function __construct(public readonly string $fqcln, public readonly string $name)
-    {
+    public function __construct(
+        public readonly string $fqcln,
+        public readonly string $name,
+        public readonly bool $is_self = false,
+    ) {
     }
 }

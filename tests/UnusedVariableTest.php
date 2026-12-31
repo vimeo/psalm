@@ -2424,6 +2424,8 @@ final class UnusedVariableTest extends TestCase
                             }
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsafeStaticAccess'],
             ],
             'usedAsStaticPropertyFetch' => [
                 'code' => '<?php
@@ -2438,6 +2440,8 @@ final class UnusedVariableTest extends TestCase
                             }
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsafeStaticAccess'],
             ],
             'usedAsStaticPropertyFetchOnAClassKnownByClassExists' => [
                 'code' => '<?php

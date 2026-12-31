@@ -964,6 +964,14 @@ final class TypeExpander
             }
         }
 
+        if ($return_type instanceof TNamedObject) {
+            $scalar = self::getScalarOfDocblockName($this->codebase, $return_type);
+
+            if ($scalar !== null) {
+                return [$scalar];
+            }
+        }
+
         if ($this->evaluate_class_constants && $return_type instanceof TNamedObject) {
             $constant = ConstFetchAnalyzer::getDocblockConstant($this->codebase, $return_type);
 
@@ -1493,6 +1501,24 @@ final class TypeExpander
         }
 
         return [$return_type];
+    }
+
+    /**
+     * The scalar a name like `Boolean` written in a docblock is, if no class has the name
+     */
+    public static function getScalarOfDocblockName(Codebase $codebase, TNamedObject $type): ?Atomic
+    {
+        if ($type->scalar === null
+            || $type::class !== TNamedObject::class
+            || $type->is_static
+            || $type->extra_types
+            || $codebase->classOrInterfaceOrEnumExists($type->value)
+            || ConstFetchAnalyzer::getDocblockConstant($codebase, $type) !== null
+        ) {
+            return null;
+        }
+
+        return Atomic::create($type->scalar, from_docblock: $type->from_docblock);
     }
 
     /**

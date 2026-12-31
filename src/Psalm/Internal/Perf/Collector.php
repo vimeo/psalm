@@ -603,7 +603,8 @@ final class Collector
             'workers' => [],
         ];
         self::$pool_cpu_us = self::cpuUs(1);
-        self::$pool_mark_ns = self::$pool_step_ns = self::nowNs();
+        self::$pool_mark_ns = self::nowNs();
+        self::$pool_step_ns = self::$pool_mark_ns;
     }
 
     /** @param 'init_us'|'run_us' $step the step of the pool that just ended */
@@ -613,7 +614,8 @@ final class Collector
             // the results of the workers that are done can be merged meanwhile, which moves the pool mark
             $now_ns = self::nowNs();
             self::$pool[$step] = intdiv($now_ns - self::$pool_step_ns, 1_000);
-            self::$pool_step_ns = self::$pool_mark_ns = $now_ns;
+            self::$pool_step_ns = $now_ns;
+            self::$pool_mark_ns = $now_ns;
         }
     }
 

@@ -746,6 +746,7 @@ final class ArrayFetchAnalyzer
      *
      * @param ?string $key_prefix_path_suffix how the paths encode the key, if only its start is known (see
      *                                        getKeyPrefixPathSuffix())
+     * @param non-falsy-string|null $keyed_array_var_id
      */
     public static function taintArrayFetch(
         StatementsAnalyzer $statements_analyzer,
@@ -995,7 +996,7 @@ final class ArrayFetchAnalyzer
      *
      * @psalm-capabilities read-props
      */
-    private static function getLiteralStart(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): ?string
+    public static function getLiteralStart(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): ?string
     {
         $type = $statements_analyzer->node_data->getType($expr);
 
@@ -1392,6 +1393,24 @@ final class ArrayFetchAnalyzer
                 continue;
             }
 
+            // next to an object or a string that may have the offset, the empty array only lacks it
+            if ($type instanceof TArray
+                && $type->isEmptyArray()
+                && !$in_assignment
+                && !$context->inside_unset
+                && !$context->inside_by_ref_offset
+                && self::hasOffsetsOutsideArrays($codebase, $array_type, $offset_type)
+            ) {
+                $has_array_access = true;
+                $has_valid_expected_offset = true;
+                $array_access_type = Type::combineUnionTypes(
+                    $array_access_type,
+                    Type::getNever()->setPossiblyUndefined(true),
+                );
+
+                continue;
+            }
+
             if ($type instanceof TArray
                 || $type instanceof TKeyedArray
                 || $type instanceof TClassStringMap
@@ -1482,6 +1501,22 @@ final class ArrayFetchAnalyzer
                 }
 
                 $has_array_access = true;
+
+                // the object may have the item that the arrays before it lack
+                if (!$in_assignment
+                    && self::canBeAnArrayKey($offset_type->getAtomicTypes(), $codebase)
+                    && self::getUncastableOffsetTypes(self::replaceTemplatesWithBounds($offset_type)) === []
+                ) {
+                    if ($expected_offset_types !== []
+                        && !$has_valid_expected_offset
+                        && $array_access_type?->isMixed()
+                    ) {
+                        $array_access_type = null;
+                    }
+
+                    $has_valid_expected_offset = true;
+                }
+
                 $array_access_type = self::handleArrayAccessOnNamedObject(
                     $statements_analyzer,
                     $stmt,
@@ -1585,7 +1620,13 @@ final class ArrayFetchAnalyzer
         } else {
             $statements_analyzer->countMixed($context, false);
 
-            if ($expected_offset_types !== []) {
+            if ($expected_offset_types !== [] && $offset_type->isNever()) {
+                if (!$offset_reported) {
+                    $statements_analyzer->node_data->markOffsetChecked($stmt);
+
+                    ExpressionAnalyzer::reportNoValue($statements_analyzer, $offset_type, $stmt, 'offset');
+                }
+            } elseif ($expected_offset_types !== []) {
                 $invalid_offset_type = $expected_offset_types[0];
 
                 $offset_name = self::describeOffset($statements_analyzer, $stmt);
@@ -2099,6 +2140,23 @@ final class ArrayFetchAnalyzer
     }
 
     /**
+     * Whether the offset can be read from an object or a string the type may be
+     */
+    private static function hasOffsetsOutsideArrays(Codebase $codebase, Union $array_type, Union $offset_type): bool
+    {
+        $offset_type = self::replaceTemplatesWithBounds($offset_type);
+
+        // the offsets of a string are integers
+        $may_be_in_string = $offset_type->hasInt() || $offset_type->hasMixed();
+
+        return array_any(
+            self::replaceTemplatesWithBounds($array_type)->getAtomicTypes(),
+            static fn(Atomic $type): bool => ($type instanceof TString && $may_be_in_string)
+                || ($type instanceof TNamedObject && self::isIndexableObject($codebase, $type, true)),
+        );
+    }
+
+    /**
      * @param list<string> $expected_offset_types
      * @param TArray|TKeyedArray|TClassStringMap $type
      * @param-out TArray|TKeyedArray|TClassStringMap $type
@@ -2329,7 +2387,8 @@ final class ArrayFetchAnalyzer
                 )
                     // isset() of a string that is numeric looks for the int key it reads as
                     || ($context->inside_isset
-                        && self::mayReadAsAnIntKey($codebase, $offset_type, $expected_offset_type));
+                        && self::mayReadAsAnIntKey($codebase, $offset_type, $expected_offset_type))
+                    || self::mayBeAHiddenIntKey($codebase, $context, $stmt, $offset_type, $expected_offset_type);
 
                 if ($offset_type_contained_by_expected) {
                     $offset_possibly_missing = self::checkLiteralArrayOffset(
@@ -2529,6 +2588,37 @@ final class ArrayFetchAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * Whether isset() or unset() of an int offset can find an item of an array with string keys: PHP turns the key
+     * `'5'` into 5
+     */
+    private static function mayBeAHiddenIntKey(
+        Codebase $codebase,
+        Context $context,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Union $offset_type,
+        Union $key_type,
+    ): bool {
+        if (!$context->inside_isset && !UnsetAnalyzer::isOnTargetChain($context, $stmt)) {
+            return false;
+        }
+
+        $offset_type = self::replaceTemplatesWithBounds($offset_type);
+
+        return $offset_type->hasInt()
+            && array_any(
+                self::replaceTemplatesWithBounds($key_type)->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => ArrayAnalyzer::mayHideIntKey(new Union([$atomic])),
+            )
+            && UnionTypeComparator::isContainedBy(
+                $codebase,
+                $offset_type,
+                $key_type->getBuilder()->addType(new TInt())->freeze(),
+                true,
+                $offset_type->ignore_falsable_issues,
+            );
     }
 
     /**
@@ -3002,7 +3092,9 @@ final class ArrayFetchAnalyzer
                             $rest_key_type,
                         );
 
-                        if ($creates_missing_offset) {
+                        if (self::mayBeAHiddenIntKey($codebase, $context, $stmt, $key_type, $rest_key_type)) {
+                            $may_be_a_key = true;
+                        } elseif ($creates_missing_offset) {
                             // PHP creates the missing offset, as null
                             $item_type = Type::combineUnionTypes($may_be_a_key ? $item_type : null, Type::getNull());
                         } else {
@@ -3050,9 +3142,9 @@ final class ArrayFetchAnalyzer
                 }
             }
 
-            // the offset of a key the shape has gives its value, the missing ones are reported
+            // the offset of a key the shape has gives its value, the missing ones are reported (as null in isset())
             if ($is_key_missing && $array_access_type === null) {
-                $array_access_type = Type::getMixed();
+                $array_access_type = $context->inside_isset ? Type::getNull() : Type::getMixed();
             }
 
             // a read leaves the shape as it is
@@ -3087,6 +3179,9 @@ final class ArrayFetchAnalyzer
                     // a string that is numeric is the int key it reads as
                     || self::mayReadAsAnIntKey($codebase, $offset_type, $key_type);
             }
+
+            $is_contained = $is_contained
+                || self::mayBeAHiddenIntKey($codebase, $context, $stmt, $offset_type, $key_type);
 
             if (($is_contained
                     || $union_comparison_results->type_coerced_from_scalar
@@ -3172,7 +3267,8 @@ final class ArrayFetchAnalyzer
 
     /**
      * The values of the shape an int offset that is not a literal may read, or null where they are all of them: an int
-     * offset never reads a string key, which PHP would have made an int key if it were numeric
+     * offset never reads a listed string key, which PHP would have made an int key if it were numeric, but the unlisted
+     * keys of a `string` fallback may be such int keys
      *
      * @psalm-external-mutation-free
      */
@@ -3196,7 +3292,9 @@ final class ArrayFetchAnalyzer
         }
 
         $fallback_value_type = $type->fallback_params !== null
-            && !self::replaceTemplatesWithBounds($type->fallback_params[0])->isString()
+            && (!self::replaceTemplatesWithBounds($type->fallback_params[0])->isString()
+                || (ArrayAnalyzer::mayHideIntKey($type->fallback_params[0])
+                    && self::mayBeAnUnlistedIntKey($type, $offset_type)))
             ? $type->fallback_params[1]
             : null;
 
@@ -3210,6 +3308,37 @@ final class ArrayFetchAnalyzer
             literal_limit: TypeCombiner::LITERAL_LIMIT,
             possibly_undefined: $possibly_undefined,
         );
+    }
+
+    /**
+     * Whether an int offset may be another key than those the shape lists, as `int<0, 1>` is not where it lists 0 and 1
+     *
+     * @psalm-pure
+     */
+    public static function mayBeAnUnlistedIntKey(TKeyedArray $type, Union $offset_type): bool
+    {
+        foreach ($offset_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TInt) {
+                return true;
+            }
+
+            $range = TIntRange::convertToIntRange($atomic_type);
+
+            if ($range->min_bound === null
+                || $range->max_bound === null
+                || $range->max_bound - $range->min_bound >= count($type->properties)
+            ) {
+                return true;
+            }
+
+            for ($key = $range->min_bound; $key <= $range->max_bound; $key++) {
+                if (!isset($type->properties[$key])) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -3249,7 +3378,7 @@ final class ArrayFetchAnalyzer
             return;
         }
 
-        foreach ($array_type->getAtomicTypes() as $t) {
+        foreach (self::replaceTemplatesWithBounds($array_type)->getAtomicTypes() as $t) {
             if ($t instanceof TKeyedArray) {
                 return;
             }
@@ -3356,7 +3485,27 @@ final class ArrayFetchAnalyzer
         TNamedObject $type,
         ?StatementsAnalyzer $statements_analyzer = null,
     ): ?Union {
-        $get_method_id = new MethodIdentifier($type->value, 'offsetget');
+        return self::getDeclaredOffsetMethodType($codebase, $type, 'offsetget', $statements_analyzer);
+    }
+
+    /**
+     * DOM collections declare the same item type for positional and named reads.
+     */
+    public static function getDeclaredDomCollectionOffsetType(Codebase $codebase, TNamedObject $type): ?Union
+    {
+        $accessor = $type->getDomCollectionOffsetAccessor();
+
+        return $accessor === null ? null : self::getDeclaredOffsetMethodType($codebase, $accessor['type'], 'item');
+    }
+
+    /** @param lowercase-string $method */
+    private static function getDeclaredOffsetMethodType(
+        Codebase $codebase,
+        TNamedObject $type,
+        string $method,
+        ?StatementsAnalyzer $statements_analyzer = null,
+    ): ?Union {
+        $get_method_id = new MethodIdentifier($type->value, $method);
 
         if (!$codebase->methods->methodExists($codebase, $get_method_id)) {
             return null;
@@ -3378,7 +3527,7 @@ final class ArrayFetchAnalyzer
             $codebase,
             $codebase->methods->getClassLikeStorageForMethod($get_method_id),
             $codebase->classlike_storage_provider->get($type->value),
-            'offsetget',
+            $method,
             $type,
         );
 
@@ -3411,35 +3560,15 @@ final class ArrayFetchAnalyzer
      */
     public static function isIndexableObject(Codebase $codebase, TNamedObject $type, bool $is_read): bool
     {
-        return array_any(
+        return ($is_read && $type->getDomCollectionOffsetAccessor() !== null) || array_any(
             [$type, ...$type->extra_types],
             static fn(Atomic $part): bool => !$part instanceof TNamedObject
                 || !$codebase->classOrInterfaceOrEnumExists($part->value)
                 || in_array(strtolower($part->value), ['arrayaccess', 'simplexmlelement'], true)
-                || ($is_read && self::getDomCollectionOffsetMethod(strtolower($part->value), null) !== null)
                 || $codebase->classExtendsOrImplements($part->value, 'ArrayAccess')
                 || $codebase->classExtendsOrImplements($part->value, 'SimpleXMLElement')
                 || $codebase->interfaceExtends($part->value, 'ArrayAccess'),
         );
-    }
-
-    /**
-     * The method that reads an offset of a DOM collection: these classes don't implement ArrayAccess, but PHP reads
-     * their offsets, by position or, for a map, by name
-     *
-     * @param lowercase-string $class_name_lc
-     * @psalm-pure
-     */
-    private static function getDomCollectionOffsetMethod(string $class_name_lc, ?Union $offset_type): ?string
-    {
-        $by_name = $offset_type !== null && $offset_type->isString();
-
-        return match ($class_name_lc) {
-            'domnodelist', 'dom\\nodelist' => 'item',
-            'domnamednodemap', 'dom\\namednodemap', 'dom\\dtdnamednodemap' => $by_name ? 'getNamedItem' : 'item',
-            'dom\\htmlcollection' => $by_name ? 'namedItem' : 'item',
-            default => null,
-        };
     }
 
     /**
@@ -3532,7 +3661,7 @@ final class ArrayFetchAnalyzer
         }
 
         $dim_type = $stmt->dim ? $statements_analyzer->node_data->getType($stmt->dim) : null;
-        $dom_method = self::getDomCollectionOffsetMethod(strtolower($type->value), $dim_type);
+        $dom_method = $type->getDomCollectionOffsetAccessor($dim_type?->isString() ?? false)['method'] ?? null;
 
         $suppressions = [
             'PossiblyInvalidMethodCall' => 'PossiblyInvalidMethodCall',
