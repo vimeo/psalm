@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
@@ -4249,19 +4250,9 @@ class Reconciler
      */
     private static function startsAsNull(string $key, ?Union $this_type, Codebase $codebase): bool
     {
-        if ($this_type === null || preg_match('/^\$this->(\w+)$/D', $key, $matches) !== 1) {
-            return false;
-        }
-
-        foreach ($this_type->getAtomicTypes() as $this_object) {
-            if ($this_object instanceof TNamedObject) {
-                $storage = $codebase->properties->findStorage($this_object->value . '::$' . $matches[1]);
-
-                return $storage !== null && $storage->signature_type === null;
-            }
-        }
-
-        return false;
+        return $this_type !== null
+            && preg_match('/^\$this->([\w\x80-\xff]+)$/D', $key, $matches) === 1
+            && InstancePropertyFetchAnalyzer::startsAsNull($codebase, $this_type, $matches[1]);
     }
 
     /**
