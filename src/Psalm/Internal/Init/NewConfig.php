@@ -7,6 +7,7 @@ namespace Psalm\Internal\Init;
 use Composer\Autoload\ClassLoader;
 use Composer\InstalledVersions;
 use DOMDocument;
+use DOMXPath;
 use Psalm\Config;
 use Psalm\Config\Creator;
 use Psalm\Exception\ConfigCreationException;
@@ -26,6 +27,7 @@ use function ob_get_clean;
 use function ob_start;
 use function preg_replace;
 use function preg_replace_callback;
+use function rtrim;
 use function str_replace;
 use function strcasecmp;
 use function strtolower;
@@ -84,7 +86,9 @@ final class NewConfig
         [$contents, $report] = self::pipe($contents, $config, self::findPlugins($config), $source_dir);
         $files = (new SimpleXMLElement($contents))->projectFiles;
         if ($no_source !== null && !isset($files->directory) && !isset($files->file)) {
-            throw $no_source;
+            throw $report === ''
+                ? $no_source
+                : new ConfigCreationException($no_source->getMessage() . PHP_EOL . rtrim($report), 0, $no_source);
         }
 
         Config::loadFromXML($current_dir, $contents);
@@ -168,6 +172,11 @@ final class NewConfig
     {
         $psalmXml = new SimpleXMLElement($contents);
         $plugins = $psalmXml->plugins ?? $psalmXml->addChild('plugins');
+        foreach ($plugins->pluginClass ?? [] as $plugin) {
+            if (strcasecmp(ltrim((string) $plugin['class'], '\\'), $class) === 0) {
+                return $contents; // a plugin before this one listed it
+            }
+        }
         $plugins?->addChild('pluginClass')?->addAttribute('class', $class);
 
         return self::format($psalmXml);
@@ -184,13 +193,21 @@ final class NewConfig
         $document->preserveWhiteSpace = false;
         $document->formatOutput = true;
         /** @var non-empty-string */
-        $xml = preg_replace('~>\s+</~', '></', (string) $psalmXml->asXML());
+        $xml = (string) $psalmXml->asXML();
         $document->loadXML($xml);
+        // a section without elements, but not an option of a plugin, whose value may be a space
+        $blank = (new DOMXPath($document))->query(
+            '//text()[not(normalize-space()) and not(ancestor::*[local-name()="pluginClass"])]',
+        );
+        foreach ($blank ?: [] as $text) {
+            $text->parentNode?->removeChild($text);
+        }
         // names stay readable
         $document->encoding = 'UTF-8';
-        // four spaces instead of two, and one before "/>" but not in a comment
+        // four spaces instead of two, and one before "/>", but not in a comment or CDATA
+        $skip = '(?:<!--.*?-->|<!\[CDATA\[.*?\]\]>)(*SKIP)(*FAIL)|';
         $xml = (string) preg_replace(
-            ['~^(?:  )+(?=<)~m', '~<!--.*?-->(*SKIP)(*FAIL)|/>~s'],
+            ['~' . $skip . '^(?:  )+(?=<)~ms', '~' . $skip . '/>~s'],
             ['$0$0', ' />'],
             (string) $document->saveXML($document->documentElement),
         );

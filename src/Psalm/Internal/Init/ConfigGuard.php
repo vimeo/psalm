@@ -195,7 +195,15 @@ final class ConfigGuard
             }
         }
 
-        return null;
+        // directories that Psalm guessed can be ignored, but not all of them
+        $paths = $this->getPaths(self::SOURCES, $after);
+        foreach ($paths as $path) {
+            if (!$config->mustBeIgnored(is_dir($path) ? (string) realpath($path) . DIRECTORY_SEPARATOR : $path)) {
+                return null;
+            }
+        }
+
+        return $paths === [] ? null : 'it cannot ignore all paths of <projectFiles>';
     }
 
     /**

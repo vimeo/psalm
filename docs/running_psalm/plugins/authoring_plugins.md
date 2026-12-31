@@ -340,6 +340,11 @@ Only plugins enabled with `<pluginClass>` (or enabled automatically because the 
 Implement `PluginInitInterface` to edit the `psalm.xml` that `psalm --init` creates. This requires `psalm/psalm-plugin-api` `^0.5.11`.
 
 ```php
+use Override;
+use Psalm\Plugin\PluginEntryPointInterface;
+use Psalm\Plugin\PluginInitInterface;
+use SimpleXMLElement;
+
 final class Plugin implements PluginEntryPointInterface, PluginInitInterface
 {
     // __invoke() as in every plugin
@@ -355,9 +360,9 @@ final class Plugin implements PluginEntryPointInterface, PluginInitInterface
         $psalmXml->issueHandlers->ClassMustBeFinal['errorLevel'] = 'info';
 
         $directory = $psalmXml->projectFiles->ignoreFiles->addChild('directory');
-        $directory['name'] = 'storage';
+        $directory['name'] = 'storage'; // has to exist
 
-        echo "storage/ is not analyzed\n"; // shown to the user
+        echo "Options: https://example.com/options\n"; // shown even if Psalm rejects the changes
     }
 
     private function isLaravelProject(string $projectDir): bool

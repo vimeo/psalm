@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace Psalm\Tests\Internal\Init;
 
 use Closure;
+use DOMCdataSection;
 use DOMComment;
+use LogicException;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psalm\Config;
 use Psalm\Config\Creator;
 use Psalm\Config\IssueHandler;
+use Psalm\Exception\ConfigCreationException;
 use Psalm\Internal\Init\NewConfig;
 use Psalm\Issue\SecurityIssue;
 use Psalm\Tests\TemporaryDirectory;
@@ -25,8 +28,10 @@ use function dom_import_simplexml;
 use function explode;
 use function file_put_contents;
 use function is_a;
+use function json_encode;
 use function mkdir;
 use function str_replace;
+use function substr_count;
 
 use const PHP_EOL;
 
@@ -196,6 +201,36 @@ final class NewConfigTest extends TestCase
         );
     }
 
+    public function testKeepsTheValuesOfPluginOptions(): void
+    {
+        [$contents] = $this->pipe(['acme/a' => static function (SimpleXMLElement $psalmXml): void {
+            $plugin = self::add($psalmXml, 'plugins/pluginClass', ['class' => InitPlugin::class]);
+            $plugin->addChild('separator', ' ');
+            $template = dom_import_simplexml(self::add($plugin, 'template'));
+            $template->appendChild(new DOMCdataSection("<br/>\n  <hr/>"));
+        }]);
+
+        self::assertStringContainsString('<separator> </separator>', $contents);
+        self::assertStringContainsString("<template><![CDATA[<br/>\n  <hr/>]]></template>", $contents);
+    }
+
+    public function testSaysWhyThePluginThatKnowsTheSourceFailed(): void
+    {
+        $files = new Filesystem();
+        $files->remove([$this->dir . '/src', $this->dir . '/lib', $this->dir . '/tests', $this->dir . '/tést']);
+        $files->dumpFile($this->dir . '/composer.json', '{"require-dev": {"acme/a": "*"}}');
+        $files->dumpFile($this->dir . '/vendor/composer/installed.json', (string) json_encode(['packages' => [[
+            'name' => 'acme/a',
+            'install-path' => '../acme/a',
+            'extra' => ['psalm' => ['pluginClass' => InitPlugin::class]],
+        ]]]));
+        InitPlugin::$hooks = [static fn(): never => throw new LogicException('no style.css')];
+
+        $this->expectException(ConfigCreationException::class);
+        $this->expectExceptionMessage('Not changed by acme/a: no style.css');
+        NewConfig::create($this->dir, null, 3, 'vendor', []);
+    }
+
     public function testNoChangeLeavesTheConfigAsItIs(): void
     {
         self::assertSame([$this->getDefault(), ''], $this->pipe(['acme/a' => static fn(): null => null]));
@@ -237,6 +272,20 @@ final class NewConfigTest extends TestCase
             $contents,
         );
         self::assertStringStartsWith('Could not load acme/broken: Acme\Missing is not a known class', $report);
+    }
+
+    public function testDoesNotListAPluginTwice(): void
+    {
+        InitPlugin::$hooks = [static function (SimpleXMLElement $psalmXml): void {
+            self::add($psalmXml, 'plugins/pluginClass', ['class' => '\\' . InitPlugin::class]);
+        }];
+
+        [$contents] = $this->pipeFound([
+            'acme/a' => ['class' => InitPlugin::class, 'is_enabled' => true, 'is_required' => false],
+            'acme/b' => ['class' => InitPlugin::class, 'is_enabled' => false, 'is_required' => true],
+        ]);
+
+        self::assertSame(1, substr_count($contents, '<pluginClass '));
     }
 
     /**
@@ -434,6 +483,14 @@ final class NewConfigTest extends TestCase
         ]);
 
         self::assertSame("Changed by acme/a\nNot changed by acme/b: <projectFiles> has no path\n", $report);
+
+        [$contents, $report] = $this->pipe(['acme/a' => static function (SimpleXMLElement $psalmXml): void {
+            foreach (['lib', 'node_modules', 'tests', 'tést'] as $directory) {
+                self::add($psalmXml, 'projectFiles/ignoreFiles/directory', ['name' => $directory]);
+            }
+        }]);
+        self::assertSame("Not changed by acme/a: it cannot ignore all paths of <projectFiles>\n", $report);
+        self::assertSame($this->getDefault(), $contents);
     }
 
     /**
