@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Internal\Scanner;
 
-use Closure;
 use LogicException;
 use Psalm\CodeLocation;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
+use Psalm\Internal\Type\TypeAlias\InlineTypeAlias;
 use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\AttributeStorage;
@@ -18,6 +18,7 @@ use Psalm\Storage\FileStorage;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 use ReflectionClass;
+use ReflectionProperty;
 use UnitEnum;
 
 use function array_any;
@@ -40,6 +41,7 @@ final class StorageCopier
         Atomic::class,
         AttributeStorage::class,
         CodeLocation::class,
+        InlineTypeAlias::class,
         LinkableTypeAlias::class,
         MethodIdentifier::class,
         Union::class,
@@ -56,6 +58,9 @@ final class StorageCopier
 
     /** @var array<class-string, bool> */
     private static array $is_shared = [];
+
+    /** @var array<class-string, array<string, ReflectionProperty>> those of CACHES */
+    private static array $properties = [];
 
     /** @var array<int, list<string>> the id of an original object => its properties that hold an object to copy */
     private array $properties_to_copy = [];
@@ -168,15 +173,13 @@ final class StorageCopier
 
     private static function cloneObject(object $object): object
     {
-        $reflection = new ReflectionClass($object);
-
-        if ($reflection->isCloneable()) {
+        if ((new ReflectionClass($object))->isCloneable()) {
             return clone $object;
         }
 
         // its types are written when the constant is resolved
         if ($object instanceof ClassConstantStorage) {
-            $copy = $reflection->newInstanceWithoutConstructor();
+            $copy = (new ReflectionClass(ClassConstantStorage::class))->newInstanceWithoutConstructor();
             $copy->__unserialize((array) $object);
 
             return $copy;
@@ -211,20 +214,11 @@ final class StorageCopier
                 continue;
             }
 
-            /** @var array<string, mixed> $values */
-            $values = Closure::bind(
-                static function () use ($object, $names): array {
-                    $values = [];
-                    foreach ($names as $name) {
-                        /** @var mixed */
-                        $values[$name] = $object->{$name};
-                    }
-
-                    return $values;
-                },
-                null,
-                $class,
-            )();
+            $values = [];
+            foreach ($names as $name) {
+                /** @var mixed */
+                $values[$name] = self::getProperty($class, $name)->getValue($object);
+            }
 
             $key = $class . serialize($values);
             $this->caches[$key] ??= [$class, $values, []];
@@ -235,18 +229,22 @@ final class StorageCopier
     private function resetCaches(): void
     {
         foreach ($this->caches as [$class, $values, $objects]) {
-            Closure::bind(
-                static function () use ($values, $objects): void {
-                    /** @var mixed $value */
-                    foreach ($values as $name => $value) {
-                        foreach ($objects as $object) {
-                            $object->{$name} = $value;
-                        }
-                    }
-                },
-                null,
-                $class,
-            )();
+            /** @var mixed $value */
+            foreach ($values as $name => $value) {
+                $property = self::getProperty($class, $name);
+
+                foreach ($objects as $object) {
+                    $property->setValue($object, $value);
+                }
+            }
         }
+    }
+
+    /**
+     * @param class-string $class
+     */
+    private static function getProperty(string $class, string $name): ReflectionProperty
+    {
+        return self::$properties[$class][$name] ??= new ReflectionProperty($class, $name);
     }
 }
