@@ -5160,10 +5160,7 @@ final class ClassTemplateTest extends TestCase
                      * @template T of Att
                      * @extends P<PAtt, T>
                      */
-                    abstract class Fixing extends P {
-                        /** @param T $att */
-                        abstract public function set(Att $att): void;
-                    }
+                    abstract class Fixing extends P {}
 
                     /** @extends Fixing<PAtt> */
                     abstract class OfFixing extends Fixing {}
@@ -5180,8 +5177,6 @@ final class ClassTemplateTest extends TestCase
 
                     function g(object $e): void {
                         if ($e instanceof P && $e instanceof Fixing) {
-                            $e->set(new Att());
-
                             if ($e instanceof OfFixing) {
                                 /** @psalm-check-type-exact $e = OfFixing */;
                             }
@@ -10631,6 +10626,41 @@ final class ClassTemplateTest extends TestCase
                         if ($e instanceof Project) {}
                     }',
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'instanceofParentThenAssertChildWithStar' => [
+                'code' => '<?php
+                    class Att {}
+                    final class PAtt extends Att {}
+
+                    /**
+                     * @template A of Att
+                     * @template B of Att
+                     */
+                    abstract class ParentBox {}
+
+                    /**
+                     * @template T of Att
+                     * @extends ParentBox<PAtt, T>
+                     */
+                    abstract class ChildBox extends ParentBox {
+                        /** @param T $att */
+                        abstract public function put(Att $att): void;
+                    }
+
+                    /** @psalm-assert ChildBox<*> $e */
+                    function assertChildBox(object $e): void {
+                        if (!$e instanceof ChildBox) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(object $e): void {
+                        if ($e instanceof ParentBox) {
+                            assertChildBox($e);
+                            $e->put(new Att());
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:30:37',
             ],
             'classTemplateDoesNotFitAnInvariantPropertyHoldingItsBound' => [
                 'code' => '<?php

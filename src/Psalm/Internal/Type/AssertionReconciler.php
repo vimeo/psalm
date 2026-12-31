@@ -920,7 +920,7 @@ final class AssertionReconciler extends Reconciler
 
     /**
      * `$object instanceof S` doesn't check the type arguments of S, unlike `S` in a docblock: the object may be of a
-     * child of S that has any
+     * child of S that fixes them to other types within their bounds.
      */
     private static function filterTypeWithAsserted(
         Codebase $codebase,
@@ -967,10 +967,16 @@ final class AssertionReconciler extends Reconciler
             $is_loose_equality,
         );
 
-        // the child is left to its own type arguments, not to a `*`
+        // Keep written stars when the asserted type supplies them.
+        $asserts_star = array_any(
+            $asserted_type->getAtomicTypes(),
+            static fn(Atomic $type): bool => $type instanceof TGenericObject
+                && in_array(TypeArgumentProjection::Star, $type->getProjections(), true),
+        );
+
         return $filtered_type?->setTypes(array_map(
             static fn(Atomic $type): Atomic => match (true) {
-                $type instanceof TGenericObject => self::replaceProjections(
+                !$asserts_star && $type instanceof TGenericObject => self::replaceProjections(
                     $type,
                     TypeArgumentProjection::Star,
                     TypeArgumentProjection::Omitted,
