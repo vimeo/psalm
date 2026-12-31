@@ -377,6 +377,18 @@ final class TypeAnnotationTest extends TestCase
              * @param Row \$a
              */
             function g(\$a): void { $check }"];
+        yield 'valid on a function, then refused on a class' => ["
+            /** $valid */
+            function f(): void {}
+
+            /** $refused */
+            final class A {
+                /** @param Row \$a */
+                public function g(\$a): void { /** @psalm-check-type-exact \$a = mixed */; }
+            }
+
+            /** @param Row \$a */
+            function g(\$a): void { $check }"];
         yield 'refused on a class, after a class with a valid one' => ["
             /**
              * $valid
