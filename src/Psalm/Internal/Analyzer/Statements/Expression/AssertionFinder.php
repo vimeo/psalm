@@ -38,7 +38,6 @@ use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\MethodIdentifier;
-use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicKind;
@@ -2320,7 +2319,7 @@ final class AssertionFinder
             $failedMessage = self::isPropertyImmutableOnArgument(
                 $property,
                 $source->getNodeTypeProvider()->getType($arg_value),
-                $source->getCodebase()->classlike_storage_provider,
+                $source->getCodebase(),
                 $arg_var_id,
             );
 
@@ -7172,7 +7171,7 @@ final class AssertionFinder
     public static function isPropertyImmutableOnArgument(
         string                       $property,
         ?Union                       $type,
-        ClassLikeStorageProvider     $class_provider,
+        Codebase                     $codebase,
         string                       $arg_var_id,
     ): ?string {
         $name = ltrim($arg_var_id, '$');
@@ -7198,7 +7197,7 @@ final class AssertionFinder
                 return 'Variable ' . $name . ' is not an object so the assertion cannot be applied';
             }
 
-            $class_definition = $class_provider->get($type->value);
+            $class_definition = $codebase->classlike_storage_provider->get($type->value);
             $property_definition = $class_definition->properties[$property] ?? null;
 
             if (!$property_definition instanceof PropertyStorage) {
@@ -7211,8 +7210,18 @@ final class AssertionFinder
                     );
                 }
 
-                $magic_getter = $class_definition->methods['__get'] ?? null;
-                if ($magic_getter === null || !$magic_getter->isMutationFree()) {
+                $magic_getter_id = $codebase->methods->getDeclaringMethodId(
+                    new MethodIdentifier($class_definition->name, '__get'),
+                );
+                // without a `__get()` the docblock may stand for the property, but another part of an intersection
+                // may have one
+                $can_assert = $magic_getter_id !== null
+                    ? $codebase->methods->getStorage($magic_getter_id)->isMutationFree()
+                    : $type->extra_types === []
+                        && ($codebase->config->use_phpdoc_property_without_magic_or_parent
+                            || $class_definition->hasAttributeIncludingParents('AllowDynamicProperties', $codebase));
+
+                if (!$can_assert) {
                     return "{$class_definition->name}::__get needs more than read-props,"
                         . " so the assertion cannot be applied";
                 }
