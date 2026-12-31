@@ -3721,6 +3721,34 @@ final class ClosureTest extends TestCase
                         $run();
                     }',
             ],
+            'nullCapturedByRefThatTheClosureGivesAnOffsetDoesNotBecomeMixed' => [
+                'code' => '<?php
+                    function f(): void {
+                        $errors = null;
+                        $run = function () use (&$errors): void {
+                            $errors[] = "a";
+
+                            foreach ($errors as $error) {
+                                echo $error;
+                            }
+                        };
+                        $errors[] = "b";
+                        $run();
+                    }',
+            ],
+            'nullCapturedByRefThatTheClosureOnlyGivesAnOffsetDoesNotBecomeMixed' => [
+                'code' => '<?php
+                    function f(): void {
+                        $errors = null;
+                        $add = function () use (&$errors): int {
+                            $errors["a"] = 1;
+
+                            return $errors["a"];
+                        };
+                        $errors = ["b" => 2];
+                        echo $add();
+                    }',
+            ],
             'nullCapturedByRefThatTheClosureFillsItselfDoesNotBecomeMixed' => [
                 'code' => '<?php
                     function load(): string {
@@ -8299,6 +8327,157 @@ final class ClosureTest extends TestCase
                         $run();
                     }',
                 'error_message' => 'PossiblyNullPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:29',
+            ],
+            'nullCapturedByRefThenAssignedHasAStaticPropertyRead' => [
+                'code' => '<?php
+                    final class Foo {
+                        public static int $total = 1;
+                    }
+
+                    function f(): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            echo $a::$total;
+                        };
+                        $a = new Foo();
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34',
+            ],
+            'nullCapturedByRefThenAssignedIsCloned' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    function f(): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            echo (clone $a)->name();
+                        };
+                        $a = new Foo();
+                        $run();
+                    }',
+                'error_message' => 'PossiblyInvalidClone - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:35',
+            ],
+            'nullCapturedByRefThenAssignedHasAnOffsetRead' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            echo $a[0];
+                        };
+                        $a = ["a"];
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34',
+            ],
+            'nullCapturedByRefThenAssignedIsIterated' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            foreach ($a as $item) {
+                                echo $item;
+                            }
+                        };
+                        $a = ["a"];
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullIterator - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:38',
+            ],
+            'nullCapturedByRefThenAssignedHasAMethodCalledInAnArrowFunction' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    function f(): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            $name = fn(): string => $a->name();
+                            echo $name();
+                        };
+                        $a = new Foo();
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:57',
+            ],
+            'nullCapturedByRefThenAssignedHasAMethodCalledInAClosureWithACopy' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    function f(): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            $name = function () use ($a): string {
+                                return $a->name();
+                            };
+                            echo $name();
+                        };
+                        $a = new Foo();
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:44',
+            ],
+            'nullCapturedByRefThenAssignedAnUnknownValueHasAMethodCalledBeforeItIsPassedByValue' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+
+                        public function self(): self {
+                            return $this;
+                        }
+                    }
+
+                    function show(?Foo $foo): void {
+                        echo $foo === null ? "" : $foo->name();
+                    }
+
+                    function f(Foo $foo): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            echo $a->name();
+                            show($a);
+                        };
+                        $a = $foo->self();
+                        $run();
+                    }',
+                'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:38',
+            ],
+            'nullCapturedByRefOnlyAssignedInTheCopyOfAFunctionHasAMethodCalled' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function name(): string {
+                            return "a";
+                        }
+                    }
+
+                    function f(): void {
+                        $a = null;
+                        $run = function () use (&$a): void {
+                            echo $a->name();
+                        };
+                        $arrow = fn(): Foo => $a = new Foo();
+                        $closure = function () use ($a): Foo {
+                            $a = new Foo();
+
+                            return $a;
+                        };
+                        $run();
+                        echo $arrow()->name(), $closure()->name();
+                    }',
+                'error_message' => 'NullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:38',
             ],
             'nullCapturedByRefOnlyPassedByValueHasAMethodCalled' => [
                 'code' => '<?php

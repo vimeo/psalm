@@ -774,7 +774,9 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         // elsewhere, not knowing what the variable is given would only hide what is known of it
         $is_tested = SharedVariableVisitor::isTested($stmt, $var_name);
 
-        if (!$is_tested && (!$type->isNull() || !SharedVariableVisitor::isUsed($stmt, $var_name))) {
+        $first_use = $is_tested || !$type->isNull() ? null : SharedVariableVisitor::getFirstUse($stmt, $var_name);
+
+        if (!$is_tested && $first_use === null) {
             return $type;
         }
 
@@ -810,8 +812,11 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         foreach (SharedVariableVisitor::getWrites($stmt->stmts, $var_name, $stmt) as $write) {
             $written_type = self::getWrittenType($statements_analyzer, $write, $var_name, $context);
             $leaves_it_as_captured = $null_at_capture ? $written_type->isNull() : $written_type->isEmptyArray();
+            // a call may fill it for the use that follows
+            $counts = !SharedVariableVisitor::isPossibleWrite($write)
+                || ($first_use !== null && $write->getEndFilePos() < $first_use);
 
-            if ((!$is_tested || !SharedVariableVisitor::isPossibleWrite($write)) && !$leaves_it_as_captured) {
+            if ($counts && !$leaves_it_as_captured) {
                 $closure_fills_it = true;
                 break;
             }
@@ -827,7 +832,10 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
             $written_type = self::getWrittenType($statements_analyzer, $write, $var_name, $context);
 
-            if (!$closure_fills_it || !$written_type->isMixed()) {
+            $is_unknown = $written_type->isMixed()
+                || ($first_use !== null && SharedVariableVisitor::writesAnOffset($write, $var_name));
+
+            if (!$closure_fills_it || !$is_unknown) {
                 $type = Type::combineUnionTypes($type, $written_type, $statements_analyzer->codebase);
             }
         }
