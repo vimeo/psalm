@@ -17371,6 +17371,17 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'dontTaintWhatADoWhileThatAlwaysBreaksOverwrites' => [
+                'code' => '<?php
+                    function f(string $c): void {
+                        $d = (string) $_GET["d"];
+                        do {
+                            $d = strtolower($c);
+                            break;
+                        } while (rand(0, 1));
+                        echo $d;
+                    }',
+            ],
             'dontTaintTheOtherArrayItemOfABranchReachedInALaterIteration' => [
                 'code' => '<?php
                     /** @param list<bool> $flags */

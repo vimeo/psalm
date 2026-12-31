@@ -1041,13 +1041,11 @@ final class LoopAnalyzer
         }
 
         foreach ($loop_parent_context->vars_in_scope as $var_id => $type) {
-            if (!isset($loop_context->vars_in_scope[$var_id])) {
+            if (!isset($loop_context->vars_in_scope[$var_id]) || isset($left_by_breaks_or_an_iteration[$var_id])) {
                 continue;
             }
 
-            if (!isset($left_by_breaks_or_an_iteration[$var_id])
-                && self::differ($loop_context->vars_in_scope[$var_id], $type)
-            ) {
+            if (self::differ($loop_context->vars_in_scope[$var_id], $type)) {
                 $loop_parent_context->vars_in_scope[$var_id] = Type::combineUnionTypes(
                     $loop_parent_context->vars_in_scope[$var_id],
                     $loop_context->vars_in_scope[$var_id],
