@@ -3165,8 +3165,7 @@ final class InstancePropertyAssignmentAnalyzer
     }
 
     /**
-     * Whether `@property` or `@property-write` declares the property although there is no `__set`, and
-     * `usePhpDocPropertiesWithoutMagicCall` or `#[AllowDynamicProperties]` lets it stand in for one
+     * Whether `@property` or `@property-write` declares the property and the class needs no `__set()` for it
      *
      * @psalm-capabilities read-props
      */

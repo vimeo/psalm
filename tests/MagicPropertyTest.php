@@ -3299,6 +3299,7 @@ final class MagicPropertyTest extends TestCase
                     /**
                      * @property string $name
                      * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
                      */
                     class Annotation extends ArrayObject {
                         public function getName(): string {
@@ -3306,11 +3307,13 @@ final class MagicPropertyTest extends TestCase
                         }
                     }
 
+                    /** @psalm-capabilities read-props|write-this-props */
                     class Child extends Annotation {}
 
                     /**
                      * @property int $position
                      * @extends ArrayIterator<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
                      */
                     class Items extends ArrayIterator {}
 
@@ -3325,13 +3328,13 @@ final class MagicPropertyTest extends TestCase
                 'assertions' => [
                     '$position' => 'int',
                 ],
-                'ignored_issues' => ['ImmutableDependency'],
             ],
             'propertyTagOfAnArrayObjectSatisfiesAnObjectShape' => [
                 'code' => '<?php
                     /**
                      * @property string $name
                      * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
                      */
                     class Annotation extends ArrayObject {}
 
@@ -3341,9 +3344,6 @@ final class MagicPropertyTest extends TestCase
                     }
 
                     nameOf(new Annotation(["name" => "a"], ArrayObject::ARRAY_AS_PROPS));',
-                'assertions' => [],
-                'ignored_issues' => ['ImmutableDependency'],
-                'php_version' => '8.1',
             ],
             'issetOfAPropertyTagWithAllowDynamicPropertiesIsNotRedundant' => [
                 'code' => '<?php
@@ -3828,6 +3828,7 @@ final class MagicPropertyTest extends TestCase
                     /**
                      * @property string $name
                      * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
                      */
                     final class Annotation extends ArrayObject {}
 
@@ -3840,6 +3841,7 @@ final class MagicPropertyTest extends TestCase
                     /**
                      * @property string $name
                      * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
                      */
                     class Annotation extends ArrayObject {}
 
@@ -3849,7 +3851,6 @@ final class MagicPropertyTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
-                'error_levels' => ['ImmutableDependency'],
             ],
             'annotationWithoutSetterSaysHowToWriteItThroughThis' => [
                 'code' => '<?php
