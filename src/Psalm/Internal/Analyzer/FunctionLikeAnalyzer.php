@@ -473,6 +473,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $function_stmts[0]->setAttributes($function_stmts[0]->expr->getAttributes());
         }
 
+        // no statement can be added before the expression of an arrow function or a property hook
+        if ($this->function instanceof ArrowFunction || ($function_stmts[0] ?? null) instanceof VirtualNode) {
+            $context->branch_point = 0;
+        }
+
         $this->addConstantsOfFile($context, $global_context);
 
         $codebase = $this->codebase;

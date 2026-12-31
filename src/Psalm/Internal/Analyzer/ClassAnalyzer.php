@@ -386,6 +386,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         $project_analyzer = $this->file_analyzer->project_analyzer;
         $codebase = $this->getCodebase();
 
+        $in_moved_method = false;
+        if ($codebase->alter_code && $codebase->methods_to_move) {
+            $calling_method_id = $codebase->classlikes->getCodeAroundAnonymousClasses($this, null)[1];
+            $in_moved_method = $calling_method_id !== null
+                && isset($codebase->methods_to_move[$calling_method_id]);
+        }
+
         self::registerDocblockSuppressions($storage, $this->getFilePath(), $codebase);
 
         if ($codebase->alter_code) {
@@ -395,6 +402,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $class->getDocComment(),
                 null,
             );
+
+            if ($in_moved_method) {
+                $codebase->classlikes->handlePropertiesInMigration(
+                    $codebase,
+                    $this,
+                    $class->getDocComment(),
+                    null,
+                );
+            }
         }
 
         $this->migrateDeclaration($codebase);
@@ -513,6 +529,18 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $constructor_analyzer = $method_analyzer;
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\TraitUse) {
+                if ($in_moved_method) {
+                    foreach ((new NodeFinder())->findInstanceOf($stmt, PhpParser\Node\Name::class) as $name) {
+                        $codebase->classlikes->handleClassLikeReferenceInMigration(
+                            $codebase,
+                            $this,
+                            $name,
+                            self::getFQCLNFromNameObject($name, $this->source->getAliases()),
+                            null,
+                        );
+                    }
+                }
+
                 $this->analyzeTraitUse(
                     $this->source->getAliases(),
                     $stmt,
