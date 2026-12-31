@@ -46,6 +46,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Issue\DynamicPropertyAssignment;
 use Psalm\Issue\ImpurePropertyAssignment;
 use Psalm\Issue\InaccessibleProperty;
@@ -2960,7 +2961,10 @@ final class InstancePropertyAssignmentAnalyzer
         ClassLikeStorage $class_storage,
         Union $value_type,
     ): ?Union {
-        if (!isset($class_storage->declaring_method_ids['__get'])) {
+        // `__set()` may create the property, which is then read without `__get()`
+        if (!isset($class_storage->declaring_method_ids['__get'])
+            || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase)
+        ) {
             return null;
         }
 
@@ -2971,7 +2975,14 @@ final class InstancePropertyAssignmentAnalyzer
             $self_class,
         );
 
-        if ($read_type === null || $read_type->isVoid() || $read_type->isNever() || $read_type->hasTemplate()) {
+        if ($read_type === null || $read_type->isVoid() || $read_type->isNever()) {
+            return null;
+        }
+
+        $template_collector = new TemplateTypeCollector(true);
+        $template_collector->traverse($read_type);
+
+        if ($template_collector->getTemplateTypes() !== []) {
             return null;
         }
 

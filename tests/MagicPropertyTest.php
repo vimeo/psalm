@@ -2489,6 +2489,89 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => ['UndefinedMagicPropertyAssignment', 'UndefinedMagicPropertyFetch'],
                 'php_version' => '8.0',
             ],
+            'undeclaredPropertyIsReadAsWrittenWhenTheReturnOfGetIsNotKnown' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box {
+                        /** @return list<T> */
+                        public function __get(string $name): array {
+                            echo $name;
+                            return [];
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    /** @extends Box<int> */
+                    final class IntBox extends Box {}
+
+                    /** @template T of array<int, string> */
+                    final class Row {
+                        /**
+                         * @param T $cells
+                         * @param key-of<T> $first
+                         */
+                        public function __construct(public array $cells, private int $first) {}
+
+                        /** @return key-of<T> */
+                        public function __get(string $name): int {
+                            echo $name;
+                            return $this->first;
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    final class Choice {
+                        /** @return ($name is "count" ? int : bool) */
+                        public function __get(string $name) {
+                            return $name === "count" ? 1 : true;
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    #[AllowDynamicProperties]
+                    final class Dynamic {
+                        public function __get(string $name): int {
+                            return strlen($name);
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            $this->$name = $value;
+                        }
+                    }
+
+                    $box = new IntBox();
+                    $box->start = "a";
+                    $boxed = $box->start;
+
+                    $row = new Row([1 => "b"], 1);
+                    $row->start = "a";
+                    $key = $row->start;
+
+                    $choice = new Choice();
+                    $choice->count = "a";
+                    $chosen = $choice->count;
+
+                    $dynamic = new Dynamic();
+                    $dynamic->start = "a";
+                    $created = $dynamic->start;',
+                'assertions' => [
+                    '$boxed===' => "'a'",
+                    '$key===' => "'a'",
+                    '$chosen===' => "'a'",
+                    '$created===' => "'a'",
+                ],
+                'ignored_issues' => ['UndefinedMagicPropertyAssignment', 'UndefinedMagicPropertyFetch'],
+                'php_version' => '8.2',
+            ],
             'undeclaredPropertyOfAUnionIsReadAsEachClassGivesIt' => [
                 'code' => '<?php
                     final class Prop {}
