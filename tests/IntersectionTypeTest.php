@@ -2055,35 +2055,55 @@ final class IntersectionTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'closureParamInferredOnIntersectionWithPhantomMember' => [
+            'closureParamInferredOnIntersectionWithMagicCallMember' => [
                 'code' => '<?php
-                    class Builder {
+                    interface Handler {
                         /** @param Closure(int): mixed $callback */
-                        public function where(Closure $callback): void {}
+                        public function run(Closure $callback): void;
                     }
 
-                    interface MockObject {}
+                    /** @psalm-no-seal-methods */
+                    class Dynamic {
+                        /** @param array<array-key, mixed> $arguments */
+                        public function __call(string $name, array $arguments): mixed {
+                            return null;
+                        }
+                    }
 
-                    /** @param Builder&MockObject $builder */
-                    function withMock(Builder $builder): void {
-                        $builder->where(function ($value): void {
+                    /** @param Handler&Dynamic $receiver */
+                    function handlerFirst(Handler $receiver): void {
+                        $receiver->run(function ($value): void {
+                            echo $value + 1;
+                        });
+                    }
+
+                    /** @param Dynamic&Handler $receiver */
+                    function dynamicFirst(Dynamic $receiver): void {
+                        $receiver->run(function ($value): void {
                             echo $value + 1;
                         });
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
-            'closureParamInferredOnIntersectionWithObjectMember' => [
+            'closureParamInferredOnIntersectionWithPhantomClassMember' => [
                 'code' => '<?php
                     class Builder {
                         /** @param Closure(int): mixed $callback */
                         public function where(Closure $callback): void {}
                     }
 
-                    /** @param Builder&object $builder */
-                    function withObject(Builder $builder): void {
-                        $builder->where(function ($value): void {
-                            echo $value + 1;
-                        });
+                    function withPhantom(Builder $builder): void {
+                        if (class_exists(NonExistentPhantom::class) && $builder instanceof NonExistentPhantom) {
+                            $builder->where(function ($value): void {
+                                echo $value + 1;
+                            });
+                        }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
         ];
     }
@@ -2095,6 +2115,19 @@ final class IntersectionTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'methodExistsIntersectionStillAnalyzesArguments' => [
+                'code' => '<?php
+                    class Base {}
+
+                    function f(Base $base): void {
+                        if (method_exists($base, \'run\')) {
+                            $base->run(function (): void {
+                                echo $missing;
+                            });
+                        }
+                    }',
+                'error_message' => 'UndefinedVariable',
+            ],
             'classStringOfATemplateInferredAsAUnionInAnIntersectionIsNotOfEveryMember' => [
                 'code' => '<?php
                     interface Foo {}
