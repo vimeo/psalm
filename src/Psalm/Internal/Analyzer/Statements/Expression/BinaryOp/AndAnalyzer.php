@@ -93,6 +93,8 @@ final class AndAnalyzer
         } else {
             $left_context = clone $context;
             $left_context->analysed_first_operand = $analysed_first_operand;
+            $left_context->inside_logical_operand = true;
+            $left_context->is_and_operand_of_and = self::isAnd($stmt->left);
 
             $left_context->cond_referenced_var_ids = [];
             $left_context->assigned_var_ids = [];
@@ -100,9 +102,6 @@ final class AndAnalyzer
             /** @var list<string> $left_context->reconciled_expression_clauses */
             $left_context->reconciled_expression_clauses = [];
         }
-
-        $left_context->inside_logical_operand = true;
-        $left_context->is_and_operand_of_and = self::isAnd($stmt->left);
 
         // the right side of `!($a || $b) && ...` is analysed from where the left one started: both operands ran
         $pre_left_context = IfConditionalAnalyzer::isWorthAnalyzingAgain($statements_analyzer, $stmt->left)
