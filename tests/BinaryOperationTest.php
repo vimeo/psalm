@@ -331,6 +331,52 @@ final class BinaryOperationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testAppendOfAFloatWithACompoundAssignmentInStrictMode(): void
+    {
+        Config::getInstance()->strict_binary_operands = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param list<float> $sums
+                 * @return list<float>
+                 */
+                function add(array $sums, float $f): array {
+                    $sums[] += $f;
+                    $sums[] -= 1.5;
+                    $sums[] *= $f;
+                    $sums[] /= 1.5;
+
+                    return $sums;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testAppendOfANumericStringWithACompoundAssignmentInStrictMode(): void
+    {
+        Config::getInstance()->strict_binary_operands = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param list<int|float> $sums
+                 * @param numeric-string $n
+                 */
+                function add(array $sums, string $n): void {
+                    $sums[] += $n;
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('Cannot process numeric types together in strict binary operands mode');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testDifferingNumericTypesAdditionInStrictMode(): void
     {
         $config = Config::getInstance();
@@ -7150,6 +7196,35 @@ final class BinaryOperationTest extends TestCase
                     $a = [[1]];
                     $a[] += [2];',
                 'error_message' => 'InvalidOperand',
+            ],
+            'appendWithACompoundAssignmentReadsAnObject' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int|null, mixed> */
+                    final class Box implements ArrayAccess {
+                        public function offsetExists($offset): bool { return true; }
+                        public function offsetGet($offset): stdClass { return new stdClass; }
+                        public function offsetSet($offset, $value): void {}
+                        public function offsetUnset($offset): void {}
+                    }
+
+                    final class A {
+                        public function __construct(private Box $box) {}
+
+                        public function add(): void {
+                            $this->box[] += 1;
+                        }
+                    }',
+                'error_message' => 'InvalidOperand',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'appendWithACompoundAssignmentReadsWhatMayBeAnObject' => [
+                'code' => '<?php
+                    /** @param mixed $box */
+                    function add($box): void {
+                        $box[] += 1;
+                    }',
+                'error_message' => 'MixedArrayAccess',
             ],
             'arrayKeyOperandIsOnlyPossiblyInvalid' => [
                 'code' => '<?php
