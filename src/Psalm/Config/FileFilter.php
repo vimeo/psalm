@@ -167,11 +167,11 @@ class FileFilter
     private array $directory_set_lowercase = [];
 
     /**
-     * File path => whether the filter lists it in any case: every issue asks about the same few files
-     *
-     * @var array<string, bool>
+     * The file of the last case-insensitive allows(): the issues of a file ask about it one after the other
      */
-    private array $listed_files = [];
+    private ?string $last_file = null;
+
+    private bool $last_file_listed = false;
 
     private int $min_directory_length = PHP_INT_MAX;
 
@@ -540,17 +540,21 @@ class FileFilter
         }
 
         if ($case_sensitive) {
-            $listed = $this->lists($file_name, $this->file_set, $this->directory_set);
-        } else {
-            /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
-            $listed = $this->listed_files[$file_name] ??= $this->lists(
+            return $this->lists($file_name, $this->file_set, $this->directory_set) === $this->inclusive;
+        }
+
+        if ($file_name !== $this->last_file) {
+            /** @psalm-suppress ImpurePropertyAssignment Cache */
+            $this->last_file_listed = $this->lists(
                 strtolower($file_name),
                 $this->file_set_lowercase,
                 $this->directory_set_lowercase,
             );
+            /** @psalm-suppress ImpurePropertyAssignment Cache */
+            $this->last_file = $file_name;
         }
 
-        return $listed === $this->inclusive;
+        return $this->last_file_listed === $this->inclusive;
     }
 
     /**
@@ -725,7 +729,7 @@ class FileFilter
         $this->files_lowercase[] = strtolower($file_name);
         $this->file_set[$file_name] = true;
         $this->file_set_lowercase[strtolower($file_name)] = true;
-        $this->listed_files = [];
+        $this->last_file = null;
     }
 
     /**
@@ -739,7 +743,7 @@ class FileFilter
         $this->directory_set_lowercase[strtolower($dir_name)] = true;
         $this->min_directory_length = min($this->min_directory_length, strlen($dir_name));
         $this->max_directory_length = max($this->max_directory_length, strlen($dir_name));
-        $this->listed_files = [];
+        $this->last_file = null;
     }
 
     /**
