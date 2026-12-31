@@ -1839,14 +1839,27 @@ final class AtomicPropertyFetchAnalyzer
 
         // a property that property_exists() found is there
         if ($property_var_id === null || !$context->hasFoundProperty($property_var_id)) {
-            $plugin_part = PropertyAccessAnalyzer::findInterfaceWithPluginProperty(
-                $statements_analyzer,
-                [$lhs_type_part, ...$intersection_types],
-                $prop_name,
-                $context,
-                $in_assignment
-                    || ($context->inside_unset && $stmt->getAttribute(UnsetAnalyzer::TARGET_ATTRIBUTE) === true),
-            );
+            $code_location = $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null;
+            $find_plugin_part = static fn(bool $is_write): ?TNamedObject
+                => PropertyAccessAnalyzer::findInterfaceWithPluginProperty(
+                    $statements_analyzer,
+                    [$lhs_type_part, ...$intersection_types],
+                    $prop_name,
+                    $context,
+                    $is_write,
+                    $code_location,
+                );
+            $plugin_part = $find_plugin_part($in_assignment);
+
+            // unsetting the property, or an item of the array it holds, is a write
+            if ($context->inside_unset) {
+                $held_type = $plugin_part === null ? null : $codebase->properties->property_type_provider
+                    ->getPropertyType($plugin_part->value, $prop_name, true, $statements_analyzer, $context);
+
+                if (UnsetAnalyzer::writesFetchedProperty($context, $stmt, $held_type)) {
+                    $plugin_part = $find_plugin_part(true);
+                }
+            }
 
             if ($plugin_part !== null) {
                 return $plugin_part;
@@ -1855,7 +1868,7 @@ final class AtomicPropertyFetchAnalyzer
             IssueBuffer::maybeAdd(
                 new NoInterfaceProperties(
                     'Interfaces cannot have properties',
-                    new CodeLocation($statements_analyzer, $stmt),
+                    $code_location ?? new CodeLocation($statements_analyzer, $stmt),
                     $lhs_type_part->value,
                 ),
                 $statements_analyzer->getSuppressedIssues(),

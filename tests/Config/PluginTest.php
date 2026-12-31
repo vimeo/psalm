@@ -90,6 +90,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
@@ -1481,15 +1482,24 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 [],
                 'NoInterfaceProperties',
             ],
-            'unset through an interface only known for reads' => [
-                'function f(I $i): void { unset($i->readable->a); }',
+            'unset of an item of an interface property' => [
+                'function f(I $i): void { unset($i->items["a"]); }',
+            ],
+            'unset of an item of an interface property only known for reads' => [
+                'function f(I $i): void { unset($i->readable_items["a"]); }',
                 [],
-                'InvalidPropertyFetch',
+                'NoInterfaceProperties',
+            ],
+            'unset of a property of the object an interface property only known for reads holds' => [
+                'function f(I $i): void { unset($i->readable_object->typed); }',
+            ],
+            'write of an interface only known with its location' => [
+                'function f(I $i): void { $i->located = 1; }',
             ],
             'write of an interface only known for reads' => [
                 'function f(I $i): void { echo $i->readable; $i->readable = "a"; }',
                 [],
-                'somefile.php:9:61 - Interfaces cannot have properties',
+                'NoInterfaceProperties - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:61',
             ],
             'write of an item of an interface property only known for reads' => [
                 'function f(I $i): void { $i->readable["a"] = "b"; }',
@@ -1554,11 +1564,10 @@ final class PluginTest extends DeferredAnalyzerTestCase
             public static function doesPropertyExist(PropertyExistenceProviderEvent $event): ?bool
             {
                 return match ($event->getPropertyName()) {
-                    'typed', 'untyped' => true,
+                    'typed', 'untyped', 'items' => true,
                     'sourced' => $event->getSource() !== null ? true : null,
-                    'readable' => $event->isReadMode() ? true : null,
+                    'readable', 'readable_items', 'readable_object' => $event->isReadMode() ? true : null,
                     'located' => $event->getCodeLocation() !== null ? true : null,
-                    'readable' => $event->isReadMode() ? true : null,
                     default => null,
                 };
             }
@@ -1569,9 +1578,12 @@ final class PluginTest extends DeferredAnalyzerTestCase
             #[Override]
             public static function getPropertyType(PropertyTypeProviderEvent $event): ?Union
             {
-                return in_array($event->getPropertyName(), ['untyped', 'located'], true)
-                    ? null
-                    : new Union([new TString()]);
+                return match ($event->getPropertyName()) {
+                    'untyped', 'located' => null,
+                    'items', 'readable_items' => Type::getArray(),
+                    'readable_object' => new Union([new TNamedObject('Foo')]),
+                    default => new Union([new TString()]),
+                };
             }
         };
 
@@ -1584,13 +1596,14 @@ final class PluginTest extends DeferredAnalyzerTestCase
             $file_path,
             '<?php
                 class Foo {}
-                interface I { public function __get(string $name): mixed; }
-                interface J {}
 
                 $a = new Foo();
                 $b = new Foo();
 
-                ' . $code,
+                ' . $code . '
+
+                interface I { public function __get(string $name): mixed; }
+                interface J {}',
         );
 
         $context = new Context();

@@ -2131,6 +2131,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         $class_exists = false;
         $declaring_part = null;
+        $code_location = null;
 
         $is_recovered_by_self = static fn(string $class_name): bool => PropertyAccessAnalyzer::isPropertyOfSelfOnChild(
             $statements_analyzer,
@@ -2230,18 +2231,20 @@ final class InstancePropertyAssignmentAnalyzer
                     return null;
                 }
 
+                $code_location = new CodeLocation($statements_analyzer, $stmt);
                 $declaring_part = PropertyAccessAnalyzer::findInterfaceWithPluginProperty(
                     $statements_analyzer,
                     [$lhs_type_part, ...$intersection_types],
                     $prop_name,
                     $context,
                     true,
+                    $code_location,
                 );
 
                 if ($declaring_part === null && IssueBuffer::accepts(
                     new NoInterfaceProperties(
                         'Interfaces cannot have properties',
-                        new CodeLocation($statements_analyzer, $stmt),
+                        $code_location,
                         $lhs_type_part->value,
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -2514,7 +2517,7 @@ final class InstancePropertyAssignmentAnalyzer
             );
         }
 
-        $code_location = new CodeLocation($statements_analyzer, $stmt);
+        $code_location ??= new CodeLocation($statements_analyzer, $stmt);
 
         if (!$codebase->propertyExists(
             $property_id,

@@ -235,6 +235,7 @@ final class PropertyAccessAnalyzer
         string $prop_name,
         Context $context,
         bool $is_write,
+        ?CodeLocation $code_location,
     ): ?TNamedObject {
         $codebase = $statements_analyzer->codebase;
 
@@ -247,6 +248,7 @@ final class PropertyAccessAnalyzer
                     !$is_write,
                     $statements_analyzer,
                     $context,
+                    $code_location,
                 )
             ) {
                 return $part;
