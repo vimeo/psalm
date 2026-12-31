@@ -1507,7 +1507,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             'write of an interface only known for reads' => [
                 'function f(I $i): void { echo $i->readable; $i->readable = "a"; }',
                 [],
-                'NoInterfaceProperties - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:61',
+                'somefile.php:7:61 - Interfaces cannot have properties',
             ],
             'write of an item of an interface property only known for reads' => [
                 'function f(I $i): void { $i->readable["a"] = "b"; }',
