@@ -19,6 +19,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Union;
 
 use function array_column;
+use function array_keys;
 use function array_map;
 use function function_exists;
 use function implode;
@@ -180,6 +181,80 @@ final class ArrayFunctionCallTest extends TestCase
         );
 
         self::assertSame(['InvalidArgument 4:21', 'InvalidArgument 5:21', 'InvalidArgument 6:21'], $issues);
+    }
+
+    public function testArrayFilterAndArrayMapCallTheCallbackWithTheItemsOfArraysOnly(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @return ?list<string> */
+                function names(): ?array { return null; }
+
+                /**
+                 * @param array<string, mixed> $p
+                 * @param ?list<string> $names
+                 */
+                function f(array $p, ?array $names, int $never): void {
+                    $none = null;
+                    array_filter($p["x"] ?? [], is_array(...));
+                    array_map("is_array", $p["x"] ?? []);
+                    array_filter($p["x"], "strlen");
+                    array_map("strlen", $p["x"]);
+                    array_filter($none, "strlen");
+                    array_map("strlen", $none);
+                    array_filter($never, "strlen");
+                    array_map("strlen", $never);
+                    array_filter($names, "strlen");
+                    array_map("strlen", $names);
+                    array_filter(names(), "strlen");
+                    array_filter($names, "is_int");
+                    array_map("is_string", $names);
+                }
+
+                $items = rand(0, 1) ? ["a", 1] : null;
+                $ints = array_filter($items, "is_int");
+                $flags = array_map("is_int", $items);',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => $issue->line_from . ':' . $issue->column_from . ' ' . $issue->type
+                . ': ' . $issue->message,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        );
+        sort($issues);
+
+        self::assertSame([
+            '11:34 MixedArgument: Argument 1 of array_filter cannot be array<never, never>|mixed, expecting array<array-key, mixed>',
+            '12:43 MixedArgument: Argument 2 of array_map cannot be array<never, never>|mixed, expecting array<array-key, mixed>',
+            '13:34 MixedArgument: Argument 1 of array_filter cannot be mixed, expecting array<array-key, mixed>',
+            '13:34 MixedArgument: Argument 1 of strlen cannot be mixed, expecting string',
+            '14:41 MixedArgument: Argument 1 of strlen cannot be mixed, expecting string',
+            '14:41 MixedArgument: Argument 2 of array_map cannot be mixed, expecting array<array-key, mixed>',
+            '15:34 NullArgument: Argument 1 of array_filter cannot be null, null value provided to parameter with type array<array-key, mixed>',
+            '16:41 NullArgument: Argument 2 of array_map cannot be null, null value provided to parameter with type array<array-key, mixed>',
+            '17:34 InvalidArgument: Argument 1 of array_filter expects array<array-key, mixed>, but int provided',
+            '18:41 InvalidArgument: Argument 2 of array_map expects array<array-key, mixed>, but int provided',
+            '19:34 PossiblyNullArgument: Argument 1 of array_filter cannot be null, possibly null value provided',
+            '20:41 PossiblyNullArgument: Argument 2 of array_map cannot be null, possibly null value provided',
+            '21:34 PossiblyNullArgument: Argument 1 of array_filter cannot be null, possibly null value provided',
+            '22:34 PossiblyNullArgument: Argument 1 of array_filter cannot be null, possibly null value provided',
+            '22:42 DocblockTypeContradiction: Docblock-defined type string for an item of $names is never int',
+            '23:31 RedundantConditionGivenDocblockType: Docblock-defined type string for an item of $names is always string',
+            '23:44 PossiblyNullArgument: Argument 2 of array_map cannot be null, possibly null value provided',
+            '27:38 PossiblyNullArgument: Argument 1 of array_filter cannot be null, possibly null value provided',
+            '28:46 PossiblyNullArgument: Argument 2 of array_map cannot be null, possibly null value provided',
+        ], $issues);
+        self::assertSame('array<int<0, 1>, 1>', $context->vars_in_scope['$ints']->getId());
+        self::assertStringNotContainsString('__fake_', implode(' ', array_keys($context->vars_in_scope)));
     }
 
     public function testSortFlagsAreCheckedWithoutReadingTheDeprecatedLocaleStringConstant(): void
@@ -2847,7 +2922,7 @@ final class ArrayFunctionCallTest extends TestCase
             ],
             'arrayFilterMixed' => [
                 'code' => '<?php
-                    /** @psalm-suppress UndefinedGlobalVariable, MixedArgument, MixedArrayAccess */
+                    /** @psalm-suppress UndefinedGlobalVariable, MixedArgument */
                     $x = array_filter($foo, "is_string");',
                 'assertions' => [
                     '$x' => 'array<array-key, string>',
@@ -3218,52 +3293,6 @@ final class ArrayFunctionCallTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
-            'arrayFilterAndArrayMapReportAMixedArrayAsArgumentOnly' => [
-                'code' => '<?php
-                    /** @param array<string, mixed> $p */
-                    function f(array $p): int {
-                        return count(array_filter($p["x"] ?? [], is_array(...)))
-                            + count(array_filter($p["x"] ?? [], "is_array"))
-                            + count(array_filter($p["x"], "is_array"))
-                            + count(array_map("is_array", $p["x"] ?? []))
-                            + count(array_map("is_array", $p["x"]));
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['MixedArgument'],
-                'php_version' => '8.1',
-            ],
-            'arrayFilterAndArrayMapReportANullableArrayAsArgumentOnly' => [
-                'code' => '<?php
-                    /** @return ?array<int, int|string> */
-                    function items(): ?array { return null; }
-
-                    /** @param ?array<int, int|string> $items */
-                    function f(?array $items): int {
-                        return count(array_filter(items(), "is_int"))
-                            + count(array_filter($items, "is_int"))
-                            + count(array_map("is_int", items()))
-                            + count(array_map("is_int", $items));
-                    }
-
-                    $none = null;
-                    array_map("strlen", $none);
-                    array_filter($none, "strlen");',
-                'assertions' => [],
-                'ignored_issues' => ['NullArgument', 'PossiblyNullArgument'],
-            ],
-            'arrayFilterAndArrayMapReportAValueThatIsNotAnArrayAsArgumentOnly' => [
-                'code' => '<?php
-                    /** @param list<int|string>|int $maybe */
-                    function f(array|int $maybe, int $never): int {
-                        return count(array_filter($maybe, "is_int"))
-                            + count(array_map("is_int", $maybe))
-                            + count(array_filter($never, "is_int"))
-                            + count(array_map("is_int", $never));
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['InvalidArgument', 'PossiblyInvalidArgument'],
                 'php_version' => '8.0',
             ],
             'arrayFilterIgnoresAPossiblePredicateThatAcceptsNoValue' => [
@@ -12230,14 +12259,6 @@ final class ArrayFunctionCallTest extends TestCase
                     }
                     $a = array_filter(H::rows(), "is_array");',
                 'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:50 - Docblock-defined type array<string, mixed> for an item of H::rows() is always array',
-            ],
-            'arrayFilterNamesTheVariableHoldingTheArrayOfAnImpossiblePredicate' => [
-                'code' => '<?php
-                    /** @param list<string> $names */
-                    function f(array $names): array {
-                        return array_filter($names, "is_int");
-                    }',
-                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:53 - Docblock-defined type string for an item of $names is never int',
             ],
             'arrayFilterNamesTheArrayOfAMethodThatAlwaysHolds' => [
                 'code' => '<?php
