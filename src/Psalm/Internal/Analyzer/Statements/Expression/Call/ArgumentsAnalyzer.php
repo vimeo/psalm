@@ -25,6 +25,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -395,7 +396,8 @@ final class ArgumentsAnalyzer
                 ? self::getParamOfArg($function_params, $arg, $argument_offset)
                 : null;
             $takes_null = $param?->by_ref === true
-                && ($param->type === null || $param->type->hasMixed() || $param->type->isNullable());
+                && ($param->type === null || NullsafeChainState::canBeNull($param->type))
+                && ($param->signature_type === null || NullsafeChainState::canBeNull($param->signature_type));
 
             // another analysis of the call, as for another class using the trait, may call another method
             if ($arg->value->getAttribute(InstancePropertyFetchAnalyzer::REFERENCE_TO_NULL_ATTRIBUTE, false)

@@ -11215,6 +11215,45 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'uninitializedPropertyGivenByReferenceToATemplateParameter' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @var array<array-key, mixed> */
+                        private $out;
+                        /** @var list<string> */
+                        private $filled;
+                        /** @var list<string> */
+                        private $nullable;
+
+                        public function __construct() {
+                            exec("ls", $this->out);
+                            self::fill($this->filled);
+                            self::fillNullable($this->nullable);
+                        }
+
+                        public function count(): int {
+                            return count($this->out) + count($this->filled) + count($this->nullable);
+                        }
+
+                        /**
+                         * @template T as mixed
+                         * @param T $x
+                         * @param-out list<string> $x
+                         */
+                        private static function fill(&$x): void {
+                            $x = ["a"];
+                        }
+
+                        /**
+                         * @template T
+                         * @param T $x
+                         * @param-out list<string> $x
+                         */
+                        private static function fillNullable(?array &$x): void {
+                            $x = ["a"];
+                        }
+                    }',
+            ],
             'referenceToAnUninitializedPropertyWithANullableNativeType' => [
                 'code' => '<?php
                     final class A {
@@ -18748,6 +18787,66 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UninitializedProperty',
+            ],
+            'uninitializedPropertyGivenByReferenceToATemplateParameterThatRefusesNull' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @var array<int, int> */
+                        private $filled;
+
+                        public function __construct() {
+                            self::fill($this->filled);
+                        }
+
+                        /**
+                         * @template T as array
+                         * @param T $x
+                         * @param-out array<int, int> $x
+                         */
+                        private static function fill(&$x): void {
+                            $x = [1 => 1];
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
+            'uninitializedPropertyGivenByReferenceToAParameterWhoseNativeTypeRefusesNull' => [
+                'code' => '<?php
+                    final class Runner {
+                        /** @var array<int, int> */
+                        private $filled;
+
+                        public function __construct() {
+                            self::fill($this->filled);
+                        }
+
+                        /**
+                         * @param mixed $x
+                         * @param-out array<int, int> $x
+                         */
+                        private static function fill(array &$x): void {
+                            $x = [1 => 1];
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
+            'uninitializedPropertyGivenByReferenceToAClassTemplateThatIsNotNull' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Filler {
+                        /** @param T $x */
+                        public function fill(&$x): void {}
+                    }
+
+                    final class Runner {
+                        /** @var int */
+                        private $filled;
+
+                        /** @param Filler<int> $filler */
+                        public function __construct(Filler $filler) {
+                            $filler->fill($this->filled);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyAssignmentValue',
             ],
             'uninitializedPropertyUnpackedIntoAByReferenceParameter' => [
                 'code' => '<?php
