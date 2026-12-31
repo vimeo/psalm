@@ -299,9 +299,9 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'code' => '<?php
                 namespace Foo;
 
-                const PHP_VERSION = "9.0.0";
+                const PHP_VERSION = __DIR__;
 
-                function versions(string $operator): void {
+                function versions(): void {
                     $above_patch = version_compare(\PHP_VERSION, "8.2.0", ">") ? PHP_VERSION_ID : 80201;
                     $above_minor = version_compare(\PHP_VERSION, "8.2", ">") ? PHP_VERSION_ID : 80200;
                     $up_to_patch = version_compare(\PHP_VERSION, "8.2.0", "<=") ? PHP_VERSION_ID : 1;
@@ -316,11 +316,31 @@ final class NativeSymbolAvailabilityTest extends TestCase
                     /** @psalm-check-type-exact $named = int<80200, max> */
 
                     $extension = version_compare((string) phpversion("json"), "8.2.0", ">=") ? PHP_VERSION_ID : 1;
-                    $other_constant = version_compare(\Foo\PHP_VERSION, $operator, ">=") ? PHP_VERSION_ID : 1;
+                    $other_constant = version_compare(PHP_VERSION, "8.2.0", ">=") ? PHP_VERSION_ID : 1;
                     $release_candidate = version_compare(\PHP_VERSION, "8.2.0RC1", ">=") ? PHP_VERSION_ID : 1;
                     /** @psalm-check-type-exact $extension = int<1, max> */
                     /** @psalm-check-type-exact $other_constant = int<1, max> */
                     /** @psalm-check-type-exact $release_candidate = int<1, max> */
+                }
+
+                namespace Bar;
+
+                use const Foo\PHP_VERSION as FOO_VERSION;
+
+                function fallback(): void {
+                    $global = version_compare(PHP_VERSION, "8.2.0", ">=") ? PHP_VERSION_ID : 80200;
+                    $aliased = version_compare(FOO_VERSION, "8.2.0", ">=") ? PHP_VERSION_ID : 1;
+                    /** @psalm-check-type-exact $global = int<80200, max> */
+                    /** @psalm-check-type-exact $aliased = int<1, max> */
+                }
+
+                namespace Baz;
+
+                use const Foo\PHP_VERSION;
+
+                function imported(): void {
+                    $imported = version_compare(PHP_VERSION, "8.2.0", ">=") ? PHP_VERSION_ID : 1;
+                    /** @psalm-check-type-exact $imported = int<1, max> */
                 }
             ',
             'assertions' => [],
