@@ -1577,6 +1577,13 @@ final class SwitchCaseAnalyzer
         if (AssertionFinder::isBoolLiteral($switch_condition, true)) {
             // `||` and `elseif` don't give the variables their conditions assign the same types
             if ($context_before_cond === null || $switch_scope->cond_vars_in_scope !== []) {
+                // The case labels were already checked before the group narrowed their inputs.
+                $current = $fall_through_if;
+
+                do {
+                    $current->setAttribute('rechecksSwitchCaseCondition', true);
+                } while ($current = self::getInnerFallThroughIf($current->stmts));
+
                 return $case_stmts;
             }
 

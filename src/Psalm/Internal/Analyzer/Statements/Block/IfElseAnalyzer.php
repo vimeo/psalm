@@ -1358,15 +1358,27 @@ final class IfElseAnalyzer
     ): IfConditionalScope {
         $phantom_classes_before_cond = $context->phantom_classes;
 
-        $if_conditional_scope = IfConditionalAnalyzer::analyze(
-            $statements_analyzer,
-            $stmt->cond,
-            $context,
-            $codebase,
-            $if_scope,
-            $branch_point,
-            true,
-        );
+        $edits_before = $stmt->getAttribute('rechecksSwitchCaseCondition')
+            ? IssueBuffer::startDiscardedRecording(is_trial: true)
+            : null;
+        $used_suppressions = $edits_before === null ? [] : IssueBuffer::getUsedSuppressions();
+
+        try {
+            $if_conditional_scope = IfConditionalAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->cond,
+                $context,
+                $codebase,
+                $if_scope,
+                $branch_point,
+                true,
+            );
+        } finally {
+            if ($edits_before !== null) {
+                IssueBuffer::stopDiscardedRecording($edits_before);
+                IssueBuffer::restoreUsedSuppressions($used_suppressions);
+            }
+        }
 
         $context->phantom_classes = [
             ...$phantom_classes_before_cond,

@@ -4477,6 +4477,53 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'switchTrueCoalescingCaseConditionWithFallthrough' => [
+                'code' => '<?php
+                    /** @param array{k?: "a"|"b"} $a */
+                    function f(array $a): string {
+                        $r = "";
+                        switch (true) {
+                            case ($a["k"] ?? "") === "a":
+                                $r .= "1";
+                            case ($a["k"] ?? "") === "b":
+                                $r .= "2";
+                        }
+
+                        return $r;
+                    }',
+            ],
+            'switchTrueIssetCaseConditionWithFallthrough' => [
+                'code' => '<?php
+                    /** @param array{k?: "a"|"b"} $a */
+                    function f(array $a): string {
+                        $r = "";
+                        switch (true) {
+                            case isset($a["k"]) && $a["k"] === "a":
+                                $r .= "1";
+                            case isset($a["k"]) && $a["k"] === "b":
+                                $r .= "2";
+                        }
+
+                        return $r;
+                    }',
+            ],
+            'switchTrueMixedCaseConditionsAcrossTwoFallthroughs' => [
+                'code' => '<?php
+                    /** @param array{k?: "a"|"b"|"c"} $a */
+                    function f(array $a): string {
+                        $r = "";
+                        switch (true) {
+                            case ($a["k"] ?? "") === "a":
+                                $r .= $a["k"];
+                            case isset($a["k"]) && $a["k"] === "b":
+                                $r .= $a["k"];
+                            case ($a["k"] ?? "") === "c":
+                                $r .= "3";
+                        }
+
+                        return $r;
+                    }',
+            ],
             'aLongFallThroughGroupNarrowsToItsLabels' => [
                 'code' => '<?php
                     function f(string $s): string {
@@ -6455,6 +6502,40 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullReference',
+            ],
+            'switchTrueFallthroughStillReportsRedundantIssetInOriginalLabel' => [
+                'code' => '<?php
+                    /** @param array{k: "a"|"b"} $a */
+                    function f(array $a): string {
+                        $r = "";
+                        switch (true) {
+                            case isset($a["k"]) && $a["k"] === "a":
+                                $r .= "1";
+                            case $a["k"] === "b":
+                                $r .= "2";
+                        }
+
+                        return $r;
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
+            ],
+            'switchTrueFallthroughStillReportsRedundantIssetInCaseBody' => [
+                'code' => '<?php
+                    /** @param array{k?: "a"|"b"} $a */
+                    function f(array $a): string {
+                        $r = "";
+                        switch (true) {
+                            case ($a["k"] ?? "") === "a":
+                                if (isset($a["k"])) {
+                                    $r .= "1";
+                                }
+                            case ($a["k"] ?? "") === "b":
+                                $r .= "2";
+                        }
+
+                        return $r;
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37',
             ],
             'bodyReachedThroughAFallThroughIsNotNarrowedByTheCaseBeforeIt' => [
                 'code' => '<?php
