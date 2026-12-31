@@ -423,6 +423,7 @@ class Reconciler
 
             $has_object_array_access = false;
             $object_offset_type = null;
+            $has_only_dom_object_offsets = false;
 
             $offsets_are_set = false;
 
@@ -439,6 +440,7 @@ class Reconciler
                 $inside_loop,
                 $has_object_array_access,
                 $object_offset_type,
+                $has_only_dom_object_offsets,
                 $offsets_are_set,
                 $types_before_reconciling,
                 $statements_analyzer,
@@ -1098,6 +1100,7 @@ class Reconciler
 
                 $offset_possibly_unset = $has_inverted_isset && $array_value_type?->possibly_undefined;
 
+                // An isset() result may describe only the array part of a union.
                 if (str_ends_with($key, ']')
                     && !$has_empty
                     && self::adjustDisjointShapes(
@@ -1118,6 +1121,7 @@ class Reconciler
                             $negated,
                         ),
                         $narrow_item,
+                        result_includes_object_offsets: !$has_object_array_access,
                     )
                 ) {
                     // each shape took what the offset says of it
@@ -1135,6 +1139,7 @@ class Reconciler
                         !$has_isset && !$has_inverted_isset && self::mayHoldNull($array_value_type),
                         $codebase,
                         $narrow_item,
+                        result_includes_object_offsets: !$has_object_array_access,
                     );
                 } elseif ($key !== '$this'
                     && $is_real
@@ -1231,16 +1236,16 @@ class Reconciler
             if (!$has_object_array_access) {
                 $existing_types[$key] = $result_type;
             } elseif (!$did_type_exist) {
-                // the offset of an object isn't tracked: what a read of it gives is what its array alternatives give
-                // after isset() and what offsetGet() is declared to return
-                $offset_is_asserted_alone = true;
+                // A set property of a DOM item also shows that the offset exists.
+                $can_remember_object_offset = true;
 
                 foreach ($new_types as $new_key => $_) {
                     if (str_starts_with($new_key, $key . '[')
                         || str_starts_with($new_key, $key . '->')
                         || str_starts_with($new_key, $key . '::$')
                     ) {
-                        $offset_is_asserted_alone = false;
+                        $can_remember_object_offset = $has_only_dom_object_offsets
+                            && self::isAssertedSet($key, $old_new_types);
                         break;
                     }
                 }
@@ -1258,7 +1263,7 @@ class Reconciler
                     ),
                 ));
 
-                if ($offset_is_asserted_alone
+                if ($can_remember_object_offset
                     && $has_isset
                     && $value_checks === []
                     && !$has_inverted_isset
@@ -2691,6 +2696,7 @@ class Reconciler
         bool $inside_loop,
         bool &$has_object_array_access,
         ?Union &$object_offset_type,
+        bool &$has_only_dom_object_offsets,
         bool &$offsets_are_set,
         array $types_before_reconciling,
         ?StatementsAnalyzer $statements_analyzer = null,
@@ -2785,7 +2791,9 @@ class Reconciler
                     $new_base_type = null;
                     $has_object_part = false;
                     $has_array_part = false;
+                    $has_array_access_part = false;
                     $has_unknown_object_part = false;
+                    $has_object_offset_in_prefix = $has_object_array_access;
                     $object_value_type = null;
 
                     // a variable holding literals is one of those literals as a key
@@ -2898,25 +2906,45 @@ class Reconciler
                         } elseif ($existing_key_type_part instanceof TNamedObject
                             && ($has_isset || $has_inverted_isset || $has_inverted_key_exists)
                         ) {
-                            // an object that isn't known to be an ArrayAccess may not take the offset at all: nothing
-                            // is known of it, as the read of the offset has to find out
-                            if (!$existing_key_type_part->hasArrayAccessInterface($codebase)) {
+                            $dom_offset_type = $has_isset && !$has_inverted_isset && !$has_inverted_key_exists
+                                && $key_parts === []
+                                ? ArrayFetchAnalyzer::getDeclaredDomCollectionOffsetType(
+                                    $codebase,
+                                    $existing_key_type_part,
+                                )
+                                : null;
+
+                            // an object without a known offset may not take the key at all
+                            if ($dom_offset_type === null
+                                && !$existing_key_type_part->hasArrayAccessInterface($codebase)
+                            ) {
                                 $has_object_array_access = true;
 
                                 return null;
                             }
 
-                            // the object's offset is unknown, only its array alternatives are narrowed; for the
-                            // offset of a path that goes on, what the object gives has to be indexable as well
+                            if ($dom_offset_type === null) {
+                                $has_array_access_part = true;
+                            } elseif ($dom_offset_type->isNullable()) {
+                                // A missing DOM item makes isset() false.
+                                $non_null_types = self::withoutNull($dom_offset_type);
+                                $dom_offset_type = $non_null_types === []
+                                    ? Type::getNever()
+                                    : $dom_offset_type->setTypes($non_null_types);
+                            }
+
+                            // only the array alternatives are narrowed here; for a nested offset, the value the
+                            // object returns must be indexable too
                             $has_object_array_access = true;
                             $has_object_part = true;
 
                             if ($key_parts === []) {
-                                $declared_offset_type = ArrayFetchAnalyzer::getDeclaredOffsetGetType(
-                                    $codebase,
-                                    $existing_key_type_part,
-                                    $statements_analyzer,
-                                );
+                                $declared_offset_type = $dom_offset_type
+                                    ?? ArrayFetchAnalyzer::getDeclaredOffsetGetType(
+                                        $codebase,
+                                        $existing_key_type_part,
+                                        $statements_analyzer,
+                                    );
 
                                 $object_offset_type = Type::combineUnionTypes(
                                     $object_offset_type,
@@ -3059,6 +3087,10 @@ class Reconciler
                         );
                     }
 
+                    $has_only_dom_object_offsets = $object_offset_type !== null
+                        && !$has_array_access_part
+                        && !$has_object_offset_in_prefix;
+
                     // next to an object, only what an array (or a string) gives is known of the offset:
                     // `null` alone, from a `?Foo` or `Foo|false`, is not, nor is the empty array of `Foo|array{}`
                     if ($has_object_part
@@ -3067,7 +3099,9 @@ class Reconciler
                             || $new_base_type->isMixed()
                             || $has_unknown_object_part)
                     ) {
-                        return null;
+                        return !$has_array_part && !$has_array_access_part
+                            ? $object_offset_type?->setPossiblyUndefined(true)
+                            : null;
                     }
 
                     if ($object_value_type !== null) {
@@ -4504,6 +4538,7 @@ class Reconciler
         Codebase $codebase,
         Closure $missing_offset_passes,
         ?Closure $narrow_item = null,
+        bool $result_includes_object_offsets = true,
     ): bool {
         if (count($key_parts) < 4) {
             return false;
@@ -4600,7 +4635,9 @@ class Reconciler
             $shapes[] = $shape->setProperties($properties);
         }
 
-        $new_base_type = $base_type->getBuilder();
+        $new_base_type = (!$may_be_unset && $result_includes_object_offsets
+            ? self::narrowDomCollectionsByOffset($codebase, $base_type, $result_type)
+            : $base_type)->getBuilder();
         $new_base_type->removeType('array');
 
         if ($shapes !== []) {
@@ -4725,6 +4762,7 @@ class Reconciler
         bool $value_may_stand_for_a_missing_offset,
         Codebase $codebase,
         ?Closure $narrow_item = null,
+        bool $result_includes_object_offsets = true,
     ): void {
         $original_key_parts = $key_parts;
         array_pop($key_parts);
@@ -4734,6 +4772,20 @@ class Reconciler
         if ($array_key === null) {
             throw new UnexpectedValueException('Not expecting null array key');
         }
+
+        $base_key = implode('', $key_parts);
+
+        self::adjustDomCollectionOffsetType(
+            $key_parts,
+            $base_key,
+            $array_key,
+            $existing_types,
+            $changed_var_ids,
+            $result_type,
+            $codebase,
+            $result_includes_object_offsets,
+            $value_may_stand_for_a_missing_offset,
+        );
 
         $array_key_offsets = [];
         if (str_starts_with($array_key, '$')) {
@@ -4758,8 +4810,6 @@ class Reconciler
 
             $array_key_offsets []= $literal_offset;
         }
-
-        $base_key = implode('', $key_parts);
 
         $key_is_set = !$result_type->possibly_undefined && !$result_type->isNever();
         $last_list_offset_set = $value_may_stand_for_a_missing_offset
@@ -4949,6 +4999,48 @@ class Reconciler
     }
 
     /**
+     * A value assertion can narrow a DOM collection even when it says nothing about any one array key.
+     *
+     * @param string[] $key_parts
+     * @param array<string, Union> $existing_types
+     * @param array<string, bool> $changed_var_ids
+     */
+    private static function adjustDomCollectionOffsetType(
+        array $key_parts,
+        string $base_key,
+        string $array_key,
+        array &$existing_types,
+        array &$changed_var_ids,
+        Union $result_type,
+        Codebase $codebase,
+        bool $result_includes_object_offsets,
+        bool $value_may_stand_for_a_missing_offset,
+    ): void {
+        if (!$result_includes_object_offsets
+            || $value_may_stand_for_a_missing_offset
+            || !isset($existing_types[$base_key])
+        ) {
+            return;
+        }
+
+        $base_type = $existing_types[$base_key];
+        $narrowed_base_type = self::narrowDomCollectionsByOffset($codebase, $base_type, $result_type);
+
+        if ($narrowed_base_type !== $base_type) {
+            self::setTypeOfAdjustedArray(
+                $key_parts,
+                $base_key,
+                $array_key,
+                $existing_types,
+                $changed_var_ids,
+                $narrowed_base_type,
+                false,
+                $codebase,
+            );
+        }
+    }
+
+    /**
      * Gives an array the type it was narrowed to by its offset $array_key, in the array it is itself an offset of too
      *
      * @param  string[]              $base_key_parts
@@ -5036,6 +5128,7 @@ class Reconciler
             $value_may_stand_for_a_missing_offset,
             $codebase,
             $narrow_item,
+            result_includes_object_offsets: false,
         );
 
         if ($bound_changed_var_ids === []) {
@@ -5165,6 +5258,49 @@ class Reconciler
         }
 
         return $type_keys;
+    }
+
+    /**
+     * An offset-value assertion rules out a DOM collection if its declared item type cannot satisfy it.
+     */
+    private static function narrowDomCollectionsByOffset(
+        Codebase $codebase,
+        Union $type,
+        Union $offset_type,
+    ): Union {
+        if (!self::isSetAndNotNull($offset_type)) {
+            return $type;
+        }
+
+        $narrowed_type = null;
+
+        foreach ($type->getAtomicTypes() as $key => $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam) {
+                $bound = self::narrowDomCollectionsByOffset($codebase, $atomic_type->as, $offset_type);
+                if ($bound !== $atomic_type->as) {
+                    $narrowed_type ??= $type->getBuilder();
+                    $narrowed_type->removeType($key);
+                    if (!$bound->isNever()) {
+                        $narrowed_type->addType($atomic_type->replaceAs($bound));
+                    }
+                }
+            } elseif ($atomic_type instanceof TNamedObject
+                && ($declared_type = ArrayFetchAnalyzer::getDeclaredDomCollectionOffsetType(
+                    $codebase,
+                    $atomic_type,
+                )) !== null
+                && !UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $declared_type, $offset_type)
+            ) {
+                $narrowed_type ??= $type->getBuilder();
+                $narrowed_type->removeType($key);
+            }
+        }
+
+        if ($narrowed_type === null) {
+            return $type;
+        }
+
+        return $narrowed_type->isUnionEmpty() ? Type::getNever() : $narrowed_type->freeze();
     }
 
     /**

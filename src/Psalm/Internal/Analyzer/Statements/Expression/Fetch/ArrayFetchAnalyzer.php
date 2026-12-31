@@ -3485,7 +3485,27 @@ final class ArrayFetchAnalyzer
         TNamedObject $type,
         ?StatementsAnalyzer $statements_analyzer = null,
     ): ?Union {
-        $get_method_id = new MethodIdentifier($type->value, 'offsetget');
+        return self::getDeclaredOffsetMethodType($codebase, $type, 'offsetget', $statements_analyzer);
+    }
+
+    /**
+     * DOM collections declare the same item type for positional and named reads.
+     */
+    public static function getDeclaredDomCollectionOffsetType(Codebase $codebase, TNamedObject $type): ?Union
+    {
+        $accessor = $type->getDomCollectionOffsetAccessor();
+
+        return $accessor === null ? null : self::getDeclaredOffsetMethodType($codebase, $accessor['type'], 'item');
+    }
+
+    /** @param lowercase-string $method */
+    private static function getDeclaredOffsetMethodType(
+        Codebase $codebase,
+        TNamedObject $type,
+        string $method,
+        ?StatementsAnalyzer $statements_analyzer = null,
+    ): ?Union {
+        $get_method_id = new MethodIdentifier($type->value, $method);
 
         if (!$codebase->methods->methodExists($codebase, $get_method_id)) {
             return null;
@@ -3507,7 +3527,7 @@ final class ArrayFetchAnalyzer
             $codebase,
             $codebase->methods->getClassLikeStorageForMethod($get_method_id),
             $codebase->classlike_storage_provider->get($type->value),
-            'offsetget',
+            $method,
             $type,
         );
 
@@ -3540,35 +3560,15 @@ final class ArrayFetchAnalyzer
      */
     public static function isIndexableObject(Codebase $codebase, TNamedObject $type, bool $is_read): bool
     {
-        return array_any(
+        return ($is_read && $type->getDomCollectionOffsetAccessor() !== null) || array_any(
             [$type, ...$type->extra_types],
             static fn(Atomic $part): bool => !$part instanceof TNamedObject
                 || !$codebase->classOrInterfaceOrEnumExists($part->value)
                 || in_array(strtolower($part->value), ['arrayaccess', 'simplexmlelement'], true)
-                || ($is_read && self::getDomCollectionOffsetMethod(strtolower($part->value), null) !== null)
                 || $codebase->classExtendsOrImplements($part->value, 'ArrayAccess')
                 || $codebase->classExtendsOrImplements($part->value, 'SimpleXMLElement')
                 || $codebase->interfaceExtends($part->value, 'ArrayAccess'),
         );
-    }
-
-    /**
-     * The method that reads an offset of a DOM collection: these classes don't implement ArrayAccess, but PHP reads
-     * their offsets, by position or, for a map, by name
-     *
-     * @param lowercase-string $class_name_lc
-     * @psalm-pure
-     */
-    private static function getDomCollectionOffsetMethod(string $class_name_lc, ?Union $offset_type): ?string
-    {
-        $by_name = $offset_type !== null && $offset_type->isString();
-
-        return match ($class_name_lc) {
-            'domnodelist', 'dom\\nodelist' => 'item',
-            'domnamednodemap', 'dom\\namednodemap', 'dom\\dtdnamednodemap' => $by_name ? 'getNamedItem' : 'item',
-            'dom\\htmlcollection' => $by_name ? 'namedItem' : 'item',
-            default => null,
-        };
     }
 
     /**
@@ -3661,7 +3661,7 @@ final class ArrayFetchAnalyzer
         }
 
         $dim_type = $stmt->dim ? $statements_analyzer->node_data->getType($stmt->dim) : null;
-        $dom_method = self::getDomCollectionOffsetMethod(strtolower($type->value), $dim_type);
+        $dom_method = $type->getDomCollectionOffsetAccessor($dim_type?->isString() ?? false)['method'] ?? null;
 
         $suppressions = [
             'PossiblyInvalidMethodCall' => 'PossiblyInvalidMethodCall',
