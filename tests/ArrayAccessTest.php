@@ -3632,6 +3632,37 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'nestedOffsetOfAResourceBundleIsReadWithADefault' => [
+                'code' => '<?php
+                    function read(ResourceBundle $bundle): mixed {
+                        return $bundle["Currencies"]["USD"] ?? null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'offsetOfAResourceBundleComparedToNullIsNotNull' => [
+                'code' => '<?php
+                    function show(ResourceBundle|array|int|string $item): void {}
+                    function read(ResourceBundle $bundle): void {
+                        if (($bundle["Currencies"] ?? null) !== null) {
+                            show($bundle["Currencies"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'issetOfAnOffsetOfAResourceBundleImplementingArrayAccess' => [
+                'code' => '<?php
+                    /** @param ResourceBundle&ArrayAccess<string, int> $bundle */
+                    function has(ResourceBundle $bundle): bool {
+                        return isset($bundle["a"]) && !empty($bundle["b"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'coalesceOfAnOffsetOfATemplateBoundedByAnObjectAndAShape' => [
                 'code' => '<?php
                     /**
@@ -8529,6 +8560,17 @@ final class ArrayAccessTest extends TestCase
             'issetOfAnOffsetOfAResourceBundleOrArrayIsPossiblyInvalid' => [
                 'code' => '<?php
                     function b(ResourceBundle|array $bundle): bool { return isset($bundle["a"]); }',
+                'error_message' => 'PossiblyInvalidArrayAccess',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'issetOfAnOffsetOfATemplateOfResourceBundleOrArrayIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ResourceBundle|array<string, int>
+                     * @param T $bundle
+                     */
+                    function b($bundle): bool { return isset($bundle["a"]); }',
                 'error_message' => 'PossiblyInvalidArrayAccess',
                 'error_levels' => [],
                 'php_version' => '8.4',

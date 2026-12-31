@@ -3489,13 +3489,15 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * DOM collections declare the same item type for positional and named reads.
+     * DOM collections and ResourceBundle declare the same item type for positional and named reads.
      */
-    public static function getDeclaredDomCollectionOffsetType(Codebase $codebase, TNamedObject $type): ?Union
+    public static function getDeclaredNativeOffsetType(Codebase $codebase, TNamedObject $type): ?Union
     {
         $accessor = $type->getNativeOffsetAccessor();
 
-        return $accessor === null ? null : self::getDeclaredOffsetMethodType($codebase, $accessor['type'], 'item');
+        return $accessor === null
+            ? null
+            : self::getDeclaredOffsetMethodType($codebase, $accessor['type'], strtolower($accessor['method']));
     }
 
     /** @param lowercase-string $method */
@@ -3668,17 +3670,23 @@ final class ArrayFetchAnalyzer
             && $context->isset_root_id === spl_object_id($stmt)
             && $stmt->getAttribute(CoalesceAnalyzer::COALESCED_READ_ATTRIBUTE) !== true
         ) {
-            $message = 'isset() and empty() throw for an offset of a ' . $type->value . ', which can only be read';
-            $code_location = new CodeLocation($statements_analyzer, $stmt);
+            if (!$type->hasArrayAccessInterface($codebase)) {
+                $message = 'isset() and empty() throw for an offset of a ResourceBundle, which can only be read';
+                $code_location = new CodeLocation($statements_analyzer, $stmt);
+                $var_type = $statements_analyzer->node_data->getType($stmt->var) ?? new Union([$type]);
 
-            IssueBuffer::maybeAdd(
-                $statements_analyzer->node_data->getType($stmt->var)?->isSingle() ?? true
-                    ? new InvalidArrayAccess($message, $code_location)
-                    : new PossiblyInvalidArrayAccess($message, $code_location),
-                $statements_analyzer->getSuppressedIssues(),
-            );
+                IssueBuffer::maybeAdd(
+                    self::replaceTemplatesWithBounds($var_type)->isSingleAtomic()
+                        ? new InvalidArrayAccess($message, $code_location)
+                        : new PossiblyInvalidArrayAccess($message, $code_location),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
 
-            return Type::getMixed();
+                return Type::getMixed();
+            }
+
+            // a child class that implements ArrayAccess is read natively, but isset() calls its offsetExists()
+            $native_method = null;
         }
 
         $suppressions = [
