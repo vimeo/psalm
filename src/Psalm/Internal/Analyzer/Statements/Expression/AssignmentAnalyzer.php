@@ -3520,7 +3520,28 @@ final class AssignmentAnalyzer
      */
     private static function isDestructurableObject(Codebase $codebase, Atomic $type): bool
     {
-        return $type instanceof TNamedObject && ArrayFetchAnalyzer::isIndexableObject($codebase, $type, true);
+        if (!$type instanceof TNamedObject) {
+            return false;
+        }
+
+        // a template the object is intersected with is destructured as what bounds it
+        $extra_types = [];
+
+        foreach ($type->extra_types as $key => $extra_type) {
+            if (!$extra_type instanceof TTemplateParam) {
+                $extra_types[$key] = $extra_type;
+
+                continue;
+            }
+
+            foreach ($extra_type->as->getAtomicTypes() as $bound) {
+                if ($bound instanceof TNamedObject && ArrayFetchAnalyzer::isIndexableObject($codebase, $bound, true)) {
+                    return true;
+                }
+            }
+        }
+
+        return ArrayFetchAnalyzer::isIndexableObject($codebase, $type->setIntersectionTypes($extra_types), true);
     }
 
     private static function hasDestructurableObject(Codebase $codebase, Union $type): bool
@@ -3560,8 +3581,19 @@ final class AssignmentAnalyzer
 
         $array_access_value_type = null;
 
-        // of the part of an intersection that has offsetGet()
+        $parts = [];
+
+        // a template of an intersection gives what its bound gives
         foreach ([$atomic_type, ...$atomic_type->getIntersectionTypes()] as $part) {
+            if ($part instanceof TTemplateParam) {
+                array_push($parts, ...array_values($part->as->getAtomicTypes()));
+            } else {
+                $parts[] = $part;
+            }
+        }
+
+        // of the part of an intersection that has offsetGet()
+        foreach ($parts as $part) {
             if (!$part instanceof TNamedObject) {
                 continue;
             }

@@ -6025,6 +6025,17 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'destructureAnIterableIntersectedWithATemplateOfAnArrayAccess' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ArrayAccess<int, string>
+                     * @param iterable<int, string>&T $value
+                     */
+                    function first($value): ?string {
+                        [$first] = $value;
+                        return $first;
+                    }',
+            ],
             'destructureAnObjectOfAnUnknownClassAsItsOffsetIsRead' => [
                 'code' => '<?php
                     /** @psalm-suppress UndefinedClass */
