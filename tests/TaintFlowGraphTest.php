@@ -1494,6 +1494,35 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * The nodes added while a file is analysed, by it or by a file it includes, don't keep their locations past its end
+     */
+    public function testNodesAreEncodedAtTheEndOfTheirFile(): void
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $location = new Raw('$a = 1;', $file_path, 'somefile.php', 0, 4);
+        $a = DataFlowNode::getForAssignment('$a', $location);
+        $b = DataFlowNode::getForAssignment('$b', $location);
+        $c = DataFlowNode::getForAssignment('$c', $location);
+
+        $graph = new TaintFlowGraph();
+        $outer_paths = $graph->startFile('a.php');
+        $graph->addNode($a);
+        $graph->addNode($b);
+        $included_outer_paths = $graph->startFile('b.php');
+        $graph->addNode($b);
+        $graph->endFile($included_outer_paths);
+        $graph->addNode($a);
+        $graph->addNode($c);
+        $graph->addSink($c);
+        $graph->endFile($outer_paths);
+
+        /** @var array<string, string|DataFlowNode> $nodes */
+        $nodes = (new ReflectionProperty(TaintFlowGraph::class, 'nodes'))->getValue($graph);
+        $this->assertSame([$a->id, $b->id, $c->id], array_keys($nodes));
+        $this->assertContainsOnlyString($nodes);
+    }
+
+    /**
      * A path `=` without taints doesn't have to be added again, unless another path has replaced it since
      */
     public function testPlainPathsAreMissingOnceAnotherPathReplacesOne(): void
