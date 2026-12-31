@@ -155,8 +155,6 @@ final class NewConfig
             },
         );
 
-        // elements added through DOM without a namespace get that of the config when they are read again
-        $psalmXml = new SimpleXMLElement((string) $psalmXml->asXML());
         $guard->removeOtherPaths($psalmXml);
 
         return $psalmXml->asXML() === $before ? null : self::format($psalmXml);
