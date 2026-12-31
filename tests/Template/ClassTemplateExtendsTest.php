@@ -1867,6 +1867,31 @@ final class ClassTemplateExtendsTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'traitMethodImplementingATemplatedInterfaceMethodTakesTheBoundsOfItsTemplates' => [
+                'code' => '<?php
+                    /** @template TArray of array */
+                    interface Store {
+                        /**
+                         * @template K of key-of<TArray>
+                         * @param K $offset
+                         * @param TArray[K] $value
+                         */
+                        public function set($offset, $value): void;
+                    }
+
+                    trait SetsAny {
+                        /**
+                         * @param "id"|"n" $offset
+                         * @param string|int $value
+                         */
+                        public function set($offset, $value): void {}
+                    }
+
+                    /** @implements Store<array{id: string, n: int}> */
+                    final class Node implements Store {
+                        use SetsAny;
+                    }',
+            ],
             'traitMethodImplementingATemplatedInterfaceMethodTakesStatic' => [
                 'code' => '<?php
                     /** @template T */
@@ -3080,6 +3105,49 @@ final class ClassTemplateExtendsTest extends TestCase
 
                     (new C)->set("a", 1);
                     (new C)->set("b", "x");',
+            ],
+            'overrideTakesTheValuesAtAnOffsetOfATemplateOfTheMethod' => [
+                'code' => '<?php
+                    /** @template TArray of array */
+                    interface Store {
+                        /**
+                         * @template K of key-of<TArray>
+                         * @param K $offset
+                         * @param TArray[K] $value
+                         */
+                        public function set($offset, $value): void;
+                    }
+
+                    /** @implements Store<array{id: string, n: int}> */
+                    final class Widens implements Store {
+                        /**
+                         * @param "id"|"n" $offset
+                         * @param string|int $value
+                         */
+                        public function set($offset, $value): void {}
+                    }',
+            ],
+            'overrideTakesTheValuesAtAnOffsetBoundedByAnotherTemplateOfTheMethod' => [
+                'code' => '<?php
+                    /** @template TArray of array */
+                    interface Store {
+                        /**
+                         * @template K of key-of<TArray>
+                         * @template J of K
+                         * @param J $offset
+                         * @param TArray[J|"other"]|null $value
+                         */
+                        public function set($offset, $value): void;
+                    }
+
+                    /** @implements Store<array{id: string, n: int, other: float}> */
+                    final class Widens implements Store {
+                        /**
+                         * @param "id"|"n"|"other" $offset
+                         * @param string|int|float|null $value
+                         */
+                        public function set($offset, $value): void {}
+                    }',
             ],
             'inheritedClassStringOfAnIntersectionWithATemplateKeepsItsMembers' => [
                 'code' => '<?php
@@ -11011,6 +11079,55 @@ final class ClassTemplateExtendsTest extends TestCase
                 'error_message' => 'ImplementedParamTypeMismatch',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'traitMethodImplementingATemplatedInterfaceMethodWithAnotherBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Setter {
+                        /**
+                         * @template V of T
+                         * @param V $value
+                         */
+                        public function set($value): void;
+                    }
+
+                    /** @template T */
+                    trait Sets {
+                        /**
+                         * @template V of T
+                         * @param V $value
+                         */
+                        public function set($value): void {}
+                    }
+
+                    /** @implements Setter<int> */
+                    final class Node implements Setter {
+                        /** @use Sets<string> */
+                        use Sets;
+                    }',
+                'error_message' => 'ImplementedParamTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:45 - Argument 1 of Sets::set has wrong type \'string\', expecting \'int\' as defined by Setter::set',
+            ],
+            'overrideTakesOneOfTheValuesAtAnOffsetOfATemplateOfTheMethod' => [
+                'code' => '<?php
+                    /** @template TArray of array */
+                    interface Store {
+                        /**
+                         * @template K of key-of<TArray>
+                         * @param K $offset
+                         * @param TArray[K] $value
+                         */
+                        public function set($offset, $value): void;
+                    }
+
+                    /** @implements Store<array{id: string, n: int}> */
+                    final class Narrows implements Store {
+                        /**
+                         * @param "id"|"n" $offset
+                         * @param string $value
+                         */
+                        public function set($offset, $value): void {}
+                    }',
+                'error_message' => 'MoreSpecificImplementedParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:54 - Argument 2 of Narrows::set has the more specific type \'string\', expecting \'int|string\' as defined by Store::set',
             ],
             'extendsTagWithoutClass' => [
                 'code' => '<?php

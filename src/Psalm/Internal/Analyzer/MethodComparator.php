@@ -52,6 +52,7 @@ use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use ReflectionClass;
@@ -1850,6 +1851,14 @@ final class MethodComparator
             $guide_self_storage->parent_class,
         );
 
+        // before the templates of the classes, which the bounds may name
+        $implementer_method_storage_param_type = self::replaceFunctionTemplatesWithBounds(
+            $implementer_method_storage_param_type,
+        );
+        $guide_method_storage_param_type = self::replaceFunctionTemplatesWithBounds(
+            $guide_method_storage_param_type,
+        );
+
         $guide_class_name = $this->guide_classlike_storage->name;
 
         if ($this->implementer_classlike_storage->is_trait) {
@@ -1872,13 +1881,6 @@ final class MethodComparator
                 $this->implementer_called_class_name,
             );
         }
-
-        $implementer_method_storage_param_type = self::replaceFunctionTemplatesWithBounds(
-            $implementer_method_storage_param_type,
-        );
-        $guide_method_storage_param_type = self::replaceFunctionTemplatesWithBounds(
-            $guide_method_storage_param_type,
-        );
 
         self::transformTemplates(
             $this->codebase,
@@ -2553,8 +2555,8 @@ final class MethodComparator
 
     /**
      * The type with the templates of the method, including its purity templates at any depth
-     * (`Closure[_](): int`, `list<Closure[P](): int>`, `Traversable[_]<int, int>`), replaced by
-     * their bounds: the method accepts whatever they may be bound to.
+     * (`Closure[_](): int`, `list<Closure[P](): int>`, `Traversable[_]<int, int>`) and those in the
+     * offset of `T[K]`, replaced by their bounds: the method accepts whatever they may be bound to.
      */
     private static function replaceFunctionTemplatesWithBounds(Union $type): Union
     {
@@ -2570,6 +2572,15 @@ final class MethodComparator
                 foreach (self::replaceFunctionTemplatesWithBounds($t->as)->getAtomicTypes() as $as_t) {
                     $builder->addType($as_t);
                 }
+            } elseif ($t instanceof TTemplateIndexedAccess) {
+                $builder->removeType($k);
+                $builder->addType(new TTemplateIndexedAccess(
+                    $t->array_param_name,
+                    self::replaceFunctionTemplatesWithBounds($t->offset),
+                    $t->defining_class,
+                    $t->from_docblock,
+                    $t->as,
+                ));
             }
         }
 
