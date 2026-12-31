@@ -131,6 +131,7 @@ final class Creator
 
     /**
      * @param array<IssueData>  $issues
+     * @return int<1, 8>
      * @psalm-mutation-free
      */
     public static function getLevel(array $issues, int $counted_types): int
