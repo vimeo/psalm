@@ -55,18 +55,21 @@ use Psalm\Type\Union;
 use UnitEnum;
 
 use function array_any;
+use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
+use function array_intersect_key;
+use function array_key_last;
 use function array_keys;
 use function array_merge;
 use function array_pop;
 use function array_replace_recursive;
-use function array_reverse;
 use function array_search;
 use function count;
 use function explode;
 use function implode;
 use function in_array;
+use function min;
 use function reset;
 use function serialize;
 use function spl_object_id;
@@ -197,8 +200,7 @@ final class Populator
 
         $all_file_storage = $this->file_storage_provider->getNew();
 
-        // Compute the declaring tables before populateFileStorage() expands
-        // required_file_paths, so the graph uses the direct edges only.
+        // before populateFileStorage() adds the indirect includes to required_file_paths
         $this->completeDeclaringTables($all_file_storage);
 
         foreach ($all_file_storage as $file_storage) {
@@ -2699,171 +2701,157 @@ final class Populator
     }
 
     /**
-     * Gives each file the functions and constants of every file it reaches, once.
-     *
-     * The graph uses the direct edges (unexpanded includes, and the files of the
-     * referenced class-likes and their traits). Strongly connected components are
-     * resolved in reverse topological order, so every table is complete before it
-     * is copied into another component, whatever the population order was.
+     * Gives each file the functions and constants of every file it reaches through includes and through the
+     * class-likes it references, whatever the order of the files.
      *
      * @param array<string, FileStorage> $file_storages
      */
     private function completeDeclaringTables(array $file_storages): void
     {
-        $edges = [];
-        $reverse_edges = [];
-        $own_functions = [];
-        $own_constants = [];
+        $indexes = [];
+        $open = [];
+        $functions = [];
+        $constants = [];
 
-        $pending = [];
-        foreach ($file_storages as $storage) {
-            $pending[strtolower($storage->file_path)] = true;
-        }
-
-        while ($pending !== []) {
-            $batch = $pending;
-            $pending = [];
-
-            foreach (array_keys($batch) as $node) {
-                if (isset($edges[$node])) {
-                    continue;
-                }
-
-                $storage = $this->getFileStorageByPath($node);
-
-                if ($storage === null) {
-                    $edges[$node] = [];
-                    $own_functions[$node] = [];
-                    $own_constants[$node] = [];
-                    continue;
-                }
-
-                $own_functions[$node] = $storage->declaring_function_ids;
-                $own_constants[$node] = $storage->declaring_constants;
-
-                $successors = [];
-                foreach ($storage->required_file_paths as $included_file_path => $_) {
-                    $successors[$included_file_path] = true;
-                }
-
-                foreach ($this->getReferencedClassLikeFilePaths($storage) as $classlike_file_path => $_) {
-                    $successors[$classlike_file_path] = true;
-                }
-
-                $edges[$node] = $successors;
-
-                foreach (array_keys($successors) as $successor) {
-                    $reverse_edges[$successor][$node] = true;
-                    if (!isset($edges[$successor])) {
-                        $pending[$successor] = true;
-                    }
-                }
+        foreach ($file_storages as $path => $storage) {
+            if (!isset($indexes[$path])) {
+                $this->completeDeclaringTablesFrom($path, $storage, $indexes, $open, $functions, $constants);
             }
         }
 
-        // Pass 1: finishing order of a DFS on the direct-edge graph
-        $visited = [];
-        $finish_order = [];
-        foreach (array_keys($edges) as $start) {
-            if (isset($visited[$start])) {
-                continue;
-            }
-
-            $stack = [[$start, false]];
-            while ($stack !== []) {
-                [$node, $expanded] = array_pop($stack);
-                if ($expanded) {
-                    $finish_order[] = $node;
-                    continue;
-                }
-
-                if (isset($visited[$node])) {
-                    continue;
-                }
-
-                $visited[$node] = true;
-                $stack[] = [$node, true];
-
-                foreach (array_keys($edges[$node]) as $successor) {
-                    if (!isset($visited[$successor])) {
-                        $stack[] = [$successor, false];
-                    }
-                }
-            }
-        }
-
-        // Pass 2: components in topological order of the condensation graph
-        $component_of = [];
-        $components = [];
-        foreach (array_reverse($finish_order) as $start) {
-            if (isset($component_of[$start])) {
-                continue;
-            }
-
-            $component = count($components);
-            $members = [];
-            $stack = [$start];
-            $component_of[$start] = $component;
-
-            while ($stack !== []) {
-                $node = array_pop($stack);
-                $members[] = $node;
-
-                foreach (array_keys($reverse_edges[$node] ?? []) as $predecessor) {
-                    if (!isset($component_of[$predecessor])) {
-                        $component_of[$predecessor] = $component;
-                        $stack[] = $predecessor;
-                    }
-                }
-            }
-
-            $components[$component] = $members;
-        }
-
-        // Pass 3: each component gets its own declarations plus the finished
-        // tables of the components it reaches
-        $completed_functions = [];
-        $completed_constants = [];
-        foreach (array_reverse($components, true) as $component => $members) {
-            $functions = [];
-            $constants = [];
-
-            foreach ($members as $node) {
-                $functions += $own_functions[$node];
-                $constants += $own_constants[$node];
-            }
-
-            foreach ($members as $node) {
-                foreach (array_keys($edges[$node]) as $successor) {
-                    $successor_component = $component_of[$successor];
-                    if ($successor_component === $component) {
-                        continue;
-                    }
-
-                    $functions += $completed_functions[$successor_component];
-                    $constants += $completed_constants[$successor_component];
-                }
-            }
-
-            $completed_functions[$component] = $functions;
-            $completed_constants[$component] = $constants;
-        }
-
-        foreach ($file_storages as $storage) {
-            $component = $component_of[strtolower($storage->file_path)];
-            $storage->declaring_function_ids += $completed_functions[$component];
-            $storage->declaring_constants += $completed_constants[$component];
+        // written last: until then, a storage has to tell what its own file declares
+        foreach ($file_storages as $path => $storage) {
+            $storage->declaring_function_ids = $functions[$path];
+            $storage->declaring_constants = $constants[$path];
         }
     }
 
     /**
-     * The files of the class-likes the file references and of the traits they use
+     * Tarjan's strongly connected components algorithm: the files that reach each other are completed together,
+     * after all the other files they reach.
      *
-     * @return array<lowercase-string, true>
+     * @param array<string, int> $indexes the rank of each visited file
+     * @param array<string, array{FileStorage, array<string, FileStorage>}> $open the visited files that are not
+     *        completed yet, with the files they reach directly
+     * @param array<string, array<string, string>> $functions the completed tables, by file
+     * @param array<string, array<string, string>> $constants the completed tables, by file
+     * @return int the lowest rank among the open files this one reaches
      */
-    private function getReferencedClassLikeFilePaths(FileStorage $storage): array
+    private function completeDeclaringTablesFrom(
+        string $path,
+        FileStorage $storage,
+        array &$indexes,
+        array &$open,
+        array &$functions,
+        array &$constants,
+    ): int {
+        $index = count($indexes);
+        $lowest = $index;
+        $indexes[$path] = $index;
+        $reached = $this->getDirectlyReachedFiles($storage);
+        $open[$path] = [$storage, $reached];
+
+        foreach ($reached as $next_path => $next_storage) {
+            if (!isset($indexes[$next_path])) {
+                $lowest = min($lowest, $this->completeDeclaringTablesFrom(
+                    $next_path,
+                    $next_storage,
+                    $indexes,
+                    $open,
+                    $functions,
+                    $constants,
+                ));
+            } elseif (isset($open[$next_path])) {
+                $lowest = min($lowest, $indexes[$next_path]);
+            }
+        }
+
+        if ($lowest !== $index) {
+            return $lowest;
+        }
+
+        $own_functions = [];
+        $own_constants = [];
+        $reached_by = [];
+
+        do {
+            $member_path = (string) array_key_last($open);
+            [$member_storage, $reached_by[$member_path]] = $open[$member_path];
+            unset($open[$member_path]);
+            $own_functions[$member_path] = $member_storage->declaring_function_ids;
+            $own_constants[$member_path] = $member_storage->declaring_constants;
+        } while ($member_path !== $path);
+
+        $functions += self::mergeDeclaringTables($own_functions, $reached_by, $functions);
+        $constants += self::mergeDeclaringTables($own_constants, $reached_by, $constants);
+
+        return $lowest;
+    }
+
+    /**
+     * Completes the tables of files that all reach each other. If several files declare the same name, each file
+     * gets the declaration it reaches in the fewest steps.
+     *
+     * @param array<string, array<string, string>> $tables what each of the files declares itself
+     * @param array<string, array<string, FileStorage>> $reached_by the files each of them reaches directly
+     * @param array<string, array<string, string>> $completed the tables of the files completed earlier
+     * @return array<string, array<string, string>>
+     * @psalm-pure
+     */
+    private static function mergeDeclaringTables(array $tables, array $reached_by, array $completed): array
     {
-        $file_paths = [];
+        $sources = $tables;
+        foreach ($reached_by as $reached) {
+            foreach ($reached as $next_path => $_) {
+                if (isset($completed[$next_path])) {
+                    $sources[$next_path] = $completed[$next_path];
+                }
+            }
+        }
+
+        $all = [];
+        $ambiguous = [];
+        foreach ($sources as $source) {
+            $ambiguous += array_diff_assoc(array_intersect_key($source, $all), $all);
+            $all += $source;
+        }
+
+        $nearest = [];
+        foreach ($sources as $path => $source) {
+            $nearest[$path] = array_intersect_key($source, $ambiguous);
+        }
+
+        // each round goes one step further
+        do {
+            $previous = $nearest;
+            foreach ($reached_by as $path => $reached) {
+                foreach ($reached as $next_path => $_) {
+                    $nearest[$path] += $previous[$next_path];
+                }
+            }
+        } while ($nearest !== $previous);
+
+        foreach ($tables as $path => $_) {
+            $tables[$path] = $nearest[$path] === [] ? $all : $nearest[$path] + $all;
+        }
+
+        return $tables;
+    }
+
+    /**
+     * The files it includes, then those of the class-likes it references and of the traits these use
+     *
+     * @return array<lowercase-string, FileStorage>
+     */
+    private function getDirectlyReachedFiles(FileStorage $storage): array
+    {
+        $reached = [];
+
+        foreach ($storage->required_file_paths as $file_path_lc => $_) {
+            if ($this->file_storage_provider->has($file_path_lc)) {
+                $reached[$file_path_lc] = $this->file_storage_provider->get($file_path_lc);
+            }
+        }
 
         foreach ($storage->referenced_classlikes as $fq_class_name) {
             try {
@@ -2872,37 +2860,25 @@ final class Populator
                 continue;
             }
 
-            $included_file_storage = $this->getFileStorageOf($classlike_storage);
-
-            if ($included_file_storage !== null) {
-                $file_paths[strtolower($included_file_storage->file_path)] = true;
-            }
-
+            $classlike_storages = [$classlike_storage];
             foreach ($classlike_storage->used_traits as $used_trait) {
                 try {
-                    $trait_storage = $this->classlike_storage_provider->get($used_trait);
+                    $classlike_storages[] = $this->classlike_storage_provider->get($used_trait);
                 } catch (InvalidArgumentException) {
                     continue;
                 }
+            }
 
-                $trait_file_storage = $this->getFileStorageOf($trait_storage);
+            foreach ($classlike_storages as $reached_classlike_storage) {
+                $file_storage = $this->getFileStorageOf($reached_classlike_storage);
 
-                if ($trait_file_storage !== null) {
-                    $file_paths[strtolower($trait_file_storage->file_path)] = true;
+                if ($file_storage !== null) {
+                    $reached[strtolower($file_storage->file_path)] = $file_storage;
                 }
             }
         }
 
-        return $file_paths;
-    }
-
-    private function getFileStorageByPath(string $file_path): ?FileStorage
-    {
-        try {
-            return $this->file_storage_provider->get($file_path);
-        } catch (InvalidArgumentException) {
-            return null;
-        }
+        return $reached;
     }
 
     /**

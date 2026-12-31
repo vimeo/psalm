@@ -224,6 +224,81 @@ final class CachedStorageTest extends TestCase
         }
     }
 
+    /**
+     * @param array<string, string> $files
+     * @param array<string, string> $expected the file whose shared() and SHARED each file uses
+     */
+    #[DataProvider('providerCyclesWithHomonyms')]
+    public function testFileOfACycleUsesTheNearestOfTheHomonyms(array $files, array $expected): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $paths = [];
+
+        foreach ($files as $name => $code) {
+            $this->file_provider->registerFile($directory . $name, $code);
+            $paths[$directory . $name] = $directory . $name;
+        }
+
+        $codebase->addFilesToAnalyze($paths);
+        $codebase->scanFiles();
+
+        foreach ($expected as $name => $declaring_name) {
+            $storage = $codebase->file_storage_provider->get($directory . $name);
+            self::assertEqualsIgnoringCase(
+                $directory . $declaring_name,
+                $storage->declaring_function_ids['shared'],
+                $name,
+            );
+            self::assertSame($directory . $declaring_name, $storage->declaring_constants['SHARED'], $name);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>, array<string, string>}>
+     * @psalm-pure
+     */
+    public static function providerCyclesWithHomonyms(): iterable
+    {
+        $helpers = [
+            'helpers_x.php' => '<?php function shared(): int { return 1; } const SHARED = 1;',
+            'helpers_y.php' => '<?php function shared(): string { return ""; } const SHARED = "";',
+        ];
+
+        foreach (['X.php', 'Z.php'] as $x) {
+            yield 'classes referencing each other, X in ' . $x => [
+                $helpers + [
+                    $x => '<?php require_once __DIR__ . "/helpers_x.php"; class X { public function with(Y $other): void {} }',
+                    'Y.php' => '<?php require_once __DIR__ . "/helpers_y.php"; class Y { public function with(X $other): void {} }',
+                ],
+                [$x => 'helpers_x.php', 'Y.php' => 'helpers_y.php'],
+            ];
+
+            yield 'files including each other, X in ' . $x => [
+                $helpers + [
+                    $x => '<?php require_once __DIR__ . "/Y.php"; require_once __DIR__ . "/helpers_x.php";',
+                    'Y.php' => '<?php require_once __DIR__ . "/' . $x . '"; require_once __DIR__ . "/helpers_y.php";',
+                ],
+                [$x => 'helpers_x.php', 'Y.php' => 'helpers_y.php'],
+            ];
+
+            yield 'helpers included by another file of the cycle, X in ' . $x => [
+                $helpers + [
+                    $x => '<?php require_once __DIR__ . "/load_x.php"; class X { public function with(Y $other): void {} }',
+                    'load_x.php' => '<?php require_once __DIR__ . "/helpers_x.php"; function load_x(X $x): void {}',
+                    'Y.php' => '<?php require_once __DIR__ . "/load_y.php"; class Y { public function with(X $other): void {} }',
+                    'load_y.php' => '<?php require_once __DIR__ . "/helpers_y.php"; function load_y(Y $y): void {}',
+                ],
+                [
+                    $x => 'helpers_x.php',
+                    'load_x.php' => 'helpers_x.php',
+                    'Y.php' => 'helpers_y.php',
+                    'load_y.php' => 'helpers_y.php',
+                ],
+            ];
+        }
+    }
+
     public function testReloadedIncluderDoesNotKeepTheOldFunctionsOfTheFileItIncludes(): void
     {
         $codebase = $this->project_analyzer->getCodebase();
@@ -244,6 +319,48 @@ final class CachedStorageTest extends TestCase
         $declared = array_keys($codebase->file_storage_provider->get($includer)->declaring_function_ids);
 
         self::assertSame(['bar'], $declared);
+    }
+
+    #[DataProvider('providerChangesRemovingAConstant')]
+    public function testConstantRemovedFromTheFileOfAReferencedClassIsUndefined(?string $new_code): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $declaring = (string) getcwd() . DIRECTORY_SEPARATOR . 'Declaring.php';
+        $user = (string) getcwd() . DIRECTORY_SEPARATOR . 'user.php';
+
+        $this->file_provider->registerFile($declaring, '<?php class Declaring {} const REMOVED = 1;');
+        $this->file_provider->registerFile($user, '<?php function f(Declaring $_d): void {} function g(): void { echo REMOVED; }');
+        $codebase->addFilesToAnalyze([$declaring => $declaring, $user => $user]);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        if ($new_code === null) {
+            $this->file_provider->deleteFile($declaring);
+            $codebase->invalidateInformationForFile($declaring);
+        } else {
+            $this->file_provider->registerFile($declaring, $new_code);
+        }
+
+        $codebase->reloadFiles($this->project_analyzer, [$declaring]);
+        $codebase->addFilesToAnalyze([$user => $user]);
+        $codebase->config->throw_exception = false;
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        self::assertContains(
+            'UndefinedConstant',
+            array_column(IssueBuffer::getIssuesDataForFile($user), 'type'),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{?string}>
+     * @psalm-pure
+     */
+    public static function providerChangesRemovingAConstant(): iterable
+    {
+        yield 'the constant is removed' => ['<?php class Declaring {}'];
+        yield 'the file is deleted' => [null];
     }
 
     public function testDeletedFileOpenInTheEditorIsNotScannedAgainAfterItIsClosed(): void

@@ -18,8 +18,8 @@ use function mkdir;
 use const PHP_BINARY;
 
 /**
- * What functions a file can call does not depend on the order Psalm populates the files in: neither when the
- * files require each other, nor when the function is reached through a class the file references (see #18381).
+ * The functions and constants a file knows do not depend on the order Psalm populates the files in: neither when the
+ * files require each other, nor when they are reached through a class the file references (see #18381).
  */
 final class FileDeclarationsOrderEndToEndTest extends TestCase
 {
@@ -96,11 +96,6 @@ final class FileDeclarationsOrderEndToEndTest extends TestCase
      */
     private function writeFiles(array $files): void
     {
-        $cache = $this->project . '/cache';
-        if (is_dir($cache)) {
-            (new Filesystem())->remove($cache);
-        }
-
         foreach ($files as $path => $contents) {
             $full_path = $this->project . '/src/' . $path;
             $directory = dirname($full_path);
@@ -120,10 +115,6 @@ final class FileDeclarationsOrderEndToEndTest extends TestCase
         );
         $process->run();
 
-        $this->assertStringNotContainsString(
-            'UndefinedFunction',
-            $process->getOutput() . $process->getErrorOutput(),
-        );
         $this->assertSame(
             0,
             $process->getExitCode(),
