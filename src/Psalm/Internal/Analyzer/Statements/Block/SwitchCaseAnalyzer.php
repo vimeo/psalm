@@ -103,13 +103,10 @@ final class SwitchCaseAnalyzer
         Context $original_context,
         string $case_exit_type,
         array $case_actions,
-        bool $is_last,
+        bool $falls_through,
         SwitchScope $switch_scope,
     ): ?bool {
         self::checkCaseSeparator($statements_analyzer, $case);
-
-        $has_leaving_statements = ScopeAnalyzer::leavesScope($case_actions);
-        $falls_through = !$has_leaving_statements && !$is_last;
 
         $entry_context = $switch_scope->entry_context;
         $case_context = clone $entry_context;
