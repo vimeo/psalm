@@ -5997,6 +5997,46 @@ final class ArrayAccessTest extends TestCase
                         return $v;
                     }',
             ],
+            'destructureADomCollectionOrASimpleXmlElementGivesWhatTheirOffsetGives' => [
+                'code' => '<?php
+                    /** @param DOMNodeList<DOMNode> $nodes */
+                    function first(DOMNodeList $nodes): ?DOMNode {
+                        [$first] = $nodes;
+                        return $first;
+                    }
+
+                    /** @param DOMNamedNodeMap<DOMAttr> $attributes */
+                    function attribute(DOMNamedNodeMap $attributes): ?DOMAttr {
+                        ["x" => $x] = $attributes;
+                        return $x;
+                    }
+
+                    function element(SimpleXMLElement $element): ?SimpleXMLElement {
+                        [$first] = $element;
+                        return $first;
+                    }
+
+                    /** @param DOMNodeList<DOMNode>|list{int} $nodes */
+                    function firstOfEither($nodes): DOMNode|int|null {
+                        [$first] = $nodes;
+                        return $first;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'destructureAnObjectOfAnUnknownClassAsItsOffsetIsRead' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedClass */
+                    function unknownClassDestructuring(Vendor\Unknown $u): mixed {
+                        /** @psalm-suppress MixedAssignment */
+                        ["a" => $x] = $u;
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'destructureArrayAccessObjectGivesTheReturnTypeOfItsOffsetGet' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<string, int|string> */
