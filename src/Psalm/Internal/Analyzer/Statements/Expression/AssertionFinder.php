@@ -115,7 +115,6 @@ use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
-use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -138,8 +137,6 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTraitString;
 use Psalm\Type\Atomic\TTrue;
-use Psalm\Type\Atomic\TTypeAlias;
-use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -2360,9 +2357,7 @@ final class AssertionFinder
             $expanded = TypeExpander::expandAtomic($codebase, $rule_type, null, null, null);
 
             // see CallAnalyzer::getRulesAtCall()
-            if (($rule_type instanceof TTypeAlias || $rule_type instanceof TKeyOf || $rule_type instanceof TValueOf)
-                && (new Union($expanded))->hasMixed()
-            ) {
+            if (TypeExpander::isOfUnknownAlias($codebase, [$rule_type], new Union($expanded))) {
                 $rules[] = new Any();
                 continue;
             }

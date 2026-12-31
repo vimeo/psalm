@@ -2971,6 +2971,7 @@ final class TypeAnnotationTest extends TestCase
                      * @psalm-import-type Price from Prices
                      * @psalm-type Wrapped = Price
                      * @psalm-type Maybe = Price|array{amount: int}
+                     * @psalm-type Same<T> = T
                      */
                     final class Product {}
 
@@ -2993,7 +2994,14 @@ final class TypeAnnotationTest extends TestCase
                         public function key(): string {
                             return "amount";
                         }
-                    }',
+                    }
+
+                    /**
+                     * @psalm-import-type Price from Prices
+                     * @psalm-import-type Same from Product
+                     * @implements Box<key-of<Same<Price>>>
+                     */
+                    final class SameBox implements Box {}',
                 'assertions' => [],
                 'ignored_issues' => ['InvalidTypeImport'],
             ],

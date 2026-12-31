@@ -6697,6 +6697,22 @@ final class AnnotationTest extends TestCase
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36 - Untemplated key-of param int should be an array',
             ],
+            'keyOfImportedTypeAliasOfMixedIsInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type ANY=mixed
+                     */
+                    class Foo {}
+
+                    /**
+                     * @psalm-import-type ANY from Foo
+                     */
+                    class Bar {
+                        /** @param key-of<ANY> $key */
+                        public static function set($key): void {}
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36 - Untemplated key-of param mixed should be an array',
+            ],
             'valueOfImportedTypeAliasOfANonArrayIsInvalid' => [
                 'code' => '<?php
                     /**
