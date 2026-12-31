@@ -2190,12 +2190,6 @@ final class InstancePropertyAssignmentAnalyzer
                 $prop_name,
                 $context->self,
                 true,
-            ) ?? PropertyAccessAnalyzer::findInterfaceWithPluginProperty(
-                $statements_analyzer,
-                [$lhs_type_part, ...$intersection_types],
-                $prop_name,
-                $context,
-                true,
             );
 
             if ($declaring_part === null || !$codebase->classExists($declaring_part->value)) {
@@ -2236,7 +2230,15 @@ final class InstancePropertyAssignmentAnalyzer
                     return null;
                 }
 
-                if (IssueBuffer::accepts(
+                $declaring_part = PropertyAccessAnalyzer::findInterfaceWithPluginProperty(
+                    $statements_analyzer,
+                    [$lhs_type_part, ...$intersection_types],
+                    $prop_name,
+                    $context,
+                    true,
+                );
+
+                if ($declaring_part === null && IssueBuffer::accepts(
                     new NoInterfaceProperties(
                         'Interfaces cannot have properties',
                         new CodeLocation($statements_analyzer, $stmt),
@@ -2247,7 +2249,7 @@ final class InstancePropertyAssignmentAnalyzer
                     return null;
                 }
 
-                if (!$codebase->methodExists(
+                if ($declaring_part === null && !$codebase->methodExists(
                     new MethodIdentifier(
                         $fq_class_name,
                         '__set',

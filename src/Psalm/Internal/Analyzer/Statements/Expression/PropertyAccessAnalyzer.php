@@ -224,7 +224,8 @@ final class PropertyAccessAnalyzer
     }
 
     /**
-     * The first interface of an intersection that a plugin says has the property
+     * The first interface of an intersection that a plugin says has the property, of those that don't declare it: the
+     * hooks of a declared one tell the accesses it allows
      *
      * @param array<Atomic> $parts
      */
@@ -240,6 +241,7 @@ final class PropertyAccessAnalyzer
         foreach ($parts as $part) {
             if ($part instanceof TNamedObject
                 && $codebase->interfaceExists($part->value)
+                && !isset($codebase->classlike_storage_provider->get($part->value)->declaring_property_ids[$prop_name])
                 && $codebase->properties->isKnownToPlugin(
                     $part->value . '::$' . $prop_name,
                     !$is_write,

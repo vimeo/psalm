@@ -1332,6 +1332,14 @@ final class PluginTest extends DeferredAnalyzerTestCase
      */
     public static function providerPropertiesOnlyAPluginKnows(): array
     {
+        $documented = '/** @property int $typed */
+                class C {
+                    public function __get(string $name): mixed { return $name; }
+                    public function __set(string $name, mixed $value): void {}
+                }
+
+                ';
+
         return [
             'read of an unknown type' => [
                 'function f(Foo $foo): mixed { return $foo->untyped; }',
@@ -1418,6 +1426,52 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 [],
                 'InvalidPropertyAssignmentValue',
             ],
+            'invalid write of an interface after another write' => [
+                'function f(I $i): void { $i->typed = "a"; $i->typed = 5; }',
+                [],
+                'InvalidPropertyAssignmentValue',
+            ],
+            'read of an interface intersected with a class that documents the property' => [
+                $documented . 'function f(I&C $i): int { return $i->typed; }',
+            ],
+            'read of a class that documents the property intersected with an interface' => [
+                $documented . 'function f(C&I $i): int { return $i->typed; }',
+            ],
+            'invalid write of an interface intersected with a class that documents the property' => [
+                $documented . 'function f(I&C $i): void { $i->typed = "a"; }',
+                [],
+                'InvalidPropertyAssignmentValue',
+            ],
+            'invalid write of a class that documents the property intersected with an interface' => [
+                $documented . 'function f(C&I $i): void { $i->typed = "a"; }',
+                [],
+                'InvalidPropertyAssignmentValue',
+            ],
+            'read of an interface property declared with a set hook only' => [
+                'interface H { public string $typed { set; } }
+                function f(H $h): string { return $h->typed; }',
+                [],
+                'NoInterfaceProperties',
+            ],
+            'write of an interface property declared with a get hook only' => [
+                'interface H { public string $typed { get; } }
+                function f(H $h): void { $h->typed = "a"; }',
+                [],
+                'NoInterfaceProperties',
+            ],
+            'unset of an interface' => [
+                'function f(I $i): void { unset($i->typed); }',
+            ],
+            'unset of an interface only known for reads' => [
+                'function f(I $i): void { unset($i->readable); }',
+                [],
+                'NoInterfaceProperties',
+            ],
+            'unset through an interface only known for reads' => [
+                'function f(I $i): void { unset($i->readable->a); }',
+                [],
+                'InvalidPropertyFetch',
+            ],
             'write of an interface only known for reads' => [
                 'function f(I $i): void { echo $i->readable; $i->readable = "a"; }',
                 [],
@@ -1466,6 +1520,8 @@ final class PluginTest extends DeferredAnalyzerTestCase
             ),
         );
 
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
         // says nothing of the visibility
         $plugin = new class implements PropertyExistenceProviderInterface, PropertyTypeProviderInterface {
             /**
@@ -1474,7 +1530,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             #[Override]
             public static function getClassLikeNames(): array
             {
-                return ['Foo', 'Bar', 'I'];
+                return ['Foo', 'Bar', 'I', 'H'];
             }
 
             /**

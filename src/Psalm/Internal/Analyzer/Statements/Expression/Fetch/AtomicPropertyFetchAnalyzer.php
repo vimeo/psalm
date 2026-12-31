@@ -1739,12 +1739,6 @@ final class AtomicPropertyFetchAnalyzer
             $prop_name,
             $context->self,
             false,
-        ) ?? PropertyAccessAnalyzer::findInterfaceWithPluginProperty(
-            $statements_analyzer,
-            [$lhs_type_part, ...$intersection_types],
-            $prop_name,
-            $context,
-            $in_assignment,
         );
 
         if ($declaring_part !== null) {
@@ -1845,6 +1839,19 @@ final class AtomicPropertyFetchAnalyzer
 
         // a property that property_exists() found is there
         if ($property_var_id === null || !$context->hasFoundProperty($property_var_id)) {
+            $plugin_part = PropertyAccessAnalyzer::findInterfaceWithPluginProperty(
+                $statements_analyzer,
+                [$lhs_type_part, ...$intersection_types],
+                $prop_name,
+                $context,
+                $in_assignment
+                    || ($context->inside_unset && $stmt->getAttribute(UnsetAnalyzer::TARGET_ATTRIBUTE) === true),
+            );
+
+            if ($plugin_part !== null) {
+                return $plugin_part;
+            }
+
             IssueBuffer::maybeAdd(
                 new NoInterfaceProperties(
                     'Interfaces cannot have properties',
