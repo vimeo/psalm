@@ -44,6 +44,7 @@ use function explode;
 use function file_get_contents;
 use function function_exists;
 use function in_array;
+use function intdiv;
 use function interface_exists;
 use function is_array;
 use function ltrim;
@@ -54,6 +55,7 @@ use function strrpos;
 use function strtolower;
 use function substr;
 use function token_get_all;
+use function version_compare;
 
 use const T_CLASS;
 use const T_COMMENT;
@@ -494,6 +496,11 @@ final class ExpressionResolver
         }
 
         $function_name = $function->name->toLowerString();
+
+        if ($function_name === 'version_compare') {
+            return self::evaluateVersionCompare($codebase->analysis_php_version_id, $function);
+        }
+
         $kind = self::EXISTS_FUNCTION_KINDS[$function_name] ?? null;
 
         if ($kind === null && $function_name !== 'function_exists' && $function_name !== 'defined') {
@@ -558,6 +565,59 @@ final class ExpressionResolver
         // a native function the runtime has but the analysed PHP version does not, as
         // guarded by the polyfill of it
         return InternalCallMapHandler::getIntroducingPhpVersionId($reflection_function->getName()) === null;
+    }
+
+    /**
+     * The result of `version_compare(PHP_VERSION, '8.0', '>=')` for the analysed PHP version, null when it is unknown
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function evaluateVersionCompare(int $php_version_id, Expr\FuncCall $function): ?bool
+    {
+        if ($function->isPartialFunctionApplication()) {
+            return null;
+        }
+
+        $args = $function->getArgs();
+        if (count($args) !== 3) {
+            return null;
+        }
+
+        foreach ($args as $arg) {
+            if ($arg->name !== null || $arg->unpack) {
+                return null;
+            }
+        }
+
+        [$left, $right, $operator] = [$args[0]->value, $args[1]->value, $args[2]->value];
+        if (!$operator instanceof PhpParser\Node\Scalar\String_
+            || !in_array($operator->value, ['>=', 'ge', '>', 'gt', '<=', 'le', '<', 'lt'], true)
+        ) {
+            return null;
+        }
+
+        $version = intdiv($php_version_id, 10_000) . '.' . (intdiv($php_version_id, 100) % 100)
+            . '.' . ($php_version_id % 100);
+
+        return match (true) {
+            $right instanceof PhpParser\Node\Scalar\String_ && self::isPhpVersion($left) =>
+                version_compare($version, $right->value, $operator->value),
+            $left instanceof PhpParser\Node\Scalar\String_ && self::isPhpVersion($right) =>
+                version_compare($left->value, $version, $operator->value),
+            default => null,
+        };
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isPhpVersion(Expr $expr): bool
+    {
+        return ($expr instanceof ConstFetch && $expr->name->getParts() === ['PHP_VERSION'])
+            || ($expr instanceof Expr\FuncCall
+                && $expr->name instanceof PhpParser\Node\Name
+                && $expr->name->toLowerString() === 'phpversion'
+                && $expr->args === []);
     }
 
     /**
