@@ -1093,10 +1093,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         $fake_function_call = new VirtualFuncCall($stmt->var, $args, $stmt->getAttributes());
 
         FunctionCallAnalyzer::analyze($statements_analyzer, $fake_function_call, $context);
-
-        if ($fake_function_call->getAttribute(GlobalStateAnalyzer::ATTRIBUTE) === true) {
-            $stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
-        }
+        GlobalStateAnalyzer::forwardCall($fake_function_call, $stmt);
 
         return $statements_analyzer->node_data->getType($fake_function_call) ?? Type::getMixed();
     }

@@ -1984,10 +1984,7 @@ final class AtomicStaticCallAnalyzer
         }
 
         ReturnsThisAnalyzer::forwardReturnsThis($fake_method_call_expr, $stmt);
-
-        if ($fake_method_call_expr->getAttribute(GlobalStateAnalyzer::ATTRIBUTE) === true) {
-            $stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
-        }
+        GlobalStateAnalyzer::forwardCall($fake_method_call_expr, $stmt);
 
         $fake_method_call_type = $statements_analyzer->node_data->getType($fake_method_call_expr);
 
