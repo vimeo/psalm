@@ -347,8 +347,8 @@ final class Plugin implements PluginEntryPointInterface, PluginInitInterface
     #[Override]
     public function configureInit(SimpleXMLElement $psalmXml, string $projectDir): void
     {
-        if (!is_file($projectDir . '/artisan')) {
-            return; // not a Laravel project: change nothing
+        if (!$this->isLaravelProject($projectDir)) {
+            return; // change nothing
         }
 
         $psalmXml['findUnusedCode'] = 'false';
@@ -358,6 +358,11 @@ final class Plugin implements PluginEntryPointInterface, PluginInitInterface
         $directory['name'] = 'storage';
 
         echo "storage/ is not analyzed\n"; // shown to the user
+    }
+
+    private function isLaravelProject(string $projectDir): bool
+    {
+        return is_file($projectDir . '/artisan');
     }
 }
 ```
