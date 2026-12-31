@@ -2070,6 +2070,165 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => false,
             ],
+            'paramTypeFromATemplateOfTheCallingFunctionIsItsBound' => [
+                'input' => '<?php
+                    final class Logger {
+                        public function log($value): void {
+                            echo json_encode($value);
+                        }
+                    }
+
+                    /**
+                     * @template T of string|int
+                     * @param T $value
+                     * @return T
+                     */
+                    function tap(string|int $value): string|int {
+                        (new Logger())->log($value);
+
+                        return $value;
+                    }',
+                'output' => '<?php
+                    final class Logger {
+                        public function log(string|int $value): void {
+                            echo json_encode($value);
+                        }
+                    }
+
+                    /**
+                     * @template T of string|int
+                     * @param T $value
+                     * @return T
+                     */
+                    function tap(string|int $value): string|int {
+                        (new Logger())->log($value);
+
+                        return $value;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'paramTypeFromATemplateOfTheCallingFunctionIsItsBoundWithSafeTypes' => [
+                'input' => '<?php
+                    final class Logger {
+                        public function log($value): void {
+                            echo json_encode($value);
+                        }
+                    }
+
+                    /**
+                     * @template T of string|int
+                     * @param T $value
+                     * @return T
+                     */
+                    function tap(string|int $value): string|int {
+                        (new Logger())->log($value);
+
+                        return $value;
+                    }',
+                'output' => '<?php
+                    final class Logger {
+                        /**
+                         * @param int|string $value
+                         */
+                        public function log($value): void {
+                            echo json_encode($value);
+                        }
+                    }
+
+                    /**
+                     * @template T of string|int
+                     * @param T $value
+                     * @return T
+                     */
+                    function tap(string|int $value): string|int {
+                        (new Logger())->log($value);
+
+                        return $value;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+            ],
+            'paramTypeFromATemplateOfASubclassIsItsBound' => [
+                'input' => '<?php
+                    class Base {
+                        public function keep($v): void {}
+
+                        public function keepList($l): void {}
+                    }
+
+                    /**
+                     * @template T of int
+                     */
+                    final class Child extends Base {
+                        /** @param T $t */
+                        public function put(int $t): void {
+                            $this->keep($t);
+                            $this->keepList([$t]);
+                        }
+                    }',
+                'output' => '<?php
+                    class Base {
+                        public function keep(int $v): void {}
+
+                        /**
+                         * @param int[] $l
+                         *
+                         * @psalm-param list{int} $l
+                         */
+                        public function keepList(array $l): void {}
+                    }
+
+                    /**
+                     * @template T of int
+                     */
+                    final class Child extends Base {
+                        /** @param T $t */
+                        public function put(int $t): void {
+                            $this->keep($t);
+                            $this->keepList([$t]);
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
+            'paramTypeFromATemplateOfTheClassOfTheMethodStaysTheTemplate' => [
+                'input' => '<?php
+                    /**
+                     * @template T of object
+                     */
+                    final class Box {
+                        /** @param T $t */
+                        public function put(object $t): void {
+                            $this->set($t);
+                        }
+
+                        private function set($v): void {}
+                    }',
+                'output' => '<?php
+                    /**
+                     * @template T of object
+                     */
+                    final class Box {
+                        /** @param T $t */
+                        public function put(object $t): void {
+                            $this->set($t);
+                        }
+
+                        /**
+                         * @param object $v
+                         *
+                         * @psalm-param T $v
+                         */
+                        private function set($v): void {}
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
             'StaticParamForbidden' => [
                 'input' => '<?php
                     class A {

@@ -1353,6 +1353,23 @@ final class ArgumentAnalyzer
         return new TemplateResult($template_result->template_types, $types);
     }
 
+    /**
+     * A template of the caller, or of another class, means nothing in the method of $class: it is what its bound is.
+     * The templates of a callable type are its own.
+     */
+    private static function withoutForeignTemplates(Codebase $codebase, Union $type, string $class): Union
+    {
+        foreach ($type->getTemplateTypes() as $template_type) {
+            if ($template_type->defining_class !== CallableTemplates::OWNER
+                && strtolower($template_type->defining_class) !== strtolower($class)
+            ) {
+                return self::atBounds($codebase, $type);
+            }
+        }
+
+        return $type;
+    }
+
     private static function atBounds(Codebase $codebase, Union $type): Union
     {
         return TypeExpander::expandUnion(
@@ -1563,7 +1580,7 @@ final class ArgumentAnalyzer
                         $codebase,
                         $declaring_method_id,
                         $argument_offset,
-                        $input_type,
+                        self::withoutForeignTemplates($codebase, $input_type, $declaring_method_id->fq_class_name),
                     );
                 }
             }
