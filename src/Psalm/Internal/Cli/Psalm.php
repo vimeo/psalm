@@ -1821,7 +1821,10 @@ final class Psalm
         if ($flow_graph !== null && $dump_taint_graph !== null) {
             file_put_contents($dump_taint_graph, "digraph Taints {\n\t".
                 implode("\n\t", array_map(
-                    static fn(array $edges): string => '"'.implode('" -> "', $edges).'"',
+                    static fn(array $edges): string => '"'.implode('" -> "', array_map(
+                        static fn(string $id): string => (string) preg_replace('/@[0-9a-f]{16}(?=$|[# ])/', '', $id),
+                        $edges,
+                    )).'"',
                     $flow_graph->summarizeEdges(),
                 )) .
                 "\n}\n");

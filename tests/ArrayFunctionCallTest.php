@@ -2603,6 +2603,27 @@ final class ArrayFunctionCallTest extends TestCase
                     '$c===' => 'array<never, never>',
                 ],
             ],
+            'arrayMapPadsEmptyArrayForNamedFunction' => [
+                'code' => '<?php
+                    $empty = [];
+                    $others = [1, 2];
+                    $a = array_map("max", $empty, $others);',
+                'assertions' => [
+                    '$a===' => 'non-empty-list<1|2|null>',
+                ],
+            ],
+            'arrayMapPadsEmptyArrayForParameterByReference' => [
+                'code' => '<?php
+                    function pick(?int &$first, int $second): int {
+                        return $first ?? $second;
+                    }
+
+                    $empty = [];
+                    $a = array_map("pick", $empty, [1, 2]);',
+                'assertions' => [
+                    '$a===' => 'non-empty-list<int>',
+                ],
+            ],
             'arrayMapAndFilterOfAnArrayAnIncludedFileMayFill' => [
                 'code' => '<?php
                     function f(string $file): void {
@@ -13955,6 +13976,16 @@ final class ArrayFunctionCallTest extends TestCase
                         return array_map(static fn (int $first, int ...$rest): int => $first + array_sum($rest), $x, $y, $z);
                     }',
                 'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:42 - Parameter 3 of closure passed to function array_map expects int',
+            ],
+            'arrayMapRejectsNullPaddingForNonNullableParameter' => [
+                'code' => '<?php
+                    function add(int $first, int $second): int {
+                        return $first + $second;
+                    }
+
+                    $empty = [];
+                    $a = array_map("add", $empty, [1, 2]);',
+                'error_message' => 'NullArgument',
             ],
             'arrayMapWithAnInvokableObjectChecksTheElements' => [
                 'code' => '<?php
