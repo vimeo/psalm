@@ -1388,6 +1388,20 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 $typed = $c->typed;',
                 ['$typed' => 'string'],
             ],
+            'read after a call that writes it, only known for reads' => [
+                'class Bar extends Foo { public function set(): void { $this->readable = "a"; } }
+
+                $bar = new Bar();
+                $bar->set();
+                $readable = $bar->readable;',
+                [],
+                'MixedAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:17',
+            ],
+            'write only known for reads' => [
+                'class Bar extends Foo { public function set(): void { $this->readable = "a"; } }',
+                [],
+                'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:71',
+            ],
             'invalid write' => [
                 '$a->typed = 5;',
                 [],
@@ -1542,6 +1556,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 return match ($event->getPropertyName()) {
                     'typed', 'untyped' => true,
                     'sourced' => $event->getSource() !== null ? true : null,
+                    'readable' => $event->isReadMode() ? true : null,
                     'located' => $event->getCodeLocation() !== null ? true : null,
                     'readable' => $event->isReadMode() ? true : null,
                     default => null,

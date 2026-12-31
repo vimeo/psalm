@@ -1241,12 +1241,12 @@ final class MethodCallPurityAnalyzer
                     $receiver_type,
                 );
 
-                // the next read asks the plugin for the type of a property only it knows
+                // the next read asks the plugin for the type of a property only it knows, if it knows the write too
                 if ($new_type === null
                     && !isset($class_storage->declaring_property_ids[$name])
                     && $codebase->properties->isKnownToPlugin(
                         $class_storage->name . '::$' . $name,
-                        true,
+                        false,
                         $statements_analyzer,
                         $context,
                     )
