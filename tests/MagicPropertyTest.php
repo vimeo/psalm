@@ -3327,6 +3327,37 @@ final class MagicPropertyTest extends TestCase
                 ],
                 'ignored_issues' => ['ImmutableDependency'],
             ],
+            'propertyTagOfAnArrayObjectSatisfiesAnObjectShape' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     */
+                    class Annotation extends ArrayObject {}
+
+                    /** @param object{name: string, ...} $object */
+                    function nameOf(object $object): string {
+                        return $object->name;
+                    }
+
+                    nameOf(new Annotation(["name" => "a"], ArrayObject::ARRAY_AS_PROPS));',
+                'assertions' => [],
+                'ignored_issues' => ['ImmutableDependency'],
+                'php_version' => '8.1',
+            ],
+            'issetOfAPropertyTagWithAllowDynamicPropertiesIsNotRedundant' => [
+                'code' => '<?php
+                    /** @property string $name */
+                    #[AllowDynamicProperties]
+                    final class Page {}
+
+                    function name(Page $page): string {
+                        return isset($page->name) ? $page->name : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'pseudoPropertyWithoutMagicGetOnNullableReceiverInCoalesce' => [
                 'code' => '<?php
                     /**
@@ -3803,6 +3834,22 @@ final class MagicPropertyTest extends TestCase
                     $annotation = new Annotation([], ArrayObject::ARRAY_AS_PROPS);
                     $annotation->other = "a";',
                 'error_message' => 'UndefinedPropertyAssignment',
+            ],
+            'propertyTagOfAnArrayObjectIntersectedWithAnUnknownClass' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     */
+                    class Annotation extends ArrayObject {}
+
+                    function write(object $object): void {
+                        if (class_exists(Missing::class) && $object instanceof Missing && $object instanceof Annotation) {
+                            $object->name = 1;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+                'error_levels' => ['ImmutableDependency'],
             ],
             'annotationWithoutSetterSaysHowToWriteItThroughThis' => [
                 'code' => '<?php
