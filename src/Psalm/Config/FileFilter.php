@@ -166,6 +166,13 @@ class FileFilter
      */
     private array $directory_set_lowercase = [];
 
+    /**
+     * File path => whether the filter lists it in any case: every issue asks about the same few files
+     *
+     * @var array<string, bool>
+     */
+    private array $listed_files = [];
+
     private int $min_directory_length = PHP_INT_MAX;
 
     private int $max_directory_length = 0;
@@ -533,22 +540,32 @@ class FileFilter
         }
 
         if ($case_sensitive) {
-            $files = $this->file_set;
-            $directories = $this->directory_set;
+            $listed = $this->lists($file_name, $this->file_set, $this->directory_set);
         } else {
-            $file_name = strtolower($file_name);
-            $files = $this->file_set_lowercase;
-            $directories = $this->directory_set_lowercase;
+            /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
+            $listed = $this->listed_files[$file_name] ??= $this->lists(
+                strtolower($file_name),
+                $this->file_set_lowercase,
+                $this->directory_set_lowercase,
+            );
         }
 
-        $listed = isset($files[$file_name]) || self::isInDirectories(
+        return $listed === $this->inclusive;
+    }
+
+    /**
+     * @param array<string, true> $files
+     * @param array<string, true> $directories
+     * @psalm-mutation-free
+     */
+    private function lists(string $file_name, array $files, array $directories): bool
+    {
+        return isset($files[$file_name]) || self::isInDirectories(
             $file_name,
             $directories,
             $this->min_directory_length,
             $this->max_directory_length,
         );
-
-        return $listed === $this->inclusive;
     }
 
     /**
@@ -708,6 +725,7 @@ class FileFilter
         $this->files_lowercase[] = strtolower($file_name);
         $this->file_set[$file_name] = true;
         $this->file_set_lowercase[strtolower($file_name)] = true;
+        $this->listed_files = [];
     }
 
     /**
@@ -721,6 +739,7 @@ class FileFilter
         $this->directory_set_lowercase[strtolower($dir_name)] = true;
         $this->min_directory_length = min($this->min_directory_length, strlen($dir_name));
         $this->max_directory_length = max($this->max_directory_length, strlen($dir_name));
+        $this->listed_files = [];
     }
 
     /**
