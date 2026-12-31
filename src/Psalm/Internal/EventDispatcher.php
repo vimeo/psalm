@@ -213,7 +213,7 @@ final class EventDispatcher
 
     /**
      * Whether $add_taints_checks or $remove_taints_checks has the handler of a plugin: those Psalm registers only
-     * change the taints of function calls
+     * change the taints of the calls of their FUNCTION_IDS (see StatementsAnalyzer::getHandlerTaints())
      */
     public bool $plugins_change_taints = false;
 
