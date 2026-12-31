@@ -891,16 +891,12 @@ final class TypeChecker extends TypeVisitor
             return;
         }
 
-        $codebase = $this->source->getCodebase();
+        $expanded_type = TypeExpander::expandUnion($this->source->getCodebase(), $atomic->type, null, null, null);
 
-        foreach ($atomic->type->getAtomicTypes() as $type) {
-            // reported where it is imported
-            if ($type instanceof TTypeAlias && TypeExpander::getClassTypeAlias($codebase, $type, null) === null) {
-                return;
-            }
+        // an import that fails is reported where it is
+        if ($expanded_type->hasMixed()) {
+            return;
         }
-
-        $expanded_type = TypeExpander::expandUnion($codebase, $atomic->type, null, null, null);
 
         if ($atomic instanceof TKeyOf
             ? TKeyOf::isViableTemplateType($expanded_type)

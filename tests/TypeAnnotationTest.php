@@ -2963,6 +2963,76 @@ final class TypeAnnotationTest extends TestCase
                     'MixedReturnStatement',
                 ],
             ],
+            'keysOfAnImportThatFailsInAnotherAlias' => [
+                'code' => '<?php
+                    final class Prices {}
+
+                    /**
+                     * @psalm-import-type Price from Prices
+                     * @psalm-type Wrapped = Price
+                     * @psalm-type Maybe = Price|array{amount: int}
+                     */
+                    final class Product {}
+
+                    /** @template T */
+                    interface Box {}
+
+                    /**
+                     * @psalm-import-type Price from Prices
+                     * @implements Box<key-of<Price>>
+                     */
+                    final class PriceBox implements Box {}
+
+                    /**
+                     * @psalm-import-type Wrapped from Product
+                     * @psalm-import-type Maybe from Product
+                     * @implements Box<key-of<Wrapped>>
+                     */
+                    final class WrappedBox implements Box {
+                        /** @return key-of<Maybe> */
+                        public function key(): string {
+                            return "amount";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidTypeImport'],
+            ],
+            'assertionsOfAnImportThatFailsSayNothing' => [
+                'code' => '<?php
+                    final class Prices {}
+
+                    /** @psalm-import-type Price from Prices */
+                    final class Checks {
+                        /** @psalm-assert !Price $value */
+                        public function isNot(mixed $value): void {
+                            if (is_array($value)) {
+                                throw new Exception();
+                            }
+                        }
+
+                        /** @psalm-assert-if-true Price $value */
+                        public function is(mixed $value): bool {
+                            return is_array($value);
+                        }
+                    }
+
+                    function f(Checks $checks, int|array $value): int {
+                        $checks->isNot($value);
+
+                        return is_int($value) ? $value : 0;
+                    }
+
+                    function g(Checks $checks, int|string $value): string {
+                        if (!$checks->is($value)) {
+                            return (string) $value;
+                        }
+
+                        return "price";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidTypeImport'],
+                'php_version' => '8.0',
+            ],
             'inheritorsOfAnImportThatFailsAreNotKnown' => [
                 'code' => '<?php
                     final class Prices {}

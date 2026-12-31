@@ -740,7 +740,7 @@ final class TypeExpander
      *
      * @psalm-mutation-free
      */
-    public static function getClassTypeAlias(
+    private static function getClassTypeAlias(
         Codebase $codebase,
         TTypeAlias $atomic,
         ?string $self_class,
@@ -2426,6 +2426,11 @@ final class TypeExpander
         }
 
         $class_storage = self::getStorageOfAlias($this->codebase, $return_type, $this->self_class);
+
+        if ($class_storage === null) {
+            return [new TMixed(false, $return_type->from_docblock)];
+        }
+
         $type_alias_name = $return_type->alias_name;
         $type_alias = $class_storage->type_aliases[$type_alias_name] ?? null;
         $replacement_atomic_types = $type_alias === null
@@ -2438,7 +2443,7 @@ final class TypeExpander
                 $return_type->type_params,
             );
 
-        if ($class_storage === null || $replacement_atomic_types === []) {
+        if ($replacement_atomic_types === []) {
             return [new TMixed(false, $return_type->from_docblock)];
         }
 
@@ -2792,7 +2797,7 @@ final class TypeExpander
         }
 
         if ($return_type instanceof TKeyOf) {
-            $new_return_types = $type->hasMixed() ? $type : TKeyOf::getArrayKeyType($type);
+            $new_return_types = $type->hasMixed() ? Type::getMixed() : TKeyOf::getArrayKeyType($type);
         } else {
             $new_return_types = TValueOf::getValueType($type, $this->codebase);
         }
