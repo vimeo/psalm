@@ -266,6 +266,8 @@ final class ArgumentsAnalyzer
         Context $context,
         ?TemplateResult $template_result = null,
     ): ?bool {
+        self::markPropertiesGivenByReference($args, $function_params);
+
         // what is negated is the call, not what its arguments are made of: a `class_exists()` in an argument of a
         // negated call checks the class where the argument is evaluated
         $was_inside_negation = $context->inside_negation;
@@ -379,24 +381,28 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * @param list<PhpParser\Node\Arg> $args
      * @param array<int, FunctionLikeParameter>|null $function_params
      */
-    private static function markPropertyGivenByReference(
-        ?array $function_params,
-        PhpParser\Node\Arg $arg,
-        int $argument_offset,
-    ): void {
-        $param = $function_params !== null && !$arg->unpack
-            ? self::getParamOfArg($function_params, $arg, $argument_offset)
-            : null;
-        $takes_null = $param?->by_ref === true
-            && ($param->type === null || $param->type->hasMixed() || $param->type->isNullable());
+    private static function markPropertiesGivenByReference(array $args, ?array $function_params): void
+    {
+        foreach ($args as $argument_offset => $arg) {
+            if (!$arg->value instanceof PhpParser\Node\Expr\PropertyFetch) {
+                continue;
+            }
 
-        // another analysis of the call, as for another class using the trait, may call another method
-        if ($arg->value->getAttribute(InstancePropertyFetchAnalyzer::REFERENCE_TO_NULL_ATTRIBUTE, false)
-            !== $takes_null
-        ) {
-            $arg->value->setAttribute(InstancePropertyFetchAnalyzer::REFERENCE_TO_NULL_ATTRIBUTE, $takes_null);
+            $param = $function_params !== null && !$arg->unpack
+                ? self::getParamOfArg($function_params, $arg, $argument_offset)
+                : null;
+            $takes_null = $param?->by_ref === true
+                && ($param->type === null || $param->type->hasMixed() || $param->type->isNullable());
+
+            // another analysis of the call, as for another class using the trait, may call another method
+            if ($arg->value->getAttribute(InstancePropertyFetchAnalyzer::REFERENCE_TO_NULL_ATTRIBUTE, false)
+                !== $takes_null
+            ) {
+                $arg->value->setAttribute(InstancePropertyFetchAnalyzer::REFERENCE_TO_NULL_ATTRIBUTE, $takes_null);
+            }
         }
     }
 
@@ -586,10 +592,6 @@ final class ArgumentsAnalyzer
             ) {
                 // The node may be re-analyzed for another callable target.
                 $arg->value->setAttribute('psalm-closure-this-type', null);
-            }
-
-            if ($arg->value instanceof PhpParser\Node\Expr\PropertyFetch) {
-                self::markPropertyGivenByReference($function_params, $arg, $argument_offset);
             }
 
             if ($function_params === null) {
