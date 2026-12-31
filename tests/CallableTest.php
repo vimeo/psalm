@@ -9680,6 +9680,50 @@ final class CallableTest extends TestCase
                         $list();
                     }',
             ],
+            'callOfAShapeWhoseMethodIsATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of string
+                     * @param array<array-key, T> $listener
+                     */
+                    function f(array $listener): void {
+                        if (isset($listener[0])) {
+                            $listener();
+                        }
+                    }',
+            ],
+            'callOfAUnionOfShapesOfWhichOneMayBeACallableArray' => [
+                'code' => '<?php
+                    /** @param array{0: ArrayObject, 2: int}|array{0: ArrayObject, 1: string} $pair */
+                    function f(array $pair): void {
+                        $pair();
+                    }',
+            ],
+            'callOfAShapeThatMayHaveAnotherItemThanItsMethod' => [
+                'code' => '<?php
+                    final class A {
+                        public function go(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param array{0: A, 1: "go", 2?: int} $pair */
+                    function f(array $pair): int {
+                        return $pair();
+                    }',
+            ],
+            'pairWhoseMethodIsATemplateIsCallableArgument' => [
+                'code' => '<?php
+                    function takesCallable(callable $callable): void {}
+
+                    /**
+                     * @template T of string
+                     * @param array{ArrayObject, T} $pair
+                     */
+                    function f(array $pair): void {
+                        takesCallable($pair);
+                    }',
+            ],
             'callableCheckAfterIsStringOnCallableOrArray' => [
                 'code' => '<?php
                     /** @param string|callable|array $param */
@@ -12649,11 +12693,59 @@ final class CallableTest extends TestCase
                 'code' => '<?php
                     function takesCallable(callable $callable): void {}
 
-                    /** @param array{0: ArrayObject, ...} $pair */
+                    /** @param array{0: ArrayObject, ...<array-key, string>} $pair */
                     function f(array $pair): void {
                         takesCallable($pair);
                     }',
-                'error_message' => 'ArgumentTypeCoercion',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:39',
+            ],
+            'arrayWithAKnownFirstItemIsCoercedFromMixedToCallableArgument' => [
+                'code' => '<?php
+                    function takesCallable(callable $callable): void {}
+
+                    function f(array $listener): void {
+                        if (isset($listener[0])) {
+                            takesCallable($listener);
+                        }
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:43',
+            ],
+            'shapeWhoseMethodDoesNotExistIsNotCallableArgument' => [
+                'code' => '<?php
+                    function takesCallable(callable $callable): void {}
+
+                    /** @param array{0: ArrayObject, 1: "missing", 2?: int} $pair */
+                    function f(array $pair): void {
+                        takesCallable($pair);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'shapeWhoseOtherKeysAreAboveOneIsNotCalled' => [
+                'code' => '<?php
+                    /** @param array{0: ArrayObject, ...<int<2, max>, string>} $pair */
+                    function f(array $pair): void {
+                        $pair();
+                    }',
+                'error_message' => 'InvalidFunctionCall',
+            ],
+            'unionOfShapesThatAreNoCallableArrayIsNotCalled' => [
+                'code' => '<?php
+                    /** @param array{0: ArrayObject, 2: int}|array{1: string, 3: int} $pair */
+                    function f(array $pair): void {
+                        $pair();
+                    }',
+                'error_message' => 'InvalidFunctionCall',
+            ],
+            'shapeWhoseMethodIsATemplateOfIntIsNotCalled' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param array{0: ArrayObject, 1?: T, 2?: int} $pair
+                     */
+                    function f(array $pair): void {
+                        $pair();
+                    }',
+                'error_message' => 'InvalidFunctionCall',
             ],
             'shapeWithAnotherRequiredKeyIsNotCalled' => [
                 'code' => '<?php
