@@ -1816,7 +1816,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $group_members = explode('&', $thrown_name);
 
                         // a parent that does not exist may well be a Throwable
-                        if (array_any($group_members, $codebase->classlikes->hasUnknownParent(...))) {
+                        if ($codebase->classlikes->mayBeUnknownThrowable($group_members)) {
                             continue;
                         }
 

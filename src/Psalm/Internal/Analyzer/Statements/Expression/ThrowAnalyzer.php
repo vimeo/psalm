@@ -17,13 +17,16 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\InvalidThrow;
 use Psalm\IssueBuffer;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_any;
+use function array_map;
 use function array_pop;
+use function array_values;
 use function is_string;
 use function strtolower;
 
@@ -94,7 +97,10 @@ final class ThrowAnalyzer
 
                 $bound_type = $throw_type_part;
 
-                while ($bound_type instanceof TTemplateParam && !$bound_type->extra_types) {
+                while ($bound_type instanceof TTemplateParam
+                    && !$bound_type->extra_types
+                    && $bound_type->as->isSingle()
+                ) {
                     $bound_type = $bound_type->as->getSingleAtomic();
                 }
 
@@ -110,8 +116,14 @@ final class ThrowAnalyzer
 
                 if (!UnionTypeComparator::isContainedBy($codebase, $throw_type_candidate, $exception_type)) {
                     // a parent that does not exist is reported where the class is named, and may well be a Throwable
-                    if ($throw_type_part instanceof TNamedObject
-                        && $codebase->classlikes->hasUnknownParent($throw_type_part->value)
+                    if ($bound_type instanceof TNamedObject
+                        && $codebase->classlikes->mayBeUnknownThrowable([
+                            $bound_type->value,
+                            ...array_values(array_map(
+                                static fn(Atomic $type): string => $type instanceof TNamedObject ? $type->value : '',
+                                $bound_type->extra_types,
+                            )),
+                        ])
                     ) {
                         continue;
                     }
@@ -257,20 +269,17 @@ final class ThrowAnalyzer
 
     public static function mayBeCaughtBy(Codebase $codebase, ?Union $thrown_type, string $catch_class): bool
     {
-        if ($thrown_type === null
-            || !$codebase->classOrInterfaceExists($catch_class)
-            || $codebase->classlikes->hasUnknownParent($catch_class)
-        ) {
+        if ($thrown_type === null || !$codebase->classOrInterfaceExists($catch_class)) {
             return true;
         }
 
         foreach ($thrown_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TNamedObject
                 || !$codebase->classOrInterfaceExists($atomic_type->value)
-                || $codebase->classlikes->hasUnknownParent($atomic_type->value)
                 || TypeExpander::isOrExtends($codebase, $atomic_type->value, $catch_class)
                 // a thrown supertype may be an instance of the caught class
                 || TypeExpander::isOrExtends($codebase, $catch_class, $atomic_type->value)
+                || $codebase->classlikes->mayExtendThroughUnknownParent($atomic_type->value, $catch_class)
             ) {
                 return true;
             }

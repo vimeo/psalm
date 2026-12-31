@@ -482,6 +482,42 @@ final class ClassLikes
     }
 
     /**
+     * Whether an object of all these class-likes may be a Throwable for what Psalm does not know of them: not when one
+     * is a class whose parents are all known
+     *
+     * @param list<string> $fq_class_names those of an intersection, that is no Throwable for what is known
+     * @psalm-mutation-free
+     */
+    public function mayBeUnknownThrowable(array $fq_class_names): bool
+    {
+        $has_unknown_parent = false;
+
+        foreach ($fq_class_names as $fq_class_name) {
+            if ($this->hasUnknownParent($fq_class_name)) {
+                $has_unknown_parent = true;
+            } elseif ($this->getStorageFor($fq_class_name)?->is_interface === false) {
+                return false;
+            }
+        }
+
+        return $has_unknown_parent;
+    }
+
+    /**
+     * Whether one may extend the other through a parent Psalm does not know: not when both extend the same class
+     *
+     * @psalm-mutation-free
+     */
+    public function mayExtendThroughUnknownParent(string $fq_class_name, string $other_fq_class_name): bool
+    {
+        return ($this->hasUnknownParent($fq_class_name) || $this->hasUnknownParent($other_fq_class_name))
+            && array_intersect_key(
+                $this->getStorageFor($fq_class_name)->parent_classes ?? [],
+                $this->getStorageFor($other_fq_class_name)->parent_classes ?? [],
+            ) === [];
+    }
+
+    /**
      * classExists() or the exists check of one of $other_kinds, in one lookup
      *
      * @param int-mask-of<self::KIND_INTERFACE|self::KIND_ENUM> $other_kinds
