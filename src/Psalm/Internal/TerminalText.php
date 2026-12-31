@@ -6,10 +6,13 @@ namespace Psalm\Internal;
 
 use function assert;
 use function mb_ord;
+use function mb_scrub;
 use function ord;
+use function preg_replace;
 use function preg_replace_callback;
 use function sprintf;
 use function strlen;
+use function trim;
 
 /**
  * Text that Psalm did not write, for a terminal
@@ -41,6 +44,18 @@ final class TerminalText
                 return sprintf('\u{%04X}', $code_point);
             },
             $text,
+        );
+    }
+
+    /**
+     * The same on one line
+     *
+     * @psalm-pure
+     */
+    public static function toLine(string $text): string
+    {
+        return self::escapeControlCharacters(
+            trim((string) preg_replace('/[ \t\r\n\f\x0B\x{2028}\x{2029}]+/u', ' ', mb_scrub($text, 'UTF-8'))),
         );
     }
 }

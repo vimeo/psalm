@@ -7,20 +7,24 @@ namespace Psalm\Internal;
 use DOMDocument;
 use DOMElement;
 use Psalm\Exception\ConfigException;
+use Psalm\Internal\Init\ConfigChange;
 
 use function array_filter;
 use function array_key_first;
 use function array_key_last;
 use function array_pop;
 use function array_reverse;
+use function assert;
 use function count;
 use function file_get_contents;
 use function file_put_contents;
 use function html_entity_decode;
 use function htmlspecialchars;
+use function implode;
 use function libxml_clear_errors;
 use function libxml_use_internal_errors;
 use function ltrim;
+use function preg_match;
 use function preg_match_all;
 use function rtrim;
 use function str_contains;
@@ -96,27 +100,90 @@ final class ConfigEditor
     }
 
     /**
+     * @return non-empty-string
      * @psalm-mutation-free
      */
     public function getContents(): string
     {
+        assert($this->contents !== '', 'It has a root element');
+
         return $this->contents;
     }
 
     /**
-     * Sets an attribute of the root element
+     * Adds the elements the change names that are not there yet, and sets or removes what it says
+     *
+     * @param int $index the index in getElements() of the element that the first $depth steps lead to
+     * @throws ConfigException if the file cannot hold a value
+     */
+    public function apply(ConfigChange $change, int $index = 0, int $depth = 0): void
+    {
+        for (; $depth < count($change->path); ++$depth) {
+            [$name, $key, $text] = $change->path[$depth];
+            $is_target = $depth === count($change->path) - 1;
+            $parent = $index;
+            $found = $change->is_added && $is_target ? null : $this->findChild($parent, $name, $key, $text);
+            if ($found !== null) {
+                $index = $found;
+                continue;
+            }
+
+            if ($change->removed) {
+                return;
+            }
+
+            $xml = '<' . $name;
+            foreach ($key as $attribute => $value) {
+                $xml .= ' ' . $attribute . '="' . self::escape($value) . '"';
+            }
+            $xml .= $text === '' ? ' />' : '>' . self::escape($text) . '</' . $name . '>';
+            $this->insertChild(
+                $parent,
+                $name,
+                $is_target && $change->comment !== '' ? ['<!-- ' . $change->comment . ' -->', $xml] : [$xml],
+            );
+            // it is the last one of its name
+            $index = array_key_last(array_filter(
+                $this->getChildren($parent),
+                static fn(array $child): bool => $child['name'] === $name,
+            )) ?? throw new ConfigException('Cannot write ' . $xml . ' to ' . $this->path);
+        }
+
+        if ($change->removed) {
+            $this->removeWithItsLine($this->getElements()[$index]);
+
+            return;
+        }
+
+        foreach ($change->attributes as $attribute => $value) {
+            $this->setAttribute($attribute, $value, $index);
+        }
+
+        foreach ($change->children as $child) {
+            $this->apply($child, $index, $depth);
+        }
+    }
+
+    /**
+     * Sets an attribute of the root element, or of the one with this index in getElements(). Null removes it.
      *
      * @throws ConfigException if the file cannot hold the value, for example because of its encoding
      */
-    public function setAttribute(string $name, string $value): void
+    public function setAttribute(string $name, ?string $value, int $index = 0): void
     {
-        $root = $this->getElements()[0];
+        $element = $this->getElements()[$index];
         $space = ' ';
-        $start = $end = $root['attributes'];
+        $start = $end = $element['attributes'];
         $text = null;
 
-        foreach ($this->getAttributes($root) as $attribute) {
+        foreach ($this->getAttributes($element) as $attribute) {
             if ($attribute['name'] === $name) {
+                if ($value === null) {
+                    $this->replace($attribute['start'], $attribute['end'], '');
+
+                    return;
+                }
+
                 $quote = $this->contents[$attribute['value']];
                 $text = $quote . self::escape($value) . $quote;
                 $start = $attribute['value'];
@@ -129,6 +196,10 @@ final class ConfigEditor
             $start = $end = $attribute['end'];
         }
 
+        if ($value === null) {
+            return;
+        }
+
         $contents = substr_replace(
             $this->contents,
             $text ?? $space . $name . '="' . self::escape($value) . '"',
@@ -136,7 +207,10 @@ final class ConfigEditor
             $end - $start,
         );
 
-        if (self::parse($contents)?->getAttribute($name) !== $value) {
+        $root = self::parse($contents);
+        // DOM lists the elements in the order of their start tags too
+        $written = $index === 0 ? $root : $root?->getElementsByTagName('*')->item($index - 1);
+        if (!$written instanceof DOMElement || $written->getAttribute($name) !== $value) {
             throw new ConfigException('Cannot write ' . $name . ' to ' . $this->path);
         }
 
@@ -209,12 +283,46 @@ final class ConfigEditor
     }
 
     /**
-     * Appends $xml to an element on a line of its own, indented like the last child, or one unit deeper than the
-     * element, unless the config is written on one line
+     * Adds an element after the last one of its name, or else before the ignored files, which follow the paths they are
+     * taken from, or else at the end
+     *
+     * @param non-empty-list<string> $lines the element, and the comment above it
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function insertChild(int $parent, string $name, array $lines): void
+    {
+        $next = null;
+        foreach ($this->getChildren($parent) as $child) {
+            if ($child['name'] === $name) {
+                $next = $child;
+            } elseif ($next === null && $child['name'] === 'ignoreFiles') {
+                $next = $child;
+            }
+        }
+
+        if ($next === null) {
+            $this->appendChild($parent, ...$lines);
+
+            return;
+        }
+
+        // the line break and the indentation before the other element
+        preg_match('/(?:\r?\n[ \t]*)?\z/', substr($this->contents, 0, $next['start']), $matches);
+        $space = $matches[0] ?? '';
+        if ($next['name'] === $name) {
+            $this->replace($next['end'], $next['end'], $space . implode($space, $lines));
+        } else {
+            $this->replace($next['start'], $next['start'], implode($space, $lines) . $space);
+        }
+    }
+
+    /**
+     * Appends each of the lines to an element on a line of its own, indented like the last child, or one unit deeper
+     * than the element, unless the config is written on one line
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private function appendChild(int $parent, string $xml): void
+    private function appendChild(int $parent, string ...$lines): void
     {
         $element = $this->getElements()[$parent];
 
@@ -230,7 +338,7 @@ final class ConfigEditor
         $root_child_indent = $this->getIndent($root_child_start);
 
         if ($root_child_indent === null) {
-            $this->replace($content_end, $content_end, $xml);
+            $this->replace($content_end, $content_end, implode('', $lines));
 
             return;
         }
@@ -253,7 +361,8 @@ final class ConfigEditor
         $this->replace(
             strlen(rtrim(substr($this->contents, 0, $content_end))),
             $content_end,
-            $line_end . $indent . $xml . $line_end . ($this->getIndent($content_end) ?? $element_indent),
+            $line_end . $indent . implode($line_end . $indent, $lines)
+                . $line_end . ($this->getIndent($content_end) ?? $element_indent),
         );
     }
 
@@ -298,6 +407,34 @@ final class ConfigEditor
     {
         foreach ($this->getChildren(0) as $index => $child) {
             if ($child['name'] === 'plugins') {
+                return $index;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<string, string> $key the attributes it must have
+     * @param string $text the text it must have, unless it is empty
+     * @return ?int its index in getElements()
+     * @psalm-capabilities read-props
+     */
+    private function findChild(int $parent, string $name, array $key, string $text): ?int
+    {
+        foreach ($this->getChildren($parent) as $index => $child) {
+            if ($child['name'] !== $name || ($text !== '' && $this->getText($child) !== $text)) {
+                continue;
+            }
+
+            $missing = $key;
+            foreach ($this->getAttributes($child) as $attribute) {
+                if (($key[$attribute['name']] ?? null) === $this->getValue($attribute)) {
+                    unset($missing[$attribute['name']]);
+                }
+            }
+
+            if ($missing === []) {
                 return $index;
             }
         }
@@ -363,7 +500,8 @@ final class ConfigEditor
 
     /**
      * @param Element $element
-     * @return list<array{name: string, space: string, value: int, end: int}> `value` is the offset of its quote
+     * @return list<array{name: string, space: string, start: int, value: int, end: int}> offsets: `start` of the space
+     *     before it, `value` of its quote
      * @psalm-capabilities read-props
      */
     private function getAttributes(array $element): array
@@ -378,10 +516,11 @@ final class ConfigEditor
             PREG_SET_ORDER | PREG_OFFSET_CAPTURE,
         );
 
-        foreach ($matches as [, [$space], [$name], [$value, $start]]) {
+        foreach ($matches as [, [$space, $space_start], [$name], [$value, $start]]) {
             $attributes[] = [
                 'name' => $name,
                 'space' => $space,
+                'start' => $offset + $space_start,
                 'value' => $offset + $start,
                 'end' => $offset + $start + strlen($value),
             ];
@@ -398,6 +537,18 @@ final class ConfigEditor
     {
         return html_entity_decode(
             substr($this->contents, $attribute['value'] + 1, $attribute['end'] - $attribute['value'] - 2),
+            ENT_QUOTES | ENT_XML1,
+        );
+    }
+
+    /**
+     * @param Element $element
+     * @psalm-capabilities read-props
+     */
+    private function getText(array $element): string
+    {
+        return $element['content_end'] === null ? '' : html_entity_decode(
+            substr($this->contents, $element['tag_end'] + 1, $element['content_end'] - $element['tag_end'] - 1),
             ENT_QUOTES | ENT_XML1,
         );
     }

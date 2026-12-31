@@ -19,11 +19,12 @@ use Psalm\Internal\CacheMode;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\ReferenceMapGenerator;
-use Psalm\Internal\ConfigEditor;
 use Psalm\Internal\Deadline;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\Fork\ThreadCount;
 use Psalm\Internal\IncludeCollector;
+use Psalm\Internal\Init\InitWorker;
+use Psalm\Internal\Init\NewConfig;
 use Psalm\Internal\Mcp\ProcessGroup;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\FileProvider;
@@ -85,6 +86,7 @@ use function number_format;
 use function opcache_get_status;
 use function parse_url;
 use function preg_match;
+use function putenv;
 use function realpath;
 use function setlocale;
 use function sort;
@@ -102,6 +104,7 @@ use const PHP_EOL;
 use const PHP_URL_SCHEME;
 use const PHP_VERSION;
 use const STDERR;
+use const STDOUT;
 
 // phpcs:disable PSR1.Files.SideEffects
 
@@ -211,6 +214,9 @@ final class Psalm
         'overlay-timeout:',
     ];
 
+    /** Set for the process that InitWorker starts */
+    public const INIT_WORKER_ENV = 'PSALM_INIT_WORKER';
+
     /**
      * @param array<int,string> $argv
      */
@@ -316,6 +322,11 @@ final class Psalm
 
         // capture environment before registering autoloader (it may destroy it)
         IssueBuffer::captureServer($_SERVER);
+        $is_init_worker = getenv(self::INIT_WORKER_ENV) === '1';
+        if ($is_init_worker) {
+            // not for a Psalm that a plugin starts
+            putenv(self::INIT_WORKER_ENV);
+        }
 
         $include_collector = new IncludeCollector();
         $autoloaders = CliUtils::loadAutoloaders(
@@ -325,6 +336,10 @@ final class Psalm
             $vendor_dir,
             !array_key_exists('v', $options),
         );
+
+        if ($is_init_worker) {
+            InitWorker::serve($current_dir, $autoloaders);
+        }
 
         $run_taint_analysis = ProjectBootstrap::shouldRunTaintAnalysis($options);
 
@@ -1018,18 +1033,19 @@ final class Psalm
     }
 
     /**
-     * Writes psalm.xml when the level is given. Otherwise returns its contents with level 1: the level comes from the
+     * Writes psalm.xml when the level is given. Otherwise returns the config with level 1: the level comes from the
      * issues that Psalm finds with it.
      *
      * @param list<string> $operands the source directory and the level, both optional
-     * @return non-empty-string
+     * @param list<ClassLoader> $autoloaders
      */
     private static function generateConfig(
         string $current_dir,
         array $operands,
         string $vendor_dir,
+        array $autoloaders,
         array $options,
-    ): string {
+    ): NewConfig {
         $force = isset($options['force']);
         self::getConfigToReplace($current_dir, $force);
 
@@ -1056,25 +1072,29 @@ final class Psalm
             exit(1);
         }
 
-        $init_level = (int) ($level ?? 1);
+        $init_level = $level === null ? null : (int) $level;
 
         try {
-            $contents = Creator::getContents($current_dir, $init_source_dir, $init_level, $vendor_dir);
+            $new_config = NewConfig::create($current_dir, $init_source_dir, $init_level, $vendor_dir, $autoloaders);
         } catch (ConfigCreationException $e) {
             fwrite(STDERR, $e->getMessage() . PHP_EOL);
             exit(1);
         }
 
-        if ($level !== null) {
-            $config_name = self::writeConfig($current_dir, $contents, $force);
+        if ($init_level !== null) {
+            $config_name = self::writeConfig($current_dir, $new_config->getContents(), $force);
 
-            echo 'Created ' . $config_name . ' with errorLevel ' . $init_level
-                . ' (1 is the strictest, 8 the most lenient)' . PHP_EOL
-                . self::getInitLevelNote($init_level) . 'Run Psalm again to analyze the project' . PHP_EOL;
+            fwrite(
+                STDOUT,
+                'Created ' . $config_name . ' with errorLevel ' . $init_level
+                    . ' (1 is the strictest, 8 the most lenient)' . PHP_EOL
+                    . self::getInitLevelNote($init_level) . $new_config->getReport()
+                    . 'Run Psalm again to analyze the project' . PHP_EOL,
+            );
             exit(0);
         }
 
-        return $contents;
+        return $new_config;
     }
 
     /**
@@ -1325,7 +1345,7 @@ final class Psalm
     private static function autoGenerateConfig(
         ProjectAnalyzer $project_analyzer,
         string $current_dir,
-        string $new_config,
+        NewConfig $new_config,
         bool $force,
     ): never {
         $issues_by_file = IssueBuffer::getIssuesData();
@@ -1339,18 +1359,20 @@ final class Psalm
             $init_level = Creator::getLevel(
                 array_merge(...array_values($issues_by_file)),
                 array_sum($mixed_counts),
+                $new_config->getHandledIssues(),
             );
         }
 
-        $editor = ConfigEditor::edit('the new config', $new_config);
-        $editor->setAttribute('errorLevel', (string) $init_level);
-        $config_name = self::writeConfig($current_dir, $editor->getContents(), $force);
+        $config_name = self::writeConfig($current_dir, $new_config->getContents($init_level), $force);
 
-        echo 'Created ' . $config_name . ' with errorLevel ' . $init_level
-            . ($issues_by_file !== [] ? ' (picked from the issues found' : ' (no issues found')
-            . '; 1 is the strictest, 8 the most lenient)' . "\n"
-            . self::getInitLevelNote($init_level)
-            . 'Run Psalm again to analyze the project' . "\n";
+        fwrite(
+            STDOUT,
+            'Created ' . $config_name . ' with errorLevel ' . $init_level
+                . ($issues_by_file !== [] ? ' (picked from the issues found' : ' (no issues found')
+                . '; 1 is the strictest, 8 the most lenient)' . "\n"
+                . self::getInitLevelNote($init_level) . $new_config->getReport()
+                . 'Run Psalm again to analyze the project' . "\n",
+        );
         exit(0);
     }
 
@@ -1581,7 +1603,7 @@ final class Psalm
     /**
      * @param list<string> $args
      * @param list<ClassLoader> $autoloaders
-     * @return array{Config, ?string} the config, and the contents of the one --init creates
+     * @return array{Config, ?NewConfig} the config, and the one --init creates
      */
     private static function initConfig(
         string $current_dir,
@@ -1608,10 +1630,11 @@ final class Psalm
                 $current_dir,
                 CliUtils::getOperands($args, self::SHORT_OPTIONS, self::LONG_OPTIONS),
                 $vendor_dir,
+                $autoloaders,
                 $options,
             );
 
-            $config = Config::loadFromXML($current_dir, $new_config);
+            $config = Config::getInstance();
             $config->setComposerClassLoader($autoloaders);
             CliUtils::initCachePhpVersion($options, $config);
         } else {

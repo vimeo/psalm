@@ -205,10 +205,10 @@
     </xs:complexType>
 
     <xs:complexType name="ExceptionsType">
-        <xs:sequence>
-            <xs:element name="class" minOccurs="0" maxOccurs="unbounded" type="ExceptionType" />
-            <xs:element name="classAndDescendants" minOccurs="0" maxOccurs="unbounded" type="ExceptionType" />
-        </xs:sequence>
+        <xs:choice minOccurs="0" maxOccurs="unbounded">
+            <xs:element name="class" type="ExceptionType" />
+            <xs:element name="classAndDescendants" type="ExceptionType" />
+        </xs:choice>
         <xs:anyAttribute processContents="skip" />
     </xs:complexType>
 

@@ -1837,9 +1837,10 @@ final class ProjectAnalyzer
     }
 
     /**
-     * @param 'cli'|'config'|'composer'|'tests' $source
+     * @throws UnexpectedValueException if Psalm can't analyse code for this version
+     * @psalm-pure
      */
-    public function setPhpVersion(string $version, string $source): void
+    public static function checkPhpVersion(string $version): void
     {
         if (!preg_match('/' . self::PHP_VERSION_REGEX . '/', $version)) {
             throw new UnexpectedValueException('Expecting a version number in the format x.y or x.y.z');
@@ -1852,6 +1853,14 @@ final class ProjectAnalyzer
                 . " is either not supported or doesn't exist.",
             );
         }
+    }
+
+    /**
+     * @param 'cli'|'config'|'composer'|'tests' $source
+     */
+    public function setPhpVersion(string $version, string $source): void
+    {
+        self::checkPhpVersion($version);
 
         [$php_major_version, $php_minor_version] = explode('.', $version);
 

@@ -9,6 +9,7 @@ use Psalm\Config;
 use Psalm\Exception\ConfigException;
 use SimpleXMLElement;
 
+use function array_any;
 use function array_filter;
 use function array_map;
 use function assert;
@@ -66,6 +67,19 @@ final class IssueHandler
     public function getFilters(): array
     {
         return $this->custom_levels;
+    }
+
+    /**
+     * Whether some issues are no errors, whatever the errorLevel of the config is
+     *
+     * @psalm-capabilities read-props
+     */
+    public function lowersLevel(): bool
+    {
+        return $this->error_level !== Config::REPORT_ERROR || array_any(
+            $this->custom_levels,
+            static fn(ErrorLevelFileFilter $level): bool => $level->getErrorLevel() !== Config::REPORT_ERROR,
+        );
     }
 
     public function setCustomLevels(array $customLevels, string $base_dir): void

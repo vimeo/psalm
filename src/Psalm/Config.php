@@ -2924,6 +2924,29 @@ final class Config
             $project_analyzer->progress->debug('Initialized plugin ' . $plugin_class_name . ' successfully' . PHP_EOL);
         }
 
+        $this->loadPluginFiles($codebase, $socket);
+
+        // loads the classes: registerHooksFromClass() does not autoload
+        new HtmlFunctionTainter();
+        new JsonFunctionTainter();
+
+        $socket->registerHooksFromClass(HtmlFunctionTainter::class);
+        $socket->registerHooksFromClass(JsonFunctionTainter::class);
+
+        if ($this->report_to_shepherd) {
+            // the analysed project's autoloader may map Psalm\ to another installation of Psalm
+            self::requirePath(__DIR__ . '/Plugin/Shepherd.php');
+            $socket->registerHooksFromClass(Shepherd::class);
+        }
+    }
+
+    /**
+     * Loads the plugins, scanners and checkers that the config names by their file
+     *
+     * @internal
+     */
+    public function loadPluginFiles(Codebase $codebase, PluginRegistrationSocket $socket): void
+    {
         foreach ($this->filetype_scanner_paths as $extension => $path) {
             $this->filetype_scanners[$extension] = self::getPluginClassForPath($codebase, $path, FileScanner::class);
         }
@@ -2945,22 +2968,13 @@ final class Config
                 throw new ConfigException('Failed to load plugin ' . $path, 0, $e);
             }
         }
-
-        // loads the classes: registerHooksFromClass() does not autoload
-        new HtmlFunctionTainter();
-        new JsonFunctionTainter();
-
-        $socket->registerHooksFromClass(HtmlFunctionTainter::class);
-        $socket->registerHooksFromClass(JsonFunctionTainter::class);
-
-        if ($this->report_to_shepherd) {
-            // the analysed project's autoloader may map Psalm\ to another installation of Psalm
-            self::requirePath(__DIR__ . '/Plugin/Shepherd.php');
-            $socket->registerHooksFromClass(Shepherd::class);
-        }
     }
 
-    private function loadPlugin(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
+    /**
+     * @internal
+     * @throws ConfigException
+     */
+    public function loadPlugin(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
     {
         if (isset($this->plugins[$pluginClassName])) {
             return $this->plugins[$pluginClassName];
@@ -3338,6 +3352,15 @@ final class Config
     public function mustBeIgnored(string $file_path): bool
     {
         return $this->project_files && $this->project_files->forbids($file_path);
+    }
+
+    /**
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function reportsInfo(): bool
+    {
+        return $this->report_info;
     }
 
     /**

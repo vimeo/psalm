@@ -325,6 +325,126 @@ Psalm calls `getFileReads()` on every start, before `__invoke()`. `psalm-mcp` al
 
 Only plugins enabled with `<pluginClass>` (or enabled automatically because the project requires their library) can declare the files they read. They require `psalm/psalm-plugin-api` `^0.5.9`.
 
+## Changing the config `psalm --init` creates
+
+A plugin class can say what the new config needs:
+
+```php
+<?php
+
+namespace Acme;
+
+use Override;
+use Psalm\Plugin\InitConfig;
+use Psalm\Plugin\PluginEntryPointInterface;
+use Psalm\Plugin\PluginInitInterface;
+use Psalm\Plugin\RegistrationInterface;
+use SimpleXMLElement;
+
+final class Plugin implements PluginEntryPointInterface, PluginInitInterface
+{
+    #[Override]
+    public function __invoke(RegistrationInterface $registration, ?SimpleXMLElement $config = null): void
+    {
+        // register the hooks and the stubs of the plugin
+    }
+
+    #[Override]
+    public function configureInit(InitConfig $init): void
+    {
+        if (!is_file($init->projectDir . '/artisan')) {
+            return; // not a project of this plugin: the config stays as it is
+        }
+
+        $psalm = $init->psalm->set('findUnusedCode', false);
+
+        $projectFiles = $psalm->child('projectFiles');
+        $projectFiles->child('directory', ['name' => 'routes']);
+        $projectFiles->child('ignoreFiles')->set('allowMissingFiles', true)
+            ->child('directory', ['name' => 'storage']);
+
+        $psalm->child('issueHandlers')->child('ClassMustBeFinal', ['errorLevel' => 'info']);
+
+        // an option of the plugin itself
+        $psalm->child('plugins')->child('pluginClass', ['class' => self::class])
+            ->child('experimental', ['value' => false])
+            ->comment('All options: https://example.com/options');
+
+        $init->note('Run php artisan ide-helper:models for the types of the models');
+    }
+}
+```
+
+In a project with its code in `app`, `psalm --init` then writes:
+
+```xml
+    findUnusedCode="false"
+>
+    <projectFiles>
+        <directory name="app" />
+        <directory name="routes" />
+        <ignoreFiles allowMissingFiles="true">
+            <directory name="vendor" />
+            <directory name="storage" />
+        </ignoreFiles>
+    </projectFiles>
+    <plugins>
+        <pluginClass class="Acme\Plugin">
+            <!-- All options: https://example.com/options -->
+            <experimental value="false" />
+        </pluginClass>
+    </plugins>
+    <issueHandlers>
+        <ClassMustBeFinal errorLevel="info" />
+    </issueHandlers>
+</psalm>
+```
+
+It prints the notes, and what each plugin changed. The names are those of the [config file](../configuration.md):
+
+```php
+$psalm->set('phpVersion', '8.3');                                     // phpVersion="8.3"
+$psalm->set('findUnusedCode', null);                                  // removes the attribute
+$psalm->child('stubs')->child('file', ['name' => 'a.phpstub']);       // <file name="a.phpstub" /> in <stubs>
+$psalm->child('stubs')->child('file', ['name' => 'a.phpstub']);       // the same element
+$pluginClass->child('containerXml', text: 'var/container.xml');       // <containerXml>var/container.xml</containerXml>
+$psalm->child('projectFiles')->child('directory', ['name' => 'lib'])->remove();
+
+$pluginClass->add('replace', ['from' => 'a', 'to' => 'b']);           // options of a plugin can repeat an element:
+$pluginClass->add('replace', ['from' => 'a', 'to' => 'c']);           // each add() writes a new one
+```
+
+To suppress an issue in one directory, set the level for the others too. Otherwise Psalm reports it as an error there at every `errorLevel`:
+
+```php
+$psalm->child('issueHandlers')->child('MissingFile', ['errorLevel' => 'info'])
+    ->child('errorLevel', ['type' => 'suppress'])
+    ->child('directory', ['name' => 'config']);
+```
+
+A plugin doesn't see what the others change. If two of them set the same setting or path to different values, or one adds what the other removes, Psalm applies neither and says so. It doesn't look for other contradictions. If one lists a path that the other ignores, Psalm ignores it.
+
+Psalm also leaves out a change after which the config
+
+```php
+$psalm->set('findUnusedCod', false);                                                    // has unknown names
+$psalm->child('stubs')->child('file', ['name' => 'missing.phpstub']);                   // doesn't load
+$psalm->set('errorLevel', 8);                                                           // has another errorLevel
+$psalm->child('projectFiles')->child('ignoreFiles')->child('directory', ['name' => 'src/Old']); // ignores the source
+$psalm->child('issueHandlers')->child('TaintedHtml', ['errorLevel' => 'info']);         // hides security issues
+$psalm->child('issueHandlers')->child('PluginIssue', ['name' => 'Mine', 'errorLevel' => 'info']); // may hide some
+$psalm->set('runTaintAnalysis', false);                                                 // doesn't look for them
+$psalm->set('errorBaseline', 'psalm-baseline.xml');                                     // has a baseline
+$psalm->child('globals')->child('var', ['name' => '_GET', 'type' => 'array']);          // trusts what users send
+$psalm->child('plugins')->child('pluginClass', ['class' => 'Acme\NotAPlugin']);         // names a class that doesn't work
+```
+
+The source is the directory given to `psalm --init`, or else `src`, or else the autoload directories of `composer.json`. A plugin can't ignore the source or anything in it. If the source is the project directory itself, as in `psalm --init .`, or if `composer.json` names no directory and Psalm looks for the ones with PHP files, a plugin can ignore directories in it. `$init->sourcePaths` has what Psalm analyzes without the plugins.
+
+Psalm calls `configureInit()` of all plugins in one process, which is not the one of `psalm --init`. If a plugin throws, calls `exit()` or takes more than 10 seconds, the config has none of its settings. If its class can't be loaded, the config doesn't list it. Read the files of the project, but don't boot it.
+
+Psalm asks the plugins that it enables itself, that `composer.json` requires, or that are installed next to it, in `tools/psalm` for example. It adds the ones that `composer.json` requires to `<plugins>`, and the last ones only if they change something. The ones that Psalm enables itself are not listed, unless a plugin sets their options. They need `psalm/psalm-plugin-api` `^0.5.11`.
+
 ## Reporting issues in files Psalm doesn't analyze
 
 A plugin that compiles templates to PHP analyzes the compiled file and reports its issues on the template. Psalm reports issues only in project files, so make the templates reportable from the plugin entry point. They are neither scanned nor analyzed:
