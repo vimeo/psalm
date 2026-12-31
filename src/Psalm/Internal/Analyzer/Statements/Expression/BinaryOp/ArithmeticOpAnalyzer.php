@@ -727,7 +727,10 @@ final class ArithmeticOpAnalyzer
         ?Union &$result_type,
     ): bool {
         // null counts as 0.0 when the other operand is a float
-        if ($right_type_part instanceof TFloat && $left->getAttribute(self::NULL_AS_ZERO) === true) {
+        if ($right_type_part instanceof TFloat
+            && $left->getAttribute(self::NULL_AS_ZERO) === true
+            && !self::isIntegerOperator($parent)
+        ) {
             $left_type_part = new TLiteralFloat(0.0);
         }
 

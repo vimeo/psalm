@@ -1988,19 +1988,38 @@ final class AssignmentAnalyzer
         $type = $type->setParentNodes($new_parent_nodes, false);
     }
 
-    private static function mayBeObject(
+    /**
+     * Whether what is in scope tells that the expression is an array: itself, or the array it is an item of when that
+     * array holds no object
+     */
+    private static function isKnownArray(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $expr,
         Context $context,
     ): bool {
-        $var_id = ExpressionIdentifier::getExtendedVarId(
-            $expr,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
-        $type = $var_id === null ? null : $context->vars_in_scope[$var_id] ?? null;
+        $is_item = false;
 
-        return $type !== null && ($type->hasMixed() || $type->hasObjectType());
+        while (true) {
+            $var_id = ExpressionIdentifier::getExtendedVarId(
+                $expr,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+            $type = $var_id === null ? null : $context->vars_in_scope[$var_id] ?? null;
+
+            if ($type !== null) {
+                return $type->initialized
+                    && $type->isArray()
+                    && (!$is_item || !$type->canContainObjectType($statements_analyzer->getCodebase()));
+            }
+
+            if (!$expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                return false;
+            }
+
+            $expr = $expr->var;
+            $is_item = true;
+        }
     }
 
     public static function analyzeAssignmentOperation(
@@ -2011,10 +2030,10 @@ final class AssignmentAnalyzer
         $left = $stmt->var;
 
         // `$list[] .= $value` reads no item of an array: the operation takes null, which counts as an empty string or
-        // as 0. An object is read with offsetGet(null)
+        // as 0. An object would be read with offsetGet(null)
         if ($left instanceof PhpParser\Node\Expr\ArrayDimFetch
             && $left->dim === null
-            && !self::mayBeObject($statements_analyzer, $left->var, $context)
+            && self::isKnownArray($statements_analyzer, $left->var, $context)
         ) {
             $left = $stmt instanceof PhpParser\Node\Expr\AssignOp\Concat
                 ? new VirtualString('', $left->getAttributes())
