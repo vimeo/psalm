@@ -3136,6 +3136,21 @@ final class Config
     }
 
     /**
+     * Whether finding the issues of the type is useless: the config suppresses them everywhere, and no plugin is told
+     * about them (BeforeAddIssueEvent)
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isIssueDisabled(string $issue_type): bool
+    {
+        return isset($this->issue_handlers[$issue_type])
+            && $this->issue_handlers[$issue_type]->suppressesEverywhere()
+            && $this->isSuppressible($issue_type)
+            && !$this->eventDispatcher->hasBeforeAddIssueHandlers();
+    }
+
+    /**
      * @psalm-capabilities read-props
      */
     private static function canReportIssuesOfFile(ProjectAnalyzer $project_analyzer, string $file_path): bool

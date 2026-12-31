@@ -3322,6 +3322,16 @@ final class TaintFlowGraph extends DataFlowGraph
         Perf\Collector::step('taint.prepare.secrets_reach');
         [$reached, $leaving_paths_of_secrets] = $this->getNodesSecretsMayReach();
 
+        $reports_hardcoded_secrets = !$codebase->config->isIssueDisabled('TaintedHardcodedSecret');
+
+        if (!$reports_hardcoded_secrets && $codebase->config->isIssueDisabled('TaintedTimingComparison')) {
+            $this->removePathsOfSecrets($reached, $leaving_paths_of_secrets);
+            $this->comparison_paths = [];
+            $this->hashes = [];
+
+            return;
+        }
+
         // in the same order whichever order the analysis of the files added them in
         ksort($this->comparison_paths);
         ksort($this->hashes);
@@ -3352,15 +3362,18 @@ final class TaintFlowGraph extends DataFlowGraph
         Perf\Collector::step('taint.prepare.follow_secrets');
         $compared_hashes = $operands_of_nodes === [] ? [] : $this->followSecrets($operands_of_nodes);
 
-        Perf\Collector::step('taint.hardcoded_secrets');
-        $this->reportHardcodedSecrets($key_sinks, $codebase);
-        $this->secret_search?->forgetWrittenCode();
+        if ($reports_hardcoded_secrets) {
+            Perf\Collector::step('taint.hardcoded_secrets');
+            $this->reportHardcodedSecrets($key_sinks, $codebase);
+            $this->secret_search?->forgetWrittenCode();
+        }
 
         // A plain hash compared with user input is a MAC if what it hashes has a string written in the code (see
         // HardcodedSecretSearch::findKeyOfMac()), whatever the time of the comparison
         Perf\Collector::step('taint.prepare.mac_keys');
         $mac_keys = [];
-        foreach ($compared_hashes as $index => [$operand, $hash, $hash_id, $is_direct]) {
+        $searched_hashes = $reports_hardcoded_secrets ? $compared_hashes : [];
+        foreach ($searched_hashes as $index => [$operand, $hash, $hash_id, $is_direct]) {
             // a MAC is checked for equality, and compared itself, not as what a parameter or a property holds
             if ($hash['data'] === null || !$is_direct || !isset($this->equality_operands[$operand])) {
                 continue;
