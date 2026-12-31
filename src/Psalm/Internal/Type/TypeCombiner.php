@@ -118,10 +118,7 @@ final class TypeCombiner
         $parts_1 = $type_1->getRecursiveParts();
         $parts_2 = $type_2->getRecursiveParts();
 
-        if (($parts_1 === null && $parts_2 === null)
-            || $type_1->isMixed()
-            || $type_2->isMixed()
-        ) {
+        if ($parts_1 === null && $parts_2 === null) {
             return null;
         }
 
