@@ -18698,6 +18698,84 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'DocblockTypeContradiction',
             ],
+            'propertyIsComparedToNullInAClosure' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->foo = "foo";
+                        }
+
+                        public function getClosure(): Closure {
+                            return function (): void {
+                                if ($this->foo === null) {
+                                    echo 1;
+                                }
+                            };
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'propertyIsComparedNotToBeNullInAClosure' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->foo = "foo";
+                        }
+
+                        public function getClosure(): Closure {
+                            return function (): void {
+                                if ($this->foo !== null) {
+                                    echo 1;
+                                }
+                            };
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
+            'propertyIsGivenToIsNullInAClosure' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        protected $foo;
+
+                        public function __construct() {
+                            $this->foo = "foo";
+                        }
+
+                        public function getClosure(): Closure {
+                            return function (): void {
+                                if (is_null($this->foo)) {
+                                    echo 1;
+                                }
+                            };
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'propertyAGetHookGivesIsComparedToNullInTheConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        public $foo {
+                            get => "foo";
+                        }
+
+                        public function __construct() {
+                            if ($this->foo === null) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'propertyIsComparedToNullAgainInTheConstructorAfterItIsSet' => [
                 'code' => '<?php
                     abstract class A {

@@ -514,7 +514,7 @@ class Reconciler
             $before_adjustment = $result_type;
 
             $unset_property_null_check = $result_type?->initialized === false
-                && self::startsAsNull($key, $existing_types['$this'] ?? null, $codebase)
+                && self::startsAsNull($key, $existing_types['$this'] ?? null, $statements_analyzer)
                 ? self::getNullCheck($new_type_parts)
                 : null;
             $adds_null = $unset_property_null_check !== null && $result_type?->isNullable() === false;
@@ -4244,15 +4244,18 @@ class Reconciler
     }
 
     /**
-     * Whether this is a property of `$this` without native type: PHP starts it at null
+     * Whether this is a property of `$this` that is null where the method has not set it
      *
      * @psalm-capabilities read-props
      */
-    private static function startsAsNull(string $key, ?Union $this_type, Codebase $codebase): bool
-    {
+    private static function startsAsNull(
+        string $key,
+        ?Union $this_type,
+        StatementsAnalyzer $statements_analyzer,
+    ): bool {
         return $this_type !== null
             && preg_match('/^\$this->([\w\x80-\xff]+)$/D', $key, $matches) === 1
-            && InstancePropertyFetchAnalyzer::startsAsNull($codebase, $this_type, $matches[1]);
+            && InstancePropertyFetchAnalyzer::startsAsNull($statements_analyzer, $this_type, $matches[1]);
     }
 
     /**
