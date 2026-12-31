@@ -1493,8 +1493,16 @@ final class PluginTest extends DeferredAnalyzerTestCase
             'unset of a property of the object an interface property only known for reads holds' => [
                 'function f(I $i): void { unset($i->readable_object->typed); }',
             ],
+            'argument of a call in an unset, only known for reads' => [
+                'function find(string $s): stdClass { return (object) ["entry" => $s]; }
+                function f(I $i): void { unset(find($i->readable)->entry); }',
+            ],
             'write of an interface only known with its location' => [
                 'function f(I $i): void { $i->located = 1; }',
+            ],
+            'write of an interface with a magic setter only known with its location' => [
+                'interface H { public function __set(string $name, mixed $value): void; }
+                function f(H $h): void { $h->located = 1; }',
             ],
             'write of an interface only known for reads' => [
                 'function f(I $i): void { echo $i->readable; $i->readable = "a"; }',

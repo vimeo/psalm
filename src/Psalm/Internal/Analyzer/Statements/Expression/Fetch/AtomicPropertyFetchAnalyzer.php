@@ -1852,7 +1852,7 @@ final class AtomicPropertyFetchAnalyzer
             $plugin_part = $find_plugin_part($in_assignment);
 
             // unsetting the property, or an item of the array it holds, is a write
-            if ($context->inside_unset) {
+            if (UnsetAnalyzer::isOnTargetChain($context, $stmt)) {
                 $held_type = $plugin_part === null ? null : $codebase->properties->property_type_provider
                     ->getPropertyType($plugin_part->value, $prop_name, true, $statements_analyzer, $context);
 
