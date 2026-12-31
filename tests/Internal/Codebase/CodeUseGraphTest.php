@@ -147,6 +147,57 @@ final class CodeUseGraphTest extends TestCase
         self::assertFalse($graph->isUsed($override));
     }
 
+    public function testReplayedUseWaitsForTheClassOfItsTarget(): void
+    {
+        $graph = new CodeUseGraph();
+        $class_node = CodeUseGraph::classNode('child');
+        $method_node = CodeUseGraph::functionLikeNode('child::boot');
+
+        $graph->enterReplayedCode();
+        $graph->addReference($class_node, null, file_path: 'a.php');
+        $graph->addReference($method_node, null, file_path: 'a.php');
+        $graph->leaveReplayedCode();
+
+        $graph->resolve(self::notExternal());
+        self::assertFalse($graph->isUsed($class_node));
+        self::assertFalse($graph->isUsed($method_node));
+
+        $graph->addReference($class_node, null, file_path: 'b.php');
+        $graph->resolve(self::notExternal());
+        self::assertTrue($graph->isUsed($class_node));
+        self::assertTrue($graph->isUsed($method_node));
+    }
+
+    public function testReplayedUseGivesWayToAnotherUseButNotToAWrite(): void
+    {
+        $class_node = CodeUseGraph::classNode('child');
+        $property_node = CodeUseGraph::propertyNode('child', 'name');
+
+        foreach ([false, true] as $replay_first) {
+            $graph = new CodeUseGraph();
+            $use = static function () use ($graph, $class_node): void {
+                $graph->addReference($class_node, null, file_path: 'a.php');
+            };
+            $write = static function () use ($graph, $property_node): void {
+                $graph->addReference($property_node, null, null, CodeUseGraph::EDGE_WRITE, 'a.php');
+            };
+            $replay = static function () use ($graph, $class_node, $property_node): void {
+                $graph->enterReplayedCode();
+                $graph->addReference($class_node, null, file_path: 'a.php');
+                $graph->addReference($property_node, null, file_path: 'a.php');
+                $graph->leaveReplayedCode();
+            };
+
+            foreach ($replay_first ? [$replay, $use, $write] : [$use, $write, $replay] as $record) {
+                $record();
+            }
+
+            $graph->resolve(self::notExternal());
+            self::assertTrue($graph->isUsed($class_node));
+            self::assertTrue($graph->isUsed($property_node));
+        }
+    }
+
     public function testPotentialCallFromDeadMethodReachesNothing(): void
     {
         $graph = new CodeUseGraph();
