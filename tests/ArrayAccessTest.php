@@ -5775,6 +5775,22 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => ['UndefinedClass', 'MissingDependency', 'UndefinedMethod'],
                 'php_version' => '8.1',
             ],
+            'offsetsOfAnObjectWithAMissingInterfaceMayBeThoseOfAnArrayAccess' => [
+                'code' => '<?php
+                    interface Items extends Vendor\Items {}
+                    abstract class Collection implements Vendor\Items {}
+
+                    function read(Items $items): mixed {
+                        return $items["k"];
+                    }
+
+                    function write(Collection $collection): void {
+                        $collection["k"] = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'MissingDependency', 'UndefinedInterfaceMethod', 'UndefinedMethod'],
+                'php_version' => '8.1',
+            ],
             'offsetOfAnAliasedClassWithAMissingGrandparent' => [
                 'code' => '<?php
                     class Base extends Vendor\Container {}
