@@ -2078,8 +2078,11 @@ final class ArrayAssignmentAnalyzer
                     $in_loop,
                 );
             }
+            $written_shape = $shape->setProperties($properties);
             // whichever of the keys is written, the shape has an item
-            $written_shapes[] = $shape->setProperties($properties)->setNonEmpty();
+            $written_shapes[] = $written_shape instanceof TKeyedArray
+                ? $written_shape->setNonEmpty()
+                : $written_shape;
         }
 
         return TypeCombiner::combine($written_shapes, $codebase)->getAtomicTypes();
