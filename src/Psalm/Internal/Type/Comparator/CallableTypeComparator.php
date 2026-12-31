@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\MethodComparator;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallableStringResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
@@ -463,36 +464,16 @@ final class CallableTypeComparator
 
         if ($item === null
             && $shape->fallback_params !== null
-            && self::mayBeOffset($codebase, $offset, $shape->fallback_params[0])
+            && UnionTypeComparator::isContainedBy(
+                $codebase,
+                Type::getInt(false, $offset),
+                ArrayFetchAnalyzer::replaceTemplatesWithBounds($shape->fallback_params[0]),
+            )
         ) {
             $item = $shape->fallback_params[1];
         }
 
         return $item?->setPossiblyUndefined(false);
-    }
-
-    private static function mayBeOffset(Codebase $codebase, int $offset, Union $key_type): bool
-    {
-        return UnionTypeComparator::isContainedBy($codebase, Type::getInt(false, $offset), $key_type)
-            || array_any(
-                $key_type->getAtomicTypes(),
-                static fn(Atomic $key): bool => $key instanceof TTemplateParam
-                    && self::mayBeOffset($codebase, $offset, $key->as),
-            );
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function mayNameAMethod(Union $type): bool
-    {
-        return $type->hasMixed()
-            || $type->hasScalar()
-            || $type->hasString()
-            || array_any(
-                $type->getAtomicTypes(),
-                static fn(Atomic $name): bool => $name instanceof TTemplateParam && self::mayNameAMethod($name->as),
-            );
     }
 
     public static function isNotExplicitlyCallableTypeCallable(
@@ -1451,7 +1432,9 @@ final class CallableTypeComparator
         $rhs_low_info = $rhs->hasMixed() || $rhs->hasScalar();
 
         if ($rhs_low_info || !$rhs->isSingleStringLiteral()) {
-            if (!self::mayNameAMethod($rhs)) {
+            $method_type = ArrayFetchAnalyzer::replaceTemplatesWithBounds($rhs);
+
+            if (!$method_type->hasMixed() && !$method_type->hasScalar() && !$method_type->hasString()) {
                 return 'not-callable';
             }
 
