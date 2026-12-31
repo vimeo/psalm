@@ -1396,12 +1396,12 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 $bar->set();
                 $readable = $bar->readable;',
                 [],
-                'MixedAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:17',
+                'somefile.php:11:17 - Unable to determine the type that $readable is being assigned to',
             ],
             'write only known for reads' => [
                 'class Bar extends Foo { public function set(): void { $this->readable = "a"; } }',
                 [],
-                'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:71',
+                'somefile.php:7:71 - Instance property Bar::$readable is not defined',
             ],
             'invalid write' => [
                 '$a->typed = 5;',
