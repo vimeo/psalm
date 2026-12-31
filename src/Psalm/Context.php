@@ -613,7 +613,7 @@ final class Context
     public ?string $calling_function_id = null;
 
     /**
-     * @var lowercase-string|null
+     * @var lowercase-string&non-falsy-string|null
      */
     public ?string $calling_method_id = null;
 
@@ -2944,6 +2944,7 @@ final class Context
                 }
             }
 
+            $this->forgetItemsOfVarsBoundTo($var_id);
             $this->forgetPropertyBoundByReference($var_id, true);
             $this->removeVarFromConflictingClauses($var_id);
             $this->possibly_assigned_var_ids[$var_id] = true;
@@ -3033,9 +3034,11 @@ final class Context
             $class_storage = $codebase->classlike_storage_provider->get($class_name);
 
             foreach ([$class_name, ...array_values($class_storage->parent_classes)] as $candidate) {
-                if (isset($codebase->classlike_storage_provider->get($candidate)->used_traits[
-                    strtolower($declaring_class)
-                ])) {
+                if ($codebase->classlike_storage_provider->has($candidate)
+                    && isset($codebase->classlike_storage_provider->get($candidate)->used_traits[
+                        strtolower($declaring_class)
+                    ])
+                ) {
                     return strtolower($candidate);
                 }
             }
@@ -3111,6 +3114,7 @@ final class Context
         }
 
         foreach ($vars_to_remove as $var_id) {
+            $this->forgetItemsOfVarsBoundTo($var_id);
             $this->releaseKeysBoundToList($var_id);
             $this->forgetWrittenVar($var_id);
 
@@ -3254,11 +3258,34 @@ final class Context
         $this->releaseKeysBoundToList($property_id);
         $this->removeVarFromConflictingClauses($property_id);
         $this->forgetPropertiesAliasedBy($property_id);
+        $this->forgetItemsOfVarsBoundTo($property_id);
 
         foreach ($this->vars_in_scope as $var_id => $_) {
             // `$a[$this->p]` too
             if (ExpressionIdentifier::dependsOnVar($var_id, $property_id)) {
                 $this->forgetWrittenVar($var_id);
+            }
+        }
+    }
+
+    /**
+     * Forgets what is known of the items and properties of the variables bound by reference to a property a call wrote,
+     * except those bound to other variables themselves: forgetting them would break that binding, or make them mixed
+     */
+    private function forgetItemsOfVarsBoundTo(string $property_id): void
+    {
+        foreach ($this->getVarsBoundTo($property_id) as $bound_var_id) {
+            $this->forgetNullArrayOffsets($bound_var_id);
+            $this->releaseKeysBoundToList($bound_var_id);
+            $this->removeVarFromConflictingClauses($bound_var_id);
+
+            foreach ($this->vars_in_scope as $var_id => $_) {
+                if (ExpressionIdentifier::dependsOnVar($var_id, $bound_var_id)
+                    && !isset($this->references_in_scope[$var_id])
+                    && !in_array($var_id, $this->references_in_scope, true)
+                ) {
+                    $this->forgetWrittenVar($var_id);
+                }
             }
         }
     }

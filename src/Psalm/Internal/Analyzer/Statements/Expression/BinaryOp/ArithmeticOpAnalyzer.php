@@ -302,7 +302,8 @@ final class ArithmeticOpAnalyzer
             return true;
         }
 
-        $has_int = $has_string = false;
+        $has_int = false;
+        $has_string = false;
 
         foreach ($type->getAtomicTypes() as $part) {
             $has_int = $has_int || ($part instanceof TInt && !$part instanceof TLiteralInt);
@@ -543,7 +544,8 @@ final class ArithmeticOpAnalyzer
             return $parts;
         }
 
-        $min = $max = null;
+        $min = null;
+        $max = null;
         foreach ($ints as $i => $int) {
             $range = TIntRange::convertToIntRange($int);
             $min = $i === 0 ? $range->min_bound : TIntRange::getNewLowestBound($min, $range->min_bound);

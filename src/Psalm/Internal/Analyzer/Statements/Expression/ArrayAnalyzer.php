@@ -18,6 +18,7 @@ use Psalm\Internal\Codebase\InterpreterArguments;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -106,7 +107,8 @@ final class ArrayAnalyzer
 
         $array_creation_info = new ArrayCreationInfo();
         $array_creation_info->is_command = $stmt->hasAttribute(ShellCommandTaints::COMMAND_ATTRIBUTE);
-        $array_creation_info->is_read_only_ref_array = $stmt->hasAttribute(self::READ_ONLY_REF_ARRAY_ATTRIBUTE);
+        $array_creation_info->is_read_only_ref_array =
+            $stmt->getAttribute(self::READ_ONLY_REF_ARRAY_ATTRIBUTE) === true;
 
         // the array built with each shape kept apart in the arrays unpacked, once one has such shapes
         $shape_creation_infos = null;
@@ -312,6 +314,11 @@ final class ArrayAnalyzer
                     || $atomic_key_type instanceof TTypeVariable
                     || self::isArrayKey($atomic_key_type, $codebase)
                 ) {
+                    continue;
+                }
+
+                if ($atomic_key_type instanceof TNever) {
+                    ExpressionAnalyzer::reportNoValue($statements_analyzer, $written_key_type, $stmt, 'offset');
                     continue;
                 }
 
@@ -784,6 +791,7 @@ final class ArrayAnalyzer
         if ($item->byRef) {
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $item->value);
             AssignmentAnalyzer::checkGlobalsWrite($statements_analyzer, $item->value);
+            PropertyWrites::record($statements_analyzer, $context, $item->value);
 
             if ($item->value instanceof PhpParser\Node\Expr\PropertyFetch) {
                 ArgumentsAnalyzer::handleByRefPropertyFetch($statements_analyzer, $context, $item->value);
@@ -1430,18 +1438,27 @@ final class ArrayAnalyzer
             }
 
             if (!$unpacked_atomic_type->isIterable($codebase)) {
-                IssueBuffer::maybeAdd(
-                    $iterable_part_count !== 0
-                        ? new PossiblyInvalidOperand(
-                            "Cannot use spread operator on possibly non-iterable type {$unpacked_array_type->getId()}",
-                            new CodeLocation($statements_analyzer, $item->value),
-                        )
-                        : new InvalidOperand(
-                            "Cannot use spread operator on non-iterable type {$unpacked_array_type->getId()}",
-                            new CodeLocation($statements_analyzer, $item->value),
-                        ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
+                if ($unpacked_atomic_type instanceof TNever) {
+                    ExpressionAnalyzer::reportNoValue(
+                        $statements_analyzer,
+                        $unpacked_array_type,
+                        $item->value,
+                        'spread',
+                    );
+                } else {
+                    $type_id = $unpacked_array_type->getId();
+                    $location = new CodeLocation($statements_analyzer, $item->value);
+
+                    IssueBuffer::maybeAdd(
+                        $iterable_part_count !== 0
+                            ? new PossiblyInvalidOperand(
+                                "Cannot use spread operator on possibly non-iterable type $type_id",
+                                $location,
+                            )
+                            : new InvalidOperand("Cannot use spread operator on non-iterable type $type_id", $location),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
 
                 // a value whose type rules out a Traversable throws: it overwrites no key and moves no offset
                 if (!$unpacked_atomic_type instanceof TMixed

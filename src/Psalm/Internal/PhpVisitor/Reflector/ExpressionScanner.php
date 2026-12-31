@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
+use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\PhpVisitor\FuncGetArgsVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -577,6 +578,7 @@ final class ExpressionScanner
             foreach (self::getFunctionIds($node->name, $aliases) as $function_id) {
                 if (!InternalCallMapHandler::inCallMap($function_id)
                     || ParamPropertyMutationResolver::isBuiltinWritingItsArguments($function_id)
+                    || isset(GlobalAnalyzer::FUNCTIONS_RUNNING_HANDLERS[$function_id])
                 ) {
                     $function_ids[] = $function_id;
                 }

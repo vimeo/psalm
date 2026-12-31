@@ -84,6 +84,7 @@ use function number_format;
 use function opcache_get_status;
 use function parse_url;
 use function preg_match;
+use function preg_replace;
 use function realpath;
 use function setlocale;
 use function sort;
@@ -224,7 +225,7 @@ final class Psalm
         ErrorHandler::install($argv);
 
         $overlay_mode = OverlayExitGuard::installIfRequested($argv);
-        // overlay paths are relative to where psalm was started, before it changes to the project root
+        // where psalm was started, before it changes to the project root: overlay paths are relative to it
         $overlay_cwd = (string) getcwd();
 
         $args = array_slice($argv, 1);
@@ -284,6 +285,11 @@ final class Psalm
 
         if (isset($options['force']) && !isset($options['i'])) {
             fwrite(STDERR, '--force needs --init' . PHP_EOL);
+            exit(1);
+        }
+
+        if (isset($options['f'], $options['i'])) {
+            fwrite(STDERR, '-f cannot be combined with --init, which analyzes the whole project' . PHP_EOL);
             exit(1);
         }
 
@@ -401,7 +407,11 @@ final class Psalm
             $config->min_type_coverage = null;
         }
 
-        $paths_to_check = CliUtils::getPathsToCheck($options['f'] ?? null, !$overlay_mode);
+        // the arguments of --init are its source directory and level: checking them as paths would skip the checks
+        // that need the whole project, and `.` would analyze vendor/
+        $paths_to_check = isset($options['i'])
+            ? null
+            : CliUtils::getPathsToCheck($options['f'] ?? null, !$overlay_mode);
 
         if ($overlay_mode && $paths_to_check !== null) {
             OverlayExitGuard::fail(
@@ -613,11 +623,22 @@ final class Psalm
         // Prime cache
         InternalCallMapHandler::getCallMap();
 
+        if (isset($options['i'])) {
+            ErrorHandler::setNoteOfUnfinishedRun(
+                'No config was written: the analysis that picks the errorLevel did not finish.' . PHP_EOL
+                    . 'To write one without analyzing the project, run: '
+                    . CliUtils::getCommand($argv[0] ?? '', $overlay_cwd)
+                    . self::getInitArgumentsWithLevel($options, $init_source_dir),
+            );
+        }
+
         if ($paths_to_check === null || $files_to_test !== null) {
             $project_analyzer->check($current_dir, $is_diff, $files_to_test);
         } else {
             $project_analyzer->checkPaths($paths_to_check);
         }
+
+        ErrorHandler::setNoteOfUnfinishedRun(null);
 
         Perf\Collector::stage('post');
 
@@ -659,7 +680,8 @@ final class Psalm
                 $current_dir,
                 $init_source_dir,
                 $vendor_dir,
-                isset($options['force']),
+                $options,
+                CliUtils::getCommand($argv[0] ?? '', $overlay_cwd),
             );
         }
     }
@@ -1063,7 +1085,7 @@ final class Psalm
 
             $init_level = (int) $level;
 
-            $config_name = self::writeConfig($current_dir, $init_source_dir, $init_level, $vendor_dir, $force);
+            [$config_name] = self::writeConfig($current_dir, $init_source_dir, $init_level, $vendor_dir, $force);
 
             echo 'Created ' . $config_name . ' with errorLevel ' . $init_level
                 . ' (1 is the strictest, 8 the most lenient)' . PHP_EOL
@@ -1097,7 +1119,8 @@ final class Psalm
     }
 
     /**
-     * @return string the name of the file: that of the config it replaces, or else psalm.xml
+     * @return array{string, non-empty-string} the name of the file, that of the config it replaces or else psalm.xml,
+     *      and its contents
      */
     private static function writeConfig(
         string $current_dir,
@@ -1105,7 +1128,7 @@ final class Psalm
         int $level,
         string $vendor_dir,
         bool $force,
-    ): string {
+    ): array {
         try {
             $contents = Creator::getContents($current_dir, $source_dir, $level, $vendor_dir);
         } catch (ConfigCreationException $e) {
@@ -1126,7 +1149,7 @@ final class Psalm
             exit(1);
         }
 
-        return $name;
+        return [$name, $contents];
     }
 
     /**
@@ -1331,12 +1354,32 @@ final class Psalm
         );
     }
 
+    /**
+     * The arguments of this --init with a level, which needs no analysis
+     *
+     * @psalm-pure
+     */
+    private static function getInitArgumentsWithLevel(array $options, ?string $source_dir): string
+    {
+        $is_like_an_option = $source_dir !== null && str_starts_with($source_dir, '-');
+        $args = [
+            ...($source_dir === null || $is_like_an_option ? [] : [$source_dir]),
+            '--error-level=4',
+            ...(isset($options['force']) ? ['--force'] : []),
+            ...(is_string($options['r'] ?? null) ? ['--root=' . $options['r']] : []),
+            ...($is_like_an_option ? ['--', $source_dir] : []),
+        ];
+
+        return ' --init ' . implode(' ', array_map(CliUtils::escapeArgument(...), $args));
+    }
+
     private static function autoGenerateConfig(
         ProjectAnalyzer $project_analyzer,
         string $current_dir,
         ?string $init_source_dir,
         string $vendor_dir,
-        bool $force,
+        array $options,
+        string $command,
     ): never {
         $issues_by_file = IssueBuffer::getIssuesData();
 
@@ -1352,13 +1395,29 @@ final class Psalm
             );
         }
 
-        $config_name = self::writeConfig($current_dir, $init_source_dir, $init_level, $vendor_dir, $force);
+        $config = $project_analyzer->getConfig();
+        $summary = InitSummary::fromIssues($config, array_merge([], ...array_values($issues_by_file)), $init_level);
+
+        [$config_name, $contents] = self::writeConfig(
+            $current_dir,
+            $init_source_dir,
+            $init_level,
+            $vendor_dir,
+            isset($options['force']),
+        );
 
         echo 'Created ' . $config_name . ' with errorLevel ' . $init_level
             . ($issues_by_file !== [] ? ' (picked from the issues found' : ' (no issues found')
-            . '; 1 is the strictest, 8 the most lenient)' . "\n"
+            . '; 1 is the strictest, 8 the most lenient)' . PHP_EOL
             . self::getInitLevelNote($init_level)
-            . 'Run Psalm again to analyze the project' . "\n";
+            . $summary->render(
+                $contents,
+                $config->getPluginNames(),
+                $command,
+                $options,
+                file_exists($current_dir . DIRECTORY_SEPARATOR . '.github' . DIRECTORY_SEPARATOR . 'workflows'
+                    . DIRECTORY_SEPARATOR . 'psalm.yml'),
+            );
         exit(0);
     }
 
@@ -1761,7 +1820,10 @@ final class Psalm
         if ($flow_graph !== null && $dump_taint_graph !== null) {
             file_put_contents($dump_taint_graph, "digraph Taints {\n\t".
                 implode("\n\t", array_map(
-                    static fn(array $edges): string => '"'.implode('" -> "', $edges).'"',
+                    static fn(array $edges): string => '"'.implode('" -> "', array_map(
+                        static fn(string $id): string => (string) preg_replace('/@[0-9a-f]{16}(?=$|[# ])/', '', $id),
+                        $edges,
+                    )).'"',
                     $flow_graph->summarizeEdges(),
                 )) .
                 "\n}\n");

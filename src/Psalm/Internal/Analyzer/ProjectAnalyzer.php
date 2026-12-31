@@ -163,6 +163,12 @@ final class ProjectAnalyzer
 
     public bool $only_replace_php_types_with_non_docblock_types = false;
 
+    /**
+     * Whether Psalter replaces the loose comparisons of docblock types too: a wrong docblock changes their result
+     * without an error, unlike a wrong native type
+     */
+    public bool $replace_loose_comparisons_of_docblock_types = false;
+
     public ?int $onchange_line_limit = null;
 
     /**
@@ -1813,9 +1819,12 @@ final class ProjectAnalyzer
         return $this->file_provider->isDirectory($file_path);
     }
 
+    /**
+     * @param bool|null $safe_types whether not to trust docblock types, null for the default of each fix
+     */
     public function alterCodeAfterCompletion(
         bool $dry_run = false,
-        bool $safe_types = false,
+        ?bool $safe_types = null,
         bool $show_diff = false,
     ): void {
         $this->codebase->alter_code = true;
@@ -1823,7 +1832,8 @@ final class ProjectAnalyzer
         $this->show_issues = false;
         $this->dry_run = $dry_run;
         $this->show_diff = $show_diff;
-        $this->only_replace_php_types_with_non_docblock_types = $safe_types;
+        $this->only_replace_php_types_with_non_docblock_types = $safe_types === true;
+        $this->replace_loose_comparisons_of_docblock_types = $safe_types === false;
     }
 
     /**

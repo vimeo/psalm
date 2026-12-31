@@ -230,7 +230,9 @@ final class CacheTest extends TestCase
         foreach ($issue_data as $issue_data_per_file) {
             foreach ($issue_data_per_file as $one_issue_data) {
                 $file_name = str_replace(DIRECTORY_SEPARATOR, '/', $one_issue_data->file_name);
-                $return[$file_name][] = $one_issue_data->type . ': ' . $one_issue_data->message;
+                // the file a note names, e.g. where a library declares a return type
+                $message = str_replace('vendor' . DIRECTORY_SEPARATOR, 'vendor/', $one_issue_data->message);
+                $return[$file_name][] = $one_issue_data->type . ': ' . $message;
             }
         }
 
@@ -737,7 +739,7 @@ final class CacheTest extends TestCase
     /** A warm run takes what each library stub declares from the index of the run before, if the stubs are the same */
     public function testLibraryStubIndexIsReadForTheSameStubs(): void
     {
-        $index = ['/stubs/vendor/package.phpstub' => [['Vendor\Client'], ['vendor\get']]];
+        $index = ['/stubs/vendor/package.phpstub' => [['Vendor\Client'], ['vendor\get'], null]];
         $this->newParserCacheProvider()->saveLibraryStubIndex('/stubs', 'hash of the stubs', $index);
 
         // A fresh instance, so the in-memory cache cannot mask a bad disk read
@@ -1082,8 +1084,9 @@ final class CacheTest extends TestCase
             (new ClassLikeStorageCacheProvider($config, ''))
                 ->writeToCache($codebase->classlike_storage_provider->get('D'), $file_path, $code);
 
-            self::assertNotNull((new FileStorageCacheProvider($config, ''))->getLatestFromCache($file_path, $code));
-            self::assertNotNull(
+            self::assertInstanceOf(FileStorage::class, (new FileStorageCacheProvider($config, ''))->getLatestFromCache($file_path, $code));
+            self::assertInstanceOf(
+                ClassLikeStorage::class,
                 (new ClassLikeStorageCacheProvider($config, ''))->getLatestFromCache('d', $file_path, $code),
             );
         });
@@ -1843,7 +1846,7 @@ final class CacheTest extends TestCase
                             'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist',
                         ],
                         'src/A.php' => [
-                            'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist',
+                            'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist (the return type of Library::make(), declared in vendor/Library.php:3:17)',
                         ],
                     ],
                 ],
@@ -1860,7 +1863,7 @@ final class CacheTest extends TestCase
                             'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist',
                         ],
                         'src/B.php' => [
-                            'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist',
+                            'UndefinedDocblockClass: Docblock-defined class, interface or enum named Unknown does not exist (the return type of Library::make(), declared in vendor/Library.php:3:17)',
                         ],
                     ],
                 ],

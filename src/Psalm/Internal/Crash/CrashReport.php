@@ -138,7 +138,8 @@ final readonly class CrashReport
             $this->plugin_package = $this->guessPluginPackage();
         } elseif ($handler === Shepherd::class || str_starts_with($handler, 'Psalm\\Internal\\')) {
             // a hook that Config::initializePlugins() registers threw: no plugin did, even one around it in the trace
-            $this->context->hook = $this->context->handler = null;
+            $this->context->hook = null;
+            $this->context->handler = null;
             $this->plugin_package = null;
         } else {
             $handler_file = self::getClassFile($handler);

@@ -2833,7 +2833,7 @@ final class Populator
 
             // a copy of its own: ClassLikes writes the type of a constant it resolves in its storage
             $storage->constants[$constant_name]
-                = $class_constant_storage->withTaintSources($class_constant_storage->taint_source_types);
+                = $class_constant_storage->inClassUsingTrait($trait_storage->name, $storage->name);
         }
     }
 

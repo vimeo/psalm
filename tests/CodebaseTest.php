@@ -1011,7 +1011,9 @@ final class CodebaseTest extends TestCase
                 }
                 if ($issue instanceof InvalidReturnStatement && $event->isFixable() === false) {
                     return false;
-                } elseif ($issue instanceof InvalidReturnType && $event->isFixable() === true) {
+                }
+
+                if ($issue instanceof InvalidReturnType && $event->isFixable() === true) {
                     return false;
                 }
                 return null;
@@ -1098,7 +1100,9 @@ final class CodebaseTest extends TestCase
                 }
                 if ($issue instanceof InvalidReturnStatement && $event->isFixable() === false) {
                     return false;
-                } elseif ($issue instanceof InvalidReturnType && $event->isFixable() === true) {
+                }
+
+                if ($issue instanceof InvalidReturnType && $event->isFixable() === true) {
                     return false;
                 }
                 return null;

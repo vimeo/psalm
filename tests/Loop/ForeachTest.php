@@ -4688,6 +4688,48 @@ final class ForeachTest extends TestCase
                         }
                     }',
             ],
+            'aggregateOrObjectWithMagicMethods' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @method void foo() */
+                    final class M {
+                        public function __call(string $name, array $args): mixed { return null; }
+                    }
+
+                    /** @param M|ArrayObject<int, string> $x */
+                    function loop(M|ArrayObject $x): void {
+                        /** @psalm-suppress PossibleRawObjectIteration */
+                        foreach ($x as $k => $v) {
+                            /** @psalm-check-type-exact $k = int */;
+                            /** @psalm-check-type-exact $v = string */;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'iteratorOrObjectWithMagicMethods' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @method void foo() */
+                    final class M {
+                        public function __call(string $name, array $args): mixed { return null; }
+                    }
+
+                    /** @param M|ArrayIterator<string, int> $x */
+                    function f(M|ArrayIterator $x): void {
+                        /** @psalm-suppress PossibleRawObjectIteration */
+                        foreach ($x as $k => $v) {
+                            /** @psalm-check-type-exact $k = string */;
+                            /** @psalm-check-type-exact $v = int */;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'simpleXmlIterator' => [
                 'code' => '<?php
                     function f(SimpleXMLElement $elt): void {
@@ -7730,6 +7772,26 @@ final class ForeachTest extends TestCase
                         foreach ($a as $_) {}
                     }',
                 'error_message' => 'PossibleRawObjectIteration',
+            ],
+            'undefinedMagicMethodCalledInTheLoopOverAUnionWithAnIterator' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @method void foo() */
+                    final class M {
+                        public function __call(string $name, array $args): mixed { return null; }
+                    }
+
+                    /** @param M|ArrayIterator<string, int> $x */
+                    function f(M|ArrayIterator $x): void {
+                        /** @psalm-suppress PossibleRawObjectIteration */
+                        foreach ($x as $_) {
+                            $x->current();
+                        }
+                    }
+                    PHP,
+                'error_message' => 'UndefinedMagicMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:13',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'possiblyInvalidIteratorInAUnionWithAnIterator' => [
                 'code' => '<?php

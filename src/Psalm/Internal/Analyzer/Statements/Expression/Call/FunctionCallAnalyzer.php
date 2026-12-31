@@ -33,6 +33,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
+use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\Functions;
@@ -163,10 +164,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         ?TemplateResult $template_result = null,
     ): bool {
         $union_receiver_assertions = $context->union_receiver_assertions;
+        $may_have_effect = true;
 
         try {
-            return self::analyzeCall($statements_analyzer, $stmt, $context, $template_result);
+            return self::analyzeCall($statements_analyzer, $stmt, $context, $template_result, $may_have_effect);
         } finally {
+            UnusedAssignmentRemover::markCall($statements_analyzer, $context, $stmt, $may_have_effect);
+
             // of the call of one of several callables
             if ($context->union_receiver_assertions !== $union_receiver_assertions) {
                 $context->union_receiver_assertions?->endCall($context, $statements_analyzer->codebase);
@@ -175,6 +179,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     }
 
     /**
+     * @param bool $may_have_effect set to false once the call is known to do nothing but return a value
      * @psalm-suppress ComplexMethod
      */
     private static function analyzeCall(
@@ -182,6 +187,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         PhpParser\Node\Expr\FuncCall $stmt,
         Context $context,
         ?TemplateResult $template_result,
+        bool &$may_have_effect,
     ): bool {
         $function_name = $stmt->name;
 
@@ -703,6 +709,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
                 // on the call as written, which conditions read: its arguments may be named
                 $real_stmt->setAttribute('function_call_id', $call_var_id);
+            } elseif ($real_stmt->getAttribute('function_call_id') !== null) {
+                // an earlier analysis of the call, as for another class using the trait, had arguments of other types
+                $real_stmt->setAttribute('function_call_id', null);
             }
 
             // not remembered: the next call may be where the check doesn't hold
@@ -890,7 +899,18 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         if ($function_call_info->function_storage) {
-            GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $function_call_info->function_storage);
+            GlobalAnalyzer::readGlobalsWrittenBy(
+                $statements_analyzer,
+                $context,
+                $function_call_info->function_storage,
+                $stmt->getArgs(),
+            );
+        }
+
+        if ($function_call_info->function_id !== null
+            && isset(GlobalAnalyzer::FUNCTIONS_RUNNING_HANDLERS[strtolower($function_call_info->function_id)])
+        ) {
+            GlobalAnalyzer::forgetGlobals($statements_analyzer, $context, $stmt->getArgs());
         }
 
         if ($is_assert && $other_callees_type === null && isset($stmt->getArgs()[0])) {
@@ -920,11 +940,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $statements_analyzer,
                 $codebase,
                 $stmt,
+                $real_stmt,
                 $function_name,
                 $function_call_info,
                 $context,
                 $template_result,
                 $other_callees_type !== null,
+                $may_have_effect,
             );
         }
 
@@ -1528,6 +1550,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     ): void {
         $codebase = $statements_analyzer->codebase;
         $has_new_function_name = $function_call_info->new_function_name !== null;
+        $called_capabilities = Capabilities::NONE;
 
         // a literal string names a function, whose params and type are those of the call
         if ($potential_method_id || !$var_type_part instanceof TLiteralString) {
@@ -1564,6 +1587,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $function_name,
                 $potential_method_storage->capabilities,
             );
+            $called_capabilities = $capabilities;
 
             $function_call_info->addCallable(
                 $capabilities,
@@ -1603,6 +1627,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
 
                 $function_call_info->addCallable($capabilities);
+                $called_capabilities |= $capabilities;
 
                 $statements_analyzer->signalMutation(
                     $capabilities,
@@ -1641,6 +1666,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 ImpureFunctionCall::class,
                 $stmt,
             );
+        }
+
+        if (!$stmt->isFirstClassCallable() && ($called_capabilities & Capabilities::READ_GLOBALS) !== 0) {
+            $real_stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
         }
     }
 
@@ -1831,10 +1860,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $function_call_info->defined_constants = $dynamic_function_storage->defined_constants;
         } elseif (!$function_call_info->in_call_map || $function_call_info->is_stubbed) {
             try {
-                $function_call_info->function_storage = $function_storage = $codebase_functions->getStorage(
+                $function_call_info->function_storage = $codebase_functions->getStorage(
                     $statements_analyzer,
                     strtolower($function_call_info->function_id),
                 );
+                $function_storage = $function_call_info->function_storage;
 
                 if ($function_storage->overloads !== [] && !$is_first_class_callable) {
                     // when no overload accepts the arguments but the real signature does, the call is the real one
@@ -1848,8 +1878,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     );
 
                     if ($selected_overload !== null) {
-                        $function_call_info->function_storage = $function_storage
-                            = $function_storage->withOverload($selected_overload);
+                        $function_call_info->function_storage = $function_storage->withOverload($selected_overload);
+                        $function_storage = $function_call_info->function_storage;
                     }
                 }
 
@@ -2648,6 +2678,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $statements_analyzer,
             $context,
             $stmt,
+            $real_stmt,
             $function_name,
             $var_type_part,
             $function_call_info,
@@ -2712,6 +2743,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         PhpParser\Node\Expr\FuncCall $stmt,
+        PhpParser\Node\Expr\FuncCall $real_stmt,
         PhpParser\Node\Expr $function_name,
         TClosure|TCallable $closure,
         FunctionCallInfo $function_call_info,
@@ -2752,7 +2784,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         if (!$stmt->isFirstClassCallable()) {
             if (($closure_capabilities & Capabilities::READ_GLOBALS) !== 0) {
-                $stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
+                $real_stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
             }
 
             // what the closure was made of may hand its arguments over
@@ -3093,7 +3125,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         );
                         $has_valid_function_call_type = true;
                         continue;
-                    } elseif ($var_type_part instanceof TLiteralString) {
+                    }
+
+                    if ($var_type_part instanceof TLiteralString) {
                         if (!$var_type_part->value) {
                             $invalid_function_call_types[] = '\'\'';
                             continue;
@@ -3175,6 +3209,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
+                } elseif ($stmt_name_type->isNever()) {
+                    ExpressionAnalyzer::reportNoValue($statements_analyzer, $stmt_name_type, $stmt, 'call');
                 } else {
                     IssueBuffer::maybeAdd(
                         new InvalidFunctionCall(
@@ -3372,10 +3408,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $statements_analyzer->removeSuppressedIssues(['InternalMethod']);
         }
 
-        // what `__invoke` returns from global state, the call returns
-        if ($fake_method_call->getAttribute(GlobalStateAnalyzer::ATTRIBUTE) === true) {
-            $real_stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
-        }
+        GlobalStateAnalyzer::forwardCall($fake_method_call, $real_stmt);
 
         $fake_method_call_type = $statements_analyzer->node_data->getType($fake_method_call);
 
@@ -3547,11 +3580,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         PhpParser\Node\Expr\FuncCall $stmt,
+        PhpParser\Node\Expr\FuncCall $real_stmt,
         PhpParser\Node $function_name,
         FunctionCallInfo $function_call_info,
         Context $context,
         TemplateResult $template_result,
         bool $has_other_callees,
+        bool &$may_have_effect,
     ): void {
         $config = $codebase->config;
 
@@ -3629,7 +3664,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 }
 
                 if ($reads_globals) {
-                    $stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
+                    $real_stmt->setAttribute(GlobalStateAnalyzer::ATTRIBUTE, true);
                 }
 
                 GlobalStateAnalyzer::checkArguments(
@@ -3645,29 +3680,31 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     $context->removeMutableObjectVars(false, $mutations);
                 }
             }
-            if ($function_call_info->function_id
+            $is_unused = $codebase->reportsUselessCode()
+                && !$context->inside_conditional
+                && !$context->inside_unset
+                && !$context->insideUse();
+
+            if (($is_unused || $codebase->alter_code)
+                && $function_call_info->function_id
                 && $must_use
                 // another callee of the union may have an effect
                 && !$has_other_callees
                 && $mutations === Capabilities::NONE
                 && !$function_call_info->function_storage?->assertions
-                && $codebase->reportsUselessCode()
-                && !$context->inside_conditional
-                && !$context->inside_unset
                 && !self::isGivenAClosureWritingByReference($stmt->getArgs())
+                && !ArgumentsAnalyzer::passesByReference(
+                    $function_call_info->function_params ?? [],
+                    $stmt->getArgs(),
+                )
+                // a pure function that never returns is called to stop there
+                && !$function_call_info->function_storage?->return_type?->isNever()
+                && !$function_call_info->function_storage?->signature_return_type?->isNever()
             ) {
-                /**
-                 * If a function is pure, and has the return type of 'no-return',
-                 * it's okay to dismiss it's return value.
-                 */
-                if (!$context->insideUse()
-                    && !self::callUsesByReferenceArguments($function_call_info, $stmt)
-                    && !(
-                        $function_call_info->function_storage &&
-                        $function_call_info->function_storage->return_type &&
-                        $function_call_info->function_storage->return_type->isNever()
-                    )
-                ) {
+                // it may be called to check its arguments
+                $may_have_effect = (bool) $function_call_info->function_storage?->throws;
+
+                if ($is_unused) {
                     IssueBuffer::maybeAdd(
                         new UnusedFunctionCall(
                             'The call to ' . $function_call_info->function_id . (
@@ -3681,8 +3718,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
-                } else {
-                    $stmt->setAttribute('pure', true);
                 }
             }
         }
@@ -3800,24 +3835,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 false,
             );
         }
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    private static function callUsesByReferenceArguments(
-        FunctionCallInfo $function_call_info,
-        PhpParser\Node\Expr\FuncCall $stmt,
-    ): bool {
-        $params = $function_call_info->function_params ?? [];
-
-        foreach ($stmt->getArgs() as $offset => $arg) {
-            if (ArgumentsAnalyzer::getParamOfArg($params, $arg, $offset)?->by_ref) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

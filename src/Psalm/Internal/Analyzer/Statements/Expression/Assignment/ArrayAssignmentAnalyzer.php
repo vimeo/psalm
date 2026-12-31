@@ -28,6 +28,7 @@ use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\ArrayTypeComparator;
@@ -64,6 +65,7 @@ use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyLowercaseString;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyLowercaseString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
@@ -1658,7 +1660,10 @@ final class ArrayAssignmentAnalyzer
                     && $atomic->value !== ''
                     && ord($atomic->value[0]) < 128
                     && strtolower($atomic->value[0]) === $atomic->value[0];
-            } elseif (!$atomic instanceof TLowercaseString && !$atomic instanceof TNonEmptyLowercaseString) {
+            } elseif (!$atomic instanceof TLowercaseString
+                && !$atomic instanceof TNonEmptyLowercaseString
+                && !$atomic instanceof TNonFalsyLowercaseString
+            ) {
                 $is_lowercase_value = false;
             }
         }
@@ -1672,6 +1677,7 @@ final class ArrayAssignmentAnalyzer
         if ($is_lowercase_value
             && ($string instanceof TLowercaseString
                 || $string instanceof TNonEmptyLowercaseString
+                || $string instanceof TNonFalsyLowercaseString
                 || ($string instanceof TLiteralString && strtolower($string->value) === $string->value))
         ) {
             return new TNonEmptyLowercaseString();
@@ -2303,6 +2309,7 @@ final class ArrayAssignmentAnalyzer
      * @param ?Context $assignment_context the context of the assignment if $child_stmt_type is the type of
      *                                     the value it assigns, $assign_value: not of an operand of it
      * @param bool $keeps_item whether the array may still hold its old value under the key assigned
+     * @param non-falsy-string|null $var_var_id
      */
     private static function taintArrayAssignment(
         StatementsAnalyzer $statements_analyzer,
@@ -3173,6 +3180,7 @@ final class ArrayAssignmentAnalyzer
      * @param-out (Closure(Union): ?Union)|null $write_below the write below the outermost key, for the item of one key
      * @param list<array{string, Union}|null> $written_offsets empty
      * @param-out list<array{string, Union}|null> $written_offsets see removeAliasedOffsets()
+     * @param non-falsy-string|null $root_var_id
      */
     private static function analyzeNestedArrayAssignment(
         StatementsAnalyzer $statements_analyzer,
@@ -3238,7 +3246,8 @@ final class ArrayAssignmentAnalyzer
             $extended_var_id = $root_var_id . implode('', $var_id_additions);
 
             $existing_offsets[spl_object_id($child_stmt)] = isset($context->vars_in_scope[$extended_var_id])
-                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined;
+                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined
+                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined_from_try;
 
             if ($parent_var_id && !$previous_dim_is_append && isset($context->vars_in_scope[$parent_var_id])) {
                 $array_type = $context->vars_in_scope[$parent_var_id];
@@ -3374,6 +3383,7 @@ final class ArrayAssignmentAnalyzer
 
             if (isset($context->vars_in_scope[$extended_var_id])
                 && !$context->vars_in_scope[$extended_var_id]->possibly_undefined
+                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined_from_try
             ) {
                 $offset_already_existed = true;
             }
@@ -3468,6 +3478,9 @@ final class ArrayAssignmentAnalyzer
         if (ExpressionAnalyzer::analyze($statements_analyzer, $root_array_expr->var, $context) === false) {
             return false;
         }
+
+        PropertyWrites::record($statements_analyzer, $context, $root_array_expr);
+        InstancePropertyAssignmentAnalyzer::markPossiblyInitialized($statements_analyzer, $root_array_expr, $context);
 
         $object_type = $statements_analyzer->node_data->getType($root_array_expr->var);
 
@@ -3595,6 +3608,7 @@ final class ArrayAssignmentAnalyzer
      * @param list<string> $var_id_additions
      * @param (Closure(Union): ?Union)|null $write_below
      * @param-out (Closure(Union): ?Union)|null $write_below
+     * @param non-falsy-string|null $root_var_id
      */
     private static function updateParentTypes(
         StatementsAnalyzer $statements_analyzer,

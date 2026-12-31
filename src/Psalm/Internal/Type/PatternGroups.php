@@ -7,6 +7,7 @@ namespace Psalm\Internal\Type;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
@@ -24,6 +25,9 @@ use function strlen;
 use function strrpos;
 use function strspn;
 use function substr;
+
+use const PREG_OFFSET_CAPTURE;
+use const PREG_UNMATCHED_AS_NULL;
 
 /**
  * The groups `preg_match()` gives once a regular expression matches: which ones are always there, and which ones can't
@@ -77,14 +81,16 @@ final class PatternGroups
     }
 
     /**
-     * What `$matches` holds once $pattern matches, without flags: null if the analysis can't tell
+     * What `$matches` holds once $pattern matches with $flags, a mask of `PREG_OFFSET_CAPTURE` and
+     * `PREG_UNMATCHED_AS_NULL`: null if the analysis can't tell
      *
-     * @psalm-pure
+     * @psalm-external-mutation-free
      */
-    public static function getMatches(string $pattern): TKeyedArray|TArray|null
+    public static function getMatches(string $pattern, int $flags = 0): TKeyedArray|TArray|null
     {
         // the keys are there even without a match
-        if ($pattern === ''
+        if (($flags & ~(PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL)) !== 0
+            || $pattern === ''
             || ctype_alnum($pattern[0])
             || ctype_space($pattern[0])
             || @preg_match_all($pattern, '', $matches) === false
@@ -120,17 +126,58 @@ final class PatternGroups
         [$not_empty, $last_present_group] = $parsed;
         $parser->groups[0] = [true, $not_empty];
 
-        return self::getShape(array_keys($matches), $parser->groups, $last_present_group);
+        return self::getShape(array_keys($matches), $parser->groups, $last_present_group, $flags);
+    }
+
+    /**
+     * What `$matches` holds for a group: `PREG_UNMATCHED_AS_NULL` makes one that takes no part in the match null,
+     * and `PREG_OFFSET_CAPTURE` pairs each with its offset, -1 for one that takes no part
+     *
+     * @param bool $can_be_unmatched whether `$matches` can hold the group while it takes no part in the match
+     * @psalm-external-mutation-free
+     */
+    public static function getGroupType(Union $matched, bool $can_be_unmatched, int $flags): Union
+    {
+        $unmatched = ($flags & PREG_UNMATCHED_AS_NULL) !== 0 ? new TNull() : Type::getLiteral('');
+
+        if (($flags & PREG_OFFSET_CAPTURE) === 0) {
+            if (!$can_be_unmatched) {
+                return $matched;
+            }
+
+            // the empty string of a group that takes no part is one more string
+            return $unmatched instanceof TNull
+                ? new Union([...$matched->getAtomicTypes(), $unmatched])
+                : new Union([new TString()]);
+        }
+
+        $pairs = [TKeyedArray::make([$matched, Type::getIntRange(0, null)], null, null, true)];
+
+        if ($can_be_unmatched) {
+            $pairs[] = TKeyedArray::make(
+                [new Union([$unmatched]), Type::getInt(false, -1)],
+                null,
+                null,
+                true,
+            );
+        }
+
+        return TypeCombiner::combine($pairs);
     }
 
     /**
      * @param list<array-key> $keys the number of each group, after its name if it has one
      * @param non-empty-array<int, array{bool, bool}> $groups
      * @param int $last_present_group the last group `$matches` holds whatever the pattern matched
-     * @psalm-pure
+     * @psalm-external-mutation-free
      */
-    private static function getShape(array $keys, array $groups, int $last_present_group): TKeyedArray|TArray|null
-    {
+    private static function getShape(
+        array $keys,
+        array $groups,
+        int $last_present_group,
+        int $flags,
+    ): TKeyedArray|TArray|null {
+        $unmatched_as_null = ($flags & PREG_UNMATCHED_AS_NULL) !== 0;
         $last_group = count($groups) - 1;
         $properties = [];
         $names = [];
@@ -149,13 +196,16 @@ final class PatternGroups
 
             [$is_certain, $not_empty] = $groups[$group];
 
-            // a group that takes no part in the match is an empty string, or is missing if no later one takes part
-            $type = $not_empty && ($is_certain || $group === $last_group)
-                ? Type::getNonEmptyString()
-                : new Union([new TString()]);
+            // a group that takes no part in the match is unmatched, or without PREG_UNMATCHED_AS_NULL is missing if no
+            // later one takes part
+            $type = self::getGroupType(
+                $not_empty ? Type::getNonEmptyString() : new Union([new TString()]),
+                !$is_certain && ($unmatched_as_null || $group !== $last_group),
+                $flags,
+            );
 
             foreach ($names as $name) {
-                $properties[$name] = $type->setPossiblyUndefined($group > $last_present_group);
+                $properties[$name] = $type->setPossiblyUndefined(!$unmatched_as_null && $group > $last_present_group);
             }
 
             $names = [];

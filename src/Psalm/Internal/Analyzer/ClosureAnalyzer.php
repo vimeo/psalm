@@ -1205,7 +1205,12 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             if ($enclosing_this_type !== null) {
                 $use_context->vars_in_scope['$this'] = self::getCapturedType($enclosing_this_type);
             } elseif ($context->self) {
-                $use_context->vars_in_scope['$this'] = new Union([new TNamedObject($context->self, true)]);
+                // as in a method, `$this` of a property hook has the templates of the class
+                $use_context->vars_in_scope['$this'] = new Union([ClassAnalyzer::getThisObjectType(
+                    $codebase->classlike_storage_provider->get($context->self),
+                    $context->self,
+                    true,
+                )]);
             }
         }
 

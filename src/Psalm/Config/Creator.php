@@ -131,6 +131,7 @@ final class Creator
 
     /**
      * @param array<IssueData>  $issues
+     * @return int<1, 8>
      * @psalm-mutation-free
      */
     public static function getLevel(array $issues, int $counted_types): int
@@ -189,7 +190,7 @@ final class Creator
     {
         $replacements = [];
 
-        if ($suggested_dir) {
+        if ($suggested_dir !== null && $suggested_dir !== '') {
             if (is_dir($current_dir . DIRECTORY_SEPARATOR . $suggested_dir)) {
                 $replacements[] = self::getNode('directory', $suggested_dir);
             } else {

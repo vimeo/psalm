@@ -75,6 +75,30 @@ final class CreatorTest extends TestCase
         $this->assertStringContainsString('<directory name="ven&apos;dor" />', $contents);
     }
 
+    public function testRejectsAMissingSourceDirectoryNamedZero(): void
+    {
+        $this->expectException(ConfigCreationException::class);
+        $this->expectExceptionMessage('does not appear to be a directory');
+
+        Creator::getPaths(
+            dirname(__DIR__, 1)
+                . DIRECTORY_SEPARATOR . 'fixtures'
+                . DIRECTORY_SEPARATOR . 'config_discovery'
+                . DIRECTORY_SEPARATOR . 'files_in_lib',
+            '0',
+        );
+    }
+
+    public function testAnEmptySourceDirectoryIsNone(): void
+    {
+        $dir = dirname(__DIR__, 1)
+            . DIRECTORY_SEPARATOR . 'fixtures'
+            . DIRECTORY_SEPARATOR . 'config_discovery'
+            . DIRECTORY_SEPARATOR . 'files_in_lib';
+
+        $this->assertSame(Creator::getPaths($dir, null), Creator::getPaths($dir, ''));
+    }
+
     public function testSkipsMissingAutoloadDirectories(): void
     {
         $contents = Creator::getContents(

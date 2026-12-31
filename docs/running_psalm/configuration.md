@@ -553,7 +553,7 @@ function name(Lib $lib): string
   loadLibraryStubs="[bool]"
 >
 ```
-When `true`, Psalm loads the stubs it ships for the libraries your code uses (in `stubs/libraries`), which declare how their methods pass taints along and what they may do (their [capabilities](../annotating_code/purity_model.md)). A stub is only loaded when the scan finds one of the classes it declares, or the scanned code (e.g. the files your autoloader includes) declares one of its functions, and it only refines what it declares of them. Defaults to `true`.
+When `true`, Psalm loads the stubs it ships for the libraries your code uses (in `stubs/libraries`), which declare how their methods pass taints along and what they may do (their [capabilities](../annotating_code/purity_model.md)). A stub is only loaded when the scan finds one of the classes it declares, or the scanned code (e.g. the files your autoloader includes) declares one of its functions, and it only refines what it declares of them. A stub targeting a specific major version is skipped when the project's `installed.json` or `composer.lock` declares a different major version of that package. Defaults to `true`.
 
 #### loadLibraryPlugins
 ```xml

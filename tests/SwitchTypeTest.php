@@ -4597,6 +4597,26 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'groupOfACoalescedValueHoldingItsDefaultWrittenAsAClassString' => [
+                'code' => '<?php
+                    function classStringLabel(?string $s): void {
+                        switch ($s ?? "stdClass") {
+                            case stdClass::class:
+                            case "other":
+                                /** @psalm-check-type-exact $s = "other"|stdClass::class|null */
+                                echo 1;
+                        }
+                    }
+
+                    function classStringDefault(?string $s): void {
+                        switch ($s ?? stdClass::class) {
+                            case ArrayObject::class:
+                            case "other":
+                                /** @psalm-check-type-exact $s = "other"|ArrayObject::class */
+                                echo 1;
+                        }
+                    }',
+            ],
             'variableAssignedInALaterLabelOfACoalescedValue' => [
                 'code' => '<?php
                     function g(): string {

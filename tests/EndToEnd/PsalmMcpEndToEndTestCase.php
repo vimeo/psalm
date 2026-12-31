@@ -64,10 +64,10 @@ abstract class PsalmMcpEndToEndTestCase extends PsalmEndToEndTestCase
     PHP;
 
     /** @var resource|null */
-    protected $process = null;
+    protected $process;
 
     /** @var resource|closed-resource|null */
-    protected $stdin = null;
+    protected $stdin;
 
     /** @var array{1?: resource} */
     protected array $pipes = [];
@@ -261,7 +261,8 @@ abstract class PsalmMcpEndToEndTestCase extends PsalmEndToEndTestCase
         }
 
         $read = [$this->pipes[1]];
-        $write = $except = null;
+        $write = null;
+        $except = null;
         if (stream_select($read, $write, $except, self::PROCESS_TIMEOUT) !== 1) {
             throw new RuntimeException('psalm-mcp did not answer: ' . (string) file_get_contents($this->stderr));
         }

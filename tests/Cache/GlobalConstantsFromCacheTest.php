@@ -558,7 +558,7 @@ final class GlobalConstantsFromCacheTest extends TestCase
         $this->analyze($config, $providers);
 
         $cache = $providers->file_storage_provider->cache;
-        self::assertNotNull($cache);
+        self::assertInstanceOf(FileStorageCacheProvider::class, $cache);
 
         return $cache->getLatestFromCache(
             $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'a.php',

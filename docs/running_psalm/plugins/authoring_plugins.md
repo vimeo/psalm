@@ -6,11 +6,21 @@ Maintaining a library rather than a standalone plugin? [Helping Psalm understand
 
 ### Using a template repository
 
-Head over to [plugin template repository](https://github.com/psalm/psalm-plugin-skeleton) on GitHub, login and click `Use this template` button.
+Open the [template repository](https://github.com/psalm/psalm-plugin-skeleton) on GitHub, log in and click `Use this template`. Clone your new repository and rename the template:
+
+```shell
+php bin/init.php acme/psalm-plugin-foo 'Acme\Psalm\FooPlugin'
+```
 
 ### Using skeleton project
 
-Run `composer create-project psalm/psalm-plugin-skeleton:dev-master your-plugin-name` to quickly bootstrap a new plugin project in `your-plugin-name` folder. Make sure you adjust namespaces in `composer.json`, `Plugin.php` and `tests` folder.
+Composer asks for the name and the namespace of your plugin, and renames the template:
+
+```shell
+composer create-project psalm/plugin-skeleton:dev-master psalm-plugin-foo
+```
+
+The [README of the template](https://github.com/psalm/psalm-plugin-skeleton#readme) shows how to replace its example with your first stub, test and hook.
 
 ## Psalm plugin API
 
@@ -41,7 +51,7 @@ composer require --dev cakephp/chronos
 ```
 Then generate the stubs
 ```
-vendor/bin/psalm --generate-stubs=stubs/chronos.phpstub
+vendor/bin/psalm --generate-stubs=stubs/chronos.phpstub vendor/cakephp/chronos/src
 ```
 Open the generated file and remove everything not related to the library you're stubbing. Tweak the docblocks to provide more accurate types.
 

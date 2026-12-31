@@ -766,7 +766,9 @@ function getenv(string $name = '', bool $local_only = false) {}
  * @psalm-pure
  *
  * @return (
- *     $string is non-empty-string ? non-empty-lowercase-string : lowercase-string
+ *     $string is non-falsy-string
+ *     ? lowercase-string&non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-lowercase-string : lowercase-string)
  * )
  *
  * @psalm-flow ($string) -> return
@@ -822,9 +824,9 @@ function stripos(string $haystack, string $needle, int $offset = 0) {}
  * @psalm-pure
  *
  * @return (
- *      $string is class-string
- *          ? ($characters is '\\' ? class-string : string)
- *          : ($string is lowercase-string ? lowercase-string : string)
+ *      $string is lowercase-string
+ *          ? lowercase-string
+ *          : ($string is class-string ? ($characters is '\\' ? class-string : string) : string)
  * )
  *
  * @psalm-flow ($string) -> return
@@ -835,9 +837,9 @@ function trim(string $string, string $characters = " \t\n\r\0\x0B") : string {}
  * @psalm-pure
  *
  * @return (
- *      $string is class-string
- *          ? ($characters is '\\' ? class-string : string)
- *          : ($string is lowercase-string ? lowercase-string : string)
+ *      $string is lowercase-string
+ *          ? lowercase-string
+ *          : ($string is class-string ? ($characters is '\\' ? class-string : string) : string)
  * )
  *
  * @psalm-flow ($string) -> return

@@ -439,7 +439,8 @@ final class TestRun
             } elseif ($token->id === T_DOC_COMMENT) {
                 $docblock_line = $token->line;
             } elseif (!$token->isIgnorable() && $token->id !== T_INLINE_HTML) {
-                $next_line = $docblock_line = $token->line;
+                $next_line = $token->line;
+                $docblock_line = $token->line;
             }
         }
 

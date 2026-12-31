@@ -21,6 +21,7 @@ use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyLowercaseString;
 use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyLowercaseString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNonspecificLiteralInt;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
@@ -63,6 +64,7 @@ final class LeafTypes
         TNonEmptyLowercaseString::class => true,
         TNonEmptyMixed::class => true,
         TNonEmptyString::class => true,
+        TNonFalsyLowercaseString::class => true,
         TNonFalsyString::class => true,
         TNonspecificLiteralInt::class => true,
         TNonspecificLiteralString::class => true,
