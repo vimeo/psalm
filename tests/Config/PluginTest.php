@@ -1376,6 +1376,43 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 [],
                 'UndefinedTrace',
             ],
+            'read of an interface' => [
+                'function f(I $i): string { return $i->typed; }',
+            ],
+            'write of an interface' => [
+                'function f(I $i): void { $i->typed = "a"; $i->untyped = 1; }',
+            ],
+            'read of an intersection of interfaces' => [
+                'function f(J&I $i): string { return $i->sourced; }',
+            ],
+            'write of an intersection of interfaces' => [
+                'function f(J&I $i): void { $i->sourced = "a"; }',
+            ],
+            'invalid write of an interface' => [
+                'function f(I $i): void { $i->typed = 5; }',
+                [],
+                'InvalidPropertyAssignmentValue',
+            ],
+            'write of an interface only known for reads' => [
+                'function f(I $i): void { echo $i->readable; $i->readable = "a"; }',
+                [],
+                'somefile.php:9:61 - Interfaces cannot have properties',
+            ],
+            'write of an item of an interface property only known for reads' => [
+                'function f(I $i): void { $i->readable["a"] = "b"; }',
+                [],
+                'NoInterfaceProperties',
+            ],
+            'read of an interface the plugin does not know' => [
+                'function f(I $i): void { echo $i->unknown; }',
+                [],
+                'NoInterfaceProperties',
+            ],
+            'write of an interface the plugin does not know' => [
+                'function f(I $i): void { $i->unknown = 1; }',
+                [],
+                'NoInterfaceProperties',
+            ],
         ];
     }
 
@@ -1412,7 +1449,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
             #[Override]
             public static function getClassLikeNames(): array
             {
-                return ['Foo', 'Bar'];
+                return ['Foo', 'Bar', 'I'];
             }
 
             /**
@@ -1424,6 +1461,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 return match ($event->getPropertyName()) {
                     'typed', 'untyped' => true,
                     'sourced' => $event->getSource() !== null ? true : null,
+                    'readable' => $event->isReadMode() ? true : null,
                     default => null,
                 };
             }
@@ -1447,6 +1485,8 @@ final class PluginTest extends DeferredAnalyzerTestCase
             $file_path,
             '<?php
                 class Foo {}
+                interface I { public function __get(string $name): mixed; }
+                interface J {}
 
                 $a = new Foo();
                 $b = new Foo();

@@ -212,6 +212,7 @@ final class AtomicPropertyFetchAnalyzer
                     $prop_name,
                     $intersection_types,
                     $context,
+                    $in_assignment,
                     $intersected_with_class,
                     $has_missing_class,
                 );
@@ -1728,6 +1729,7 @@ final class AtomicPropertyFetchAnalyzer
         string $prop_name,
         array $intersection_types,
         Context $context,
+        bool $in_assignment,
         bool $intersected_with_class,
         bool &$has_missing_class,
     ): ?TNamedObject {
@@ -1737,6 +1739,12 @@ final class AtomicPropertyFetchAnalyzer
             $prop_name,
             $context->self,
             false,
+        ) ?? PropertyAccessAnalyzer::findInterfaceWithPluginProperty(
+            $statements_analyzer,
+            [$lhs_type_part, ...$intersection_types],
+            $prop_name,
+            $context,
+            $in_assignment,
         );
 
         if ($declaring_part !== null) {

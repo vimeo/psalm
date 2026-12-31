@@ -2190,6 +2190,12 @@ final class InstancePropertyAssignmentAnalyzer
                 $prop_name,
                 $context->self,
                 true,
+            ) ?? PropertyAccessAnalyzer::findInterfaceWithPluginProperty(
+                $statements_analyzer,
+                [$lhs_type_part, ...$intersection_types],
+                $prop_name,
+                $context,
+                true,
             );
 
             if ($declaring_part === null || !$codebase->classExists($declaring_part->value)) {
