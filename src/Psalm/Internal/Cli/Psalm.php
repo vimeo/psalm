@@ -225,7 +225,7 @@ final class Psalm
         ErrorHandler::install($argv);
 
         $overlay_mode = OverlayExitGuard::installIfRequested($argv);
-        // overlay paths are relative to where psalm was started, before it changes to the project root
+        // where psalm was started, before it changes to the project root: overlay paths are relative to it
         $overlay_cwd = (string) getcwd();
 
         $args = array_slice($argv, 1);
@@ -285,6 +285,11 @@ final class Psalm
 
         if (isset($options['force']) && !isset($options['i'])) {
             fwrite(STDERR, '--force needs --init' . PHP_EOL);
+            exit(1);
+        }
+
+        if (isset($options['f'], $options['i'])) {
+            fwrite(STDERR, '-f cannot be combined with --init, which analyzes the whole project' . PHP_EOL);
             exit(1);
         }
 
@@ -402,7 +407,11 @@ final class Psalm
             $config->min_type_coverage = null;
         }
 
-        $paths_to_check = CliUtils::getPathsToCheck($options['f'] ?? null, !$overlay_mode);
+        // the arguments of --init are its source directory and level: checking them as paths would skip the checks
+        // that need the whole project, and `.` would analyze vendor/
+        $paths_to_check = isset($options['i'])
+            ? null
+            : CliUtils::getPathsToCheck($options['f'] ?? null, !$overlay_mode);
 
         if ($overlay_mode && $paths_to_check !== null) {
             OverlayExitGuard::fail(
@@ -614,11 +623,22 @@ final class Psalm
         // Prime cache
         InternalCallMapHandler::getCallMap();
 
+        if (isset($options['i'])) {
+            ErrorHandler::setNoteOfUnfinishedRun(
+                'No config was written: the analysis that picks the errorLevel did not finish.' . PHP_EOL
+                    . 'To write one without analyzing the project, run: '
+                    . CliUtils::getCommand($argv[0] ?? '', $overlay_cwd)
+                    . self::getInitArgumentsWithLevel($options, $init_source_dir),
+            );
+        }
+
         if ($paths_to_check === null || $files_to_test !== null) {
             $project_analyzer->check($current_dir, $is_diff, $files_to_test);
         } else {
             $project_analyzer->checkPaths($paths_to_check);
         }
+
+        ErrorHandler::setNoteOfUnfinishedRun(null);
 
         Perf\Collector::stage('post');
 
@@ -1331,6 +1351,25 @@ final class Psalm
             $type_map_location,
             $type_map_string,
         );
+    }
+
+    /**
+     * The arguments of this --init with a level, which needs no analysis
+     *
+     * @psalm-pure
+     */
+    private static function getInitArgumentsWithLevel(array $options, ?string $source_dir): string
+    {
+        $is_like_an_option = $source_dir !== null && str_starts_with($source_dir, '-');
+        $args = [
+            ...($source_dir === null || $is_like_an_option ? [] : [$source_dir]),
+            '--error-level=4',
+            ...(isset($options['force']) ? ['--force'] : []),
+            ...(is_string($options['r'] ?? null) ? ['--root=' . $options['r']] : []),
+            ...($is_like_an_option ? ['--', $source_dir] : []),
+        ];
+
+        return ' --init ' . implode(' ', array_map(CliUtils::escapeArgument(...), $args));
     }
 
     private static function autoGenerateConfig(

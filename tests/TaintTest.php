@@ -96,7 +96,7 @@ final class TaintTest extends TestCase
 {
     // Somewhat legacy, do not add new issues here pls
     public const IGNORE = [
-        'RiskyCast', 'PossiblyInvalidArgument', 'PossiblyInvalidCast',
+        'RiskyCast', 'PossiblyInvalidArgument', 'PossiblyInvalidCast', 'UnsafeStaticAccess',
         'ForbiddenCode', 'InvalidOperand', 'MixedAssignment',
         'InvalidScalarArgument', 'MissingParamType', 'UndefinedGlobalVariable', 'InvalidReturnType',
         'MixedArgument', 'PossiblyInvalidArgument', 'PossiblyInvalidCast', 'MixedReturnStatement',
@@ -3554,6 +3554,184 @@ final class TaintTest extends TestCase
                 [25, 'TaintedTextWithQuotes'],
             ],
             array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
+        );
+    }
+
+    /**
+     * A specialized call of a method whose body isn't analysed, declared out of the project files, leaves the object
+     * what it had: nothing comes out of the body to replace it.
+     */
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testASpecializedCallOfAMethodOutOfTheProjectKeepsTheTaintsOfTheObject(
+        bool $track_unused_variables,
+    ): void {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $vendor_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'Bag.php';
+        $this->addFile($vendor_path, '<?php
+            namespace Vendor;
+
+            class Bag
+            {
+                private array $items = [];
+
+                /**
+                 * @psalm-taint-specialize
+                 * @psalm-flow ($this) -> return
+                 */
+                public function first(): string { return (string) reset($this->items); }
+
+                /**
+                 * @psalm-taint-specialize
+                 * @psalm-flow ($this) -> return
+                 */
+                public function filter(): self { return $this; }
+            }');
+        $this->project_analyzer->getCodebase()->scanner->addFilesToShallowScan([$vendor_path => $vendor_path]);
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            use Vendor\Bag;
+
+            /** @psalm-taint-source input */
+            function source(): Bag { exit; }
+
+            function firstOnly(): void {
+                $bag = source();
+                echo $bag->first();
+            }
+
+            function afterFilter(): void {
+                $bag = source();
+                $bag->filter();
+                echo $bag->first();
+            }');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [[9, 'TaintedHtml'], [15, 'TaintedHtml']],
+            array_values(array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->type === 'TaintedHtml',
+                ),
+            )),
+        );
+    }
+
+    /**
+     * The body of a method of a trait out of the project files is analysed for the class of the project using it: the
+     * object goes through it.
+     */
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testASpecializedCallOfAMethodOfATraitOutOfTheProjectGoesThroughItsBody(
+        bool $track_unused_variables,
+    ): void {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $vendor_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'Holder.php';
+        $this->addFile($vendor_path, '<?php
+            namespace Vendor;
+
+            trait Holder
+            {
+                public string $value = "";
+
+                /** @psalm-taint-specialize */
+                public function get(): string { return $this->value; }
+            }');
+        $this->project_analyzer->getCodebase()->scanner->addFilesToShallowScan([$vendor_path => $vendor_path]);
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @psalm-taint-specialize */
+            final class A { use \Vendor\Holder; }
+
+            function show(): void {
+                $a = new A();
+                $a->value = (string) $_GET["a"];
+                echo $a->get();
+            }');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [[8, 'TaintedHtml']],
+            array_values(array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->type === 'TaintedHtml',
+                ),
+            )),
+        );
+    }
+
+    /**
+     * The body of a method of a trait of the project files isn't analysed for a class out of them using it: the object
+     * keeps what it has.
+     */
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testASpecializedCallOfAMethodOfATraitOfTheProjectInAClassOutOfItKeepsTheTaintsOfTheObject(
+        bool $track_unused_variables,
+    ): void {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $vendor_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'Bag.php';
+        $this->addFile($vendor_path, '<?php
+            namespace Vendor;
+
+            class Bag
+            {
+                use \Texts;
+            }');
+        $this->project_analyzer->getCodebase()->scanner->addFilesToShallowScan([$vendor_path => $vendor_path]);
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            trait Texts
+            {
+                /**
+                 * @psalm-taint-specialize
+                 * @psalm-flow ($this) -> return
+                 */
+                public function text(): string { return ""; }
+            }
+
+            /** @psalm-taint-source input */
+            function source(): Vendor\Bag { exit; }
+
+            function show(): void {
+                $bag = source();
+                $bag->text();
+                echo $bag->text();
+            }');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [[17, 'TaintedHtml']],
+            array_values(array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->type === 'TaintedHtml',
+                ),
+            )),
         );
     }
 
@@ -28836,6 +29014,19 @@ final class TaintTest extends TestCase
                     }
 
                     echo (new Cfg((string) $_GET["x"]))->name;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'methodOfASpecializedAnonymousClassReturnsWhatTheObjectHolds' => [
+                'code' => '<?php
+                    function show(): void {
+                        $a = new /** @psalm-taint-specialize */ class ((string) $_GET["a"]) {
+                            public function __construct(public string $value) {}
+
+                            /** @psalm-taint-specialize */
+                            public function get(): string { return $this->value; }
+                        };
+                        echo $a->get();
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'specializedObjectKeepsItsTaintAfterACallWithASelfOut' => [

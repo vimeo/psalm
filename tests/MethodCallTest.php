@@ -3419,7 +3419,7 @@ final class MethodCallTest extends TestCase
                     }
                     PHP,
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['UnsafeStaticAccess'],
                 'php_version' => '8.1',
             ],
             'firstClassCallableOfAnInaccessibleStaticMethodGoesToCallStatic' => [

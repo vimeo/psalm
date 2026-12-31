@@ -333,6 +333,21 @@ final class ToStringTest extends TestCase
                         return null;
                     }',
             ],
+            'callableObjectAfterMethodExistsCheckForToString' => [
+                'code' => '<?php
+                    function cast(callable $callable): string {
+                        return is_object($callable) && method_exists($callable, "__toString")
+                            ? (string) $callable
+                            : "";
+                    }
+
+                    /** @param callable-object $object */
+                    function show(object $object): void {
+                        if (method_exists($object, "__toString")) {
+                            echo $object;
+                        }
+                    }',
+            ],
             'refineToStringType' => [
                 'code' => '<?php
                     /** @psalm-return non-empty-string */
@@ -782,6 +797,13 @@ final class ToStringTest extends TestCase
                     function fooFoo($b): void {}
                     fooFoo(new A());',
                 'error_message' => 'ImplicitToStringCast',
+            ],
+            'callableObjectWithoutToStringCheckIsNotCastToString' => [
+                'code' => '<?php
+                    function cast(callable $callable): string {
+                        return is_object($callable) ? (string) $callable : "";
+                    }',
+                'error_message' => 'InvalidCast',
             ],
             'intersectionWithoutToStringIsNoString' => [
                 'code' => '<?php

@@ -6854,6 +6854,20 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'lowercaseCharacterWrittenIntoANonFalsyLowercaseStringKeepsItLowercase' => [
+                'code' => '<?php
+                    /**
+                     * @param lowercase-string&non-falsy-string $string
+                     * @param lowercase-string&non-falsy-string $character
+                     */
+                    function f(string $string, string $character): void {
+                        $literal_written = $string;
+                        $literal_written[0] = "0";
+                        /** @psalm-check-type-exact $literal_written = non-empty-lowercase-string */
+                        $string[0] = $character;
+                        /** @psalm-check-type-exact $string = non-empty-lowercase-string */
+                    }',
+            ],
             'characterWrittenIntoAPropertyOfAFlavourKeepsItsType' => [
                 'code' => '<?php
                     final class P {

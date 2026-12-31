@@ -24,6 +24,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
+use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CodeUseGraph;
@@ -81,6 +82,7 @@ use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -337,6 +339,25 @@ final class NewAnalyzer extends CallAnalyzer
         Context $context,
         ?TemplateResult $template_result = null,
     ): bool {
+        $may_have_effect = true;
+
+        $result = self::analyzeNew($statements_analyzer, $stmt, $context, $template_result, $may_have_effect);
+
+        UnusedAssignmentRemover::markCall($statements_analyzer, $context, $stmt, $may_have_effect);
+
+        return $result;
+    }
+
+    /**
+     * @param bool $may_have_effect set to false once the constructor is known to change nothing but the new object
+     */
+    private static function analyzeNew(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\New_ $stmt,
+        Context $context,
+        ?TemplateResult $template_result,
+        bool &$may_have_effect,
+    ): bool {
         $fq_class_name = null;
 
         $codebase = $statements_analyzer->codebase;
@@ -423,7 +444,7 @@ final class NewAnalyzer extends CallAnalyzer
             );
         }
 
-        if ($fq_class_name) {
+        if ($fq_class_name !== null) {
             if ($codebase->alter_code
                 && $stmt->class instanceof PhpParser\Node\Name
                 && !in_array($stmt->class->toString(), ['parent', 'static'], true)
@@ -520,6 +541,7 @@ final class NewAnalyzer extends CallAnalyzer
                     $from_static,
                     $can_extend,
                     $template_result,
+                    $may_have_effect,
                 );
 
                 self::checkUnusedThrowable($statements_analyzer, $codebase, $stmt, $context, $fq_class_name);
@@ -872,7 +894,8 @@ final class NewAnalyzer extends CallAnalyzer
         string $fq_class_name,
         bool $from_static,
         bool $can_extend,
-        ?TemplateResult $template_result = null,
+        ?TemplateResult $template_result,
+        bool &$may_have_effect,
     ): void {
         $storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
@@ -900,6 +923,7 @@ final class NewAnalyzer extends CallAnalyzer
 
         // whether the constructor, if any, can't keep a reference to the new object (see analyzeConstructorPurity())
         $keeps_no_reference = true;
+        $method_storage = null;
 
         if ($codebase->methodExists(
             $method_id,
@@ -972,7 +996,6 @@ final class NewAnalyzer extends CallAnalyzer
                 return;
             }
 
-            $method_storage = null;
             $keeps_no_reference = false;
 
             if ($declaring_method_id) {
@@ -1043,8 +1066,16 @@ final class NewAnalyzer extends CallAnalyzer
 
         $is_external_mutation_free = $storage->isExternalMutationFree();
 
-        if ($is_external_mutation_free) {
-            $stmt->setAttribute('external_mutation_free', true);
+        if ($is_external_mutation_free
+            && $codebase->alter_code
+            && ($method_storage === null || !UnusedAssignmentRemover::isCalledForAnEffect(
+                $codebase,
+                $method_storage,
+                $storage,
+                $stmt->getArgs(),
+            ))
+        ) {
+            $may_have_effect = false;
         }
 
         // Nothing else holds the new object when its class contract says so, or when the constructor run can't
@@ -1677,7 +1708,12 @@ final class NewAnalyzer extends CallAnalyzer
             }
 
             // A class string is always fully qualified, so "\Foo" and "Foo" name the same class
-            return $statements_analyzer->codebase->classlikes->getUnAliasedName(ltrim($class_string->value, '\\'));
+            $class_name = ltrim($class_string->value, '\\');
+
+            // an empty string names no class
+            if ($class_name !== '') {
+                return $statements_analyzer->codebase->classlikes->getUnAliasedName($class_name);
+            }
         }
 
         if ($stmt_class_type !== null && $stmt_class_type->parent_nodes !== []) {
@@ -1860,8 +1896,21 @@ final class NewAnalyzer extends CallAnalyzer
             return $object_type instanceof TNamedObject ? new TNamedObject($object_type->value) : new TObject();
         }
 
-        if ($class_type instanceof TNamedObject) {
-            return $class_type;
+        if ($class_type instanceof TNamedObject || $class_type instanceof TTemplateParam) {
+            $extra_types = $class_type->getIntersectionTypes();
+
+            // The original object's properties say nothing about the new instance.
+            foreach ($extra_types as $key => $extra_type) {
+                if ($extra_type instanceof TObjectWithProperties) {
+                    if ($extra_type->methods === []) {
+                        unset($extra_types[$key]);
+                    } else {
+                        $extra_types[$key] = $extra_type->setProperties([])->setNarrowedFrom([]);
+                    }
+                }
+            }
+
+            return $class_type->setIntersectionTypes($extra_types);
         }
 
         return $class_type instanceof TString || $class_type instanceof TMixed || $class_type instanceof TObject
@@ -1888,7 +1937,13 @@ final class NewAnalyzer extends CallAnalyzer
         foreach ($stmt_class_type->getAtomicTypes() as $class_type) {
             $class_type = self::getStringPart($class_type);
 
-            if ($class_type instanceof TTemplateParam) {
+            if ($class_type instanceof TObjectWithProperties) {
+                $class_type = $class_type->getIntersectionWithClassFirst(allow_template: true) ?? $class_type;
+            }
+
+            $constructed_type = self::getConstructedAtomic($class_type);
+
+            if ($class_type instanceof TTemplateParam && $constructed_type instanceof TTemplateParam) {
                 $as = self::getNewType(
                     $statements_analyzer,
                     $context,
@@ -1897,12 +1952,10 @@ final class NewAnalyzer extends CallAnalyzer
                     $unsafe_instantiation_reported,
                 );
                 if ($as) {
-                    $new_types[] = new Union([$class_type->replaceAs($as)]);
+                    $new_types[] = new Union([$constructed_type->replaceAs($as)]);
                 }
                 continue;
             }
-
-            $constructed_type = self::getConstructedAtomic($class_type);
 
             if ($constructed_type === null) {
                 if ($class_type instanceof TNever) {

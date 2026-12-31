@@ -3278,6 +3278,7 @@ final class AssertionFinder
     }
 
     /**
+     * @param non-falsy-string|null $first_var_name
      * @return array<string, non-empty-list<non-empty-list<Assertion>>>
      */
     private static function handleIsTypeCheck(

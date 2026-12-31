@@ -3019,9 +3019,9 @@ final class ArrayAccessTest extends TestCase
                     /** @param array{0: int, name: string, ...<string, float>} $p */
                     function stringFallback(array $p, int $i): void {
                         $w = $p[$i] ?? null;
-                        /** @psalm-check-type-exact $w = int|null */;
+                        /** @psalm-check-type-exact $w = float|int|null */;
                         $v = $p[$i];
-                        /** @psalm-check-type-exact $v = int */;
+                        /** @psalm-check-type-exact $v = float|int */;
                     }
 
                     /** @param array{\'0\': int, name: string} $p */
@@ -3047,6 +3047,56 @@ final class ArrayAccessTest extends TestCase
                             $q = $p[$n];
                             /** @psalm-check-type-exact $q = bool|int */;
                         }
+                    }',
+            ],
+            'intOffsetOfAShapeReadsTheIntKeysAFallbackOfStringKeysMayHide' => [
+                'code' => '<?php
+                    /** @param array{0: string, ...<string, int>} $s */
+                    function isIntValue(array $s, int $i): bool {
+                        $v = $s[$i] ?? null;
+                        /** @psalm-check-type-exact $v = int|null|string */;
+                        return is_int($v);
+                    }
+
+                    /** @param array{0: string, ...<string, int>} $s */
+                    function issetOffset(array $s, int $i): void {
+                        if (isset($s[$i])) {
+                            $v = $s[$i];
+                            /** @psalm-check-type-exact $v = int|string */;
+                        }
+                    }
+
+                    /**
+                     * @template K of string
+                     * @param array{0: string, ...<K, int>} $s
+                     */
+                    function templateKey(array $s, int $i): void {
+                        $v = $s[$i] ?? null;
+                        /** @psalm-check-type-exact $v = int|null|string */;
+                    }
+
+                    /** @param array{0: string, ...<non-decimal-int-string, int>} $s */
+                    function neverAnIntKey(array $s, int $i): void {
+                        $v = $s[$i] ?? null;
+                        /** @psalm-check-type-exact $v = null|string */;
+                    }
+
+                    /** @param array{0: string, ...<class-string, int>} $s */
+                    function classStringKey(array $s, int $i): void {
+                        $v = $s[$i] ?? null;
+                        /** @psalm-check-type-exact $v = null|string */;
+                    }
+
+                    /**
+                     * @param array{0: string, 1: string, ...<string, int>} $s
+                     * @param int<0, 1> $listed
+                     * @param int<0, 2> $partly_listed
+                     */
+                    function rangeOfKeys(array $s, int $listed, int $partly_listed): void {
+                        $v = $s[$listed];
+                        /** @psalm-check-type-exact $v = string */;
+                        $w = $s[$partly_listed] ?? null;
+                        /** @psalm-check-type-exact $w = int|null|string */;
                     }',
             ],
             'intOffsetOfAShapeDoesNotReadItsStringKeys' => [
@@ -4336,6 +4386,48 @@ final class ArrayAccessTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'missingKeyOfAShapeOrArrayAccessHasTheValueOfTheObject' => [
+                'code' => '<?php
+                    /** @param ArrayObject<string, int>|array{a: 1} $values */
+                    function f(ArrayObject|array $values): int {
+                        return $values["b"];
+                    }
+
+                    /** @param ArrayObject<string, int>|null $values */
+                    function g(?ArrayObject $values): int {
+                        $values["a"] = 1;
+
+                        return $values["b"];
+                    }
+
+                    /** @param ArrayObject<int, int>|array{a: 1} $values */
+                    function h(ArrayObject|array $values, int $key): int {
+                        return $values[$key];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset', 'PossiblyNullArrayAssignment'],
+                'php_version' => '8.0',
+            ],
+            'offsetAnArrayMayHaveOrArrayAccessKeepsTheMixedValueOfTheArray' => [
+                'code' => '<?php
+                    /** @param array<int, mixed>|ArrayObject<array-key, int> $values */
+                    function f(ArrayObject|array $values, int|string $key): void {
+                        $value = $values[$key];
+                        /** @psalm-check-type-exact $value = int|mixed */;
+                    }
+
+                    /**
+                     * @param array{a: mixed}|ArrayObject<string, int> $values
+                     * @param "a"|"b" $key
+                     */
+                    function g(ArrayObject|array $values, string $key): void {
+                        $value = $values[$key];
+                        /** @psalm-check-type-exact $value = int|mixed */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset', 'MixedAssignment'],
                 'php_version' => '8.0',
             ],
             'itemOfAnObjectNotImplementingArrayAccessDoesNotLeakIntoTheItemOfAUnion' => [
@@ -8651,6 +8743,50 @@ final class ArrayAccessTest extends TestCase
                     $a = [1 => "Hello"];
                     $s = $a[rand(0, 1) ? 1 : 0];',
                 'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'missingKeyOfAShapeOrArrayAccessIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /** @param ArrayObject<string, int>|array{a: 1} $values */
+                    function f(ArrayObject|array $values): int {
+                        return $values["b"];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'objectOffsetOfAShapeOrArrayAccessIsInvalid' => [
+                'code' => '<?php
+                    /** @param SplObjectStorage<stdClass, int>|array{a: 1} $values */
+                    function f(SplObjectStorage|array $values, stdClass $key): bool {
+                        return isset($values[$key]);
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetOfAShapeOrArrayAccessThatMayBeAnObjectIsInvalid' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<mixed, int>|array{a: 1} $values */
+                    function f(ArrayAccess|array $values, int|stdClass $key): bool {
+                        return isset($values[$key]);
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetOfAShapeOrArrayAccessWhoseBoundMayBeAnObjectIsInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|stdClass
+                     * @param ArrayAccess<mixed, int>|array{a: 1} $values
+                     * @param T $key
+                     */
+                    function f(ArrayAccess|array $values, int|stdClass $key): bool {
+                        return isset($values[$key]);
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'possiblyInvalidArrayOffsetWithInt' => [
                 'code' => '<?php

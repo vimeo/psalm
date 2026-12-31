@@ -23,6 +23,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
+use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\TemplateResult;
@@ -210,6 +211,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $template_result,
             $literal_method_names,
         );
+
+        UnusedAssignmentRemover::markCall($statements_analyzer, $context, $stmt, $result->may_have_effect);
 
         MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType($codebase, $context, $result);
 
@@ -803,6 +806,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
      *
      * @param array<Atomic> $lhs_types
      * @param non-empty-list<PhpParser\Node\Identifier|PhpParser\Node\Expr>|null $literal_method_names
+     * @param non-falsy-string|null $lhs_var_id
      * @return list<Union> the types the receiver may have after the call
      */
     private static function analyzeAtomicCalls(

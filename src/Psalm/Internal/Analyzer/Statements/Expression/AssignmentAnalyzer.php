@@ -49,6 +49,7 @@ use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\ReferenceConstraint;
@@ -1366,6 +1367,7 @@ final class AssignmentAnalyzer
 
     /**
      * @param list<VarDocblockComment> $var_comments
+     * @param non-falsy-string|null $var_id
      * @return null|false
      */
     private static function analyzeAssignment(
@@ -2304,6 +2306,9 @@ final class AssignmentAnalyzer
         $context->inside_by_ref_offset = $was_inside_by_ref_offset;
         $context->inside_general_use = $was_inside_general_use;
 
+        PropertyWrites::record($statements_analyzer, $context, $stmt->expr);
+        PropertyWrites::record($statements_analyzer, $context, $stmt->var);
+
         $rhs_var_id = ExpressionIdentifier::getExtendedVarId(
             $stmt->expr,
             $statements_analyzer->getFQCLN(),
@@ -3117,6 +3122,10 @@ final class AssignmentAnalyzer
         $statements_analyzer->node_data->markWrittenByReference($stmt);
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt);
 
+        if ($may_keep_reference) {
+            PropertyWrites::record($statements_analyzer, $context, $stmt);
+        }
+
         $source = $statements_analyzer->getSource();
 
         if ($stmt instanceof PhpParser\Node\Expr\Variable
@@ -3170,6 +3179,7 @@ final class AssignmentAnalyzer
             && !$stmt->name instanceof PhpParser\Node\Identifier
             && ($object_type = $statements_analyzer->node_data->getType($stmt->var)) !== null
         ) {
+            PropertyWrites::record($statements_analyzer, $context, $stmt);
             InstancePropertyAssignmentAnalyzer::markPossiblyInitialized($statements_analyzer, $stmt, $context);
 
             DynamicPropertyTaints::taintAssignment(
@@ -3198,6 +3208,7 @@ final class AssignmentAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
+            PropertyWrites::record($statements_analyzer, $context, $stmt, $by_ref_out_type);
             $property_id = StaticPropertyAssignmentAnalyzer::getPropertyId($statements_analyzer, $stmt, $context);
 
             if ($property_id !== null
@@ -3589,7 +3600,11 @@ final class AssignmentAnalyzer
                     $codebase,
                     new Union([$atomic]),
                     $array->fallback_params[0],
-                ),
+                )
+                    // a string key of the fallback may be an int in the array
+                    || ((new Union([$atomic]))->isInt(true)
+                        && ArrayAnalyzer::mayHideIntKey($array->fallback_params[0])
+                        && ArrayFetchAnalyzer::mayBeAnUnlistedIntKey($array, new Union([$atomic]))),
             );
 
         $fallback_key_type = $fallback_key_types !== [] ? new Union($fallback_key_types) : null;
@@ -3855,6 +3870,10 @@ final class AssignmentAnalyzer
             && $var->name !== 'this'
         ) {
             self::releaseBinding($statements_analyzer, $context, $var, '$' . $var->name, $item_type);
+        }
+
+        if ($item->byRef) {
+            PropertyWrites::record($statements_analyzer, $context, $var);
         }
 
         if ($suppress_mixed_assignment) {
@@ -4269,6 +4288,9 @@ final class AssignmentAnalyzer
         }
     }
 
+    /**
+     * @param non-falsy-string|null $var_id
+     */
     private static function analyzePropertyAssignment(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -4306,7 +4328,7 @@ final class AssignmentAnalyzer
 
         $assign_var->setAttribute(InstancePropertyAssignmentAnalyzer::WRITE_CHARGED, false);
 
-        if ($prop_name) {
+        if ($prop_name !== null) {
             InstancePropertyAssignmentAnalyzer::analyze(
                 $statements_analyzer,
                 $assign_var,
@@ -4346,6 +4368,7 @@ final class AssignmentAnalyzer
                     $context,
                 );
             } else {
+                PropertyWrites::record($statements_analyzer, $context, $assign_var);
                 InstancePropertyAssignmentAnalyzer::checkAssignmentUnderUnknownName(
                     $statements_analyzer,
                     $assign_var,
@@ -4413,6 +4436,9 @@ final class AssignmentAnalyzer
         );
     }
 
+    /**
+     * @param non-falsy-string|null $var_id
+     */
     private static function analyzeAssignmentToVariable(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -4769,6 +4795,7 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * @param non-falsy-string|null $extended_var_id
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private static function analyzeVariableUse(

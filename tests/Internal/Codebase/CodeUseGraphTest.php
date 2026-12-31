@@ -220,7 +220,7 @@ final class CodeUseGraphTest extends TestCase
     }
 
     /**
-     * @param lowercase-string $method_id
+     * @param lowercase-string&non-falsy-string $method_id
      */
     private static function addMethodReference(
         CodeUseGraph $graph,

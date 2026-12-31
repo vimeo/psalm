@@ -33,6 +33,10 @@ final class ClassLikeNameOptions
          * unlike `::class`, `instanceof`, `catch` and type declarations
          */
         public bool $required_at_runtime = false,
+        /**
+         * Whether it is the class of a value: the class exists where there is one
+         */
+        public bool $of_a_value = false,
     ) {
     }
 }
