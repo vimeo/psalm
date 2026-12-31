@@ -143,6 +143,7 @@ final class Properties
         bool $read_mode,
         ?StatementsSource $source,
         ?Context $context,
+        ?CodeLocation $code_location = null,
     ): bool {
         [$fq_class_name, $property_name] = self::splitPropertyId($property_id);
 
@@ -153,6 +154,7 @@ final class Properties
                 $read_mode,
                 $source,
                 $context,
+                $code_location,
             ) === true;
     }
 
@@ -264,6 +266,7 @@ final class Properties
         bool $property_set,
         ?StatementsSource $source = null,
         ?Context $context = null,
+        ?CodeLocation $code_location = null,
     ): ?Union {
         // remove leading backslash if it exists
         $property_id = ltrim($property_id, '\\');
@@ -295,7 +298,7 @@ final class Properties
             } else {
                 throw new UnexpectedValueException('Property ' . $property_id . ' should exist');
             }
-        } elseif ($this->isKnownToPlugin($property_id, !$property_set, $source, $context)) {
+        } elseif ($this->isKnownToPlugin($property_id, !$property_set, $source, $context, $code_location)) {
             // the plugin gave no type for it above
             return null;
         } else {
