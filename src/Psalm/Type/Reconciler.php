@@ -824,6 +824,11 @@ class Reconciler
                 ]);
             }
 
+            // a property that is not set stays uninitialized where it may be null
+            if ($before_adjustment?->initialized === false && $result_type->isNullable()) {
+                $result_type = $result_type->setProperties(['initialized' => false]);
+            }
+
             if ($undefined_reads_as_null) {
                 // where the value cannot be null the variable is set
                 $result_type = $result_type->setPossiblyUndefined(

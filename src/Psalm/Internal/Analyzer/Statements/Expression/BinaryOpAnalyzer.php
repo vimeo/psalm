@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\OrAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\PipeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
@@ -873,6 +874,14 @@ final class BinaryOpAnalyzer
 
         if ($context->inside_conditional && self::isCallComparedToFalse($stmt, $operand, $other_operand)) {
             $context->inside_negation = !$was_inside_negation;
+        }
+
+        if ($operand instanceof PhpParser\Node\Expr\PropertyFetch
+            && $other_operand instanceof PhpParser\Node\Expr\ConstFetch
+            && $other_operand->name->toLowerString() === 'null'
+            && self::isComparison($stmt)
+        ) {
+            $operand->setAttribute(InstancePropertyFetchAnalyzer::COMPARED_TO_NULL, true);
         }
 
         $result = ExpressionAnalyzer::analyze($statements_analyzer, $operand, $context);
