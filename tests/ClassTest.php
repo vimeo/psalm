@@ -921,6 +921,52 @@ final class ClassTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'classDeclaredUnderVersionCompareWithPhpVersion' => [
+                'code' => '<?php
+                    if (version_compare(PHP_VERSION, "8.0", ">=")) {
+                        final class A {
+                            public function value(): int { return 1; }
+                        }
+                    } else {
+                        final class A {}
+                    }
+
+                    if (version_compare("8.4", \PHP_VERSION, "le")) {
+                        final class B {}
+                    } else {
+                        final class B {
+                            public function value(): int { return 1; }
+                        }
+                    }
+
+                    echo (new A())->value() + (new B())->value();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'classDeclaredUnderVersionCompareWithPhpversionAtPatchBoundary' => [
+                'code' => '<?php
+                    if (\VERSION_COMPARE(phpversion(), "8.3", ">")) {
+                        final class A {
+                            public function value(): int { return 1; }
+                        }
+                    } else {
+                        final class A {}
+                    }
+
+                    if (version_compare(\PHPVERSION(), "8.3.0", ">")) {
+                        final class B {}
+                    } else {
+                        final class B {
+                            public function value(): int { return 1; }
+                        }
+                    }
+
+                    echo (new A())->value() + (new B())->value();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'paramNamedAsInOneOfTwoConflictingAncestors' => [
                 'code' => '<?php
                     class A {
@@ -5563,6 +5609,15 @@ final class ClassTest extends TestCase
                     }
                     namespace Aye {
                         class Foo {}
+                    }',
+                'error_message' => 'DuplicateClass',
+            ],
+            'classRedefinitionUnderVersionCompareEquality' => [
+                'code' => '<?php
+                    if (version_compare(PHP_VERSION, "8.3.0", "==")) {
+                        final class A {}
+                    } else {
+                        final class A {}
                     }',
                 'error_message' => 'DuplicateClass',
             ],
