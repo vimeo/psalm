@@ -2024,6 +2024,8 @@ final class InstancePropertyAssignmentAnalyzer
                 } else {
                     $context_type = Type::combineUnionTypes($context_type, $read_type, $codebase);
                 }
+            } else {
+                $context_type = Type::combineUnionTypes($context_type, $assignment_value_type, $codebase);
             }
         }
 
@@ -2532,7 +2534,8 @@ final class InstancePropertyAssignmentAnalyzer
                 $has_magic_setter,
             );
 
-            $read_type = $has_magic_setter
+            // under several possible names, the value is checked against the properties declared among them
+            $read_type = $has_magic_setter && $var_id !== null
                 ? self::getMagicReadType($codebase, $class_storage, $assignment_value_type)
                 : null;
 

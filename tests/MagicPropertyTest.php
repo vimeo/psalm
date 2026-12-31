@@ -2489,6 +2489,39 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => ['UndefinedMagicPropertyAssignment', 'UndefinedMagicPropertyFetch'],
                 'php_version' => '8.0',
             ],
+            'undeclaredPropertyOfAUnionIsReadAsEachClassGivesIt' => [
+                'code' => '<?php
+                    final class Prop {}
+
+                    final class Event {
+                        public function __get(string $name): ?Prop {
+                            return $name === "" ? null : new Prop();
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    final class Bag {
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    function write(Event|Bag $object): void {
+                        $object->start = "a";
+                        $read = $object->start;
+                        /** @psalm-check-type-exact $read = \'a\'|Prop|null */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedMagicPropertyAssignment', 'UndefinedMagicPropertyFetch', 'UnusedVariable'],
+                'php_version' => '8.0',
+            ],
             /**
              * With a magic getter and no annotations specifying properties or types, we can
              * get anything we want with any variable name. The magic getter is trusted to figure
@@ -3577,6 +3610,27 @@ final class MagicPropertyTest extends TestCase
                     }',
                 'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Argument 2 of S::__set expects int, but string provided',
                 'error_levels' => [],
+            ],
+            'declaredPropertyAmongPossibleNamesWithMagicSet' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+
+                        public function __get(string $name): int {
+                            return strlen($name);
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    /** @param "count"|"label" $name */
+                    function write(Counter $counter, string $name): void {
+                        $counter->$name = "a";
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+                'error_levels' => ['UndefinedMagicPropertyAssignment'],
             ],
             'propertyAnnotationWithATemplateRejectsAnotherTypeThroughAGenericObject' => [
                 'code' => '<?php
