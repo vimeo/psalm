@@ -8192,7 +8192,45 @@ final class ArrayAccessTest extends TestCase
                 'assertions' => ['$class===' => 'class-string|object', '$method===' => 'non-empty-string'],
                 'ignored_issues' => ['PossiblyInvalidArrayAccess'],
             ],
+            'objectOffsetCheckedWithIssetOnArrayOrSplObjectStorage' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param array<string, int>|SplObjectStorage<A, int> $s */
+                    function has(array|SplObjectStorage $s, A $o): bool {
+                        return isset($s[$o]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
+    }
+
+    public function testOffsetThatAnArrayAccessObjectRejectsIsStillInvalid(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array<string, int>|ArrayAccess<string, int> $s */
+                function read(ArrayAccess|array $s, stdClass $o): int {
+                    return $s[$o];
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $offset_issue_types = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'InvalidArrayOffset' || $issue->type === 'PossiblyInvalidArrayOffset') {
+                $offset_issue_types[] = $issue->type;
+            }
+        }
+
+        self::assertSame(['InvalidArrayOffset'], $offset_issue_types);
     }
 
     /**
@@ -9206,37 +9244,61 @@ final class ArrayAccessTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'objectOffsetOfAShapeOrArrayAccessIsInvalid' => [
+            'objectOffsetOfAShapeOrArrayAccessIsPossiblyInvalid' => [
                 'code' => '<?php
                     /** @param SplObjectStorage<stdClass, int>|array{a: 1} $values */
-                    function f(SplObjectStorage|array $values, stdClass $key): bool {
-                        return isset($values[$key]);
+                    function f(SplObjectStorage|array $values, stdClass $key): int {
+                        return $values[$key];
                     }',
-                'error_message' => 'InvalidArrayOffset',
+                'error_message' => 'PossiblyInvalidArrayOffset',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'offsetOfAShapeOrArrayAccessThatMayBeAnObjectIsInvalid' => [
+            'offsetOfAShapeOrArrayAccessThatMayBeAnObjectIsPossiblyInvalid' => [
                 'code' => '<?php
                     /** @param ArrayAccess<mixed, int>|array{a: 1} $values */
-                    function f(ArrayAccess|array $values, int|stdClass $key): bool {
-                        return isset($values[$key]);
+                    function f(ArrayAccess|array $values, int|stdClass $key): int {
+                        return $values[$key];
                     }',
-                'error_message' => 'InvalidArrayOffset',
+                'error_message' => 'PossiblyInvalidArrayOffset',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'offsetOfAShapeOrArrayAccessWhoseBoundMayBeAnObjectIsInvalid' => [
+            'offsetOfAShapeOrArrayAccessWhoseBoundMayBeAnObjectIsPossiblyInvalid' => [
                 'code' => '<?php
                     /**
                      * @template T of int|stdClass
                      * @param ArrayAccess<mixed, int>|array{a: 1} $values
                      * @param T $key
                      */
-                    function f(ArrayAccess|array $values, int|stdClass $key): bool {
-                        return isset($values[$key]);
+                    function f(ArrayAccess|array $values, int|stdClass $key): int {
+                        return $values[$key];
                     }',
-                'error_message' => 'InvalidArrayOffset',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'objectOffsetReadOnAnArrayOrSplObjectStorageIsPossiblyInvalid' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param array<string, int>|SplObjectStorage<A, int> $s */
+                    function read(array|SplObjectStorage $s, A $o): int {
+                        return $s[$o];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'objectOffsetIncrementOnAnArrayOrSplObjectStorageIsPossiblyInvalid' => [
+                'code' => '<?php
+                    final class A {}
+
+                    /** @param array<string, int>|SplObjectStorage<A, int> $s */
+                    function increment(array|SplObjectStorage $s, A $o): void {
+                        $s[$o]++;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

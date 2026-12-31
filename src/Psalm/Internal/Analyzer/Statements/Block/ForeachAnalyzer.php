@@ -2995,6 +2995,28 @@ final class ForeachAnalyzer
      */
     public static function getArrayAccessValueType(Atomic $atomic_type, Codebase $codebase): ?Union
     {
+        return self::getArrayAccessTemplateType($atomic_type, $codebase, 'TValue');
+    }
+
+    /**
+     * The type of the offsets an ArrayAccess object takes, from its ArrayAccess<TKey, TValue> parameters, or null if
+     * it doesn't give them.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function getArrayAccessKeyType(Atomic $atomic_type, Codebase $codebase): ?Union
+    {
+        return self::getArrayAccessTemplateType($atomic_type, $codebase, 'TKey');
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getArrayAccessTemplateType(
+        Atomic $atomic_type,
+        Codebase $codebase,
+        string $template_name,
+    ): ?Union {
         if (!$atomic_type instanceof TNamedObject
             || !$codebase->classlike_storage_provider->has($atomic_type->value)
         ) {
@@ -3007,8 +3029,8 @@ final class ForeachAnalyzer
             return null;
         }
 
-        $value_type = self::getExtendedType(
-            'TValue',
+        $template_type = self::getExtendedType(
+            $template_name,
             'ArrayAccess',
             $storage->name,
             $storage->template_extended_params ?? [],
@@ -3016,7 +3038,7 @@ final class ForeachAnalyzer
             $atomic_type instanceof TGenericObject ? $atomic_type->type_params : null,
         );
 
-        return $value_type?->replaceClassLike('static', $atomic_type->value);
+        return $template_type?->replaceClassLike('static', $atomic_type->value);
     }
 
     /**
