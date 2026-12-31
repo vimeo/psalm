@@ -13,6 +13,7 @@ use Psalm\Tests\DeferredAnalyzerTestCase;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestConfig;
 
+use function str_contains;
 use function strpos;
 
 abstract class FileManipulationTestCase extends DeferredAnalyzerTestCase
@@ -30,13 +31,13 @@ abstract class FileManipulationTestCase extends DeferredAnalyzerTestCase
         string $output,
         string $php_version,
         array $issues_to_fix,
-        bool $safe_types,
+        ?bool $safe_types,
         bool $allow_backwards_incompatible_changes = true,
         array $other_files = [],
         ?callable $configure = null,
     ): void {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
@@ -108,7 +109,7 @@ abstract class FileManipulationTestCase extends DeferredAnalyzerTestCase
     }
 
     /**
-     * @return array<string,array{input:string,output:string,php_version:string,issues_to_fix:array<string>,safe_types:bool,allow_backwards_incompatible_changes?:bool,other_files?:array<string, string>,configure?:callable(TestConfig):void}>
+     * @return array<string,array{input:string,output:string,php_version:string,issues_to_fix:array<string>,safe_types:bool|null,allow_backwards_incompatible_changes?:bool,other_files?:array<string, string>,configure?:callable(TestConfig):void}>
      */
     abstract public static function providerValidCodeParse(): array;
 }

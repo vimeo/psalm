@@ -104,6 +104,11 @@ final class MutableUnion implements TypeNode
     public bool $possibly_missing_offset = false;
 
     /**
+     * Whether this item of an array was asserted to be in the array
+     */
+    public bool $offset_asserted_set = false;
+
+    /**
      * Whether the property that this type has been derived from has been initialized in a constructor
      */
     public bool $initialized = true;
@@ -400,14 +405,6 @@ final class MutableUnion implements TypeNode
             return $this;
         }
 
-        if ($new_type && $new_type->ignore_nullable_issues) {
-            $this->ignore_nullable_issues = true;
-        }
-
-        if ($new_type && $new_type->ignore_falsable_issues) {
-            $this->ignore_falsable_issues = true;
-        }
-
         foreach ($old_type->getAtomicTypes() as $old_type_part) {
             if ($this->removeType($old_type_part->getKey())) {
                 continue;
@@ -433,6 +430,14 @@ final class MutableUnion implements TypeNode
         }
 
         if ($new_type) {
+            // like in Type::combineUnionTypes(), a null or false that only one of the types ignores is still reported
+            $this->ignore_nullable_issues = $this->ignore_nullable_issues
+                ? $new_type->ignore_nullable_issues || !$new_type->isNullable()
+                : $new_type->ignore_nullable_issues && !$this->isNullable();
+            $this->ignore_falsable_issues = $this->ignore_falsable_issues
+                ? $new_type->ignore_falsable_issues || !$new_type->isFalsable()
+                : $new_type->ignore_falsable_issues && !$this->isFalsable();
+
             foreach ($new_type->getAtomicTypes() as $key => $new_type_part) {
                 if (!isset($this->types[$key])
                     || ($new_type_part instanceof Scalar

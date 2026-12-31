@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Crash\CrashContext;
 use Psalm\Internal\Deadline;
@@ -27,6 +28,7 @@ use Psalm\Internal\FileManipulation\ClassDocblockManipulator;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\FileManipulation\UnifiedDiffRenderer;
 use Psalm\Internal\Fork\AnalyzerTask;
 use Psalm\Internal\Fork\InitAnalyzerTask;
@@ -112,6 +114,7 @@ use const PHP_INT_MAX;
  *      used_suppressions: array<string, array<int, bool>>,
  *      function_docblock_manipulators: array<string, array<int, FunctionDocblockManipulator>>,
  *      property_docblock_manipulators: array<string, array<int, PropertyDocblockManipulator>>,
+ *      property_writes: array<array-key, array<string, array<string, true>>>,
  *      mutable_classes: array<string, CapabilitySet>,
  *      used_traits: array<lowercase-string, true>,
  *      issue_handlers: array{type: string, index: int, count: int}[],
@@ -360,7 +363,7 @@ final class Analyzer
             }
         }
 
-        if ($changed_files) {
+        if ($changed_files !== []) {
             throw new FileChangedDuringRunException(
                 count($changed_files) === 1
                     ? $changed_files[0] . ' changed while Psalm was running. Run Psalm again.'
@@ -685,6 +688,7 @@ final class Analyzer
 
         FunctionDocblockManipulator::addManipulators($pool_data['function_docblock_manipulators']);
         PropertyDocblockManipulator::addManipulators($pool_data['property_docblock_manipulators']);
+        PropertyWrites::add($pool_data['property_writes']);
 
         foreach ($pool_data['analyzed_methods'] as $file_path => $method_ids) {
             $this->analyzed_methods[$file_path] = $method_ids + ($this->analyzed_methods[$file_path] ?? []);
@@ -742,7 +746,7 @@ final class Analyzer
      */
     private function throwUnlessFileChanged(Codebase $codebase, TaskCrashedException $crash): never
     {
-        if (!$codebase->scanner->changedSinceScan($crash->path)) {
+        if ($crash->path === null || !$codebase->scanner->changedSinceScan($crash->path)) {
             throw $crash;
         }
 
@@ -1318,9 +1322,7 @@ final class Analyzer
      */
     public function getMixedCountsForFile(string $file_path): array
     {
-        if (!isset($this->mixed_counts[$file_path])) {
-            $this->mixed_counts[$file_path] = [0, 0];
-        }
+        $this->mixed_counts[$file_path] ??= [0, 0];
 
         return $this->mixed_counts[$file_path];
     }
@@ -1339,9 +1341,7 @@ final class Analyzer
      */
     public function incrementMixedCount(string $file_path): void
     {
-        if (!isset($this->mixed_counts[$file_path])) {
-            $this->mixed_counts[$file_path] = [0, 0];
-        }
+        $this->mixed_counts[$file_path] ??= [0, 0];
 
         ++$this->mixed_counts[$file_path][0];
     }
@@ -1367,9 +1367,7 @@ final class Analyzer
      */
     public function incrementNonMixedCount(string $file_path): void
     {
-        if (!isset($this->mixed_counts[$file_path])) {
-            $this->mixed_counts[$file_path] = [0, 0];
-        }
+        $this->mixed_counts[$file_path] ??= [0, 0];
 
         ++$this->mixed_counts[$file_path][1];
     }
@@ -1461,7 +1459,7 @@ final class Analyzer
 
     /**
      * @return array{int, int}
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
      */
     public function getTotalTypeCoverage(Codebase $codebase): array
     {
@@ -1485,7 +1483,7 @@ final class Analyzer
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
      */
     public function getTypeInferenceSummary(Codebase $codebase): string
     {
@@ -1628,7 +1626,7 @@ final class Analyzer
 
         $file_manipulations = FileManipulationBuffer::getManipulationsForFile($file_path);
 
-        if (!$file_manipulations) {
+        if ($file_manipulations === []) {
             return;
         }
 
@@ -2016,6 +2014,7 @@ final class Analyzer
         unset($file_analyzer);
         CoalesceAnalyzer::clearOperands();
         NullsafeAnalyzer::clearReceivers();
+        ExpressionIdentifier::clearMethodNames();
 
         // the statements and contents of the file are only needed again by the few analyses of other files that look
         // into it, and by the issues raised later in the file, which fetch them again. A diff run compares the next

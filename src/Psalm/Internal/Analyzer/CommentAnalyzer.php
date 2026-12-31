@@ -19,6 +19,7 @@ use Psalm\Internal\PhpVisitor\Reflector\FunctionLikeDocblockParser;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Scanner\VarDocblockComment;
+use Psalm\Internal\Type\ParseTreeCreator;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
@@ -37,10 +38,12 @@ use function preg_match_all;
 use function preg_replace;
 use function preg_split;
 use function rtrim;
+use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
 use function strlen;
 use function strpos;
+use function strspn;
 use function substr;
 use function trim;
 
@@ -112,7 +115,7 @@ final class CommentAnalyzer
     }
 
     /**
-     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $tokens
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $tokens
      * @psalm-pure
      */
     private static function isFollowedByIs(array $tokens, int $offset): bool
@@ -130,8 +133,8 @@ final class CommentAnalyzer
      * The tokens with a reference to a param of the function the comment is in (`$f` in `($f is null ? T : int)`)
      * replaced with the template its conditional return type made of the param, as in the `@return` of the function
      *
-     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $tokens
-     * @return list<array{0: string, 1: int, 2?: string, 3?: string}>
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $tokens
+     * @return list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}>
      */
     private static function replaceParamReferences(array $tokens, FileSource $source): array
     {
@@ -143,12 +146,7 @@ final class CommentAnalyzer
             if ($source instanceof MethodAnalyzer) {
                 $storage = $source->getFunctionLikeStorage();
             } elseif ($source instanceof FunctionAnalyzer) {
-                $storage = $source->getCodebase()->functions->getStorage(
-                    null,
-                    $source->getFunctionId(),
-                    $source->getRootFilePath(),
-                    $source->getFilePath(),
-                );
+                $storage = $source->getCodebase()->functions->getStorage($source, $source->getFunctionId());
             } else {
                 return $tokens;
             }
@@ -439,27 +437,16 @@ final class CommentAnalyzer
 
         $type = '';
 
-        $expects_callable_return = false;
-
         $return_block = str_replace("\t", ' ', $return_block);
 
         for ($i = 0, $l = strlen($return_block); $i < $l; ++$i) {
             $char = $return_block[$i];
             $next_char = $i < $l - 1 ? $return_block[$i + 1] : null;
-            $last_char = $i > 0 ? $return_block[$i - 1] : null;
 
             if ($char === '"' || $char === '\'') {
                 $quote_end = self::findQuoteEnd($return_block, $i);
                 $type .= substr($return_block, $i, $quote_end - $i + 1);
                 $i = $quote_end;
-
-                continue;
-            }
-
-            if ($char === ':' && $last_char === ')') {
-                $expects_callable_return = true;
-
-                $type .= $char;
 
                 continue;
             }
@@ -501,19 +488,16 @@ final class CommentAnalyzer
                 continue;
             } elseif ($char === ' ') {
                 if ($brackets
+                    || $next_char === ':'
+                    // the return type of a callable after a run of spaces: `callable(int)  : void`
+                    || (str_ends_with($type, ')') && preg_match('/ +:(?!:)/A', $return_block, $_, 0, $i) === 1)
                     || ($next_char === '{' && !self::isHashNotation($return_block, $i + 1))
                     || (($next_char === '<' || $next_char === '[') && self::isTypeSuffix($return_block, $i + 1))
-                    || ($expects_callable_return && $next_char !== ':')
+                    // `? int`, `Foo:: BAR`, `callable(): int`, `callable() : int`
+                    || preg_match('/(?:^\?|::|[ )]:) *$/D', $type) === 1
+                    || self::isCallableParamList($return_block, $i, $type)
                 ) {
-                    $expects_callable_return = false;
                     $type .= ' ';
-                    continue;
-                }
-
-                if ($next_char === ':') {
-                    ++$i;
-                    $type .= ' :';
-                    $expects_callable_return = true;
                     continue;
                 }
 
@@ -528,8 +512,6 @@ final class CommentAnalyzer
 
                 return [$type];
             }
-
-            $expects_callable_return = false;
 
             $type .= $char;
         }
@@ -559,6 +541,71 @@ final class CommentAnalyzer
                 && preg_match_all('/<\/' . $tag[1] . '>/i', $doc_line, $tags, 0, $offset)
                     >= preg_match_all('/<' . $tag[1] . '\b[^>]*+(?<!\/)>/i', $doc_line, $tags, 0, $offset)
             );
+    }
+
+    /**
+     * Whether the space at $offset separates a callable keyword from its parameters: `callable (int): void`, but
+     * not `callable (see the docs)`
+     *
+     * @psalm-pure
+     */
+    private static function isCallableParamList(string $doc_line, int $offset, string $type): bool
+    {
+        if (preg_match('/(?:^|[\s|&(?])([\w\\\\-]++)(?:\[[^\]]*+\])?(?:<[^<>]*+>)?$/', rtrim($type), $keyword) !== 1
+            || !isset(ParseTreeCreator::CALLABLE_KEYWORDS[$keyword[1]])
+        ) {
+            return false;
+        }
+
+        $offset += strspn($doc_line, ' ', $offset);
+
+        if (($doc_line[$offset] ?? '') !== '(') {
+            return false;
+        }
+
+        $params = [];
+        $depth = 0;
+        $param_offset = $offset + 1;
+
+        for ($i = $offset, $l = strlen($doc_line); $i < $l; ++$i) {
+            $char = $doc_line[$i];
+
+            if ($char === '"' || $char === '\'') {
+                $i = self::findQuoteEnd($doc_line, $i);
+            } elseif ($char === '(' || $char === '[' || $char === '{' || $char === '<') {
+                ++$depth;
+            } elseif (($char === ')' || $char === ']' || $char === '}' || $char === '>') && --$depth === 0) {
+                if ($char !== ')') {
+                    return false;
+                }
+
+                $params[] = substr($doc_line, $param_offset, $i - $param_offset);
+
+                break;
+            } elseif ($char === ',' && $depth === 1) {
+                $params[] = substr($doc_line, $param_offset, $i - $param_offset);
+                $param_offset = $i + 1;
+            }
+        }
+
+        if ($depth !== 0 || preg_match('/ *+:(?!:)/A', $doc_line, $colon, 0, $i + 1) !== 1) {
+            return false;
+        }
+
+        // each parameter is a type, optionally followed by its variable
+        foreach ($params as $param) {
+            try {
+                $parts = self::splitDocLine(trim($param));
+            } catch (DocblockParseException) {
+                return false;
+            }
+
+            if (preg_match('/^(?:& *)?(?:\.\.\. *)?(?:\$\w+ *)?=?$/', implode(' ', array_slice($parts, 1))) !== 1) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

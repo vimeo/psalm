@@ -378,7 +378,7 @@ return array (
         'finfo' => 'resource',
         'string' => 'string',
         'flags=' => 'int',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
       'new' => 
       array (
@@ -386,7 +386,7 @@ return array (
         'finfo' => 'finfo',
         'string' => 'string',
         'flags=' => 'int',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
     ),
     'finfo_close' => 
@@ -410,7 +410,7 @@ return array (
         'finfo' => 'resource',
         'filename' => 'string',
         'flags=' => 'int',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
       'new' => 
       array (
@@ -418,7 +418,7 @@ return array (
         'finfo' => 'finfo',
         'filename' => 'string',
         'flags=' => 'int',
-        'context=' => 'resource',
+        'context=' => 'null|resource',
       ),
     ),
     'finfo_open' => 
@@ -1147,6 +1147,78 @@ return array (
         'options=' => 'array<array-key, mixed>',
       ),
     ),
+    'imagechar' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'int',
+        'x' => 'int',
+        'y' => 'int',
+        'char' => 'string',
+        'color' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'GdFont|int',
+        'x' => 'int',
+        'y' => 'int',
+        'char' => 'string',
+        'color' => 'int',
+      ),
+    ),
+    'imagecharup' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'int',
+        'x' => 'int',
+        'y' => 'int',
+        'char' => 'string',
+        'color' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'GdFont|int',
+        'x' => 'int',
+        'y' => 'int',
+        'char' => 'string',
+        'color' => 'int',
+      ),
+    ),
+    'imagefontheight' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int',
+        'font' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'int',
+        'font' => 'GdFont|int',
+      ),
+    ),
+    'imagefontwidth' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int',
+        'font' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'int',
+        'font' => 'GdFont|int',
+      ),
+    ),
     'imageloadfont' => 
     array (
       'old' => 
@@ -1158,6 +1230,52 @@ return array (
       array (
         0 => 'GdFont|false',
         'filename' => 'string',
+      ),
+    ),
+    'imagestring' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'int',
+        'x' => 'int',
+        'y' => 'int',
+        'string' => 'string',
+        'color' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'GdFont|int',
+        'x' => 'int',
+        'y' => 'int',
+        'string' => 'string',
+        'color' => 'int',
+      ),
+    ),
+    'imagestringup' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'int',
+        'x' => 'int',
+        'y' => 'int',
+        'string' => 'string',
+        'color' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'image' => 'GdImage',
+        'font' => 'GdFont|int',
+        'x' => 'int',
+        'y' => 'int',
+        'string' => 'string',
+        'color' => 'int',
       ),
     ),
     'imap_append' => 
@@ -6219,12 +6337,12 @@ return array (
       'old' => 
       array (
         0 => 'false|string',
-        'document' => 'DOMDocument',
+        'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
       ),
       'new' => 
       array (
         0 => 'false|null|string',
-        'document' => 'DOMDocument',
+        'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
       ),
     ),
   ),

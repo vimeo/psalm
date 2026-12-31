@@ -34,6 +34,7 @@ use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
+use Psalm\Internal\Codebase\ReplacedCharacters;
 use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -86,6 +87,7 @@ use UnexpectedValueException;
 use function array_all;
 use function array_any;
 use function array_filter;
+use function array_key_first;
 use function array_map;
 use function array_values;
 use function count;
@@ -96,7 +98,6 @@ use function is_string;
 use function max;
 use function preg_match;
 use function preg_match_all;
-use function preg_quote;
 use function range;
 use function reset;
 use function str_contains;
@@ -107,10 +108,8 @@ use function strlen;
 use function strpbrk;
 use function strpos;
 use function strrpos;
-use function strspn;
 use function strtolower;
 use function substr;
-use function trim;
 
 use const PREG_SET_ORDER;
 
@@ -133,6 +132,8 @@ final class FunctionCallReturnTypeFetcher
 
     /**
      * @param non-empty-string $function_id
+     * @param bool $arguments_analyzed false if the analysis stopped in an argument: its type may miss a part of it, so
+     *                                 the return type provider, which may check the arguments, isn't asked
      */
     public static function fetch(
         StatementsAnalyzer $statements_analyzer,
@@ -146,6 +147,7 @@ final class FunctionCallReturnTypeFetcher
         ?TCallable $callmap_callable,
         TemplateResult $template_result,
         Context $context,
+        bool $arguments_analyzed,
     ): Union {
         $stmt_type = null;
 
@@ -173,7 +175,7 @@ final class FunctionCallReturnTypeFetcher
             } else {
                 $stmt_type = Type::getClosure();
             }
-        } elseif ($codebase->functions->return_type_provider->has($function_id)) {
+        } elseif ($arguments_analyzed && $codebase->functions->return_type_provider->has($function_id)) {
             $stmt_type = $codebase->functions->return_type_provider->getReturnType(
                 $statements_analyzer,
                 $function_id,
@@ -198,7 +200,7 @@ final class FunctionCallReturnTypeFetcher
         if (!$stmt_type) {
             if (!$in_call_map || ($is_stubbed && $function_storage?->return_type)) {
                 if ($function_storage && $function_storage->template_types) {
-                    self::fillBuiltinTemplates($codebase, $stmt, $function_id, $function_storage, $template_result);
+                    self::fillBuiltinTemplates($codebase, $stmt, $function_storage, $template_result);
                 }
 
                 try {
@@ -273,6 +275,11 @@ final class FunctionCallReturnTypeFetcher
                             $issue_group = IssueBuffer::setIssueGroup(
                                 $return_type_location->file_path . ':' . $return_type_location->raw_file_start,
                             );
+                            $issue_note = IssueBuffer::setIssueNote(
+                                static fn(): string => 'the return type of '
+                                    . ($function_storage->cased_name ?? $function_id)
+                                    . '(), declared in ' . $return_type_location->getShortSummary(),
+                            );
 
                             try {
                                 /** @psalm-suppress UnusedMethodCall Actually generates issues */
@@ -288,6 +295,7 @@ final class FunctionCallReturnTypeFetcher
                                 );
                             } finally {
                                 IssueBuffer::setIssueGroup($issue_group);
+                                IssueBuffer::setIssueNote($issue_note);
                             }
                         }
                     }
@@ -454,17 +462,13 @@ final class FunctionCallReturnTypeFetcher
         return $stmt_type;
     }
 
-    /**
-     * @param non-empty-string $function_id
-     */
     private static function fillBuiltinTemplates(
         Codebase $codebase,
         PhpParser\Node\Expr\FuncCall $stmt,
-        string $function_id,
         FunctionLikeStorage $function_storage,
         TemplateResult $template_result,
     ): void {
-        foreach ($function_storage->template_types ?? [] as $template_name => $_) {
+        foreach ($function_storage->template_types ?? [] as $template_name => $type_map) {
             if (isset($template_result->lower_bounds[$template_name])) {
                 continue;
             }
@@ -481,7 +485,7 @@ final class FunctionCallReturnTypeFetcher
             };
 
             $template_result->lower_bounds[$template_name] = [
-                'fn-' . strtolower($function_id) => [new TemplateBound($type)],
+                array_key_first($type_map) => [new TemplateBound($type)],
             ];
         }
     }
@@ -660,6 +664,8 @@ final class FunctionCallReturnTypeFetcher
         'tidy_parse_string' => true,
         'tidy_repair_string' => true,
         'xml_parse_into_struct' => true,
+        'xml_parser_create' => true,
+        'xml_parser_create_ns' => true,
     ];
 
     /**
@@ -670,18 +676,27 @@ final class FunctionCallReturnTypeFetcher
         string $function_id,
         TCallable $callmap_callable,
     ): Union {
-        $stmt_type = $callmap_callable->return_type ?: Type::getMixed();
+        return self::ignoreFalse($codebase, $function_id, $callmap_callable->return_type ?: Type::getMixed());
+    }
+
+    /**
+     * The return type of an internal function, whose false is ignored if it isn't reported
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function ignoreFalse(Codebase $codebase, string $function_id, Union $return_type): Union
+    {
         $function_id = strtolower($function_id);
 
         if (!isset(self::ALWAYS_FALSABLE_FUNCTIONS[$function_id])
-            && $stmt_type->isFalsable()
+            && $return_type->isFalsable()
             && ($codebase->config->ignore_internal_falsable_issues
                 || isset(self::RARELY_FALSE_FUNCTIONS[$function_id]))
         ) {
-            $stmt_type = $stmt_type->setProperties(['ignore_falsable_issues' => true]);
+            return $return_type->setProperties(['ignore_falsable_issues' => true]);
         }
 
-        return $stmt_type;
+        return $return_type;
     }
 
     /**
@@ -1599,6 +1614,7 @@ final class FunctionCallReturnTypeFetcher
                     $cased_method_id,
                     $param_offset,
                     $specialization_location,
+                    $storage,
                 );
                 $graph->addNode($read_node);
                 $argument_source_nodes[] = [$read_node, 'arg'];
@@ -3077,9 +3093,7 @@ final class FunctionCallReturnTypeFetcher
         $removed_taints |= $function_storage->removed_taints;
 
         if ($function_storage->return_source_params) {
-            if ($function_id === 'preg_replace' && count($args) > 2) {
-                $removed_taints |= self::getTaintsRemovedByPregReplace($statements_analyzer, $args[0], $args[1]);
-            }
+            $removed_taints |= ReplacedCharacters::getRemovedTaints($statements_analyzer, $function_id, $args);
 
             [
                 $arg_removed_taints,
@@ -3232,52 +3246,6 @@ final class FunctionCallReturnTypeFetcher
             $stmt_type,
             $method_id,
         );
-    }
-
-    /**
-     * The taints preg_replace() removes when it replaces every character but those of a class (`/[^a-z]/`)
-     *
-     * @psalm-capabilities read-props
-     */
-    private static function getTaintsRemovedByPregReplace(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Arg $pattern_arg,
-        PhpParser\Node\Arg $replacement_arg,
-    ): int {
-        $pattern_type = $statements_analyzer->node_data->getType($pattern_arg->value);
-        $replacement_type = $statements_analyzer->node_data->getType($replacement_arg->value);
-
-        if (!$pattern_type?->isSingleStringLiteral() || !$replacement_type?->isSingleStringLiteral()) {
-            return 0;
-        }
-
-        $regex = $pattern_type->getSingleStringLiteral()->value;
-        $replacement = $replacement_type->getSingleStringLiteral()->value;
-
-        $delimiter = substr($regex, 0, 1);
-        $pattern = trim(substr($regex, 1, -1));
-
-        if (!str_starts_with($pattern, '[^') || !str_ends_with($pattern, ']')) {
-            return 0;
-        }
-
-        $kept_characters = substr($pattern, 2, -1);
-
-        // the result holds the replacement too, where `$0` or `\1` puts back what the class removes
-        if (!self::simpleExclusion($kept_characters, $delimiter)
-            || strspn($replacement, self::SIMPLE_REPLACEMENT_CHARACTERS) !== strlen($replacement)
-        ) {
-            return 0;
-        }
-
-        // letters, digits and spaces are SQL syntax outside quotes, as in `0 union select`
-        return TaintKind::INPUT_HTML
-            | TaintKind::INPUT_HAS_QUOTES
-            | TaintKind::INPUT_SQL
-            | (PatternCharacters::getTaintsRemoved(
-                $delimiter . '^[' . $kept_characters . preg_quote($replacement, $delimiter) . ']*\\z'
-                    . substr($regex, -1),
-            ) & TaintKind::INPUT_SQL_UNQUOTED);
     }
 
     /**
@@ -4404,23 +4372,6 @@ final class FunctionCallReturnTypeFetcher
                 $parent = $node;
             }
         }
-    }
-
-    /**
-     * The characters simpleExclusion() lets a negated class keep, which a preg_replace() replacement can also add
-     */
-    private const SIMPLE_REPLACEMENT_CHARACTERS
-        = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-|:#. ()[]' . " \t\n\r\x0B\x0C";
-
-    /**
-     * @psalm-pure
-     */
-    private static function simpleExclusion(string $pattern, string $escape_char): bool
-    {
-        return preg_match(
-            '~\A(?:\\\\(?:[.()[\]sw]|' . preg_quote($escape_char, '~') . ')|[_|:#. -](?!-)|a-[zZ]|A-Z|0-9)*+\z~',
-            $pattern,
-        ) === 1;
     }
 
     /**

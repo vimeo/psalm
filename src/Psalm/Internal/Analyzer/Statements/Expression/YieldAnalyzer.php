@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\IssueBuffer;
@@ -81,6 +82,10 @@ final class YieldAnalyzer
                     $statements_analyzer->node_data->getType($yielded_expr),
                 );
             }
+        }
+
+        if ($stmt->value && $source instanceof FunctionLikeAnalyzer && $source->getFunctionLikeNode()->returnsByRef()) {
+            PropertyWrites::record($statements_analyzer, $context, $stmt->value);
         }
 
         ObjectHandOffAnalyzer::forgetWhatMayChangeWhileSuspended($statements_analyzer, $context);
@@ -167,7 +172,10 @@ final class YieldAnalyzer
         foreach ($yielded_type->getAtomicTypes() as $key => $atomic_type) {
             $sent_type = Type::combineUnionTypes(
                 $sent_type,
-                $awaited_types[$key] ?? $declared_send_type ?? new Union([$atomic_type]),
+                $awaited_types[$key] ?? $declared_send_type ?? new Union([$atomic_type], [
+                    'ignore_nullable_issues' => $yielded_type->ignore_nullable_issues,
+                    'ignore_falsable_issues' => $yielded_type->ignore_falsable_issues,
+                ]),
                 $codebase,
             );
         }

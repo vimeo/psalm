@@ -10,6 +10,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\FalsableReturnStatement;
 use Psalm\Issue\InvalidReturnStatement;
@@ -17,7 +18,14 @@ use Psalm\Issue\LessSpecificReturnStatement;
 use Psalm\Issue\MixedReturnStatement;
 use Psalm\Issue\MixedReturnTypeCoercion;
 use Psalm\Issue\NullableReturnStatement;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
+
+use function array_filter;
+use function array_values;
 
 /**
  * Reports how the value of a return statement fits the declared return type
@@ -61,7 +69,8 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     #[Override]
     protected function mixedCoercion(TypeComparisonResult $result): ?CodeIssue
     {
-        if ($result->type_coerced_from_as_mixed) {
+        // the mixed part is reported on its own
+        if ($result->type_coerced_from_as_mixed || $this->hasAMixedPartAndAPartThatFits()) {
             return null;
         }
 
@@ -79,7 +88,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     }
 
     #[Override]
-    protected function coercion(): ?CodeIssue
+    protected function coercion(): CodeIssue
     {
         $after = $this->getMoreGeneralMessageEnd();
         $explanation = $this->explain();
@@ -104,6 +113,11 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     #[Override]
     protected function mismatch(TypeComparisonResult $result): ?CodeIssue
     {
+        // the mixed part is reported on its own, and the value may be another part
+        if ($this->hasAMixedPartAndAPartThatFits()) {
+            return null;
+        }
+
         $after = '\' does not match the declared return type \'' . $this->expected_type->getId()
             . '\' for ' . $this->cased_method_id;
         $explanation = $this->explain();
@@ -116,7 +130,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     }
 
     #[Override]
-    protected function possiblyNullIssue(): ?CodeIssue
+    protected function possiblyNullIssue(): CodeIssue
     {
         return new NullableReturnStatement(
             'The declared return type \'' . $this->expected_type->getId() . '\' for ' . $this->cased_method_id
@@ -126,7 +140,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     }
 
     #[Override]
-    protected function possiblyFalseIssue(): ?CodeIssue
+    protected function possiblyFalseIssue(): CodeIssue
     {
         return new FalsableReturnStatement(
             'The declared return type \'' . $this->expected_type->getId() . '\' for ' . $this->cased_method_id
@@ -148,6 +162,35 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     protected function acceptsNull(): bool
     {
         return parent::acceptsNull() || $this->expected_type->hasUnconstrainedMixedTemplate();
+    }
+
+    /**
+     * Whether the value is a mixed or one of its other parts, at least one of which fits the expected type (its null
+     * and false have their own issues)
+     */
+    private function hasAMixedPartAndAPartThatFits(): bool
+    {
+        $atomic_types = $this->value_type->getAtomicTypes();
+
+        if (!isset($atomic_types['mixed'])) {
+            return false;
+        }
+
+        $other_types = array_values(array_filter(
+            $atomic_types,
+            static fn(Atomic $type): bool => !$type instanceof TMixed
+                && !$type instanceof TNull
+                && !$type instanceof TFalse,
+        ));
+
+        return $other_types !== [] && UnionTypeComparator::canBeContainedBy(
+            $this->statements_analyzer->getCodebase(),
+            new Union($other_types),
+            $this->expected_type,
+            true,
+            true,
+            coerced_parts_match: true,
+        );
     }
 
     /**

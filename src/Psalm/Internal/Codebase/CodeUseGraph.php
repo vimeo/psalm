@@ -8,6 +8,7 @@ use Closure;
 use LogicException;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -113,6 +114,7 @@ final class CodeUseGraph
     private const KIND_MISSING_PROPERTY = 'missing-property';
     private const KIND_MISSING_CONSTANT = 'missing-constant';
     private const KIND_MISSING_CLASS = 'missing-class';
+    private const KIND_CHILD_CONSTRUCTOR = 'child-constructor';
     private const KIND_USE_ALIAS = 'use-alias';
     private const KIND_FILE = 'file';
 
@@ -366,6 +368,18 @@ final class CodeUseGraph
     }
 
     /**
+     * The constructors `new $class()` or `new static()` may run for the children of a class-like. Not the constructor
+     * of the class-like, which `new Foo()` and a call of the constructor of a child refer to.
+     *
+     * @param lowercase-string $fq_class_name_lc
+     * @psalm-pure
+     */
+    public static function childConstructorNode(string $fq_class_name_lc): string
+    {
+        return self::KIND_CHILD_CONSTRUCTOR . ' ' . $fq_class_name_lc;
+    }
+
+    /**
      * The function-like node of a method or named function, from its storage.
      * Closures have no name: their node is derived from their closure id.
      *
@@ -385,7 +399,7 @@ final class CodeUseGraph
             return null;
         }
 
-        return self::functionLikeNode(strtolower($storage->cased_name));
+        return self::functionLikeNode(DataFlowNode::getFunctionLikeId($storage->cased_name, $storage));
     }
 
     /**
@@ -764,10 +778,8 @@ final class CodeUseGraph
             : $info;
         $this->mutation_levels = null;
 
-        if (!$this->record_edges) {
-            // stale info is pruned by file, which addReference() notes only while edges are recorded
-            $this->noteNodeFile($node_id, $info['location']->file_path);
-        }
+        // stale info is pruned by file, which addReference() notes only for nodes with outgoing edges
+        $this->noteNodeFile($node_id, $info['location']->file_path);
     }
 
     /**

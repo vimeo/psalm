@@ -1,6 +1,78 @@
 <?php
 
 /**
+ * A constant is only `int` if its value differs on IBM i.
+ *
+ * @see https://github.com/php/pecl-database-ibm_db2/blob/master/ibm_db2.c
+ */
+
+const DB2_BINARY = 1;
+const DB2_CONVERT = 2;
+const DB2_PASSTHRU = 3;
+/** @var int */
+const DB2_SCROLLABLE = UNKNOWN;
+const DB2_FORWARD_ONLY = 0;
+const DB2_PARAM_IN = 1;
+/** @var int */
+const DB2_PARAM_OUT = UNKNOWN;
+/** @var int */
+const DB2_PARAM_INOUT = UNKNOWN;
+const DB2_PARAM_FILE = 11;
+const DB2_TRUSTED_CONTEXT_ENABLE = 2561;
+const DB2_AUTOCOMMIT_ON = 1;
+const DB2_AUTOCOMMIT_OFF = 0;
+const DB2_ROWCOUNT_PREFETCH_ON = 1;
+const DB2_ROWCOUNT_PREFETCH_OFF = 0;
+const DB2_DEFERRED_PREPARE_ON = 1;
+const DB2_DEFERRED_PREPARE_OFF = 0;
+const DB2_DOUBLE = 8;
+const DB2_LONG = 4;
+const DB2_CHAR = 1;
+const DB2_XML = -370;
+const DB2_CASE_NATURAL = 0;
+const DB2_CASE_LOWER = 1;
+const DB2_CASE_UPPER = 2;
+const DB2_I5_NAMING_ON = 1;
+const DB2_I5_NAMING_OFF = 0;
+/** @var int */
+const DB2_I5_TXN_NO_COMMIT = UNKNOWN;
+/** @var int */
+const DB2_I5_TXN_READ_UNCOMMITTED = UNKNOWN;
+/** @var int */
+const DB2_I5_TXN_READ_COMMITTED = UNKNOWN;
+/** @var int */
+const DB2_I5_TXN_REPEATABLE_READ = UNKNOWN;
+/** @var int */
+const DB2_I5_TXN_SERIALIZABLE = UNKNOWN;
+const DB2_I5_FMT_ISO = 1;
+const DB2_I5_FMT_USA = 2;
+const DB2_I5_FMT_EUR = 3;
+const DB2_I5_FMT_JIS = 4;
+const DB2_I5_FMT_MDY = 5;
+const DB2_I5_FMT_DMY = 6;
+const DB2_I5_FMT_YMD = 7;
+const DB2_I5_FMT_JUL = 8;
+const DB2_I5_FMT_HMS = 9;
+const DB2_I5_FMT_JOB = 10;
+const DB2_I5_SEP_SLASH = 1;
+const DB2_I5_SEP_DASH = 2;
+const DB2_I5_SEP_PERIOD = 3;
+const DB2_I5_SEP_COMMA = 4;
+const DB2_I5_SEP_BLANK = 5;
+const DB2_I5_SEP_COLON = 6;
+const DB2_I5_SEP_JOB = 7;
+const DB2_I5_FETCH_ON = 1;
+const DB2_I5_FETCH_OFF = 0;
+const DB2_I5_JOB_SORT_ON = 2;
+const DB2_I5_JOB_SORT_OFF = 0;
+const DB2_I5_DBCS_ALLOC_ON = 1;
+const DB2_I5_DBCS_ALLOC_OFF = 0;
+const DB2_FIRST_IO = 1;
+const DB2_ALL_IO = 2;
+const DB2_I5_CHAR_TRIM_ON = 1;
+const DB2_I5_CHAR_TRIM_OFF = 0;
+
+/**
  * @param resource $connection
  * @param 0|1      $value
  *

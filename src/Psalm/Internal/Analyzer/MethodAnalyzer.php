@@ -240,7 +240,7 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
 
     /**
      * @param  string[]     $suppressed_issues
-     * @param  lowercase-string|null  $calling_method_id
+     * @param  lowercase-string&non-falsy-string|null  $calling_method_id
      * @param  CodeLocation|null  $reference_location where the reference to the method is, if not at $code_location,
      *                                                the location of the issues
      */
