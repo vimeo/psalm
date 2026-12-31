@@ -35,6 +35,8 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
      */
     private int $repeated_depth = 0;
 
+    private bool $is_used = false;
+
     /**
      * @psalm-mutation-free
      */
@@ -46,8 +48,7 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
     }
 
     /**
-     * Whether the closure, or one in it, tests the variable, calls it or reads a member of it: what it holds then
-     * decides what runs, or whether it fails
+     * Whether the closure, or one in it, tests the variable: what it holds then decides what runs
      */
     public static function isTested(Expr\Closure $closure, string $var_name): bool
     {
@@ -74,6 +75,14 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
                 return false;
             },
         ) !== null;
+    }
+
+    /**
+     * Whether the closure calls the variable or takes a member of it, which are errors on null
+     */
+    public static function isUsed(Expr\Closure $closure, string $var_name): bool
+    {
+        return self::visit($closure->stmts, $var_name, $closure)->is_used;
     }
 
     /**
@@ -135,17 +144,6 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
             return [$node->var];
         }
 
-        // `$x->a`, `$x->a()` and `$x()` are errors on null
-        if (($node instanceof Expr\MethodCall || $node instanceof Expr\PropertyFetch)
-            && $node->var instanceof Expr\Variable
-        ) {
-            return [$node->var];
-        }
-
-        if ($node instanceof Expr\FuncCall && $node->name instanceof Expr\Variable) {
-            return [$node->name];
-        }
-
         return $node instanceof Expr\Isset_ ? $node->vars : [];
     }
 
@@ -155,13 +153,21 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
      */
     public static function getWrites(array $stmts, string $var_name, Expr\Closure $closure): array
     {
+        return self::visit($stmts, $var_name, $closure)->writes;
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $stmts
+     */
+    private static function visit(array $stmts, string $var_name, Expr\Closure $closure): self
+    {
         $visitor = new self($var_name, $closure->getStartFilePos(), $closure->getEndFilePos());
 
         $traverser = new PhpParser\NodeTraverser();
         $traverser->addVisitor($visitor);
         $traverser->traverse($stmts);
 
-        return $visitor->writes;
+        return $visitor;
     }
 
     /**
@@ -178,6 +184,16 @@ final class SharedVariableVisitor extends PhpParser\NodeVisitorAbstract
 
         if ($this->isRepeated($node)) {
             ++$this->repeated_depth;
+        }
+
+        $used = match (true) {
+            $node instanceof Expr\FuncCall => $node->name,
+            $node instanceof Expr\MethodCall, $node instanceof Expr\PropertyFetch => $node->var,
+            default => null,
+        };
+
+        if ($used instanceof Expr\Variable && $used->name === $this->var_name) {
+            $this->is_used = true;
         }
 
         if ($this->isReferenceTo($node)
