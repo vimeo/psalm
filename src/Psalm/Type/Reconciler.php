@@ -834,6 +834,14 @@ class Reconciler
                 ]);
             }
 
+            // isset() tells where the property is null, unlike the null check of a method before it
+            if (($has_isset || $has_inverted_isset)
+                && $before_adjustment?->initialized === false
+                && $result_type->ignore_nullable_issues
+            ) {
+                $result_type = $result_type->setProperties(['ignore_nullable_issues' => false]);
+            }
+
             if ($unset_property_null_check !== null) {
                 $is_set = $unset_property_null_check->isNegation();
                 $result_type = $result_type->setProperties([

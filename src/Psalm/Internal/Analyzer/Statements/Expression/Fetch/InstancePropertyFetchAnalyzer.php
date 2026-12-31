@@ -783,13 +783,18 @@ final class InstancePropertyFetchAnalyzer
             return $stmt_type;
         }
 
+        // the null of the type in scope may only come from a check before; a child class can give a template a null
+        $declared_type = $property_storage?->type;
+        $declared_nullable = $declared_type !== null
+            && ($declared_type->isNullable() || ($declared_type->hasTemplate() && !$stmt_type->hasTemplate()));
+
         if ($context->inside_isset
             // writing an offset creates an uninitialized property that accepts an array, unless it is readonly
             || ($in_assignment
                 && ($stmt_type->hasArray() || $stmt_type->hasIterable() || $stmt_type->hasMixed())
                 && $property_storage?->native_readonly === false
             )
-            || ($context->inside_assignment && $stmt_type->isNullable())
+            || ($context->inside_assignment && $stmt_type->isNullable() && $declared_nullable)
         ) {
             return $stmt_type->setProperties(['initialized' => true, 'ignore_isset' => true]);
         }
