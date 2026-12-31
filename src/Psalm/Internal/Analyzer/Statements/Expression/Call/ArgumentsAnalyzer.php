@@ -378,6 +378,28 @@ final class ArgumentsAnalyzer
             && ($arg->name ? $arg->name->name === 'array' : $argument_offset === 0);
     }
 
+    /**
+     * @param array<int, FunctionLikeParameter>|null $function_params
+     */
+    private static function markPropertyGivenByReference(
+        ?array $function_params,
+        PhpParser\Node\Arg $arg,
+        int $argument_offset,
+    ): void {
+        $param = $function_params !== null && !$arg->unpack
+            ? self::getParamOfArg($function_params, $arg, $argument_offset)
+            : null;
+        $takes_null = $param?->by_ref === true
+            && ($param->type === null || $param->type->hasMixed() || $param->type->isNullable());
+
+        // another analysis of the call, as for another class using the trait, may call another method
+        if ($arg->value->getAttribute(InstancePropertyFetchAnalyzer::REFERENCE_TO_NULL_ATTRIBUTE, false)
+            !== $takes_null
+        ) {
+            $arg->value->setAttribute(InstancePropertyFetchAnalyzer::REFERENCE_TO_NULL_ATTRIBUTE, $takes_null);
+        }
+    }
+
     private static function markArgumentExpression(
         StatementsAnalyzer $statements_analyzer,
         ?string $method_id,
@@ -564,6 +586,10 @@ final class ArgumentsAnalyzer
             ) {
                 // The node may be re-analyzed for another callable target.
                 $arg->value->setAttribute('psalm-closure-this-type', null);
+            }
+
+            if ($arg->value instanceof PhpParser\Node\Expr\PropertyFetch) {
+                self::markPropertyGivenByReference($function_params, $arg, $argument_offset);
             }
 
             if ($function_params === null) {
