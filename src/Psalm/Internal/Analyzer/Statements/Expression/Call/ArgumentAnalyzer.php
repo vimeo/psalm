@@ -279,7 +279,11 @@ final class ArgumentAnalyzer
                     new MixedArgument(
                         'Argument ' . ($argument_offset + 1) . ' of ' . $cased_method_id
                             . ' cannot be mixed, expecting '
-                            . TypeVariableResolver::resolveForMessage($expected_type, $codebase, from_call: null)->getId(),
+                            . TypeVariableResolver::resolveForMessage(
+                                $expected_type,
+                                $codebase,
+                                from_call: null,
+                            )->getId(),
                         new CodeLocation($statements_analyzer, $arg->value),
                         $cased_method_id,
                     ),
