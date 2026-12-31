@@ -2509,6 +2509,67 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => ['UndefinedMagicPropertyAssignment', 'UndefinedMagicPropertyFetch'],
                 'php_version' => '8.0',
             ],
+            'writeOnlyPropertyWrittenThroughSetIsReadThroughGet' => [
+                'code' => '<?php
+                    final class Prop {}
+
+                    /**
+                     * @property-write string $start
+                     * @property-write string|Prop $end
+                     */
+                    final class Event {
+                        public function __get(string $name): ?Prop {
+                            return $name === "" ? null : new Prop();
+                        }
+
+                        public function __set(string $name, string|Prop $value): void {
+                            echo $name, is_string($value) ? $value : "";
+                        }
+                    }
+
+                    $event = new Event();
+                    $event->start = "a";
+                    $start = $event->start;
+
+                    $event->end = new Prop();
+                    $end = $event->end;',
+                'assertions' => [
+                    '$start===' => 'Prop|null',
+                    '$end===' => 'Prop',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assignmentToAUnionGivesTheValueEachClassStores' => [
+                'code' => '<?php
+                    final class Prop {}
+
+                    final class Event {
+                        public function __get(string $name): ?Prop {
+                            return $name === "" ? null : new Prop();
+                        }
+
+                        public function __set(string $name, int $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    final class Declared {
+                        public float $start = 0.0;
+                    }
+
+                    $object = rand(0, 1) ? new Event() : new Declared();
+                    $written = $object->start = 1;
+
+                    $event = new Event();
+                    $given = $event->start = 1;',
+                'assertions' => [
+                    '$written===' => '1|float(1)',
+                    '$given===' => '1',
+                ],
+                'ignored_issues' => ['UndefinedMagicPropertyAssignment'],
+                'php_version' => '8.0',
+            ],
             'undeclaredPropertyIsReadAsWrittenWhenTheReturnOfGetIsNotKnown' => [
                 'code' => '<?php
                     /** @template T */

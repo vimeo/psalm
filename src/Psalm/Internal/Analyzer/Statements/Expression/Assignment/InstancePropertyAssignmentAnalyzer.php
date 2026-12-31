@@ -598,37 +598,29 @@ final class InstancePropertyAssignmentAnalyzer
 
         $matching_results = [];
         $replacement_type = null;
-        $stores_value = true;
         $can_narrow_property = true;
+        $stored_value_type = null;
+        $is_converted = false;
+
         foreach ($assigned_properties as $assigned_property) {
-            if ($assigned_property->through_set_hook) {
-                $stores_value = false;
-                $can_narrow_property = false;
-                break;
-            }
-
-            if ($assigned_property->read_through_get_hook) {
+            if ($assigned_property->through_set_hook || $assigned_property->read_through_get_hook) {
                 $can_narrow_property = false;
             }
-        }
 
-        if ($stores_value) {
-            $stored_value_type = null;
-            $is_converted = false;
-
-            foreach ($assigned_properties as $assigned_property) {
-                $stored_type = self::getStoredType(
+            // an assignment that a set hook or `__set()` receives evaluates to the value given
+            $stored_type = $assigned_property->through_set_hook
+                ? $assigned_property->assignment_type
+                : self::getStoredType(
                     $codebase,
                     $assigned_property->assignment_type,
                     $assigned_property->native_type,
                 );
-                $is_converted = $is_converted || $stored_type !== $assigned_property->assignment_type;
-                $stored_value_type = Type::combineUnionTypes($stored_value_type, $stored_type, $codebase);
-            }
+            $is_converted = $is_converted || $stored_type !== $assigned_property->assignment_type;
+            $stored_value_type = Type::combineUnionTypes($stored_value_type, $stored_type, $codebase);
+        }
 
-            if ($is_converted) {
-                $stmt->setAttribute(self::STORED_VALUE_TYPE, $stored_value_type);
-            }
+        if ($is_converted) {
+            $stmt->setAttribute(self::STORED_VALUE_TYPE, $stored_value_type);
         }
 
         foreach ($assigned_properties as $assigned_property) {
@@ -2941,6 +2933,8 @@ final class InstancePropertyAssignmentAnalyzer
             )) {
                 $read_type = $declared_read_type;
             }
+        } else {
+            $read_type = self::getMagicReadType($codebase, $class_storage, $assignment_value_type);
         }
 
         return new AssignedProperty(
