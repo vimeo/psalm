@@ -4197,6 +4197,31 @@ final class ClassTest extends TestCase
                         $o->foo();
                     }',
             ],
+            'classOfAnObjectShapeIntersectedWithTemplateIsTheTemplate' => [
+                'code' => '<?php
+                    class A {}
+
+                    /**
+                     * @template T of A
+                     * @param object{a: int}&T $o
+                     * @return class-string<T>
+                     */
+                    function f(object $o): string {
+                        return get_class($o);
+                    }
+
+                    /**
+                     * @template T of A
+                     * @param object{a: int}&T $o
+                     * @return class-string<T>
+                     */
+                    function g(object $o): string {
+                        return $o::class;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classOfAnObjectCastOfAnArrayIsStdClass' => [
                 'code' => '<?php
                     $c = get_class((object) ["a" => 1]);

@@ -1032,7 +1032,15 @@ final class NamedFunctionCallHandler
                 $var_id = '$' . $var->name;
 
                 if (isset($context->vars_in_scope[$var_id])) {
-                    if (!$context->vars_in_scope[$var_id]->hasTemplate()) {
+                    // `object{a: int}&T` has the class of `T`, as `T&object{a: int}` has
+                    if (!$context->vars_in_scope[$var_id]->hasTemplate()
+                        && !array_any(
+                            $context->vars_in_scope[$var_id]->getAtomicTypes(),
+                            static fn(Atomic $atomic): bool => $atomic instanceof TObjectWithProperties
+                                && $atomic->getIntersectionWithClassFirst(allow_template: true)
+                                    instanceof TTemplateParam,
+                        )
+                    ) {
                         if ($function_id === 'get_class') {
                             $class_type = $context->vars_in_scope[$var_id]->hasMixed()
                                 ? Type::getObject()
@@ -1082,6 +1090,10 @@ final class NamedFunctionCallHandler
                 $class_string_types = [];
 
                 foreach ($var_type->getAtomicTypes() as $class_type) {
+                    if ($class_type instanceof TObjectWithProperties) {
+                        $class_type = $class_type->getIntersectionWithClassFirst(allow_template: true) ?? $class_type;
+                    }
+
                     $bound = $class_type instanceof TTemplateParam && $class_type->as->isSingleAtomic()
                         ? $class_type->as->getSingleAtomic()
                         : $class_type;
