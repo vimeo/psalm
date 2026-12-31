@@ -1330,15 +1330,13 @@ final class ArrayFetchAnalyzer
                 if ($in_assignment) {
                     if ($replacement_type) {
                         // the write makes an array of the null, which has the keys of an array
-                        $invalid_offset_types = self::getUncastableOffsetTypes($offset_type);
+                        $key_type = self::replaceTemplatesWithBounds($offset_type);
+                        $invalid_offset_types = self::getUncastableOffsetTypes($key_type);
 
                         if ($invalid_offset_types !== []) {
                             $expected_offset_types[] = 'array-key';
 
-                            if (count($invalid_offset_types) < count($offset_type->getAtomicTypes())
-                                // offsetSet() takes a key of any type
-                                || self::isWrittenByOffsetSetOnly($codebase, $array_type, $offset_type)
-                            ) {
+                            if (count($invalid_offset_types) < count($key_type->getAtomicTypes())) {
                                 $has_valid_expected_offset = true;
                             }
                         }
@@ -1504,6 +1502,11 @@ final class ArrayFetchAnalyzer
                 }
 
                 $has_array_access = true;
+
+                // offsetSet() may take a key that the other types don't
+                if ($in_assignment && $type->hasArrayAccessInterface($codebase)) {
+                    $has_valid_expected_offset = true;
+                }
 
                 // the object may have the item that the arrays before it lack
                 if (!$in_assignment
@@ -3349,7 +3352,7 @@ final class ArrayFetchAnalyzer
      *
      * @psalm-pure
      */
-    private static function replaceTemplatesWithBounds(Union $type): Union
+    public static function replaceTemplatesWithBounds(Union $type): Union
     {
         if (!array_any($type->getAtomicTypes(), static fn(Atomic $atomic): bool => $atomic instanceof TTemplateParam)) {
             return $type;
@@ -3555,18 +3558,6 @@ final class ArrayFetchAnalyzer
             final: $receiver_storage->final,
             expand_generic: true,
         );
-    }
-
-    /**
-     * Whether a write under the offset, which can't be a key of an array, succeeds only where the nullable type is an
-     * ArrayAccess: PHP throws for the array it would make of the null
-     */
-    public static function isWrittenByOffsetSetOnly(Codebase $codebase, Union $array_type, Union $offset_type): bool
-    {
-        return $array_type->isNullable()
-            && !$offset_type->hasMixed()
-            && count(self::getUncastableOffsetTypes($offset_type)) === count($offset_type->getAtomicTypes())
-            && $array_type->hasArrayAccessInterface($codebase);
     }
 
     /**
