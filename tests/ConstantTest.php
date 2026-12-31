@@ -4115,18 +4115,30 @@ final class ConstantTest extends TestCase
                     class A {
                         /** @var int */
                         public const INT = Missing::INT;
-
-                        /** @var array<string, class-string> */
-                        public const ITEM = ["a" => Missing::class, "b" => self::class];
-
-                        /** @var iterable<string, class-string> */
-                        public const ITERABLE = ["a" => Missing::class];
-
-                        /** @var array{a: int, b: list<class-string>}|int */
-                        public const SHAPE = ["a" => 1, "b" => [Missing::class]];
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedClass'],
+            ],
+            'arrayWithAnItemOfUnknownTypeMayHaveTheDeclaredType' => [
+                'code' => '<?php
+                    class A {
+                        /** @var array<string, class-string> */
+                        public const ITEM = ["a" => self::UNKNOWN, "b" => self::class];
+
+                        /** @var non-empty-array<string, class-string> */
+                        public const NON_EMPTY = ["a" => self::UNKNOWN];
+
+                        /** @var non-empty-array<string, mixed> */
+                        public const NON_EMPTY_OF_MIXED = ["a" => self::UNKNOWN];
+
+                        /** @var iterable<string, class-string> */
+                        public const ITERABLE = ["a" => self::UNKNOWN];
+
+                        /** @var array{a: int, b: list<class-string>}|int */
+                        public const SHAPE = ["a" => 1, "b" => [self::UNKNOWN]];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedConstant'],
             ],
             'tooLongArrayInvalidConstantAssignmentValueFalsePositiveWithList' => [
                 'code' => '<?php
@@ -8649,37 +8661,46 @@ final class ConstantTest extends TestCase
                 'code' => '<?php
                     class A {
                         /** @var array<string, int> */
-                        public const B = ["a" => "b", "c" => Missing::class];
+                        public const B = ["a" => "b", "c" => self::UNKNOWN];
                     }',
-                'error_message' => 'InvalidConstantAssignmentValue',
-                'error_levels' => ['UndefinedClass'],
+                'error_message' => 'cannot be assigned type array{a: \'b\', c: mixed',
+                'error_levels' => ['UndefinedConstant'],
             ],
             'invalidConstantAssignmentTypeUnderAnUnknownItem' => [
                 'code' => '<?php
                     class A {
                         /** @var iterable<string, class-string> */
-                        public const B = [1 => Missing::class];
+                        public const B = [1 => self::UNKNOWN];
                     }',
-                'error_message' => 'InvalidConstantAssignmentValue',
-                'error_levels' => ['UndefinedClass'],
+                'error_message' => 'cannot be assigned type array{1: mixed',
+                'error_levels' => ['UndefinedConstant'],
+            ],
+            'invalidConstantAssignmentTypeUnderAnUnknownItemOfANonEmptyArray' => [
+                'code' => '<?php
+                    class A {
+                        /** @var non-empty-array<int, class-string> */
+                        public const B = ["a" => self::UNKNOWN];
+                    }',
+                'error_message' => 'cannot be assigned type array{a: mixed',
+                'error_levels' => ['UndefinedConstant'],
             ],
             'invalidConstantAssignmentTypeUndeclaredKeyBesideAnUnknownItem' => [
                 'code' => '<?php
                     class A {
                         /** @var list<array{a: class-string}> */
-                        public const B = [["a" => Missing::class, "b" => 1]];
+                        public const B = [["a" => self::UNKNOWN, "b" => 1]];
                     }',
-                'error_message' => 'InvalidConstantAssignmentValue',
-                'error_levels' => ['UndefinedClass'],
+                'error_message' => 'cannot be assigned type list{array{a: mixed, b: 1',
+                'error_levels' => ['UndefinedConstant'],
             ],
             'invalidConstantAssignmentTypeOrUnknown' => [
                 'code' => '<?php
                     class A {
                         /** @var int */
-                        public const B = PHP_VERSION_ID > 80000 ? "a" : Missing::class;
+                        public const B = PHP_VERSION_ID > 80000 ? "a" : self::UNKNOWN;
                     }',
-                'error_message' => 'InvalidConstantAssignmentValue',
-                'error_levels' => ['UndefinedClass'],
+                'error_message' => 'cannot be assigned type \'a\'|mixed',
+                'error_levels' => ['UndefinedConstant'],
             ],
             'invalidConstantAssignmentTypeResolvedLate' => [
                 'code' => '<?php
