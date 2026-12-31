@@ -85,7 +85,6 @@ use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
-use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
@@ -95,9 +94,7 @@ use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
-use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TTypeVariable;
-use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Reconciler;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
@@ -3046,12 +3043,8 @@ abstract class CallAnalyzer
                 $is_static_final,
             );
 
-            // the type of an import that fails is not known: neither is what is not of it
-            if (($written_type instanceof TTypeAlias
-                    || $written_type instanceof TKeyOf
-                    || $written_type instanceof TValueOf)
-                && $assertion_type->hasMixed()
-            ) {
+            // what is not of an unknown type is not known either
+            if (TypeExpander::isOfUnknownAlias($codebase, [$written_type], $assertion_type)) {
                 return [];
             }
 
