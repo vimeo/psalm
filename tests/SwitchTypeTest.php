@@ -49,6 +49,32 @@ final class SwitchTypeTest extends TestCase
         $this->assertSame([6], array_column(IssueBuffer::getIssuesDataForFile($file_path), 'line_from'));
     }
 
+    public function testSwitchTrueSplitFallthroughReportsRiskyTruthinessOnlyOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(?string $s, bool $b): void {
+                    switch (true) {
+                        case $s:
+                        case $b:
+                            echo "a";
+                            break;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['RiskyTruthyFalsyComparison'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
     public function testVariablesAreDefinedAfterASwitchWithAnImpossibleDefault(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -4507,6 +4533,19 @@ final class SwitchTypeTest extends TestCase
                         return $r;
                     }',
             ],
+            'switchTrueFallthroughChecksTruthinessAfterEarlierLabelsDidNotMatch' => [
+                'code' => '<?php
+                    function f(?string $s, bool $b): void {
+                        switch (true) {
+                            case $s === null:
+                                echo "null";
+                            case $s:
+                                echo "a";
+                            case $b:
+                                break;
+                        }
+                    }',
+            ],
             'switchTrueMixedCaseConditionsAcrossTwoFallthroughs' => [
                 'code' => '<?php
                     /** @param array{k?: "a"|"b"|"c"} $a */
@@ -6502,6 +6541,43 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullReference',
+            ],
+            'switchTrueFallthroughReportsRiskyTruthinessOnTheLabel' => [
+                'code' => '<?php
+                    function f(?string $s, bool $b): void {
+                        switch (true) {
+                            case $s:
+                                echo "a";
+                            case $b:
+                                break;
+                        }
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34',
+            ],
+            'switchTrueFallthroughReportsRiskyTruthinessBeforeGroupNarrowing' => [
+                'code' => '<?php
+                    function f(?string $s): void {
+                        switch (true) {
+                            case $s:
+                                echo "a";
+                            case $s !== null:
+                                break;
+                        }
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34',
+            ],
+            'switchTrueFallthroughReportsRiskyTruthinessOnAnEmptyLabel' => [
+                'code' => '<?php
+                    function f(?string $s, bool $b, bool $c): void {
+                        switch (true) {
+                            case $s:
+                            case $b:
+                                echo "a";
+                            case $c:
+                                break;
+                        }
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34',
             ],
             'switchTrueFallthroughStillReportsRedundantIssetInOriginalLabel' => [
                 'code' => '<?php

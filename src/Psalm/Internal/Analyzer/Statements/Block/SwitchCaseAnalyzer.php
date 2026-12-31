@@ -109,6 +109,7 @@ final class SwitchCaseAnalyzer
         self::checkCaseSeparator($statements_analyzer, $case);
 
         $has_leaving_statements = ScopeAnalyzer::leavesScope($case_actions);
+        $falls_through = !$has_leaving_statements && !$is_last;
 
         $entry_context = $switch_scope->entry_context;
         $case_context = clone $entry_context;
@@ -186,6 +187,7 @@ final class SwitchCaseAnalyzer
                 $case->cond,
                 $case_context,
                 $entry_formula,
+                $falls_through,
             )) {
                 return false;
             }
@@ -226,7 +228,7 @@ final class SwitchCaseAnalyzer
         $fall_through_if = $switch_scope->fall_through_if;
         $case_stmts = $fall_through_if ? [$fall_through_if, ...$case->stmts] : $case->stmts;
 
-        if (!$has_leaving_statements && !$is_last) {
+        if ($falls_through) {
             if ($label_key !== null) {
                 $switch_scope->fall_through_labels[$label_key] = true;
             }
@@ -947,6 +949,7 @@ final class SwitchCaseAnalyzer
         PhpParser\Node\Expr $cond,
         Context $case_context,
         array $entry_formula,
+        bool $falls_through,
     ): bool {
         $vars_before_cond = $case_context->vars_in_scope;
         $assigned_var_ids_before_cond = $case_context->assigned_var_ids;
@@ -965,6 +968,18 @@ final class SwitchCaseAnalyzer
         }
 
         $case_context->inside_conditional = $was_inside_conditional;
+        $switches_on_true = AssertionFinder::isBoolLiteral($switch_cond, true);
+
+        // Check truthiness before a synthetic if replays this label in the context of the whole group.
+        if ($switches_on_true && $falls_through) {
+            IfConditionalAnalyzer::handleParadoxicalCondition(
+                $statements_analyzer,
+                $cond,
+                $case_context,
+                emit_redundant_with_assignation: true,
+                report_negation_at_operand: true,
+            );
+        }
 
         // the body can also be reached by falling through, where those conditions held
         foreach ($vars_narrowed_for_cond as $var_id => $narrowed_type) {
@@ -988,7 +1003,7 @@ final class SwitchCaseAnalyzer
         );
 
         // any other switch compares the value of the condition, which may be true where the case doesn't match
-        if (AssertionFinder::isBoolLiteral($switch_cond, true)) {
+        if ($switches_on_true) {
             $switch_scope->cond_types_where_false = IfConditionalAnalyzer::getTypesWhereFalse(
                 $statements_analyzer,
                 $cond,
