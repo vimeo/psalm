@@ -207,6 +207,18 @@ final class DoTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['TypeDoesNotContainType'],
             ],
+            'doWhileWithABreakAndAConditionThatMaySkipItsAssignmentLeavesWhatTheIterationAssigned' => [
+                'code' => '<?php
+                    function f(?int $d, string $c, int $i): void {
+                        do {
+                            if ($c === "stop") {
+                                break;
+                            }
+                            $d = $c;
+                        } while (rand(0, 1) && ($d = $i) === 3);
+                        /** @psalm-check-type-exact $d = int|null|string */;
+                    }',
+            ],
             'doWhileWithABreakThroughAFinallyAndAConditionNeverTrueLeavesWhatTheIterationAssigned' => [
                 'code' => '<?php
                     function f(?int $d, string $c): void {
