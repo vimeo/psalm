@@ -579,8 +579,8 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $analysed_files = [];
 
     /**
-     * In an analysis of a file analysed before, the paths it has added again, as they were before it, and null for
-     * those it was the first to add (see startFile()): from id => to id => path
+     * In an analysis of a file or of statements analysed before, the paths it has added again, as they were before it,
+     * and null for those it was the first to add (see startFile() and startOtherState()): from id => to id => path
      *
      * @var ?array<string, array<string, ?Path>>
      */
@@ -905,7 +905,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * Starts an analysis of a file, which may have been analysed before, by itself or in another file including it:
      * a path it adds again replaces one it has added itself (see addPath()), not one of an earlier analysis.
      *
-     * @return ?array<string, array<string, ?Path>> what to give to endFile()
+     * @return ?array<string, array<string, ?Path>> what to give to endAnalysis()
      * @psalm-external-mutation-free
      */
     public function startFile(string $file_path): ?array
@@ -918,13 +918,28 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Ends the analysis of a file: a flow can take the paths of any of its analyses, as those of the graphs of two
-     * workers (see mergePath())
+     * Starts another analysis of statements from a state they can also run from, as a finally entered by an exception
+     * and from the end of its try: as startFile(), it does not replace the paths of the analyses before it.
      *
-     * @param ?array<string, array<string, ?Path>> $outer_paths what startFile() returned
+     * @return ?array<string, array<string, ?Path>> what to give to endAnalysis()
+     * @psalm-external-mutation-free
+     */
+    public function startOtherState(): ?array
+    {
+        $outer_paths = $this->earlier_paths;
+        $this->earlier_paths = [];
+
+        return $outer_paths;
+    }
+
+    /**
+     * Ends the analysis of a file, or from another state: a flow can take the paths of any of the analyses, as those
+     * of the graphs of two workers (see mergePath())
+     *
+     * @param ?array<string, array<string, ?Path>> $outer_paths what startFile() or startOtherState() returned
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    public function endFile(?array $outer_paths): void
+    public function endAnalysis(?array $outer_paths): void
     {
         $earlier_paths = $this->earlier_paths ?? [];
         $this->earlier_paths = $outer_paths;
@@ -979,7 +994,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * already, from another file: then a flow can take either. Whichever came first, so that the resolution doesn't
      * depend on the order the workers' graphs are merged in. (The analysis of a file adds a path again to replace
      * it, e.g. with the taints a call escapes: see addPath(). An earlier analysis of the file is as another worker:
-     * see endFile().)
+     * see endAnalysis().)
      *
      * Two paths of the same type are merged into one: a flow keeps the taints either keeps, and gets those
      * either adds or gives back. Two paths of different types aren't: they handle open assignments differently (see
