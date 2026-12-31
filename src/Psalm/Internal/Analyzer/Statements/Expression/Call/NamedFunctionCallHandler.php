@@ -92,7 +92,7 @@ use const PREG_SPLIT_NO_EMPTY;
 final class NamedFunctionCallHandler
 {
     /**
-     * On the call of an `is_*()` function, set once it is reconciled here
+     * On the call of an `is_*()` or `is_a()` function, set once it is reconciled or reported here
      */
     public const RECONCILED_HERE = 'psalmIsCallReconciledHere';
 
@@ -512,6 +512,7 @@ final class NamedFunctionCallHandler
                     : Type::getFalse();
 
                 if ($third_arg_type?->isFalse()) {
+                    $stmt->setAttribute(self::RECONCILED_HERE, true);
                     $message = 'Call to is_a always return false when first argument is string '
                         . 'unless third argument is true';
 
