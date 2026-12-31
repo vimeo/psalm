@@ -16,7 +16,7 @@ use Psalm\Plugin\PluginInitInterface;
 use SimpleXMLElement;
 use Throwable;
 
-use function array_change_key_case;
+use function array_keys;
 use function file_get_contents;
 use function is_array;
 use function is_file;
@@ -251,7 +251,7 @@ final class NewConfig
     }
 
     /**
-     * @return array<array-key, mixed> by the lowercase name of the package
+     * @return array<string, true> by the lowercase name of the package
      */
     private static function getRequirements(string $dir): array
     {
@@ -261,7 +261,9 @@ final class NewConfig
         $requirements = [];
         foreach (['require', 'require-dev'] as $section) {
             if (is_array($composer_json) && is_array($composer_json[$section] ?? null)) {
-                $requirements += array_change_key_case($composer_json[$section]);
+                foreach (array_keys($composer_json[$section]) as $name) {
+                    $requirements[strtolower((string) $name)] = true;
+                }
             }
         }
 

@@ -1400,7 +1400,8 @@ final class Psalm
             $init_level = Creator::getLevel(
                 array_merge(...array_values($issues_by_file)),
                 array_sum($mixed_counts),
-                (array) (new SimpleXMLElement($contents))->issueHandlers,
+                // not those of Config, to which plugins add their own defaults
+                array_map(strval(...), array_keys((array) (new SimpleXMLElement($contents))->issueHandlers)),
             );
         }
 

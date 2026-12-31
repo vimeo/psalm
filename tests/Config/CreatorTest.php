@@ -228,7 +228,7 @@ final class CreatorTest extends TestCase
         ];
 
         $this->assertSame(5, Creator::getLevel($issues, 1));
-        $this->assertSame(1, Creator::getLevel($issues, 1, ['RedundantCondition' => true]));
+        $this->assertSame(1, Creator::getLevel($issues, 1, ['RedundantCondition']));
     }
 
     /**

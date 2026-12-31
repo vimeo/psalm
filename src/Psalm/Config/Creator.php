@@ -24,6 +24,7 @@ use function file_get_contents;
 use function glob;
 use function htmlspecialchars;
 use function implode;
+use function in_array;
 use function is_array;
 use function is_dir;
 use function is_string;
@@ -131,7 +132,7 @@ final class Creator
 
     /**
      * @param array<IssueData>  $issues
-     * @param array<array-key, mixed> $handled_types by the types of the issues that the config has a handler for
+     * @param list<string> $handled_types the types of the issues that the new config has a handler for
      * @return int<1, 8>
      * @psalm-mutation-free
      */
@@ -149,7 +150,7 @@ final class Creator
 
             // a handler sets the level of these at every errorLevel: at level 1, one for the parent makes an issue info
             if ($issue_level < 1
-                || isset($handled_types[$issue_type])
+                || in_array($issue_type, $handled_types, true)
                 || ($handled_types !== [] && $issue->severity === IssueData::SEVERITY_INFO)
             ) {
                 continue;
