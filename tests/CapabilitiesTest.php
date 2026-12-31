@@ -2782,6 +2782,64 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
             ],
+            'pureMagicGetterResultCanBeMutated' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                    }
+
+                    /** @property-read Box $magic */
+                    final class Magic {
+                        /** @psalm-pure */
+                        public function __get(string $name): Box {
+                            return new Box();
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function mutate(Magic $m): void {
+                        $box = $m->magic;
+                        $box->x = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'foundMagicPropertyIsNotMarkedFromGlobalState' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                        public static ?Box $g = null;
+                    }
+
+                    final class Magic {
+                        /** @psalm-capabilities read-globals */
+                        public function __get(string $name): Box {
+                            return Box::$g ?? new Box();
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function foundByPropertyExists(Magic $m): void {
+                        if (property_exists($m, "magic")) {
+                            /** @var Box $box */
+                            $box = $m->magic;
+                            $box->x = 1;
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function foundByIsset(Magic $m): void {
+                        if (isset($m->magic)) {
+                            /** @var Box $box */
+                            $box = $m->magic;
+                            $box->x = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'methodOfATraitMayWriteAFreshObjectWhateverAnotherClassReturns' => [
                 'code' => '<?php
                     final class Box {
@@ -2814,6 +2872,45 @@ final class CapabilitiesTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'traitMagicPropertyIsFromGlobalStateOnlyInTheClassWhoseGetterReadsIt' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                    }
+
+                    trait MutatesMagicProperty {
+                        /** @psalm-capabilities read-props|write-props|read-globals */
+                        public function mutate(): void {
+                            $this->magic->x = 1;
+                        }
+                    }
+
+                    /**
+                     * @property-read Box $magic
+                     * @psalm-suppress ImpurePropertyAssignment
+                     */
+                    final class GlobalMagic {
+                        use MutatesMagicProperty;
+
+                        /** @psalm-capabilities read-globals */
+                        public function __get(string $name): Box {
+                            return new Box();
+                        }
+                    }
+
+                    /** @property-read Box $magic */
+                    final class PureMagic {
+                        use MutatesMagicProperty;
+
+                        /** @psalm-pure */
+                        public function __get(string $name): Box {
+                            return new Box();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
             ],
             'closureCallInATraitMayReturnAFreshObjectWhateverAnotherClassCalls' => [
                 'code' => '<?php
@@ -6234,6 +6331,37 @@ final class CapabilitiesTest extends TestCase
                             $this->bag[$key] = $value;
                             unset($this->bag["old"]);
                         }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'offsetGetResultIsNotFromGlobalStateWhenOnlyOffsetExistsReadsGlobals' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                    }
+
+                    /** @implements ArrayAccess<string, Box> */
+                    final class Bag implements ArrayAccess {
+                        /** @psalm-capabilities read-globals */
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        /** @psalm-pure */
+                        public function offsetGet(mixed $offset): Box {
+                            return new Box();
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function mutate(Bag $bag): void {
+                        $box = $bag["a"] ?? new Box();
+                        $box->x = 1;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -12313,6 +12441,58 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:25 - The context is read-props|write-props|read-globals but property assignment to Box::$x on an object reached from global state requires write-props|write-globals',
                 'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readGlobalsMagicGetterResultCannotBeMutated' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                        public static ?Box $g = null;
+                    }
+
+                    /** @property-read Box $magic */
+                    final class Magic {
+                        /** @psalm-capabilities read-globals */
+                        public function __get(string $name): Box {
+                            return Box::$g ?? new Box();
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function leak(Magic $m): void {
+                        $box = $m->magic;
+                        $box->x = 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'readGlobalsOffsetGetResultCannotBeMutated' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $x = 0;
+                        public static ?Box $g = null;
+                    }
+
+                    /** @implements ArrayAccess<string, Box> */
+                    final class Bag implements ArrayAccess {
+                        /** @psalm-capabilities read-globals */
+                        public function offsetGet(mixed $offset): Box {
+                            return Box::$g ?? new Box();
+                        }
+
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @psalm-capabilities read-props|write-props|read-globals */
+                    function leak(Bag $bag): void {
+                        $box = $bag["a"];
+                        $box->x = 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
                 'php_version' => '8.1',
             ],
             'mutatingMethodOnGlobalObjectNeedsWriteGlobals' => [

@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollect
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -3699,6 +3700,7 @@ final class ArrayFetchAnalyzer
                     true,
                 );
                 $item_type = $statements_analyzer->node_data->getType($call) ?? Type::getMixed();
+                GlobalStateAnalyzer::forwardCall($call, $stmt);
                 $offset_call_nodes += $item_type->parent_nodes;
             } else {
                 $item_type = self::callOffsetMethods(
@@ -3881,6 +3883,8 @@ final class ArrayFetchAnalyzer
             $real_method_call,
             $non_virtual_args,
         );
+
+        GlobalStateAnalyzer::forwardCall($offset_get_call, $stmt);
 
         $item_type = $statements_analyzer->node_data->getType($offset_get_call) ?? Type::getMixed();
 

@@ -180,8 +180,11 @@ final class ExpressionAnalyzer
         $analysis_was_stopped = $statements_analyzer->analysis_stopped;
         $statements_analyzer->analysis_stopped = false;
 
-        if ($stmt instanceof PhpParser\Node\Expr\CallLike) {
-            GlobalStateAnalyzer::resetCall($stmt);
+        if ($stmt instanceof PhpParser\Node\Expr\CallLike
+            || $stmt instanceof PhpParser\Node\Expr\PropertyFetch
+            || $stmt instanceof PhpParser\Node\Expr\ArrayDimFetch
+        ) {
+            GlobalStateAnalyzer::resetExpression($stmt);
         }
 
         $handled = self::handleExpression(
