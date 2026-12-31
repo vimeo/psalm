@@ -1813,8 +1813,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             continue;
                         }
 
-                        // a group is reported once, not for each of its classes
                         $group_members = explode('&', $thrown_name);
+
+                        // a parent that does not exist may well be a Throwable
+                        if (array_any($group_members, $codebase->classlikes->hasUnknownParent(...))) {
+                            continue;
+                        }
+
+                        // a group is reported once, not for each of its classes
                         sort($group_members);
                         $group_key = implode('&', $group_members);
 
