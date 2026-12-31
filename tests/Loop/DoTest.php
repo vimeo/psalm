@@ -136,6 +136,120 @@ final class DoTest extends TestCase
                     '$a===' => '1|2|3',
                 ],
             ],
+            'doWhileWithABreakAndAConditionNeverTrueLeavesWhatTheIterationAssigned' => [
+                'code' => '<?php
+                    final class P {
+                        public int|string $p = 0;
+                    }
+
+                    function variable(?int $d, string $c): void {
+                        do {
+                            if ($c === "stop") {
+                                break;
+                            }
+                            $d = $c;
+                        } while ($d === true);
+                        /** @psalm-check-type-exact $d = int|null|string */;
+                    }
+
+                    function item(string $c): void {
+                        $a = ["k" => 5];
+                        do {
+                            if ($c === "stop") {
+                                break;
+                            }
+                            $a["k"] = $c;
+                        } while ($a["k"] === 7);
+                        /** @psalm-check-type-exact $a = array{k: 5|string} */;
+                    }
+
+                    function property(P $o, string $c): void {
+                        $o->p = 5;
+                        do {
+                            if ($c === "stop") {
+                                break;
+                            }
+                            $o->p = $c;
+                        } while ($o->p === 7);
+                        /** @psalm-check-type-exact $o->p = 5|string */;
+                    }
+
+                    function nested(?int $d, string $c): void {
+                        do {
+                            do {
+                                if ($c === "stop") {
+                                    break;
+                                }
+                                $d = $c;
+                            } while ($d === true);
+                            /** @psalm-check-type-exact $d = int|null|string */;
+                        } while (rand(0, 1));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+                'php_version' => '8.0',
+            ],
+            'doWhileWithABreakAndAContinueAndAConditionNeverTrueLeavesWhatTheIterationAssigned' => [
+                'code' => '<?php
+                    function f(?int $d, string $c): void {
+                        do {
+                            if ($c === "stop") {
+                                break;
+                            }
+                            if ($c === "next") {
+                                $d = [];
+                                continue;
+                            }
+                            $d = $c;
+                        } while ($d === true);
+                        /** @psalm-check-type-exact $d = array<never, never>|int|null|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
+            'doWhileWithABreakThroughAFinallyAndAConditionNeverTrueLeavesWhatTheIterationAssigned' => [
+                'code' => '<?php
+                    function f(?int $d, string $c): void {
+                        do {
+                            try {
+                                if ($c === "stop") {
+                                    break;
+                                }
+                                $d = $c;
+                            } finally {
+                                echo 1;
+                            }
+                        } while ($d === true);
+                        /** @psalm-check-type-exact $d = int|null|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
+            'doWhileWithABreakAndABodyThatReturnsLeavesWhatTheBreakHolds' => [
+                'code' => '<?php
+                    function f(?int $d, string $c): void {
+                        do {
+                            if ($c === "stop") {
+                                $d = false;
+                                break;
+                            }
+                            $d = $c;
+                            return;
+                        } while (rand(0, 1));
+                        /** @psalm-check-type-exact $d = false */;
+                    }
+
+                    function g(?int $d, string $c): void {
+                        do {
+                            if ($c === "stop") {
+                                break;
+                            }
+                            $d = $c;
+                            return;
+                        } while (rand(0, 1));
+                        /** @psalm-check-type-exact $d = int|null */;
+                    }',
+            ],
             'doWhileLeftByABreakOfAnInnerLoopBeforeAnAssignmentKeepsTheTypeBeforeTheLoop' => [
                 'code' => '<?php
                     $a = 1;
