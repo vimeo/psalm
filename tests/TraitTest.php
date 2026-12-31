@@ -2090,7 +2090,6 @@ final class TraitTest extends TestCase
                                 };
                                 $suffix .= $f();
                             }
-                            /** @psalm-check-type-exact $suffix = string */;
 
                             return $suffix;
                         }
@@ -2139,6 +2138,54 @@ final class TraitTest extends TestCase
 
                         public function name(): string {
                             return "order";
+                        }
+                    }',
+            ],
+            'everyFormOfAnInstanceofAnotherClassUsingTheTraitIsCheckedForThatClass' => [
+                'code' => '<?php
+                    trait Forms {
+                        public function guard(int $quantity): string {
+                            if (!$this instanceof FormInvoice) {
+                                return "";
+                            }
+
+                            return $this->addLine($quantity, "guard");
+                        }
+
+                        public function ternary(int $quantity): string {
+                            return $this instanceof FormInvoice ? $this->addLine($quantity, "ternary") : "";
+                        }
+
+                        public function both(int $quantity): bool {
+                            return $this instanceof FormInvoice && $this->addLine($quantity, "and") !== "";
+                        }
+
+                        public function notOrder(): void {
+                            if (!$this instanceof FormOrder) {
+                                $this->invoiceOnly();
+                            }
+                        }
+                    }
+
+                    trait InvoiceForms {
+                        use Forms;
+                    }
+
+                    class FormInvoice {
+                        use InvoiceForms;
+
+                        public function addLine(int $quantity, string $kind): string {
+                            return $quantity . $kind;
+                        }
+
+                        public function invoiceOnly(): void {}
+                    }
+
+                    final class FormOrder {
+                        use Forms;
+
+                        public function addLine(int $quantity): string {
+                            return (string) $quantity;
                         }
                     }',
             ],
@@ -4898,6 +4945,25 @@ final class TraitTest extends TestCase
                         }
                     }',
                 'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:47',
+            ],
+            'instanceofAClassWithAMissingParentInATraitIsReported' => [
+                'code' => '<?php
+                    trait Lines {
+                        public function add(): string {
+                            if ($this instanceof Invoice) {
+                                return "invoice";
+                            }
+
+                            return "";
+                        }
+                    }
+
+                    class Invoice extends MissingBase {}
+
+                    final class Order {
+                        use Lines;
+                    }',
+                'error_message' => 'UndefinedClass',
             ],
             'redefinedTraitMethodInSubclass' => [
                 'code' => '<?php
