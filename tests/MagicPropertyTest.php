@@ -2540,6 +2540,61 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'writeOnlyPropertyOfAMixinIsReadThroughTheGetOfTheClass' => [
+                'code' => '<?php
+                    final class Prop {}
+
+                    /** @property-write string $start */
+                    final class Doc {
+                        public function __get(string $name): Prop {
+                            echo $name;
+                            return new Prop();
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    /** @property-write string $start */
+                    final class DocWithoutGet {}
+
+                    /** @mixin Doc */
+                    final class Wrapper {
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    /** @mixin DocWithoutGet */
+                    final class PropWrapper {
+                        public function __get(string $name): ?Prop {
+                            return $name === "" ? null : new Prop();
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    $wrapper = new Wrapper();
+                    $wrapper->start = "a";
+                    $start = $wrapper->start;
+
+                    $prop_wrapper = new PropWrapper();
+                    $prop_wrapper->start = "a";
+                    $prop = $prop_wrapper->start;',
+                'assertions' => [
+                    '$start===' => "'a'",
+                    '$prop===' => 'Prop|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assignmentToAUnionGivesTheValueEachClassStores' => [
                 'code' => '<?php
                     final class Prop {}
@@ -2558,13 +2613,29 @@ final class MagicPropertyTest extends TestCase
                         public float $start = 0.0;
                     }
 
+                    final class Bag {
+                        public function __get(string $name): int {
+                            return strlen($name);
+                        }
+
+                        public function __set(string $name, int $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
                     $object = rand(0, 1) ? new Event() : new Declared();
                     $written = $object->start = 1;
+
+                    $bag = rand(0, 1) ? new Bag() : new Declared();
+                    $put = $bag->start = 1;
+                    $taken = $bag->start;
 
                     $event = new Event();
                     $given = $event->start = 1;',
                 'assertions' => [
                     '$written===' => '1|float(1)',
+                    '$put===' => '1|float(1)',
+                    '$taken===' => '1|float(1)',
                     '$given===' => '1',
                 ],
                 'ignored_issues' => ['UndefinedMagicPropertyAssignment'],

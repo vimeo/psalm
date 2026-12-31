@@ -2341,6 +2341,7 @@ final class InstancePropertyAssignmentAnalyzer
         ) {
             $has_magic_setter = true;
             $mixin = null;
+            $object_storage = $class_storage;
 
             if (!isset($class_storage->pseudo_property_set_types['$' . $prop_name])) {
                 if ($assignment_value) {
@@ -2415,6 +2416,7 @@ final class InstancePropertyAssignmentAnalyzer
                     $fq_class_name,
                     $prop_name,
                     $class_storage,
+                    $object_storage,
                     $class_storage->pseudo_property_set_types['$' . $prop_name],
                     $assignment_value_type,
                     $lhs_var_id,
@@ -2528,13 +2530,17 @@ final class InstancePropertyAssignmentAnalyzer
             );
 
             // under several possible names, the value is checked against the properties declared among them
-            $read_type = $has_magic_setter && $var_id !== null
-                ? self::getMagicReadType($codebase, $class_storage, $assignment_value_type)
-                : null;
+            if (!$has_magic_setter || $var_id === null) {
+                return null;
+            }
 
-            return $read_type !== null
-                ? new AssignedProperty(Type::getMixed(), $property_id, $assignment_value_type, true, $read_type)
-                : null;
+            return new AssignedProperty(
+                Type::getMixed(),
+                $property_id,
+                $assignment_value_type,
+                true,
+                self::getMagicReadType($codebase, $class_storage, $assignment_value_type) ?? $assignment_value_type,
+            );
         }
 
         if ($codebase->store_node_types
@@ -2881,6 +2887,8 @@ final class InstancePropertyAssignmentAnalyzer
     }
 
     /**
+     * @param ClassLikeStorage $class_storage the class that documents the property: the one of the object, or its mixin
+     * @param ClassLikeStorage $object_storage the class of the object, whose `__get()` PHP calls
      * @param Union $set_type what `@property` or `@property-write` declares the property to take
      */
     private static function getAssignedPseudoProperty(
@@ -2889,6 +2897,7 @@ final class InstancePropertyAssignmentAnalyzer
         string $fq_class_name,
         string $prop_name,
         ClassLikeStorage $class_storage,
+        ClassLikeStorage $object_storage,
         Union $set_type,
         Union $assignment_value_type,
         ?string $lhs_var_id,
@@ -2934,7 +2943,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $read_type = $declared_read_type;
             }
         } else {
-            $read_type = self::getMagicReadType($codebase, $class_storage, $assignment_value_type);
+            $read_type = self::getMagicReadType($codebase, $object_storage, $assignment_value_type);
         }
 
         return new AssignedProperty(
