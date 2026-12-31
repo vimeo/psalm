@@ -982,6 +982,9 @@ final class AssertionReconciler extends Reconciler
         ));
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function replaceProjections(
         TGenericObject $type,
         TypeArgumentProjection $replaced,
