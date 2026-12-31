@@ -13,7 +13,6 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_keys;
-use function assert;
 use function file_put_contents;
 use function implode;
 use function mkdir;
@@ -128,7 +127,7 @@ final class ClassLikeStringTest extends TestCase
         }
 
         $config = Config::getInstance();
-        assert($config instanceof TestConfig);
+        $this->assertInstanceOf(TestConfig::class, $config);
         $config->composer_files = $class_map;
 
         try {
@@ -201,7 +200,7 @@ final class ClassLikeStringTest extends TestCase
         }
 
         $config = Config::getInstance();
-        assert($config instanceof TestConfig);
+        $this->assertInstanceOf(TestConfig::class, $config);
         $config->composer_files = $class_map;
 
         try {
@@ -255,7 +254,7 @@ final class ClassLikeStringTest extends TestCase
         );
 
         $config = Config::getInstance();
-        assert($config instanceof TestConfig);
+        $this->assertInstanceOf(TestConfig::class, $config);
         $config->composer_files = ['Mapped\\DeclaredInOneBranch' => $file];
 
         $this->expectExceptionMessage('DuplicateClass');
@@ -287,7 +286,7 @@ final class ClassLikeStringTest extends TestCase
     public function testDefinedGuardOfAClassConstantOfTheScannedFileReadsTheDeclarationAboveIt(): void
     {
         $config = Config::getInstance();
-        assert($config instanceof TestConfig);
+        $this->assertInstanceOf(TestConfig::class, $config);
         $config->composer_files = ['App\\Foo' => 'somefile.php', 'App\\Guarded' => 'somefile.php'];
 
         $this->addFile(
@@ -349,7 +348,7 @@ final class ClassLikeStringTest extends TestCase
         file_put_contents($file, $code);
 
         $config = Config::getInstance();
-        assert($config instanceof TestConfig);
+        $this->assertInstanceOf(TestConfig::class, $config);
         $config->composer_files = [
             'Mapped\\SelfGuarded' => $dir . DIRECTORY_SEPARATOR . 'sub' . DIRECTORY_SEPARATOR . '..'
                 . DIRECTORY_SEPARATOR . 'SelfGuarded.php',
@@ -2081,6 +2080,27 @@ final class ClassLikeStringTest extends TestCase
                         }
                     }',
             ],
+            'arrayKeyOrScalarUsedAsAClassIsReadAsAString' => [
+                'code' => '<?php
+                    /**
+                     * @param array<list<int>> $classes
+                     * @param scalar $scalar
+                     */
+                    function f(array $classes, $scalar): void {
+                        foreach ($classes as $class => $_) {
+                            $object = new $class();
+                            /** @psalm-check-type-exact $object = object */
+                            $class::run();
+                            $class::$property;
+                        }
+
+                        new $scalar();
+                        $scalar::run();
+                        $scalar::$property;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidStringClass'],
+            ],
             'failedIsAOfAUnionOfClassStringsKeepsTheOthers' => [
                 'code' => '<?php
                     interface HasName {
@@ -2386,6 +2406,115 @@ final class ClassLikeStringTest extends TestCase
                     }
                 }',
             ],
+            'instanceofAClassNameOrObjectNotKnownNarrowsToAnObject' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+                    interface I {}
+                    class Baz {}
+
+                    function className(mixed $a, string $b): void {
+                        if ($a instanceof $b) {
+                            /** @psalm-check-type-exact $a = object */;
+                        } else {
+                            /** @psalm-check-type-exact $a = mixed */;
+                        }
+                    }
+
+                    function classNameOfAnObjectOrNot(int|Foo $a, string $b): void {
+                        if ($a instanceof $b) {
+                            /** @psalm-check-type-exact $a = Foo */;
+                        } else {
+                            /** @psalm-check-type-exact $a = Foo|int */;
+                        }
+                    }
+
+                    /** @param class-string $b */
+                    function anyClassString(mixed $a, string $b): void {
+                        if (!$a instanceof $b) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = object */;
+                    }
+
+                    /** @param class-string<Foo>|string $b */
+                    function classStringOrString(mixed $a, string $b): void {
+                        if ($a instanceof $b) {
+                            /** @psalm-check-type-exact $a = object */;
+                        }
+                    }
+
+                    function classOfAnObject(Foo|Bar|int $a, Foo $b): void {
+                        if ($a instanceof $b) {
+                            /** @psalm-check-type-exact $a = Foo */;
+                        } else {
+                            /** @psalm-check-type-exact $a = Bar|Foo|int */;
+                        }
+                    }
+
+                    function classOfAnObjectOfAnInterface(Baz $a, I $b): void {
+                        if ($a instanceof $b) {
+                            /** @psalm-check-type-exact $a = Baz&I */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedInstanceofAnObjectOfOneOfSeveralClassesIsNotRedundant' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    function f(Foo $a, Foo|Bar $b): int {
+                        if (!$a instanceof $b) {
+                            return 1;
+                        }
+                        return 2;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedInstanceofAClassStringOfOneOfSeveralClassesIsNotRedundant' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /** @param class-string<Foo>|class-string<Bar> $b */
+                    function f(Foo $a, string $b): int {
+                        if (!$a instanceof $b) {
+                            return 1;
+                        }
+                        return 2;
+                    }',
+            ],
+            'instanceofAClassStringOrNullNarrowsToTheClass' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @var mixed */
+                    $a = $_GET["a"];
+                    /** @var class-string<Foo>|null */
+                    $b = $_GET["b"];
+                    $narrowed = $a instanceof $b ? $a : null;',
+                'assertions' => ['$narrowed===' => 'Foo|null'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'instanceofAnObjectOrNullNarrowsToItsClass' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @var mixed */
+                    $a = $_GET["a"];
+                    /** @var Foo|null */
+                    $b = $_GET["b"];
+                    $narrowed = $a instanceof $b ? $a : null;',
+                'assertions' => ['$narrowed===' => 'Foo|null'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'returnTemplatedClassString' => [
                 'code' => '<?php
                     /**
@@ -2590,6 +2719,32 @@ final class ClassLikeStringTest extends TestCase
                 'assertions' => [
                     '$name===' => 'interface-string',
                 ],
+            ],
+            'nameOfAnUnknownInterfaceOrEnumThatExistsIsOneOfItsKind' => [
+                'code' => '<?php
+                    /** @param interface-string $interface */
+                    function takesInterface(string $interface): void {}
+
+                    /** @param enum-string $enum */
+                    function takesEnum(string $enum): void {}
+
+                    /** @param class-string $class */
+                    function f(string $class): bool {
+                        if (interface_exists(\Vendor\Proxy::class)) {
+                            takesInterface(\Vendor\Proxy::class);
+
+                            return (new ReflectionClass($class))->implementsInterface(\Vendor\Proxy::class);
+                        }
+
+                        if (enum_exists(\Vendor\Suit::class)) {
+                            takesEnum(\Vendor\Suit::class);
+                        }
+
+                        return false;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'literalNameOfAnExistingClassPassesClassExists' => [
                 'code' => '<?php
@@ -3413,6 +3568,34 @@ final class ClassLikeStringTest extends TestCase
                     test(C::class);',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:26 - Argument 1 of test expects class-string<A>|class-string<B>, but C::class provided',
             ],
+            'argumentsOfNewWithEmptyString' => [
+                'code' => '<?php
+                    $class = "";
+                    new $class(undefinedFunction());',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => ['InvalidStringClass'],
+            ],
+            'argumentsOfNewWithBackslashString' => [
+                'code' => '<?php
+                    $class = "\\\\";
+                    new $class(undefinedFunction());',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => ['InvalidStringClass'],
+            ],
+            'argumentsOfNewWithZeroString' => [
+                'code' => '<?php
+                    $class = "0";
+                    new $class(undefinedFunction());',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => ['InvalidStringClass', 'UndefinedClass'],
+            ],
+            'newWithZeroString' => [
+                'code' => '<?php
+                    $class = "0";
+                    new $class();',
+                'error_message' => 'UndefinedClass',
+                'error_levels' => ['InvalidStringClass'],
+            ],
             'numericStringIsNeverAClassString' => [
                 'code' => '<?php
                     /** @param class-string $x */
@@ -3731,6 +3914,65 @@ final class ClassLikeStringTest extends TestCase
                     if (interface_exists($name)) {}',
                 'error_message' => 'TypeDoesNotContainType',
             ],
+            'negatedInstanceofAnObjectOfNoneOfSeveralClassesIsRedundant' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+                    final class Baz {}
+
+                    function f(Foo $a, Bar|Baz $b): int {
+                        if (!$a instanceof $b) {
+                            return 1;
+                        }
+                        return 2;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30 - Foo cannot be identical to Bar|Baz',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedInstanceofWithAnImpossibleClassStringOrNull' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /** @param class-string<Bar>|null $b */
+                    function f(Foo $a, ?string $b): bool {
+                        return !$a instanceof $b;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Foo cannot be identical to Bar',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'traitNameIsNotAnInterfaceString' => [
+                'code' => '<?php
+                    trait Payable {}
+
+                    /** @param interface-string $name */
+                    function takes(string $name): void {}
+
+                    takes(Payable::class);',
+                'error_message' => 'Argument 1 of takes expects interface-string, but Payable::class provided',
+            ],
+            'traitNameIsNotAnEnumString' => [
+                'code' => '<?php
+                    trait Suit {}
+
+                    /** @param enum-string $name */
+                    function takes(string $name): void {}
+
+                    takes(Suit::class);',
+                'error_message' => 'Argument 1 of takes expects enum-string, but Suit::class provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nameOfAnUnguardedUnknownInterfaceIsReported' => [
+                'code' => '<?php
+                    /** @param interface-string $name */
+                    function takes(string $name): void {}
+
+                    takes(\Vendor\Proxy::class);',
+                'error_message' => 'UndefinedClass',
+            ],
             'classLiteralForInterfaceString' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4029,6 +4271,56 @@ final class ClassLikeStringTest extends TestCase
                         return $s;
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'keyOfAnUnknownKindInstantiated' => [
+                'code' => '<?php
+                    /** @param array<list<int>> $classes */
+                    function f(array $classes): void {
+                        foreach ($classes as $class => $_) {
+                            new $class();
+                        }
+                    }',
+                'error_message' => 'InvalidStringClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
+            'staticCallOnAKeyOfAnUnknownKind' => [
+                'code' => '<?php
+                    /** @param array<list<int>> $classes */
+                    function f(array $classes): void {
+                        foreach ($classes as $class => $_) {
+                            $class::run();
+                        }
+                    }',
+                'error_message' => 'InvalidStringClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
+            'staticPropertyOfAKeyOfAnUnknownKind' => [
+                'code' => '<?php
+                    /** @param array<list<int>> $classes */
+                    function f(array $classes): void {
+                        foreach ($classes as $class => $_) {
+                            $class::$property;
+                        }
+                    }',
+                'error_message' => 'InvalidStringClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29',
+            ],
+            'constantOfAKeyOfAnUnknownKind' => [
+                'code' => '<?php
+                    /** @param array<list<int>> $classes */
+                    function f(array $classes): void {
+                        foreach ($classes as $class => $_) {
+                            print_r($class::NAME);
+                        }
+                    }',
+                'error_message' => 'InvalidStringClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:37',
+            ],
+            'emptyScalarInstantiatedNamesNoClass' => [
+                'code' => '<?php
+                    /** @param scalar $scalar */
+                    function f($scalar): void {
+                        if (!$scalar) {
+                            new $scalar();
+                        }
+                    }',
+                'error_message' => 'UndefinedClass',
             ],
             'genericTypeWithoutAnyValidType' => [
                 'code' => '<?php

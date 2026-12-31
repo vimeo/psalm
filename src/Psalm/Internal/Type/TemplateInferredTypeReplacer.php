@@ -97,12 +97,12 @@ final class TemplateInferredTypeReplacer
     ): Union {
         $recursive_parts = $union->getRecursiveParts();
 
-        // an alias can't hold a template: only the types next to it can
+        // a recursive alias can't hold a template: only the types next to it, and the arguments of other aliases, can
         if ($recursive_parts !== null) {
             $parts = [];
 
             foreach ($recursive_parts as $part) {
-                if ($part instanceof TTypeAlias) {
+                if ($part instanceof TTypeAlias && $part->type_params === []) {
                     $parts[] = $part;
                     continue;
                 }
@@ -563,6 +563,7 @@ final class TemplateInferredTypeReplacer
 
         $is_mixed = false;
         $from_array_key = false;
+        $has_never_from_docblock = false;
         $recursive_bounds = [];
 
         $inferred_lower_bounds = $template_result->getLowerBounds();
@@ -594,6 +595,7 @@ final class TemplateInferredTypeReplacer
                 } elseif ($template_type) {
                     $should_set = false;
                     $from_array_key = $from_array_key || $template_type->from_array_key;
+                    $has_never_from_docblock = $has_never_from_docblock || self::isNeverFromDocblock($template_type);
 
                     foreach ($template_type->getAtomicTypes() as $template_type_part) {
                         if ($template_type_part::class === TMixed::class) {
@@ -604,17 +606,6 @@ final class TemplateInferredTypeReplacer
                     }
                 } else {
                     $atomic_type = self::readBoundInPosition($atomic_type, $template_result, $codebase);
-                }
-            } elseif ($atomic_type instanceof TTemplateParamClass) {
-                $class_template_types = self::replaceTemplateParamClass(
-                    $codebase,
-                    $atomic_type,
-                    $inferred_lower_bounds,
-                );
-
-                if ($class_template_types !== []) {
-                    $should_set = false;
-                    $new_types = [...$new_types, ...$class_template_types];
                 }
             } elseif ($atomic_type instanceof TTemplateIndexedAccess) {
                 /** @psalm-suppress ImpureMethodCall reads codebase storage */
@@ -634,21 +625,26 @@ final class TemplateInferredTypeReplacer
                 } elseif (!$should_set) {
                     $new_types[] = new TMixed();
                 }
-            } elseif ($atomic_type instanceof TTemplateKeyOf
+            } elseif ($atomic_type instanceof TTemplateParamClass
+                || $atomic_type instanceof TTemplateKeyOf
                 || $atomic_type instanceof TTemplateValueOf
                 || $atomic_type instanceof TTemplatePropertiesOf
             ) {
-                $operator_types = self::replaceTemplateOperator($codebase, $atomic_type, $inferred_lower_bounds);
+                $types_of_bound = $atomic_type instanceof TTemplateParamClass
+                    ? self::replaceTemplateParamClass($codebase, $atomic_type, $inferred_lower_bounds)
+                    : self::replaceTemplateOperator($codebase, $atomic_type, $inferred_lower_bounds);
 
-                if ($operator_types !== []) {
+                if ($types_of_bound !== []) {
                     $should_set = false;
-                    $new_types = [...$new_types, ...$operator_types];
+                    // these are only never for a value only a docblock excludes
+                    $has_never_from_docblock = $has_never_from_docblock || $types_of_bound[0] instanceof TNever;
+                    $new_types = [...$new_types, ...$types_of_bound];
                 }
-            } elseif ($atomic_type instanceof TIntersection) {
-                $atomic_type = $atomic_type->setTypes(array_map(
-                    static fn(Union $type): Union => self::replace($type, $template_result, $codebase),
-                    $atomic_type->types,
-                ));
+            } elseif ($atomic_type instanceof TIntersection
+                || $atomic_type instanceof TKeyOf
+                || $atomic_type instanceof TValueOf
+            ) {
+                $atomic_type = self::replaceWrappedTypes($atomic_type, $template_result, $codebase);
             } elseif ($atomic_type instanceof TConditional
                 && $codebase
             ) {
@@ -662,6 +658,7 @@ final class TemplateInferredTypeReplacer
 
                 $should_set = false;
                 $from_array_key = $from_array_key || $conditional_type->from_array_key;
+                $has_never_from_docblock = $has_never_from_docblock || self::isNeverFromDocblock($conditional_type);
                 $new_types = [...$new_types, ...array_values($conditional_type->getAtomicTypes())];
             }
 
@@ -675,7 +672,30 @@ final class TemplateInferredTypeReplacer
         return $recursive_bounds !== []
             ? self::combineWithRecursiveBounds($recursive_bounds, $replaced_types, $codebase)
                 ->setPossiblyUndefined($union->possibly_undefined)
-            : self::combineReplacedTypes($union, $replaced_types, $from_array_key, $codebase);
+            : self::markNever(
+                self::combineReplacedTypes($union, $replaced_types, $from_array_key, $codebase),
+                $has_never_from_docblock,
+            );
+    }
+
+    /**
+     * Whether only a docblock says that no value is of the type
+     *
+     * @psalm-pure
+     */
+    private static function isNeverFromDocblock(Union $type): bool
+    {
+        return $type->isNever() && $type->kind_from_docblock;
+    }
+
+    /**
+     * $type, which only a docblock says has no value if it is never and $from_docblock is true
+     *
+     * @psalm-pure
+     */
+    private static function markNever(Union $type, bool $from_docblock): Union
+    {
+        return $from_docblock && $type->isNever() ? $type->setProperties(['kind_from_docblock' => true]) : $type;
     }
 
     /**
@@ -741,6 +761,18 @@ final class TemplateInferredTypeReplacer
             return $atomic_type->setTypes(
                 self::replace($atomic_type->array_type, $template_result, $codebase),
                 self::replace($atomic_type->offset, $template_result, $codebase),
+            );
+        }
+
+        // the arguments of an alias may name the templates around it, as in `Pairs<U> = list<Pair<U>>`
+        if ($atomic_type instanceof TTypeAlias && $atomic_type->type_params !== []) {
+            return new TTypeAlias(
+                $atomic_type->declaring_fq_classlike_name,
+                $atomic_type->alias_name,
+                array_map(
+                    static fn(Union $type_param): Union => self::replace($type_param, $template_result, $codebase),
+                    $atomic_type->type_params,
+                ),
             );
         }
 
@@ -1207,7 +1239,7 @@ final class TemplateInferredTypeReplacer
         TemplateResult $template_result,
         ?Codebase $codebase,
     ): bool {
-        // an alias can't hold a template
+        // a recursive alias can't hold a template
         return $union->getRecursiveParts() === null && array_all(
             $union->getAtomicTypes(),
             static fn(Atomic $atomic_type): bool => self::isNeverAsInput($atomic_type, $template_result, $codebase),
@@ -1215,6 +1247,8 @@ final class TemplateInferredTypeReplacer
     }
 
     /**
+     * A template left in a type, with the others replaced in its bounds
+     *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private static function readBoundInPosition(
@@ -1222,6 +1256,11 @@ final class TemplateInferredTypeReplacer
         TemplateResult $template_result,
         ?Codebase $codebase,
     ): TTemplateParam {
+        // `super E` of a method is what the class gives `E`
+        if ($template->super !== null) {
+            $template = $template->replaceSuper(self::replace($template->super, $template_result, $codebase));
+        }
+
         return $template_result->star_marks_only && $template_result->star_input
             ? $template->replaceAs(self::replace($template->as, $template_result, $codebase))
             : $template;
@@ -1334,6 +1373,29 @@ final class TemplateInferredTypeReplacer
     }
 
     /**
+     * An intersection with its parts replaced, or `key-of<properties-of<T>>` of what T is
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function replaceWrappedTypes(
+        TIntersection|TKeyOf|TValueOf $atomic_type,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): TIntersection|TKeyOf|TValueOf {
+        if ($atomic_type instanceof TIntersection) {
+            return $atomic_type->setTypes(array_map(
+                static fn(Union $type): Union => self::replace($type, $template_result, $codebase),
+                $atomic_type->types,
+            ));
+        }
+
+        return TemplateKeyOrValueOf::withType(
+            $atomic_type,
+            self::replace($atomic_type->type, $template_result, $codebase),
+        );
+    }
+
+    /**
      * `key-of<T>` or `value-of<T>` where T is $template_type, or null if that is no array
      *
      * @psalm-pure
@@ -1342,6 +1404,11 @@ final class TemplateInferredTypeReplacer
         TTemplateKeyOf|TTemplateValueOf $atomic_type,
         Union $template_type,
     ): ?Atomic {
+        // a value only a docblock excludes has no key nor value
+        if (self::isNeverFromDocblock($template_type)) {
+            return new TNever(true);
+        }
+
         // the template stands for a template of a callable type: `key-of<T>` with `T` of a callable type opened or
         // renamed, which is the template under its bound
         $template = $template_type->isSingleAtomic() ? $template_type->getSingleAtomic() : null;
@@ -1541,6 +1608,7 @@ final class TemplateInferredTypeReplacer
 
         $matching_if_types = [];
         $matching_else_types = [];
+        $is_never_from_docblock = self::isNeverFromDocblock($template_type);
         $has_overlapping_candidate = false;
 
         $l = $template_type->getAtomicTypes();
@@ -1556,7 +1624,10 @@ final class TemplateInferredTypeReplacer
             )) {
                 $matching_if_types[] = $candidate_atomic_type;
 
-                if ($atomic_type->is_condition_widened) {
+                // a value only a docblock excludes may be of the condition or not
+                if ($atomic_type->is_condition_widened
+                    || ($is_never_from_docblock && !$conditional_type->isNever())
+                ) {
                     $matching_else_types[] = $candidate_atomic_type;
                 }
 
@@ -1624,9 +1695,11 @@ final class TemplateInferredTypeReplacer
         }
 
         // combined: a candidate and a part of another one, as array and callable-array, can share a key
-        $if_candidate_type = $matching_if_types !== [] ? TypeCombiner::combine($matching_if_types, $codebase) : null;
+        $if_candidate_type = $matching_if_types !== []
+            ? self::markNever(TypeCombiner::combine($matching_if_types, $codebase), $is_never_from_docblock)
+            : null;
         $else_candidate_type = $matching_else_types !== []
-            ? TypeCombiner::combine($matching_else_types, $codebase)
+            ? self::markNever(TypeCombiner::combine($matching_else_types, $codebase), $is_never_from_docblock)
             : null;
 
         $else_comparison_result = new TypeComparisonResult();
@@ -1705,7 +1778,94 @@ final class TemplateInferredTypeReplacer
                 ->traverse($branch_type);
         }
 
+        if ($branch_type === $conditional->if_type) {
+            self::bindTemplatesOnlyTheConditionNames(
+                $codebase,
+                $conditional,
+                $refined_template_result,
+                $candidate_type,
+            );
+        }
+
         return self::replace($branch_type, $refined_template_result, $codebase);
+    }
+
+    /**
+     * In the branch where `$id is class-string<T>` holds, a `T` no argument binds is what the value matches it with:
+     * `Mailer` for `Mailer::class`
+     */
+    private static function bindTemplatesOnlyTheConditionNames(
+        Codebase $codebase,
+        TConditional $conditional,
+        TemplateResult $template_result,
+        Union $candidate_type,
+    ): void {
+        $template_collector = new TemplateTypeCollector();
+        $template_collector->traverse($conditional->conditional_type);
+
+        $unbound_template_types = [];
+
+        foreach ($template_collector->getTemplateTypes() as $template) {
+            $bounds = $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? [];
+
+            // a template of the callee that no argument binds has the bound never; one without bounds isn't the
+            // callee's, e.g. the template of the caller in a class-string<U> argument
+            if ($bounds !== [] && array_all(
+                $bounds,
+                static fn(TemplateBound $bound): bool => $bound->type->isNever(),
+            )) {
+                $unbound_template_types[$template->param_name][$template->defining_class] = $template->as;
+            }
+        }
+
+        if ($unbound_template_types === []) {
+            return;
+        }
+
+        $condition_result = new TemplateResult($unbound_template_types, []);
+
+        TemplateStandinTypeReplacer::replace(
+            $conditional->conditional_type,
+            $condition_result,
+            $codebase,
+            null,
+            $candidate_type,
+        );
+
+        foreach ($unbound_template_types as $template_name => $templates_by_class) {
+            foreach ($templates_by_class as $defining_class => $as) {
+                $bounds = $condition_result->lower_bounds[$template_name][$defining_class] ?? [];
+
+                if ($bounds === []) {
+                    continue;
+                }
+
+                // a string that may be any class name matches the template with its own bound
+                $template_result->lower_bounds[$template_name][$defining_class] = array_map(
+                    static fn(TemplateBound $bound): TemplateBound
+                        => self::namesATemplate($bound->type, $unbound_template_types)
+                            ? new TemplateBound($as)
+                            : $bound,
+                    $bounds,
+                );
+            }
+        }
+    }
+
+    /**
+     * @param array<string, array<string, Union>> $template_types
+     * @psalm-pure
+     */
+    private static function namesATemplate(Union $type, array $template_types): bool
+    {
+        $template_collector = new TemplateTypeCollector();
+        $template_collector->traverse($type);
+
+        return array_any(
+            $template_collector->getTemplateTypes(),
+            static fn(TTemplateParam $template): bool
+                => isset($template_types[$template->param_name][$template->defining_class]),
+        );
     }
 
     /**

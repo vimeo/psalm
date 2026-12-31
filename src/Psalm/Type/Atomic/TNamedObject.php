@@ -43,10 +43,22 @@ class TNamedObject extends Atomic
     public ?string $imported_constant = null;
 
     /**
+     * The scalar (`bool`, `int` or `float`) a name like `Boolean` written in a docblock is if no class has it, unless
+     * the file imports the name
+     */
+    public ?string $scalar = null;
+
+    /**
      * Whether the object comes from narrowing a value of any type (`isset($mixed['a']['b'])`, `$mixed instanceof I`):
      * it may be of any class, unlike an object whose type is declared
      */
     public bool $from_mixed = false;
+
+    /**
+     * Whether the object is only what a value of any type may be, next to an array, once one of its offsets is checked
+     * (`isset($mixed['a'])`): unlike `$mixed instanceof ArrayAccess`, no check says that it is an object
+     */
+    public bool $from_checked_offset = false;
 
     /**
      * @return static
@@ -58,6 +70,19 @@ class TNamedObject extends Atomic
         }
         $cloned = clone $this;
         $cloned->from_mixed = $from_mixed;
+        return $cloned;
+    }
+
+    /**
+     * @return static
+     */
+    public function setFromCheckedOffset(bool $from_checked_offset): self
+    {
+        if ($this->from_checked_offset === $from_checked_offset) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->from_checked_offset = $from_checked_offset;
         return $cloned;
     }
 

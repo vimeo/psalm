@@ -33,6 +33,18 @@ final class GlobalStateAnalyzer
     public const ATTRIBUTE = 'from_global_state';
 
     /**
+     * Forgets what an earlier analysis of the call recorded: the body of a trait is analysed once per class that uses
+     * it. Each callee of the call then adds to the attribute, so this runs once, before the first one.
+     */
+    public static function resetCall(Expr\CallLike $stmt): void
+    {
+        // a call that never had the attribute is not written: it may be in memory shared by the forked workers
+        if ($stmt->getAttribute(self::ATTRIBUTE) === true) {
+            $stmt->setAttribute(self::ATTRIBUTE, false);
+        }
+    }
+
+    /**
      * Marks the value of an expression that has just been analysed when it is reached from
      * global state.
      */

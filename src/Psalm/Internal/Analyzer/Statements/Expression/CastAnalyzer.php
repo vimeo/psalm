@@ -926,6 +926,7 @@ final class CastAnalyzer
 
             if ($atomic_type instanceof TNamedObject
                 || $atomic_type instanceof TObjectWithProperties
+                || $atomic_type instanceof TCallableObject
             ) {
                 foreach (self::getStringConvertedObjects([$atomic_type]) as $object) {
                     MethodCallPurityAnalyzer::signalImplicitToStringCall(
@@ -1133,7 +1134,7 @@ final class CastAnalyzer
      */
     public static function castObjectToString(
         Codebase $codebase,
-        TNamedObject|TObjectWithProperties $atomic_type,
+        TNamedObject|TObjectWithProperties|TCallableObject $atomic_type,
     ): ?Union {
         $return_types = AtomicTypeComparator::getToStringReturnTypes($codebase, $atomic_type);
 

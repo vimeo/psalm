@@ -55,9 +55,7 @@ final class Json
      */
     public static function encode(array $data, ?int $options = null): string
     {
-        if ($options === null) {
-            $options = self::DEFAULT;
-        }
+        $options ??= self::DEFAULT;
 
         $result = json_encode($data, $options);
 
@@ -106,7 +104,7 @@ final class Json
         if (is_string($data)) {
             return preg_replace_callback(
                 self::INVALID_UTF_REGEXP,
-                static fn(array $matches): string => '<Invalid UTF-8: 0x' . bin2hex($matches[0] ?? '') . '>',
+                static fn(array $matches): string => '<Invalid UTF-8: 0x' . bin2hex($matches[0]) . '>',
                 $data,
             );
         }

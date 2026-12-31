@@ -11,7 +11,6 @@ use Psalm\Tests\Config\Plugin\Hook\CallableArgParamsProvider;
 use Psalm\Tests\Config\Plugin\Hook\MagicFunctionProvider;
 use SimpleXMLElement;
 
-/** @psalm-suppress UnusedClass */
 final class FunctionPlugin implements PluginEntryPointInterface
 {
     #[Override]

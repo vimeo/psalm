@@ -56,24 +56,18 @@ trait ValidCodeAnalysisTestTrait
                 $this->markTestSkipped('Test case requires PHP 8.0.');
             }
 
-            if ($php_version === null) {
-                $php_version = '8.0';
-            }
+            $php_version ??= '8.0';
         } elseif (str_contains($test_name, 'PHP81-')) {
             if (PHP_VERSION_ID < 8_01_00) {
                 $this->markTestSkipped('Test case requires PHP 8.1.');
             }
 
-            if ($php_version === null) {
-                $php_version = '8.1';
-            }
+            $php_version ??= '8.1';
         } elseif (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
-        if ($php_version === null) {
-            $php_version = '7.4';
-        }
+        $php_version ??= '7.4';
 
         // sanity check - do we have a PHP tag?
         if (!str_contains($code, '<?php')) {

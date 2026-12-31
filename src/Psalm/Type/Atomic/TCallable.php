@@ -97,17 +97,14 @@ final class TCallable extends Atomic
             && $this->getCapabilities() === Capabilities::ALL;
     }
 
-    /**
-     * @return static
-     */
     #[Override]
-    public function replaceTemplateTypesWithArgTypes(TemplateResult $template_result, ?Codebase $codebase): self
+    public function replaceTemplateTypesWithArgTypes(TemplateResult $template_result, ?Codebase $codebase): static
     {
         $replaced = $this->replaceCallableTemplateTypesWithArgTypes($template_result, $codebase);
         if (!$replaced) {
             return $this;
         }
-        return new static(
+        return new self(
             $replaced[0],
             $replaced[1],
             $replaced[2],
@@ -116,9 +113,6 @@ final class TCallable extends Atomic
             $this->templates,
         );
     }
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithStandins(
         TemplateResult $template_result,
@@ -131,7 +125,7 @@ final class TCallable extends Atomic
         bool $replace = true,
         bool $add_lower_bound = false,
         int $depth = 0,
-    ): self {
+    ): static {
         $replaced = $this->replaceCallableTemplateTypesWithStandins(
             $template_result,
             $codebase,
@@ -147,7 +141,7 @@ final class TCallable extends Atomic
         if (!$replaced) {
             return $this;
         }
-        return new static(
+        return new self(
             $replaced[0],
             $replaced[1],
             $replaced[2],

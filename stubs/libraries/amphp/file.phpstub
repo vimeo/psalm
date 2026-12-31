@@ -1,5 +1,6 @@
 <?php
 
+// @psalm-package-version ^3 || ^4
 // The taints amphp/file 3 passes along: the paths its functions open, read, write, list, move, link, delete or change
 // are file sinks. Loaded when the analysed code uses the package's functions (see Config::visitStubFiles()).
 

@@ -1,0 +1,13 @@
+<?php
+
+/**
+ * @see https://github.com/websupport-sk/pecl-memcache/blob/main/src/memcache.c
+ */
+
+const MEMCACHE_COMPRESSED = 2;
+const MEMCACHE_USER1 = 65536;
+const MEMCACHE_USER2 = 131072;
+const MEMCACHE_USER3 = 262144;
+const MEMCACHE_USER4 = 524288;
+/** @var 0|1 */
+const MEMCACHE_HAVE_SESSION = 1;

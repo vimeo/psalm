@@ -6,9 +6,6 @@ namespace Psalm\Tests\FileManipulation;
 
 use Override;
 
-/**
- * @psalm-immutable
- */
 final class UnusedVariableManipulationTest extends FileManipulationTestCase
 {
     /**
@@ -304,6 +301,622 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'safe_types' => true,
             ],
 
+            'keepTheCallOfAMethodThatMayHaveAnEffect' => [
+                'input' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    final class Without {}
+                    final class Magic {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): int { echo $name; return 3; }
+                    }
+
+                    function readsFirst(Reads|Writes $o): void { $x = $o->go(); }
+                    function writesFirst(Writes|Reads $o): void { $x = $o->go(); }
+                    function writes(Writes $o): void { $x = $o->go(); }
+                    function magic(Reads|Magic $o): void { $x = $o->go(); }
+                    function without(Reads|Without $o): void { $x = $o->go(); }
+                    function names(Reads $o, bool $b): void { $name = $b ? "go" : "stop"; $x = $o->$name(); }
+                    /** @param class-string<Quiet>|class-string<Loud> $c */
+                    function classes(string $c): void { $x = new $c(); }
+                    function iterates(iterable $i): void { $x = $i->next(); }
+                    class Overridable {
+                        private int $i = 1;
+                        public function get(): int { return $this->i; }
+                        public function increment(): void { ++$this->i; }
+                    }
+                    function overridable(Overridable $o): void { $x = $o->get(); }
+                    class Hookable {
+                        public function __construct(protected int $i) {}
+                        private function get(): int { return $this->i; }
+                        public function increment(): void { ++$this->i; $x = $this->get(); }
+                    }',
+                'output' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    final class Without {}
+                    final class Magic {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): int { echo $name; return 3; }
+                    }
+
+                    function readsFirst(Reads|Writes $o): void { $o->go(); }
+                    function writesFirst(Writes|Reads $o): void { $o->go(); }
+                    function writes(Writes $o): void { $o->go(); }
+                    function magic(Reads|Magic $o): void { $o->go(); }
+                    function without(Reads|Without $o): void { $o->go(); }
+                    function names(Reads $o, bool $b): void { $name = $b ? "go" : "stop"; $o->$name(); }
+                    /** @param class-string<Quiet>|class-string<Loud> $c */
+                    function classes(string $c): void { new $c(); }
+                    function iterates(iterable $i): void { $i->next(); }
+                    class Overridable {
+                        private int $i = 1;
+                        public function get(): int { return $this->i; }
+                        public function increment(): void { ++$this->i; }
+                    }
+                    function overridable(Overridable $o): void { $o->get(); }
+                    class Hookable {
+                        public function __construct(protected int $i) {}
+                        private function get(): int { return $this->i; }
+                        public function increment(): void { ++$this->i; $this->get(); }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheCallThatHasAnEffectInOneOfTheAnalysesOfItsBlock' => [
+                'input' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    function method(): void {
+                        $o = new Reads();
+                        foreach ([1, 2] as $_) { $x = $o->go(); $o = new Writes(); }
+                    }
+                    function constructor(): void {
+                        $c = Quiet::class;
+                        foreach ([1, 2] as $_) { $x = new $c(); $c = Loud::class; }
+                    }
+                    function named(string $s): void {
+                        $f = "strlen";
+                        foreach ([1, 2] as $_) { $x = $f($s); $f = "printf"; }
+                    }
+                    function closure(string $s): void {
+                        $f = "strlen";
+                        foreach ([1, 2] as $_) {
+                            $x = $f($s);
+                            $f = static function (string $s): int { echo $s; return 1; };
+                        }
+                    }
+                    function callback(): void {
+                        $f = static fn(string $s): int => strlen($s);
+                        foreach ([1, 2] as $_) {
+                            $x = array_map($f, ["a"]);
+                            $f = static function (string $s): int { echo $s; return 1; };
+                        }
+                    }
+                    function finallyBlock(bool $b): void {
+                        $o = new Writes();
+                        try { if ($b) { return; } $o = new Reads(); } finally { $x = $o->go(); }
+                        echo 1;
+                    }',
+                'output' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    function method(): void {
+                        $o = new Reads();
+                        foreach ([1, 2] as $_) { $o->go(); $o = new Writes(); }
+                    }
+                    function constructor(): void {
+                        $c = Quiet::class;
+                        foreach ([1, 2] as $_) { new $c(); $c = Loud::class; }
+                    }
+                    function named(string $s): void {
+                        $f = "strlen";
+                        foreach ([1, 2] as $_) { $f($s); $f = "printf"; }
+                    }
+                    function closure(string $s): void {
+                        $f = "strlen";
+                        foreach ([1, 2] as $_) {
+                            $f($s);
+                            $f = static function (string $s): int { echo $s; return 1; };
+                        }
+                    }
+                    function callback(): void {
+                        $f = static fn(string $s): int => strlen($s);
+                        foreach ([1, 2] as $_) {
+                            array_map($f, ["a"]);
+                            $f = static function (string $s): int { echo $s; return 1; };
+                        }
+                    }
+                    function finallyBlock(bool $b): void {
+                        $o = new Writes();
+                        try { if ($b) { return; } $o = new Reads(); } finally { $o->go(); }
+                        echo 1;
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheCallThatHasAnEffectInAClassUsingATrait' => [
+                'input' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    trait Runs {
+                        private function run(): void { $x = $this->o->go(); }
+                    }
+                    final class WithWrites {
+                        use Runs;
+                        public function __construct(private Writes $o) { $this->run(); }
+                    }
+                    final class WithReads {
+                        use Runs;
+                        public function __construct(private Reads $o) { $this->run(); }
+                    }
+                    trait RunsLater {
+                        private function run(): void { $x = $this->o->go(); }
+                    }
+                    final class ReadsFirst {
+                        use RunsLater;
+                        public function __construct(private Reads $o) { $this->run(); }
+                    }
+                    final class WritesLater {
+                        use RunsLater;
+                        public function __construct(private Writes $o) { $this->run(); }
+                    }',
+                'output' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    trait Runs {
+                        private function run(): void { $this->o->go(); }
+                    }
+                    final class WithWrites {
+                        use Runs;
+                        public function __construct(private Writes $o) { $this->run(); }
+                    }
+                    final class WithReads {
+                        use Runs;
+                        public function __construct(private Reads $o) { $this->run(); }
+                    }
+                    trait RunsLater {
+                        private function run(): void { $this->o->go(); }
+                    }
+                    final class ReadsFirst {
+                        use RunsLater;
+                        public function __construct(private Reads $o) { $this->run(); }
+                    }
+                    final class WritesLater {
+                        use RunsLater;
+                        public function __construct(private Writes $o) { $this->run(); }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheCallThatWritesAnArgumentPassedByReference' => [
+                'input' => '<?php
+                    final class Getter {
+                        /** @psalm-mutation-free */
+                        public function get(int &$out): int { $out = 5; return 1; }
+                    }
+                    /** @psalm-immutable */
+                    final class Filler { public function __construct(int &$out) { $out = 4; } }
+
+                    function method(Getter $o): void { $x = $o->get($i); echo $i; }
+                    function constructor(): void { $x = new Filler($i); echo $i; }
+                    function named(string $s): void { $x = preg_match("/a/", $s, $m); echo count($m); }
+                    final class LaterGetter {
+                        /** @psalm-mutation-free */
+                        public function get(int $in, int &$out): int { $out = $in; return 1; }
+                    }
+                    /** @psalm-immutable */
+                    final class LaterFiller { public function __construct(int $in, int &$out) { $out = $in; } }
+                    /** @psalm-pure */
+                    function fill(int $in, int &$out): int { $out = $in; return 1; }
+
+                    function unpackedInMethod(LaterGetter $o): void { $args = [1, 2]; $x = $o->get(...$args); echo $args[1]; }
+                    function unpackedInConstructor(): void { $args = [1, 2]; $x = new LaterFiller(...$args); echo $args[1]; }
+                    function unpacked(): void { $args = [1, 2]; $x = fill(...$args); echo $args[1]; }',
+                'output' => '<?php
+                    final class Getter {
+                        /** @psalm-mutation-free */
+                        public function get(int &$out): int { $out = 5; return 1; }
+                    }
+                    /** @psalm-immutable */
+                    final class Filler { public function __construct(int &$out) { $out = 4; } }
+
+                    function method(Getter $o): void { $o->get($i); echo $i; }
+                    function constructor(): void { new Filler($i); echo $i; }
+                    function named(string $s): void { preg_match("/a/", $s, $m); echo count($m); }
+                    final class LaterGetter {
+                        /** @psalm-mutation-free */
+                        public function get(int $in, int &$out): int { $out = $in; return 1; }
+                    }
+                    /** @psalm-immutable */
+                    final class LaterFiller { public function __construct(int $in, int &$out) { $out = $in; } }
+                    /** @psalm-pure */
+                    function fill(int $in, int &$out): int { $out = $in; return 1; }
+
+                    function unpackedInMethod(LaterGetter $o): void { $args = [1, 2]; $o->get(...$args); echo $args[1]; }
+                    function unpackedInConstructor(): void { $args = [1, 2]; new LaterFiller(...$args); echo $args[1]; }
+                    function unpacked(): void { $args = [1, 2]; fill(...$args); echo $args[1]; }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'keepTheCallThatMayStopTheExecution' => [
+                'input' => '<?php
+                    final class Fails {
+                        /** @psalm-mutation-free */
+                        public function fail(): never { throw new LogicException(); }
+                    }
+                    /** @psalm-pure */
+                    function fail(): never { throw new LogicException(); }
+
+                    function method(Fails $o): void { $x = $o->fail(); }
+                    function named(): void { $x = fail(); }
+                    final class FailsToRead {
+                        /**
+                         * @psalm-mutation-free
+                         * @return string
+                         */
+                        public function read(): never { throw new LogicException(); }
+                    }
+                    /**
+                     * @psalm-pure
+                     * @return string
+                     */
+                    function failToRead(): never { throw new LogicException(); }
+                    function neverInSignature(FailsToRead $o): void { $x = $o->read(); }
+                    function neverInFunctionSignature(): void { $x = failToRead(); }
+                    interface Checks {
+                        /**
+                         * @psalm-mutation-free
+                         * @psalm-assert string $value
+                         */
+                        public function check(mixed $value): bool;
+                    }
+                    abstract class Guard implements Checks {
+                        /** @psalm-mutation-free */
+                        abstract public function check(mixed $value): bool;
+                    }
+                    function asserts(Guard $guard, mixed $value): void { $x = $guard->check($value) ? 1 : 2; echo $value; }
+                    function assertsAlone(Guard $guard, mixed $value): void { $x = $guard->check($value); echo $value; }
+
+                    class Validator {
+                        /**
+                         * @psalm-mutation-free
+                         * @throws InvalidArgumentException
+                         */
+                        public function validate(string $value): string { return $value === "" ? throw new InvalidArgumentException() : $value; }
+                    }
+                    final class ChildValidator extends Validator {
+                        /** @psalm-mutation-free */
+                        public function validate(string $value): string { return parent::validate($value); }
+                    }
+                    function throwsInMethod(Validator $o): void { $x = $o->validate("a"); }
+                    function throwsInParentMethod(ChildValidator $o): void { $x = $o->validate("a"); }
+
+                    /** @psalm-immutable */
+                    class ThrowingEmail {
+                        /** @throws InvalidArgumentException */
+                        public function __construct(string $value) { if ($value === "") { throw new InvalidArgumentException(); } }
+                    }
+                    /** @psalm-immutable */
+                    final class InheritingEmail extends ThrowingEmail {}
+                    function throwsInConstructor(): void { $x = new ThrowingEmail("a"); }
+                    function throwsInInheritedConstructor(): void { $x = new InheritingEmail("a"); }
+
+                    /** @psalm-immutable */
+                    class AssertingEmail {
+                        /** @psalm-assert non-empty-string $value */
+                        public function __construct(string $value) { if ($value === "") { throw new InvalidArgumentException(); } }
+                    }
+                    /** @psalm-immutable */
+                    final class InheritingAssertingEmail extends AssertingEmail {}
+                    function assertsInConstructor(string $value): void { $x = new AssertingEmail($value); echo $value; }
+                    function assertsInInheritedConstructor(string $value): void { $x = new InheritingAssertingEmail($value); echo $value; }
+
+                    /**
+                     * @psalm-pure
+                     * @throws InvalidArgumentException
+                     */
+                    function throws(string $value): string { return $value === "" ? throw new InvalidArgumentException() : $value; }
+                    /**
+                     * @psalm-pure
+                     * @psalm-assert non-empty-string $value
+                     */
+                    function assertsText(string $value): bool { return $value === "" ? throw new InvalidArgumentException() : true; }
+                    function throwsInFunction(): void { $x = throws("a"); }
+                    function assertsInFunction(string $value): void { $x = assertsText($value); echo $value; }',
+                'output' => '<?php
+                    final class Fails {
+                        /** @psalm-mutation-free */
+                        public function fail(): never { throw new LogicException(); }
+                    }
+                    /** @psalm-pure */
+                    function fail(): never { throw new LogicException(); }
+
+                    function method(Fails $o): void { $o->fail(); }
+                    function named(): void { fail(); }
+                    final class FailsToRead {
+                        /**
+                         * @psalm-mutation-free
+                         * @return string
+                         */
+                        public function read(): never { throw new LogicException(); }
+                    }
+                    /**
+                     * @psalm-pure
+                     * @return string
+                     */
+                    function failToRead(): never { throw new LogicException(); }
+                    function neverInSignature(FailsToRead $o): void { $o->read(); }
+                    function neverInFunctionSignature(): void { failToRead(); }
+                    interface Checks {
+                        /**
+                         * @psalm-mutation-free
+                         * @psalm-assert string $value
+                         */
+                        public function check(mixed $value): bool;
+                    }
+                    abstract class Guard implements Checks {
+                        /** @psalm-mutation-free */
+                        abstract public function check(mixed $value): bool;
+                    }
+                    function asserts(Guard $guard, mixed $value): void { $guard->check($value) ? 1 : 2; echo $value; }
+                    function assertsAlone(Guard $guard, mixed $value): void { $guard->check($value); echo $value; }
+
+                    class Validator {
+                        /**
+                         * @psalm-mutation-free
+                         * @throws InvalidArgumentException
+                         */
+                        public function validate(string $value): string { return $value === "" ? throw new InvalidArgumentException() : $value; }
+                    }
+                    final class ChildValidator extends Validator {
+                        /** @psalm-mutation-free */
+                        public function validate(string $value): string { return parent::validate($value); }
+                    }
+                    function throwsInMethod(Validator $o): void { $o->validate("a"); }
+                    function throwsInParentMethod(ChildValidator $o): void { $o->validate("a"); }
+
+                    /** @psalm-immutable */
+                    class ThrowingEmail {
+                        /** @throws InvalidArgumentException */
+                        public function __construct(string $value) { if ($value === "") { throw new InvalidArgumentException(); } }
+                    }
+                    /** @psalm-immutable */
+                    final class InheritingEmail extends ThrowingEmail {}
+                    function throwsInConstructor(): void { new ThrowingEmail("a"); }
+                    function throwsInInheritedConstructor(): void { new InheritingEmail("a"); }
+
+                    /** @psalm-immutable */
+                    class AssertingEmail {
+                        /** @psalm-assert non-empty-string $value */
+                        public function __construct(string $value) { if ($value === "") { throw new InvalidArgumentException(); } }
+                    }
+                    /** @psalm-immutable */
+                    final class InheritingAssertingEmail extends AssertingEmail {}
+                    function assertsInConstructor(string $value): void { new AssertingEmail($value); echo $value; }
+                    function assertsInInheritedConstructor(string $value): void { new InheritingAssertingEmail($value); echo $value; }
+
+                    /**
+                     * @psalm-pure
+                     * @throws InvalidArgumentException
+                     */
+                    function throws(string $value): string { return $value === "" ? throw new InvalidArgumentException() : $value; }
+                    /**
+                     * @psalm-pure
+                     * @psalm-assert non-empty-string $value
+                     */
+                    function assertsText(string $value): bool { return $value === "" ? throw new InvalidArgumentException() : true; }
+                    function throwsInFunction(): void { throws("a"); }
+                    function assertsInFunction(string $value): void { assertsText($value); echo $value; }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeTheCallThatDoesNothingForAnyTypeOfItsReceiver' => [
+                'input' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    interface Go {
+                        /** @psalm-mutation-free */
+                        public function go(): int;
+                    }
+                    interface Other {}
+
+                    function reads(Reads $o): void { $x = $o->go(); }
+                    function union(Reads|Go $o): void { $x = $o->go(); }
+                    function nullable(?Reads $o): void { $x = $o->go(); }
+                    function invalid(Reads|int $o): void { $x = $o->go(); }
+                    function first(Go&Other $o): void { $x = $o->go(); }
+                    function last(Other&Go $o): void { $x = $o->go(); }
+                    function condition(Reads $o): void { $x = $o->go() ? 1 : 2; }
+                    final class Getter {
+                        private int $i = 1;
+                        private function get(): int { return $this->i; }
+                        public function increment(): void { ++$this->i; $x = $this->get(); }
+                    }',
+                'output' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    interface Go {
+                        /** @psalm-mutation-free */
+                        public function go(): int;
+                    }
+                    interface Other {}
+
+                    function reads(Reads $o): void {  }
+                    function union(Reads|Go $o): void {  }
+                    function nullable(?Reads $o): void {  }
+                    function invalid(Reads|int $o): void {  }
+                    function first(Go&Other $o): void {  }
+                    function last(Other&Go $o): void {  }
+                    function condition(Reads $o): void {  }
+                    final class Getter {
+                        private int $i = 1;
+                        private function get(): int { return $this->i; }
+                        public function increment(): void { ++$this->i;  }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeTheCallThatDoesNothingInAnyPassOfALoop' => [
+                'input' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    function same(): void {
+                        $o = new Reads();
+                        foreach ([1, 2] as $_) { $x = $o->go(); $o = new Reads(); }
+                    }
+                    function method(): void {
+                        $o = null;
+                        foreach ([1, 2] as $_) { if ($o !== null) { $x = $o->go(); } $o = new Reads(); }
+                    }
+                    function constructor(): void {
+                        $c = null;
+                        foreach ([1, 2] as $_) { if ($c !== null) { $x = new $c(); } $c = Quiet::class; }
+                    }
+                    function named(string $s): void {
+                        $f = null;
+                        foreach ([1, 2] as $_) { if ($f !== null) { $x = $f($s); } $f = "strlen"; }
+                    }',
+                'output' => '<?php
+                    final class Reads {
+                        /** @psalm-mutation-free */
+                        public function go(): int { return 1; }
+                    }
+                    final class Writes {
+                        public function go(): int { echo "effect"; return 2; }
+                    }
+                    /** @psalm-immutable */
+                    final class Quiet { public function __construct() {} }
+                    final class Loud { public function __construct() { echo "effect"; } }
+                    function same(): void {
+                        $o = new Reads();
+                        foreach ([1, 2] as $_) {  $o = new Reads(); }
+                    }
+                    function method(): void {
+                        $o = null;
+                        foreach ([1, 2] as $_) { if ($o !== null) {  } $o = new Reads(); }
+                    }
+                    function constructor(): void {
+                        $c = null;
+                        foreach ([1, 2] as $_) { if ($c !== null) {  } $c = Quiet::class; }
+                    }
+                    function named(string $s): void {
+                        $f = null;
+                        foreach ([1, 2] as $_) { if ($f !== null) {  } $f = "strlen"; }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+            'removeTheCallOfAPureFunctionWhateverItsForm' => [
+                'input' => '<?php
+                    function plain(string $s): void { $x = strlen($s); }
+                    function condition(string $s): void { $x = strlen($s) ? 1 : 2; }
+                    function namedArgument(string $s): void { $x = strlen(string: $s); }
+                    function callUserFunc(string $s): void { $x = call_user_func("strlen", $s); }
+                    trait Initializes {
+                        private int $i;
+                        public function __construct() { $this->init(); echo $this->i; }
+                        private function init(): void { $x = strlen("a"); $this->i = 1; }
+                    }
+                    /** @psalm-suppress UnusedVariable */
+                    final class First { use Initializes; }
+                    final class Second { use Initializes; }',
+                'output' => '<?php
+                    function plain(string $s): void {  }
+                    function condition(string $s): void {  }
+                    function namedArgument(string $s): void {  }
+                    function callUserFunc(string $s): void {  }
+                    trait Initializes {
+                        private int $i;
+                        public function __construct() { $this->init(); echo $this->i; }
+                        private function init(): void {  $this->i = 1; }
+                    }
+                    /** @psalm-suppress UnusedVariable */
+                    final class First { use Initializes; }
+                    final class Second { use Initializes; }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
             'removeUnusedVariableFunctionCallAndStrLiteral' => [
                 'input' => '<?php
                     class A {

@@ -21,10 +21,12 @@ use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ArgumentTypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -42,6 +44,7 @@ use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\CallableByReferenceMismatch;
+use Psalm\Issue\DeprecatedParameter;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\InvalidLiteralArgument;
@@ -70,7 +73,10 @@ use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -155,6 +161,12 @@ final class ArgumentAnalyzer
     public const NON_VIRTUAL_CALL_ATTRIBUTE = 'nonVirtualCallArgument';
 
     /**
+     * Set to true on a virtual argument that stands for one the code gives (`$a |> f(...)`,
+     * `call_user_func_array('f', $args)`), not for one of a call PHP makes itself
+     */
+    public const GIVEN_BY_CODE_ATTRIBUTE = 'argumentGivenByCode';
+
+    /**
      * @param  array<string, array<string, Union>> $class_generic_params
      * @param  array<int, FunctionLikeParameter> $function_params
      */
@@ -198,6 +210,29 @@ final class ArgumentAnalyzer
                 new PositionalArgumentNotAllowed(
                     'Argument for ' . ($function_param->is_optional ? 'optional ' : '') . 'parameter $'
                         . $function_param->name . ' of ' . $cased_method_id . ' must be passed by name',
+                    new CodeLocation($statements_analyzer, $arg->value),
+                    $cased_method_id,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        if ($function_param->deprecated
+            && (!$arg instanceof VirtualArg || $arg->getAttribute(self::GIVEN_BY_CODE_ATTRIBUTE) === true)
+            && self::isAlwaysPassed(
+                $codebase,
+                $function_param,
+                $arg,
+                $arg_value_type,
+                $unpacked_position_known ? $unpacked_argument_offset : null,
+                $function_params,
+            )
+        ) {
+            IssueBuffer::maybeAdd(
+                new DeprecatedParameter(
+                    'Parameter $' . $function_param->name
+                        . ((string) $cased_method_id === '' ? '' : ' of ' . (string) $cased_method_id)
+                        . ' has been marked as deprecated',
                     new CodeLocation($statements_analyzer, $arg->value),
                     $cased_method_id,
                 ),
@@ -384,6 +419,80 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * Whether the argument gives the parameter a value: an unpacked array only does if its shape says so
+     *
+     * @param int|null $unpacked_argument_offset see isPassedByPosition(), null if it is not known
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function isAlwaysPassed(
+        Codebase $codebase,
+        FunctionLikeParameter $function_param,
+        PhpParser\Node\Arg $arg,
+        ?Union $arg_value_type,
+        ?int $unpacked_argument_offset,
+        array $function_params,
+    ): bool {
+        if (!$arg->unpack) {
+            return true;
+        }
+
+        if (!$arg_value_type) {
+            return false;
+        }
+
+        foreach (ArrayAnalyzer::getUnpackedType($codebase, $arg_value_type)->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TKeyedArray
+                || !self::hasValueForParam($atomic_type, $function_param, $unpacked_argument_offset, $function_params)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether an unpacked shape always gives the parameter a value, by position or by name
+     *
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @psalm-capabilities read-props
+     */
+    private static function hasValueForParam(
+        TKeyedArray $array,
+        FunctionLikeParameter $function_param,
+        ?int $unpacked_argument_offset,
+        array $function_params,
+    ): bool {
+        $key_at_position = $unpacked_argument_offset !== null
+            ? self::getKeyAtPosition($array, $unpacked_argument_offset)
+            : null;
+
+        foreach ($array->properties as $key => $property) {
+            if ($property->possibly_undefined) {
+                continue;
+            }
+
+            if ($key === $key_at_position || $key === $function_param->name) {
+                return true;
+            }
+
+            // a variadic parameter collects the names of no other parameter
+            if ($function_param->is_variadic
+                && is_string($key)
+                && !array_any(
+                    $function_params,
+                    static fn(FunctionLikeParameter $param): bool => $param->name === $key,
+                )
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The integer key of the value an unpacked shape passes at a position, null if it passes none there or if the
      * position of its values is not known
      *
@@ -524,6 +633,7 @@ final class ArgumentAnalyzer
                     ? $context->self
                     : null,
                 $context->calling_method_id ?: $context->calling_function_id,
+                by_ref: $function_param->by_ref,
             );
 
             self::addConstraintFallbacks(
@@ -547,7 +657,7 @@ final class ArgumentAnalyzer
             );
         }
 
-        // only read for a mixed argument, so it is expanded on demand
+        // expanded on demand, as few arguments need it
         $signature_type = $function_param->signature_type;
         $fleshed_out_signature_type = $signature_type
             ? static fn(): Union => TypeExpander::expandUnion(
@@ -681,7 +791,7 @@ final class ArgumentAnalyzer
      *
      * @param array<int, FunctionLikeParameter> $function_params
      */
-    private static function getUnpackedTemplateArgType(
+    public static function getUnpackedTemplateArgType(
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeParameter $function_param,
         Union $arg_value_type,
@@ -968,6 +1078,12 @@ final class ArgumentAnalyzer
         PhpParser\Node\Arg $arg,
         bool $allow_named_args,
     ): void {
+        if ($arg_value_type->isNever()) {
+            ExpressionAnalyzer::reportNoValue($statements_analyzer, $arg_value_type, $arg->value, 'argument');
+
+            return;
+        }
+
         $codebase = $statements_analyzer->codebase;
 
         $non_iterable = false;
@@ -1921,7 +2037,9 @@ final class ArgumentAnalyzer
                     }
 
                     continue;
-                } elseif ($input_type_part instanceof TLiteralString && !$fits_the_rest) {
+                }
+
+                if ($input_type_part instanceof TLiteralString && !$fits_the_rest) {
                     $potential_method_id = CallableStringResolver::getId($codebase, $input_type_part->value);
                     $is_relative = $potential_method_id instanceof MethodIdentifier
                         && in_array(
@@ -1979,6 +2097,14 @@ final class ArgumentAnalyzer
             );
         }
 
+        if (!$type_match_found
+            && !$context->strict_types
+            && $signature_param_type !== null
+            && self::castsToANumericString($input_type, $param_type, $signature_param_type())
+        ) {
+            $union_comparison_results->scalar_type_match_found = true;
+        }
+
         $mismatch_reporter = new ArgumentTypeMismatchReporter(
             $statements_analyzer,
             $input_type,
@@ -2000,6 +2126,7 @@ final class ArgumentAnalyzer
             $input_expr,
             $variable_input_type,
             $context,
+            $cased_method_id,
         );
 
         if ($input_expr instanceof PhpParser\Node\Scalar\String_
@@ -2030,6 +2157,44 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * Whether PHP casts the argument to a numeric string: an int or a float given to a native `string` parameter that
+     * the docblock narrows to `numeric-string`. It is then a scalar mismatch, as it is for `non-empty-string`, which
+     * TypeHintResolver::markNativeParts() marks as native
+     *
+     * @psalm-pure
+     */
+    private static function castsToANumericString(Union $input_type, Union $param_type, Union $signature_type): bool
+    {
+        if (!$signature_type->isSingleAndMaybeNullable() || !isset($signature_type->getAtomicTypes()['string'])) {
+            return false;
+        }
+
+        foreach ($param_type->getAtomicTypes() as $param_atomic_type) {
+            if (!$param_atomic_type instanceof TNumericString && !$param_atomic_type instanceof TNull) {
+                return false;
+            }
+        }
+
+        $has_number = false;
+
+        foreach ($input_type->getAtomicTypes() as $input_atomic_type) {
+            // a null or a false next to a number is reported on its own
+            if ($input_atomic_type instanceof TNull || $input_atomic_type instanceof TFalse) {
+                continue;
+            }
+
+            // a numeric string already fits, so a union with one only possibly mismatches
+            if (!$input_atomic_type instanceof TInt && !$input_atomic_type instanceof TFloat) {
+                return false;
+            }
+
+            $has_number = true;
+        }
+
+        return $has_number;
+    }
+
+    /**
      * Whether a native function or method calls the callback, which it does in the scope of its caller
      *
      * @psalm-capabilities read-props|write-this-props|write-refs
@@ -2040,8 +2205,9 @@ final class ArgumentAnalyzer
         ?MethodIdentifier $method_id,
     ): bool {
         if ($method_id) {
-            return InternalCallMapHandler::inCallMap(
-                (string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id),
+            return Methods::isInCallMap(
+                $codebase->classlike_storage_provider,
+                $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id,
             );
         }
 
@@ -2222,6 +2388,7 @@ final class ArgumentAnalyzer
         PhpParser\Node\Expr $input_expr,
         Union $input_type,
         Context $context,
+        ?string $cased_method_id,
     ): void {
         $codebase = $statements_analyzer->codebase;
 
@@ -2338,7 +2505,7 @@ final class ArgumentAnalyzer
                                     $arg_location,
                                     $context,
                                     $statements_analyzer->getSuppressedIssues(),
-                                    new ClassLikeNameOptions(true),
+                                    new ClassLikeNameOptions(true, of_a_value: $is_instance),
                                 ) === false
                                 ) {
                                     return;
@@ -2398,6 +2565,13 @@ final class ArgumentAnalyzer
                             if (!$param_type->hasString()
                                 && !$param_type->hasArray()
                                 && $context->check_functions
+                                && !self::isXmlHandlerMethod(
+                                    $statements_analyzer,
+                                    $cased_method_id,
+                                    $function_id,
+                                    $arg_location,
+                                    $context,
+                                )
                                 && CallAnalyzer::checkFunctionExists(
                                     $statements_analyzer,
                                     $function_id,
@@ -2413,6 +2587,30 @@ final class ArgumentAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * Whether the name given as the handler of an XML parser is that of a method of the class of the code, which
+     * `xml_set_object($parser, $this)` makes the parser call. The method is then used.
+     * The object may be given to the parser in another method, so that call isn't looked for.
+     */
+    private static function isXmlHandlerMethod(
+        StatementsAnalyzer $statements_analyzer,
+        ?string $cased_method_id,
+        string $name,
+        CodeLocation $location,
+        Context $context,
+    ): bool {
+        return $cased_method_id !== null
+            && $context->self !== null
+            && str_starts_with(strtolower($cased_method_id), 'xml_set_')
+            && InternalCallMapHandler::inCallMap($cased_method_id)
+            && $statements_analyzer->codebase->methodExists(
+                new MethodIdentifier($context->self, strtolower($name)),
+                $context->calling_method_id,
+                $location,
+                $statements_analyzer,
+            );
     }
 
     /**
