@@ -512,6 +512,16 @@ class Reconciler
 
             $before_adjustment = $result_type;
 
+            $unset_property_null_check = $result_type?->initialized === false
+                && self::startsAsNull($key, $existing_types['$this'] ?? null, $codebase)
+                ? self::getNullCheck($new_type_parts)
+                : null;
+            $adds_null = $unset_property_null_check !== null && $result_type?->isNullable() === false;
+
+            if ($adds_null) {
+                $result_type = $result_type->getBuilder()->addType(new TNull())->freeze();
+            }
+
             // a magic property that is not set is still read through __get() (one that can return null is taken to)
             $not_set_reads_through_magic_getter = $has_inverted_isset
                 && $result_type
@@ -824,11 +834,13 @@ class Reconciler
                 ]);
             }
 
-            if ($before_adjustment?->initialized === false
-                && ($null_check = self::getNullCheck($new_type_parts)) !== null
-                && self::startsAsNull($key, $existing_types['$this'] ?? null, $codebase)
-            ) {
-                $result_type = $result_type->setProperties(['initialized' => $null_check->isNegation()]);
+            if ($unset_property_null_check !== null) {
+                $is_set = $unset_property_null_check->isNegation();
+                $result_type = $result_type->setProperties([
+                    'initialized' => $is_set,
+                    // only the callers of the method know whether the property may still be null after the check
+                    'ignore_nullable_issues' => $result_type->ignore_nullable_issues || ($adds_null && !$is_set),
+                ]);
             }
 
             if ($undefined_reads_as_null) {

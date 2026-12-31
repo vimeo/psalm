@@ -774,28 +774,12 @@ final class InstancePropertyFetchAnalyzer
             return $stmt_type->setProperties(['initialized' => true]);
         }
 
-        // reading a property with a native type throws, only one without starts as null
-        $starts_as_null = $property_storage?->signature_type === null;
-        $is_null_check = $starts_as_null && $stmt->getAttribute(self::COMPARED_TO_NULL) === true;
-
         $source = $statements_analyzer->getSource();
 
         if (!$source instanceof FunctionLikeAnalyzer
             || $source->getMethodName() !== '__construct'
             || $context->inside_unset
         ) {
-            if ($is_null_check) {
-                return $stmt_type->getBuilder()->addType(new TNull)->freeze();
-            }
-
-            // only the constructor tells whether the property is set before the call: the null is just for the checks
-            if ($starts_as_null && $stmt_type->isNullable() && !$stmt_type->isNull()) {
-                $stmt_type = $stmt_type->getBuilder();
-                $stmt_type->removeType('null');
-
-                return $stmt_type->freeze();
-            }
-
             return $stmt_type;
         }
 
@@ -818,7 +802,10 @@ final class InstancePropertyFetchAnalyzer
             return $in_assignment ? $stmt_type : $stmt_type->setProperties(['initialized' => true]);
         }
 
-        if (!$is_null_check) {
+        // reading a property with a native type throws, only one without starts as null
+        $starts_as_null = $property_storage?->signature_type === null;
+
+        if (!$starts_as_null || $stmt->getAttribute(self::COMPARED_TO_NULL) !== true) {
             IssueBuffer::maybeAdd(
                 new UninitializedProperty(
                     'Cannot use uninitialized property ' . $var_id,
@@ -829,7 +816,9 @@ final class InstancePropertyFetchAnalyzer
             );
         }
 
-        return $starts_as_null ? $stmt_type->getBuilder()->addType(new TNull)->freeze() : $stmt_type;
+        return $starts_as_null
+            ? $stmt_type->getBuilder()->addType(new TNull)->freeze()->setProperties(['ignore_nullable_issues' => false])
+            : $stmt_type;
     }
 
     /**
