@@ -467,7 +467,7 @@ final class CodeUseGraphTest extends TestCase
         self::assertSame([], $graph->getAllReferences());
     }
 
-    public function testGraphWithEdgesNotesTheFilesOfItsReferencesOnly(): void
+    public function testGraphWithEdgesNotesTheFilesOfItsReferencesAndMutationInfo(): void
     {
         $method = CodeUseGraph::functionLikeNode('a\\c::m');
         $graph = new CodeUseGraph();
@@ -475,11 +475,10 @@ final class CodeUseGraphTest extends TestCase
 
         self::assertTrue($graph->getCacheData()['edges_recorded']);
 
-        // the file of a node with mutation info comes from its references
         $other_method = CodeUseGraph::functionLikeNode('b\\c::m');
         $graph->addMutationInfo($other_method, self::mutationInfo('/b.php'));
         self::assertSame('/a.php', $graph->getNodeFile($method));
-        self::assertNull($graph->getNodeFile($other_method));
+        self::assertSame('/b.php', $graph->getNodeFile($other_method));
     }
 
     public function testCachedEdgesAreNotLoadedIntoAGraphWithoutEdges(): void
@@ -520,6 +519,20 @@ final class CodeUseGraphTest extends TestCase
         $graph->removeReferencesFromFile('/a.php');
 
         self::assertSame([$other_method], array_keys($graph->getMutationInfo()));
+    }
+
+    public function testMutationInfoOfAGraphWithEdgesIsRemovedWithItsFile(): void
+    {
+        $fn_a = CodeUseGraph::functionLikeNode('show@aaaaaaaaaaaaaaaa');
+        $fn_b = CodeUseGraph::functionLikeNode('show@bbbbbbbbbbbbbbbb');
+        $graph = new CodeUseGraph(record_edges: true);
+
+        $graph->addMutationInfo($fn_a, self::mutationInfo('/a.php'));
+        $graph->addMutationInfo($fn_b, self::mutationInfo('/b.php'));
+
+        $graph->removeReferencesFromFile('/a.php');
+
+        self::assertSame([$fn_b], array_keys($graph->getMutationInfo()));
     }
 
     public function testMutationInfosOfOneRunAreMergedAcrossWorkers(): void

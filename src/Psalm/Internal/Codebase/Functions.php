@@ -358,9 +358,17 @@ final class Functions
     /**
      * @psalm-capabilities read-globals
      */
-    public function hasStubbedFunction(string $function_id): bool
+    public static function isGlobalFunction(string $function_id): bool
     {
         return isset(self::$stubbed_functions[strtolower($function_id)]);
+    }
+
+    /**
+     * @psalm-capabilities read-globals
+     */
+    public function hasStubbedFunction(string $function_id): bool
+    {
+        return self::isGlobalFunction($function_id);
     }
 
     /**

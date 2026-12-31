@@ -241,7 +241,7 @@ final class StaticAnalyzer
             return $type;
         }
 
-        $static_node = DataFlowNode::getForStaticVariable($source->getId(), $var_id);
+        $static_node = DataFlowNode::getForStaticVariable($source->getId(), $var_id, $source->getStorage());
 
         $taint_flow_graph->addNode($static_node);
         $taint_flow_graph->addSharedState($static_node);
