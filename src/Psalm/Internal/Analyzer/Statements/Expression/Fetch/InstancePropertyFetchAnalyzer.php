@@ -784,7 +784,19 @@ final class InstancePropertyFetchAnalyzer
             || $source->getMethodName() !== '__construct'
             || $context->inside_unset
         ) {
-            return $is_null_check ? $stmt_type->getBuilder()->addType(new TNull)->freeze() : $stmt_type;
+            if ($is_null_check) {
+                return $stmt_type->getBuilder()->addType(new TNull)->freeze();
+            }
+
+            // only the constructor tells whether the property is set before the call: the null is just for the checks
+            if ($starts_as_null && $stmt_type->isNullable() && !$stmt_type->isNull()) {
+                $stmt_type = $stmt_type->getBuilder();
+                $stmt_type->removeType('null');
+
+                return $stmt_type->freeze();
+            }
+
+            return $stmt_type;
         }
 
         if ($context->inside_isset
