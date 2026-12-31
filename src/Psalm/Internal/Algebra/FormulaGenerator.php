@@ -745,6 +745,20 @@ final class FormulaGenerator
                 }
             }
 
+            // `preg_match(...) !== 1` is `!(preg_match(...) === 1)`: where it doesn't hold, the subject and the groups
+            // are what a match gives
+            if (AssertionFinder::isPatternMismatchComparison($conditional, $source)) {
+                $attributes = $conditional->getAttributes();
+
+                return [
+                    new VirtualBooleanNot(
+                        new VirtualIdentical($conditional->left, $conditional->right, $attributes),
+                        $attributes,
+                    ),
+                    false,
+                ];
+            }
+
             return null;
         }
 

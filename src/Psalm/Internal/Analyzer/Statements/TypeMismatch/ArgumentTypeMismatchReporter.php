@@ -156,7 +156,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
      * @psalm-capabilities read-props
      */
     #[Override]
-    protected function nullIssue(): ?CodeIssue
+    protected function nullIssue(): CodeIssue
     {
         return new NullArgument(
             $this->argument() . ' cannot be null, null value provided to parameter with type '
@@ -170,7 +170,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
      * @psalm-capabilities read-props
      */
     #[Override]
-    protected function possiblyNullIssue(): ?CodeIssue
+    protected function possiblyNullIssue(): CodeIssue
     {
         return new PossiblyNullArgument(
             $this->argument() . ' cannot be null, possibly null value provided',
@@ -183,7 +183,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
      * @psalm-capabilities read-props
      */
     #[Override]
-    protected function falseIssue(): ?CodeIssue
+    protected function falseIssue(): CodeIssue
     {
         return new InvalidArgument(
             $this->argument() . ' cannot be false, false value provided to parameter with type '
@@ -197,7 +197,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
      * @psalm-capabilities read-props
      */
     #[Override]
-    protected function possiblyFalseIssue(): ?CodeIssue
+    protected function possiblyFalseIssue(): CodeIssue
     {
         return new PossiblyFalseArgument(
             $this->argument() . ' cannot be false, possibly false value provided',

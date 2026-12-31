@@ -10,7 +10,6 @@ use Psalm\Plugin\RegistrationInterface;
 use Psalm\Tests\Config\Plugin\Hook\SealedStaticMethodProvider;
 use SimpleXMLElement;
 
-/** @psalm-suppress UnusedClass */
 final class SealedStaticMethodPlugin implements PluginEntryPointInterface
 {
     #[Override]

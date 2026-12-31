@@ -1,5 +1,6 @@
 <?php
 
+// @psalm-package-version ^2
 // The taints webmozart/assert 2 passes along: an assertion returns the value it is given (`@psalm-flow ($value) ->
 // return`), as do its nullOr*, all* and allNullOr* variants, and the assertions that aren't pure (e.g. those reading
 // the file system or looking up classes) are specialized per call (`@psalm-taint-specialize`), so that the taints of

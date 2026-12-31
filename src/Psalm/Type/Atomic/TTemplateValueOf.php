@@ -81,7 +81,7 @@ final class TTemplateValueOf extends Atomic
         if ($as === $this->as) {
             return $this;
         }
-        return new static(
+        return new self(
             $this->param_name,
             $this->defining_class,
             $as,
