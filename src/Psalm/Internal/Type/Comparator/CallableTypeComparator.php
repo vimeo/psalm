@@ -418,36 +418,60 @@ final class CallableTypeComparator
     }
 
     /**
-     * Whether a shape that doesn't surely have the two items of a callable array, and only them, may have them
-     * (`array{0: Foo, ...}`)
+     * The callable arrays among those of a shape that may have other items or lack one of the two: `array{A, string}`
+     * for `array{0: A, 2?: int, ...<int, string>}`
      *
-     * @psalm-pure
+     * @return list<TKeyedArray>
      */
-    public static function mayBeCallableArray(TKeyedArray $shape): bool
+    public static function getPossibleCallableArrays(Codebase $codebase, TKeyedArray $shape): array
     {
-        if ($shape->fallback_params === null
-            && count($shape->properties) === 2
-            && !array_any($shape->properties, static fn(Union $property): bool => $property->possibly_undefined)
-        ) {
-            return false;
-        }
-        foreach ($shape->properties as $key => $property) {
-            if ($key !== 0 && $key !== 1 && !$property->possibly_undefined) {
-                return false;
+        $callable_arrays = [];
+
+        foreach ($shape->getDisjointMembers() as $member) {
+            if (!$member instanceof TKeyedArray) {
+                continue;
+            }
+
+            $items = [];
+
+            foreach ([0, 1] as $offset) {
+                $item = $member->properties[$offset] ?? null;
+
+                if ($item === null
+                    && $member->fallback_params !== null
+                    && ($member->fallback_params[0]->hasTemplate()
+                        || UnionTypeComparator::isContainedBy(
+                            $codebase,
+                            Type::getInt(false, $offset),
+                            $member->fallback_params[0],
+                        ))
+                ) {
+                    $item = $member->fallback_params[1];
+                }
+
+                if ($item === null) {
+                    continue 2;
+                }
+
+                $items[$offset] = $item->setPossiblyUndefined(false);
+            }
+
+            foreach ($member->properties as $offset => $property) {
+                if (!isset($items[$offset]) && !$property->possibly_undefined) {
+                    continue 2;
+                }
+            }
+
+            $pair = $member->withItems($items, null);
+
+            if ($pair instanceof TKeyedArray
+                && self::getCallableMethodIdFromTKeyedArray($pair, $codebase) !== 'not-callable'
+            ) {
+                $callable_arrays[] = $pair;
             }
         }
 
-        $other_items = $shape->fallback_params !== null
-            && self::canKeysBeCallableArrayKeys(new TArray($shape->fallback_params))
-            ? $shape->fallback_params[1]
-            : null;
-        $class = $shape->properties[0] ?? $other_items;
-        $method = $shape->properties[1] ?? $other_items;
-
-        return $class !== null
-            && $method !== null
-            && !array_all($class->getAtomicTypes(), self::isNeitherAnObjectNorAString(...))
-            && ($method->hasMixed() || $method->hasScalar() || $method->hasString());
+        return $callable_arrays;
     }
 
     public static function isNotExplicitlyCallableTypeCallable(
@@ -506,8 +530,26 @@ final class CallableTypeComparator
             $method_id = self::getCallableMethodIdFromTKeyedArray($input_type_part, $codebase);
 
             if ($method_id === 'not-callable') {
-                if ($atomic_comparison_result && self::mayBeCallableArray($input_type_part)) {
-                    $atomic_comparison_result->type_coerced = true;
+                if (!$atomic_comparison_result) {
+                    return false;
+                }
+
+                foreach (self::getPossibleCallableArrays($codebase, $input_type_part) as $callable_array) {
+                    if (self::isNotExplicitlyCallableTypeCallable(
+                        $codebase,
+                        $callable_array,
+                        $container_type_part,
+                        null,
+                    )) {
+                        $atomic_comparison_result->type_coerced = true;
+
+                        if (array_any(
+                            $callable_array->properties,
+                            static fn(Union $item): bool => $item->hasMixed() || $item->hasScalar(),
+                        )) {
+                            $atomic_comparison_result->type_coerced_from_mixed = true;
+                        }
+                    }
                 }
 
                 return false;
@@ -1388,7 +1430,14 @@ final class CallableTypeComparator
         $rhs_low_info = $rhs->hasMixed() || $rhs->hasScalar();
 
         if ($rhs_low_info || !$rhs->isSingleStringLiteral()) {
-            if (!$rhs_low_info && !$rhs->hasString()) {
+            if (!$rhs_low_info
+                && !$rhs->hasString()
+                && !array_any(
+                    $rhs->getAtomicTypes(),
+                    static fn(Atomic $method): bool => $method instanceof TTemplateParam
+                        && ($method->as->hasMixed() || $method->as->hasScalar() || $method->as->hasString()),
+                )
+            ) {
                 return 'not-callable';
             }
 
