@@ -5051,6 +5051,305 @@ final class TryCatchTest extends TestCase
                         takesString($o->p);
                     }',
             ],
+            'variableNarrowedByACheckInAFinallyThatThrowsStaysNarrowedAfterTheTry' => [
+                'code' => '<?php
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function narrowedByFinally(?string $v): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            if ($v === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString($v);
+                    }
+
+                    function narrowedByAssert(?string $v): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            assert($v !== null);
+                        }
+                        takesString($v);
+                    }
+
+                    function narrowedToAClass(object $v): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            if (!$v instanceof ArrayObject) {
+                                throw new Exception();
+                            }
+                        }
+                        /** @psalm-check-type-exact $v = ArrayObject */;
+                    }',
+            ],
+            'propertyNarrowedByACheckInAFinallyStaysNarrowedAfterTheTry' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?string $p = null;
+                        public static ?string $s = null;
+
+                        public function clear(): void {
+                            $this->p = null;
+                        }
+
+                        public function ownProperty(): void {
+                            try {
+                                echo "x";
+                            } finally {
+                                if ($this->p === null) {
+                                    throw new Exception();
+                                }
+                            }
+                            takesString($this->p);
+                        }
+                    }
+
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function property(Box $o): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            if ($o->p === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString($o->p);
+                    }
+
+                    function staticProperty(): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            if (Box::$s === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString(Box::$s);
+                    }
+
+                    function afterACall(Box $o): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            $o->clear();
+                            if ($o->p === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString($o->p);
+                    }',
+            ],
+            'arrayItemNarrowedByACheckInAFinallyStaysNarrowedAfterTheTry' => [
+                'code' => '<?php
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    /** @param array{a: ?string} $v */
+                    function shape(array $v): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            if ($v["a"] === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString($v["a"]);
+                    }
+
+                    /** @param array<string, ?string> $v */
+                    function unknownKey(array $v, string $k): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            if (!isset($v[$k])) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString($v[$k]);
+                    }',
+            ],
+            'variableNarrowedByACheckInAFinallyOfANestedTryStaysNarrowed' => [
+                'code' => '<?php
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function inAFinally(?string $v): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            try {
+                                echo "y";
+                            } finally {
+                                if ($v === null) {
+                                    throw new Exception();
+                                }
+                            }
+                        }
+                        takesString($v);
+                    }
+
+                    function inATry(?string $v): void {
+                        try {
+                            try {
+                                echo "x";
+                            } finally {
+                                if ($v === null) {
+                                    throw new Exception();
+                                }
+                            }
+                            takesString($v);
+                        } finally {
+                            echo "y";
+                        }
+                        takesString($v);
+                    }',
+            ],
+            'variableNarrowedByACheckInAFinallyABreakRunsStaysNarrowed' => [
+                'code' => '<?php
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function inALoop(?string $v): void {
+                        while (rand(0, 1)) {
+                            try {
+                                if (rand(0, 1)) {
+                                    break;
+                                }
+                            } finally {
+                                if ($v === null) {
+                                    throw new Exception();
+                                }
+                            }
+                            takesString($v);
+                        }
+                    }
+
+                    function inASwitch(?string $v, int $i): void {
+                        switch ($i) {
+                            case 1:
+                                try {
+                                    if (rand(0, 1)) {
+                                        break;
+                                    }
+                                } finally {
+                                    if ($v === null) {
+                                        throw new Exception();
+                                    }
+                                }
+                                takesString($v);
+                                break;
+                            default:
+                                $v = "a";
+                        }
+                        takesString($v);
+                    }
+
+                    function leftByTheFinally(?string $v): void {
+                        while (rand(0, 1)) {
+                            try {
+                                echo "x";
+                            } finally {
+                                if ($v === null) {
+                                    continue;
+                                }
+                            }
+                            takesString($v);
+                        }
+                    }',
+            ],
+            'variableAssignedInATryAndNarrowedByACheckInItsFinallyHasTheNarrowedTypeOfTheTry' => [
+                'code' => '<?php
+                    function g(): void {}
+
+                    function f(): void {
+                        $v = 1;
+                        try {
+                            g();
+                            $v = rand(0, 1) ? "a" : null;
+                        } finally {
+                            if ($v === null) {
+                                throw new Exception();
+                            }
+                        }
+                        /** @psalm-check-type-exact $v = \'a\' */;
+                    }
+
+                    function withACatch(?string $v): void {
+                        try {
+                            g();
+                        } catch (Exception $e) {
+                            $v = null;
+                        } finally {
+                            if ($v === null) {
+                                throw new Exception();
+                            }
+                        }
+                        /** @psalm-check-type-exact $v = string */;
+                    }',
+            ],
+            'referenceNarrowedByACheckInAFinallyOfTheVariableItIsBoundTo' => [
+                'code' => '<?php
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(?string $v): void {
+                        $r = &$v;
+                        try {
+                            echo "x";
+                        } finally {
+                            if ($v === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString($r);
+                    }',
+            ],
+            'checkInAFinallyThatDoesNotLeaveKeepsTheTypesAfterTheTry' => [
+                'code' => '<?php
+                    /** @param array<string, string> $a */
+                    function f(?string $v, object $o, mixed $m, int|string $u, array $a): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            if ($v !== null) {
+                                echo $v;
+                            }
+                            if ($o instanceof ArrayObject) {
+                                echo "o";
+                            }
+                            if (is_string($m)) {
+                                echo "m";
+                            }
+                            if (is_int($u) && $u > 5) {
+                                echo "u";
+                            }
+                            if (isset($a["k"])) {
+                                echo "a";
+                            }
+                        }
+                        /** @psalm-check-type-exact $v = null|string */;
+                        /** @psalm-check-type-exact $o = object */;
+                        /** @psalm-check-type-exact $m = mixed */;
+                        /** @psalm-check-type-exact $u = int|string */;
+                        /** @psalm-check-type-exact $a = array<string, string> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'breakThroughFinallyKeepsOnlyWhatTheBreakHolds' => [
                 'code' => '<?php
                     function f(int $i): void {
@@ -6384,6 +6683,128 @@ final class TryCatchTest extends TestCase
                             Box::clear();
                         }
                         takesString(Box::$p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'variableCheckedInAFinallyThatDoesNotLeaveStaysNullableAfterTheTry' => [
+                'code' => '<?php
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(?string $v): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            if ($v !== null) {
+                                echo $v;
+                            }
+                        }
+                        takesString($v);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'nullCheckOfAVariableNarrowedByItsFinallyIsRedundantAfterTheTry' => [
+                'code' => '<?php
+                    function f(?string $v): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            if ($v === null) {
+                                throw new Exception();
+                            }
+                        }
+                        if ($v === null) {
+                            echo "y";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainNull',
+            ],
+            'outerCatchSeesAVariableAnInnerFinallyNarrowsBeforeTheCheck' => [
+                'code' => '<?php
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(?string $v): void {
+                        try {
+                            try {
+                                echo "x";
+                            } finally {
+                                if ($v === null) {
+                                    throw new Exception();
+                                }
+                            }
+                        } catch (Exception $e) {
+                            takesString($v);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'variableNarrowedByAFinallyInALoopIsNullableAfterTheLoop' => [
+                'code' => '<?php
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(?string $v): void {
+                        while (rand(0, 1)) {
+                            try {
+                                echo "x";
+                            } finally {
+                                if ($v === null) {
+                                    throw new Exception();
+                                }
+                            }
+                        }
+                        takesString($v);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'propertyNarrowedAndThenWrittenByACallInAFinallyIsForgottenAfterTheTry' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?string $p = null;
+
+                        public function clear(): void {
+                            $this->p = null;
+                        }
+                    }
+
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(Box $o): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            if ($o->p === null) {
+                                throw new Exception();
+                            }
+                            $o->clear();
+                        }
+                        takesString($o->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'arrayItemNarrowedInAFinallyThatThenAssignsItsKeyIsForgottenAfterTheTry' => [
+                'code' => '<?php
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    /** @param array<string, ?string> $a */
+                    function f(array $a, string $k): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            if (!isset($a[$k])) {
+                                throw new Exception();
+                            }
+                            $k = "b";
+                        }
+                        takesString($a[$k]);
                     }',
                 'error_message' => 'PossiblyNullArgument',
             ],

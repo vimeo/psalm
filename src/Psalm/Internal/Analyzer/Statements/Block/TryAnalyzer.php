@@ -40,6 +40,7 @@ use function array_diff;
 use function array_diff_assoc;
 use function array_diff_key;
 use function array_fill_keys;
+use function array_filter;
 use function array_intersect_assoc;
 use function array_intersect_key;
 use function array_keys;
@@ -59,6 +60,7 @@ use function str_contains;
 use function str_ends_with;
 use function strtolower;
 
+use const ARRAY_FILTER_USE_BOTH;
 use const PHP_INT_MAX;
 
 /**
@@ -1177,9 +1179,11 @@ final class TryAnalyzer
         $finally_context->possibly_assigned_var_ids = [];
         $finally_context->possibly_thrown_exceptions = [];
 
+        $vars_entering_finally = Context::copyVarsWithoutReferences($finally_scope->vars_in_scope);
+
         // __clone() only separates the variables of a context with references
         $finally_context->vars_in_scope = $finally_context->references_in_scope === []
-            ? Context::copyVarsWithoutReferences($finally_scope->vars_in_scope)
+            ? $vars_entering_finally
             : $finally_scope->vars_in_scope;
 
         // the finally may run from anywhere in the body: dropped without marking them changed, the clauses
@@ -1240,6 +1244,7 @@ final class TryAnalyzer
                     || (!isset($finally_scope->vars_in_scope[$var_id])
                         && ($finally_context->parent_remove_vars !== [] || str_contains($var_id, '::'))),
             )
+            || self::getVarsWithOtherTypes($finally_context->vars_in_scope, $vars_entering_finally) !== []
         ) {
             self::analyzeFinallyAgain($statements_analyzer, $finally, $post_try_context);
         }
@@ -1337,8 +1342,12 @@ final class TryAnalyzer
             $context->parent_remove_vars,
         );
 
+        // a check in the finally that leaves it narrows a variable without assigning it
+        $narrowed_vars = self::getVarsWithOtherTypes($post_try_context->vars_in_scope, $context->vars_in_scope);
+
         foreach ($finally_assigned_var_ids
-            + array_intersect_key($finally_changed_var_ids, $post_try_context->vars_in_scope) as $var_id => $_) {
+            + array_intersect_key($finally_changed_var_ids, $post_try_context->vars_in_scope)
+            + $narrowed_vars as $var_id => $_) {
             $type_after_finally = $post_try_context->vars_in_scope[$var_id]
                 ?? $finally_context->vars_in_scope[$var_id]
                 ?? null;
@@ -1372,6 +1381,22 @@ final class TryAnalyzer
         }
 
         return $finally_context->has_returned;
+    }
+
+    /**
+     * @param array<string, Union> $vars_in_scope
+     * @param array<string, Union> $other_vars_in_scope
+     * @return array<string, Union> the variables of the first that the second lacks or has with another type
+     * @psalm-pure
+     */
+    private static function getVarsWithOtherTypes(array $vars_in_scope, array $other_vars_in_scope): array
+    {
+        return array_filter(
+            $vars_in_scope,
+            static fn(Union $type, string $var_id): bool => !isset($other_vars_in_scope[$var_id])
+                || !$type->equals($other_vars_in_scope[$var_id], false, false),
+            ARRAY_FILTER_USE_BOTH,
+        );
     }
 
     /**
