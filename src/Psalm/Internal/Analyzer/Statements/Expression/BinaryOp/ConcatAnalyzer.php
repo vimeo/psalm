@@ -257,9 +257,9 @@ final class ConcatAnalyzer
 
     /**
      * Whether $right, appended to $left, only adds values encoded by urlencode() or rawurlencode() to a query:
-     * `$url . '?q=' . urlencode($value)`. Whatever $url is, such a value can't change the server or the file: it has no
-     * `/`, `\` or `:`. Encoding leaves `..` as it is though, and a `?` is a character as any other in a file path: after
-     * `'?q=/'`, the value may be a path segment of its own.
+     * `$url . '?q=' . urlencode($value)`. Whatever $url is, such a value can't change the server or the file: it has
+     * no `/`, `\` or `:`. Encoding leaves `..` as it is though, and a `?` is a character as any other in a file path:
+     * after `'?q=/'`, the value may be a path segment of its own.
      */
     public static function isEncodedQuery(
         StatementsAnalyzer $statements_analyzer,
