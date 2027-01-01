@@ -345,6 +345,318 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => true,
             ],
+            'keepNativeReturnTypeWhenTheReturnedTypeNamesAMissingClass80' => [
+                'input' => '<?php
+                    final class Form
+                    {
+                        /** @var number */
+                        private $id = 5;
+
+                        /** @var The accepted types */
+                        private $accepted = ["a"];
+
+                        /** @var private */
+                        private $loaded = true;
+
+                        public function getId(): ?int
+                        {
+                            return $this->id;
+                        }
+
+                        public function getAccepted(): array
+                        {
+                            return $this->accepted;
+                        }
+
+                        public function load(): int
+                        {
+                            return rand(0, 1) ? $this->loaded : false;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Form
+                    {
+                        /** @var number */
+                        private $id = 5;
+
+                        /** @var The accepted types */
+                        private $accepted = ["a"];
+
+                        /** @var private */
+                        private $loaded = true;
+
+                        public function getId(): ?int
+                        {
+                            return $this->id;
+                        }
+
+                        public function getAccepted(): array
+                        {
+                            return $this->accepted;
+                        }
+
+                        public function load(): int
+                        {
+                            return rand(0, 1) ? $this->loaded : false;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'keepNativeReturnTypeWhenTheReturnedIntersectionNamesAMissingClass81' => [
+                'input' => '<?php
+                    final class Form
+                    {
+                        /** @var Countable&Missing */
+                        private $value;
+
+                        public function getValue(): int
+                        {
+                            return $this->value;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Form
+                    {
+                        /** @var Countable&Missing */
+                        private $value;
+
+                        public function getValue(): int
+                        {
+                            return $this->value;
+                        }
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'fixOnlyTheDocblockWhenTheReturnedTypeNamesAMissingClass80' => [
+                'input' => '<?php
+                    final class Form
+                    {
+                        /** @var number */
+                        private $id = 5;
+
+                        /** @return string */
+                        public function getId()
+                        {
+                            return $this->id;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Form
+                    {
+                        /** @var number */
+                        private $id = 5;
+
+                        /**
+                         * @return number
+                         */
+                        public function getId()
+                        {
+                            return $this->id;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'fixInvalidReturnTypeToClassesOfEachKind81' => [
+                'input' => '<?php
+                    interface Shape {}
+                    enum Suit { case Hearts; }
+                    class Square {}
+                    class_alias(Square::class, "Tile");
+
+                    final class Form
+                    {
+                        /** @var Shape */
+                        private $shape;
+
+                        /** @var Suit */
+                        private $suit;
+
+                        /** @var Tile */
+                        private $tile;
+
+                        /** @var Shape&Countable */
+                        private $shapes;
+
+                        public function getShape(): int
+                        {
+                            return $this->shape;
+                        }
+
+                        public function getSuit(): int
+                        {
+                            return $this->suit;
+                        }
+
+                        public function getTile(): int
+                        {
+                            return $this->tile;
+                        }
+
+                        public function getShapes(): int
+                        {
+                            return $this->shapes;
+                        }
+
+                        public function getSelf(): int
+                        {
+                            return $this;
+                        }
+
+                        public function getNumbers(): int
+                        {
+                            yield 1;
+                        }
+                    }',
+                'output' => '<?php
+                    interface Shape {}
+                    enum Suit { case Hearts; }
+                    class Square {}
+                    class_alias(Square::class, "Tile");
+
+                    final class Form
+                    {
+                        /** @var Shape */
+                        private $shape;
+
+                        /** @var Suit */
+                        private $suit;
+
+                        /** @var Tile */
+                        private $tile;
+
+                        /** @var Shape&Countable */
+                        private $shapes;
+
+                        public function getShape(): Shape
+                        {
+                            return $this->shape;
+                        }
+
+                        public function getSuit(): Suit
+                        {
+                            return $this->suit;
+                        }
+
+                        public function getTile(): Square
+                        {
+                            return $this->tile;
+                        }
+
+                        public function getShapes(): Shape&Countable
+                        {
+                            return $this->shapes;
+                        }
+
+                        public function getSelf(): self
+                        {
+                            return $this;
+                        }
+
+                        /**
+                         * @psalm-return Generator<int, 1, mixed, null>
+                         */
+                        public function getNumbers(): Generator
+                        {
+                            yield 1;
+                        }
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'fixInvalidNullableReturnTypeThatAlreadyNamesAMissingClass80' => [
+                'input' => '<?php
+                    final class Form
+                    {
+                        /** @var Missing */
+                        private $value;
+
+                        public function getValue(): Missing
+                        {
+                            return rand(0, 1) ? $this->value : null;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Form
+                    {
+                        /** @var Missing */
+                        private $value;
+
+                        public function getValue(): Missing|null
+                        {
+                            return rand(0, 1) ? $this->value : null;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['InvalidNullableReturnType'],
+                'safe_types' => false,
+            ],
+            'addOnlyTheDocblockOfAMoreSpecificMissingClass80' => [
+                'input' => '<?php
+                    final class Form
+                    {
+                        /** @var Missing */
+                        private $value;
+
+                        public function getValue(): object
+                        {
+                            return $this->value;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Form
+                    {
+                        /** @var Missing */
+                        private $value;
+
+                        /**
+                         * @return Missing
+                         */
+                        public function getValue(): object
+                        {
+                            return $this->value;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => false,
+            ],
+            'addOnlyTheDocblockOfAMissingClassToAMethodWithoutReturnType80' => [
+                'input' => '<?php
+                    final class Form
+                    {
+                        /** @var Missing */
+                        private $value;
+
+                        public function getValue()
+                        {
+                            return $this->value;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Form
+                    {
+                        /** @var Missing */
+                        private $value;
+
+                        /**
+                         * @return Missing
+                         */
+                        public function getValue()
+                        {
+                            return $this->value;
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
             'fixInvalidReturnTypeDeclaredAsAnIntersectionOrNull82' => [
                 'input' => '<?php
                     function foo(): (Countable&Traversable)|null {

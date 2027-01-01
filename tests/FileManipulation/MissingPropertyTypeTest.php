@@ -1595,6 +1595,34 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
             ],
+            'addOnlyTheDocblockOfAMissingClass80' => [
+                'input' => '<?php
+                    final class Form
+                    {
+                        private $value;
+
+                        public function __construct()
+                        {
+                            $this->value = new Missing();
+                        }
+                    }',
+                'output' => '<?php
+                    final class Form
+                    {
+                        /**
+                         * @var Missing
+                         */
+                        private $value;
+
+                        public function __construct()
+                        {
+                            $this->value = new Missing();
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => false,
+            ],
             'dontAddATypeForTheResultOfACallThatReturnsNothing' => [
                 'input' => '<?php
                     final class Options {

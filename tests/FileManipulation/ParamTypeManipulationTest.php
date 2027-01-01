@@ -1112,6 +1112,32 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => false,
             ],
+            'addOnlyTheDocblockOfAMissingClassPassed80' => [
+                'input' => '<?php
+                    final class Form
+                    {
+                        public function setValue($value): void
+                        {
+                        }
+                    }
+
+                    (new Form())->setValue(new Missing());',
+                'output' => '<?php
+                    final class Form
+                    {
+                        /**
+                         * @param Missing $value
+                         */
+                        public function setValue($value): void
+                        {
+                        }
+                    }
+
+                    (new Form())->setValue(new Missing());',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
+            ],
             'noStringParamTypeParent' => [
                 'input' => '<?php
                     class C {

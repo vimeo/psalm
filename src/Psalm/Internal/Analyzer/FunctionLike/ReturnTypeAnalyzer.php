@@ -73,6 +73,7 @@ use Psalm\Type\Union;
 
 use function array_any;
 use function array_diff;
+use function array_diff_key;
 use function array_filter;
 use function array_values;
 use function count;
@@ -1495,7 +1496,8 @@ final class ReturnTypeAnalyzer
 
     /**
      * @param Closure|Function_|ClassMethod|ArrowFunction $function
-     * @return bool false if PHP would not load the class with the type, which is not written then
+     * @return bool false if the type is not written: PHP would not load the class with it, or it names a class that
+     *              does not exist and contradicts the native type
      */
     private static function addOrUpdateReturnType(
         FunctionLike $function,
@@ -1537,6 +1539,16 @@ final class ReturnTypeAnalyzer
                 $codebase->analysis_php_version_id,
             );
 
+            $names_missing_class = $php_type !== null && self::namesMissingClass(
+                $codebase,
+                self::getNativeType($codebase, $inferred_return_type, $fqcln),
+                $signature_return_type,
+            );
+
+            if ($names_missing_class) {
+                $php_type = null;
+            }
+
             // an empty string removes the native type
             if ($php_type === null
                 && !self::isAcceptedAsIs(
@@ -1546,6 +1558,10 @@ final class ReturnTypeAnalyzer
                     $source,
                 )
             ) {
+                if ($names_missing_class && $signature_return_type !== null) {
+                    return false;
+                }
+
                 $php_type = '';
             }
 
@@ -1605,6 +1621,47 @@ final class ReturnTypeAnalyzer
             TypeTokenizer::getFullyQualifiedTokens($php_type, new Aliases()),
             $codebase->analysis_php_version_id,
         );
+    }
+
+    /**
+     * Whether the native type $type names a class that does not exist, as `number` in a docblock does, and that the
+     * current native type $signature_type does not name
+     */
+    public static function namesMissingClass(Codebase $codebase, Union $type, ?Union $signature_type = null): bool
+    {
+        $classes = array_diff_key(
+            self::getClassNames($type),
+            ['self' => true, 'static' => true],
+            $signature_type === null ? [] : self::getClassNames($signature_type),
+        );
+
+        return array_any(
+            $classes,
+            static fn(string $class): bool => !$codebase->classlikes->classOrInterfaceOrEnumExists($class),
+        );
+    }
+
+    /**
+     * @return array<lowercase-string, string>
+     * @psalm-mutation-free
+     */
+    private static function getClassNames(Union $native_type): array
+    {
+        $classes = [];
+
+        foreach ($native_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TNamedObject) {
+                continue;
+            }
+
+            foreach ([$atomic_type, ...array_values($atomic_type->extra_types)] as $part) {
+                if ($part instanceof TNamedObject) {
+                    $classes[strtolower($part->value)] = $part->value;
+                }
+            }
+        }
+
+        return $classes;
     }
 
     /**
