@@ -332,6 +332,32 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedReturnStatement'],
             ],
+            'operandOfAnArithmeticOperationWithAnUndefinedConstantIsUsed' => [
+                'code' => '<?php
+                    function cutoff(int $days): int {
+                        $seconds = $days * 3600;
+                        $cutoff = time() - $seconds * FACTOR;
+                        return $cutoff;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedConstant', 'MixedAssignment', 'MixedReturnStatement'],
+            ],
+            'operandsOfBitwiseAndModuloOperationsWithAnUndefinedConstantAreUsed' => [
+                'code' => '<?php
+                    function mask(int $bits): int {
+                        $flags = $bits << 2;
+                        $masked = MASK & $flags;
+                        return $masked;
+                    }
+
+                    function rest(int $n): int {
+                        $count = $n + 1;
+                        $rest = $count % SIZE;
+                        return $rest;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedConstant', 'MixedAssignment', 'MixedReturnStatement'],
+            ],
             'varAnnotationOnForeachInsideAnotherLoopIsNotUnnecessary' => [
                 'code' => '<?php
                     /** @param list<iterable<int, array<array-key, string|null>>> $sets */
@@ -4695,6 +4721,17 @@ final class UnusedVariableTest extends TestCase
                         return $vars;
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+            ],
+            'overwrittenOperandOfAnArithmeticOperationWithAnUndefinedConstantIsUnused' => [
+                'code' => '<?php
+                    function cutoff(int $days): int {
+                        $seconds = $days * 3600;
+                        $seconds = 60;
+                        $cutoff = time() - $seconds * FACTOR;
+                        return $cutoff;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+                'error_levels' => ['UndefinedConstant', 'MixedAssignment', 'MixedReturnStatement'],
             ],
             'variableThatCompactDoesNotNameInItsArrayIsUnused' => [
                 'code' => '<?php
