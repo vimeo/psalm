@@ -14,6 +14,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Diff\FileDiffer;
 use Psalm\Internal\Diff\FileStatementsDiffer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\PhpTraverser\CustomTraverser;
 use Psalm\Internal\PhpVisitor\CloningVisitor;
 use Psalm\Internal\PhpVisitor\PartialParserVisitor;
@@ -29,6 +30,7 @@ use function array_fill_keys;
 use function array_intersect_key;
 use function array_map;
 use function array_merge;
+use function array_values;
 use function count;
 use function md5;
 use function str_starts_with;
@@ -104,7 +106,13 @@ final class StatementsProvider
 
             $has_errors = false;
 
-            return self::parseStatements($file_contents, $analysis_php_version_id, $has_errors, $file_path);
+            $stmts = self::parseStatements($file_contents, $analysis_php_version_id, $has_errors, $file_path);
+
+            if (Perf\Collector::$enabled) {
+                Perf\Collector::parsed();
+            }
+
+            return $stmts;
         }
 
         $stmts = $this->parser_cache_provider->loadStatementsFromCache(
@@ -113,6 +121,10 @@ final class StatementsProvider
         );
 
         if ($stmts !== null) {
+            if (Perf\Collector::$enabled) {
+                Perf\Collector::parserCacheHit();
+            }
+
             $this->diff_map[$file_path] = [];
             $this->deletion_ranges[$file_path] = [];
 
@@ -135,6 +147,10 @@ final class StatementsProvider
 
             // Race condition, another thread wrote the same data we already have
             if ($existing_file_contents === $file_contents && $existing_statements !== null) {
+                if (Perf\Collector::$enabled) {
+                    Perf\Collector::parserCacheHit();
+                }
+
                 $this->diff_map[$file_path] = [];
                 $this->deletion_ranges[$file_path] = [];
 
@@ -144,6 +160,13 @@ final class StatementsProvider
             $file_changes = null;
 
             $existing_statements_copy = null;
+
+            if ($existing_statements !== null
+                && $existing_file_contents !== null
+                && abs(strlen($existing_file_contents) - strlen($file_contents)) >= 5_000
+            ) {
+                Perf\Collector::cap('parser.partial_reparse_size');
+            }
 
             if ($existing_statements !== null
                 && $existing_file_contents  !== null
@@ -158,6 +181,7 @@ final class StatementsProvider
                     /** @var list<PhpParser\Node\Stmt> */
                     $existing_statements_copy = $traverser->traverse($existing_statements);
                 } else {
+                    Perf\Collector::cap('parser.partial_reparse_changes');
                     $file_changes = null;
                 }
             }
@@ -174,6 +198,10 @@ final class StatementsProvider
             $existing_statements_copy,
             $file_changes,
         );
+
+        if (Perf\Collector::$enabled) {
+            Perf\Collector::parsed();
+        }
 
         if ($existing_file_contents !== null && $existing_statements !== null && (!$has_errors || $stmts)) {
             [$unchanged_members, $unchanged_signature_members, $changed_members, $diff_map, $deletion_ranges]
@@ -344,6 +372,8 @@ final class StatementsProvider
     /**
      * @param  list<Stmt> $existing_statements
      * @param  array<int, array{0: int, 1: int, 2: int, 3: int, 4: int, 5: string}> $file_changes
+     * @param list<PhpParser\Error> $parse_errors
+     * @param-out list<PhpParser\Error> $parse_errors
      * @return list<Stmt>
      */
     public static function parseStatements(
@@ -354,6 +384,7 @@ final class StatementsProvider
         ?string $existing_file_contents = null,
         ?array  $existing_statements = null,
         ?array  $file_changes = null,
+        array   &$parse_errors = [],
     ): array {
         if (!self::$parser) {
             $major_version = Codebase::transformPhpVersionId($analysis_php_version_id, 10_000);
@@ -423,6 +454,7 @@ final class StatementsProvider
             }
         }
 
+        $parse_errors = array_values($error_handler->getErrors());
         $error_handler->clearErrors();
 
         $resolving_traverser = new PhpParser\NodeTraverser;
@@ -432,6 +464,7 @@ final class StatementsProvider
         );
         $resolving_traverser->addVisitor($name_resolver);
         $resolving_traverser->traverse($stmts);
+        $parse_errors = [...$parse_errors, ...array_values($error_handler->getErrors())];
 
         return $stmts;
     }

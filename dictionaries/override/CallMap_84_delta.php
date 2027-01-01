@@ -9,6 +9,138 @@ return array (
       'array' => 'array<array-key, mixed>',
       'callback' => 'callable',
     ),
+    'couchbase\\booleanfieldsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\booleansearchquery::boost' => 
+    array (
+      0 => 'Couchbase\\BooleanSearchQuery',
+      'boost' => 'float',
+    ),
+    'couchbase\\booleansearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\bucket::ping' => 
+    array (
+      0 => 'array<array-key, mixed>',
+      'services' => 'int',
+      'reportId' => 'string',
+    ),
+    'couchbase\\conjunctionsearchquery::boost' => 
+    array (
+      0 => 'Couchbase\\ConjunctionSearchQuery',
+      'boost' => 'float',
+    ),
+    'couchbase\\conjunctionsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\daterangesearchfacet::addrange' => 
+    array (
+      0 => 'Couchbase\\DateRangeSearchFacet',
+      'name' => 'string',
+      'start=' => 'int|string',
+      'end=' => 'int|string',
+    ),
+    'couchbase\\daterangesearchfacet::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\daterangesearchquery::end' => 
+    array (
+      0 => 'Couchbase\\DateRangeSearchQuery',
+      'end' => 'int|string',
+      'inclusive=' => 'bool',
+    ),
+    'couchbase\\daterangesearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\daterangesearchquery::start' => 
+    array (
+      0 => 'Couchbase\\DateRangeSearchQuery',
+      'start' => 'int|string',
+      'inclusive=' => 'bool',
+    ),
+    'couchbase\\disjunctionsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\docidsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\geoboundingboxsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\geodistancesearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\matchallsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\matchnonesearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\matchphrasesearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\matchsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\numericrangesearchfacet::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\numericrangesearchquery::field' => 
+    array (
+      0 => 'Couchbase\\NumericRangeSearchQuery',
+      'field' => 'string',
+    ),
+    'couchbase\\numericrangesearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\phrasesearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\prefixsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\querystringsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\regexpsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\termrangesearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\termsearchfacet::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\termsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\wildcardsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
     'sodium_crypto_aead_aes256gcm_keygen' => 
     array (
       0 => 'non-empty-string',
@@ -42,19 +174,6 @@ return array (
         0 => 'true',
         'object' => 'collator',
         'strength' => 'int',
-      ),
-    ),
-    'dateinterval::createfromdatestring' => 
-    array (
-      'old' => 
-      array (
-        0 => 'DateInterval|false',
-        'datetime' => 'string',
-      ),
-      'new' => 
-      array (
-        0 => 'DateInterval',
-        'datetime' => 'string',
       ),
     ),
     'domdocument::registernodeclass' => 

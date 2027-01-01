@@ -51,6 +51,8 @@ trait PsalmRunnerTrait
             'AI_AGENT' => false,
             'AGENT' => false,
             'NO_COLOR' => false,
+            // the developer's own limit must not reach the process under test
+            'PSALM_MEMORY_LIMIT' => false,
         ];
     }
 

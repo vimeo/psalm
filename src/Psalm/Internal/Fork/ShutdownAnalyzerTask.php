@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
+use Psalm\Internal\Perf;
 use Psalm\IssueBuffer;
 
 /**
@@ -34,9 +35,11 @@ final class ShutdownAnalyzerTask implements Task
 
         $project_analyzer->progress->debug('Gathering data for forked process'."\n");
 
+        $perf = Perf\Collector::workerData();
+
         // @codingStandardsIgnoreStart
         return [
-            'issues'                                     => IssueBuffer::getIssuesData(),
+            'issues'                                     => IssueBuffer::getAllIssuesData(),
             'fixable_issue_counts'                       => IssueBuffer::getFixableIssues(),
             'nonmethod_references_to_classes'            => $file_reference_provider->getAllNonMethodReferencesToClasses(),
             'method_references_to_classes'               => $file_reference_provider->getAllMethodReferencesToClasses(),
@@ -53,7 +56,6 @@ final class ShutdownAnalyzerTask implements Task
             'mixed_member_names'                         => $analyzer->getMixedMemberNames(),
             'file_manipulations'                         => FileManipulationBuffer::getAll(),
             'mixed_counts'                               => $analyzer->getMixedCounts(),
-            'function_timings'                           => $analyzer->getFunctionTimings(),
             'analyzed_methods'                           => $analyzer->getAnalyzedMethods(),
             'file_maps'                                  => $analyzer->getFileMaps(),
             'class_locations'                            => $file_reference_provider->getAllClassLocations(),
@@ -66,7 +68,7 @@ final class ShutdownAnalyzerTask implements Task
             'function_docblock_manipulators'             => FunctionDocblockManipulator::getManipulators(),
             'mutable_classes'                            => $codebase->analyzer->mutable_classes,
             'issue_handlers'                             => $codebase->config->getIssueHandlerSuppressions()
-        ];
+        ] + ($perf !== null ? ['perf' => $perf] : []);
         // @codingStandardsIgnoreEnd
     }
 }

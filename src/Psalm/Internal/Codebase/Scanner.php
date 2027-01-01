@@ -13,6 +13,7 @@ use Psalm\Internal\Fork\InitScannerTask;
 use Psalm\Internal\Fork\Pool;
 use Psalm\Internal\Fork\ScannerTask;
 use Psalm\Internal\Fork\ShutdownScannerTask;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
@@ -39,11 +40,13 @@ use function enum_exists;
 use function error_reporting;
 use function explode;
 use function file_exists;
+use function hash;
 use function interface_exists;
 use function ltrim;
 use function min;
 use function realpath;
 use function str_ends_with;
+use function strlen;
 use function strtolower;
 use function substr;
 use function trait_exists;
@@ -62,7 +65,8 @@ use const PHP_EOL;
  *     array<string, bool>,
  *     array<string, bool>,
  *     array<string, bool>,
- *     array<string, true>
+ *     array<string, true>,
+ *     array<string, string>
  * }
  *
  * @psalm-type  PoolData = array{
@@ -81,6 +85,7 @@ use const PHP_EOL;
  *     },
  *     scanner_data: ThreadData,
  *     issues:array<string, list<IssueData>>,
+ *     issue_handlers: array{type: string, index: int, count: int}[],
  *     changed_members:array<string, array<string, bool>>,
  *     unchanged_signature_members:array<string, array<string, bool>>,
  *     diff_map:array<string, array<int, array{int, int, int, int}>>,
@@ -90,7 +95,8 @@ use const PHP_EOL;
  *     file_storage:array<lowercase-string, FileStorage>,
  *     taint_data: ?TaintFlowGraph,
  *     global_constants: array<string, Union>,
- *     global_functions: array<lowercase-string, FunctionStorage>
+ *     global_functions: array<lowercase-string, FunctionStorage>,
+ *     perf?: WorkerPerf,
  * }
  */
 
@@ -98,6 +104,7 @@ use const PHP_EOL;
  * @internal
  *
  * Contains methods that aid in the scanning of Psalm's codebase
+ * @psalm-import-type WorkerPerf from Perf\Collector
  */
 final class Scanner
 {
@@ -135,6 +142,18 @@ final class Scanner
      * @var array<string, bool>
      */
     private array $scanned_files = [];
+
+    /**
+     * The xxh128 hash of the contents of each scanned file, as scanned, if $record_file_hashes is set
+     *
+     * @var array<string, string>
+     */
+    private array $scanned_file_hashes = [];
+
+    /**
+     * Whether changedSinceScan() is needed: only a `--test` run sets it
+     */
+    public bool $record_file_hashes = false;
 
     /**
      * @var array<string, bool>
@@ -281,7 +300,7 @@ final class Scanner
 
     public function removeFile(string $file_path): void
     {
-        unset($this->scanned_files[$file_path]);
+        unset($this->scanned_files[$file_path], $this->scanned_file_hashes[$file_path]);
     }
 
     public function removeClassLike(string $fq_classlike_name_lc): void
@@ -414,10 +433,14 @@ final class Scanner
                 $this->progress,
             );
 
+            Perf\Collector::poolStart('scan', count($files_to_scan));
             await($pool->runAll(new InitScannerTask));
+            Perf\Collector::poolStep('init_us');
             $pool->run($files_to_scan, ScannerTask::class, function (): void {
                 $this->progress->taskDone(0);
             });
+
+            Perf\Collector::poolStep('run_us');
 
             // Wait for all tasks to complete and collect the results.
             $forked_pool_data = $pool->runAll(new ShutdownScannerTask);
@@ -425,7 +448,10 @@ final class Scanner
             foreach ($forked_pool_data as $pool_data) {
                 $pool_data = $pool_data->await();
 
+                Perf\Collector::addWorkerData($pool_data['perf'] ?? null);
+
                 IssueBuffer::addIssues($pool_data['issues']);
+                $this->config->combineIssueHandlerSuppressions($pool_data['issue_handlers']);
 
                 $this->codebase->statements_provider->addChangedMembers(
                     $pool_data['changed_members'],
@@ -454,7 +480,13 @@ final class Scanner
 
                 $this->codebase->addGlobalConstantTypes($pool_data['global_constants']);
                 $this->codebase->functions->addGlobalFunctions($pool_data['global_functions']);
+
+                Perf\Collector::mergeDone();
             }
+
+            // the workers are reaped when the pool goes, and their CPU time is the pool's
+            unset($pool, $forked_pool_data, $pool_data);
+            Perf\Collector::poolEnd();
         } else {
             foreach ($files_to_scan as $file_path => $_) {
                 $this->scanAPath($file_path);
@@ -550,11 +582,19 @@ final class Scanner
 
         $from_cache = $this->file_storage_provider->has($file_path, $file_contents);
 
+        if (Perf\Collector::$enabled) {
+            Perf\Collector::setScan($from_cache ? 'reused' : 'cold', strlen($file_contents));
+        }
+
         if (!$from_cache) {
             $this->file_storage_provider->create($file_path);
         }
 
         $this->scanned_files[$file_path] = $will_analyze;
+
+        if ($this->record_file_hashes) {
+            $this->scanned_file_hashes[$file_path] = hash('xxh128', $file_contents);
+        }
 
         $file_storage = $this->file_storage_provider->get($file_path);
 
@@ -578,6 +618,11 @@ final class Scanner
                     }
 
                     $from_cache = false;
+
+                    if (Perf\Collector::$enabled) {
+                        Perf\Collector::setScan('reused_then_rescanned', strlen($file_contents));
+                    }
+
                     $file_storage = $this->file_storage_provider->create($file_path);
 
                     $file_scanner->scan(
@@ -793,6 +838,7 @@ final class Scanner
             $this->scanned_files,
             $this->reflected_classlikes_lc,
             $this->stub_files,
+            $this->scanned_file_hashes,
         ];
     }
 
@@ -812,6 +858,7 @@ final class Scanner
             $scanned_files,
             $reflected_classlikes_lc,
             $stub_files,
+            $scanned_file_hashes,
         ] = $thread_data;
 
         $this->files_to_scan = array_merge($files_to_scan, $this->files_to_scan);
@@ -828,6 +875,17 @@ final class Scanner
         $this->reflected_classlikes_lc = array_merge($reflected_classlikes_lc, $this->reflected_classlikes_lc);
         // a forked scan of a stub records the files it includes as stubs
         $this->stub_files += $stub_files;
+        $this->scanned_file_hashes = array_merge($scanned_file_hashes, $this->scanned_file_hashes);
+    }
+
+    /**
+     * Whether a file differs from the one that a `--test` run scanned, or was not scanned
+     */
+    public function changedSinceScan(string $file_path): bool
+    {
+        $hash = $this->scanned_file_hashes[$file_path] ?? null;
+
+        return $hash !== hash('xxh128', $this->file_provider->getContents($file_path));
     }
 
     public function isForked(): void
@@ -848,11 +906,26 @@ final class Scanner
             && $this->isStubFile($file_path);
 
         try {
-            $this->scanFile(
-                $file_path,
-                $this->config->getFiletypeScanners(),
-                isset($this->files_to_deep_scan[$file_path]),
-            );
+            if (Perf\Collector::$enabled) {
+                $deep = isset($this->files_to_deep_scan[$file_path]);
+                $file_name = $this->config->shortenFileName($file_path);
+                $perf_start = Perf\Collector::fileStart($file_path, $file_name);
+                // what it stays at if the file is not scanned at all
+                Perf\Collector::setScan('cold', 0);
+                $this->scanFile($file_path, $this->config->getFiletypeScanners(), $deep);
+                Perf\Collector::scanEnd(
+                    $file_path,
+                    $file_name,
+                    $perf_start,
+                    $deep,
+                );
+            } else {
+                $this->scanFile(
+                    $file_path,
+                    $this->config->getFiletypeScanners(),
+                    isset($this->files_to_deep_scan[$file_path]),
+                );
+            }
         } finally {
             $this->codebase->register_stub_files = $register_stub_files;
             $this->registering_stubs = $outer_registering_stubs;

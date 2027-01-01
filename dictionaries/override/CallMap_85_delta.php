@@ -7599,7 +7599,7 @@ return array (
       0 => 'false|resource',
       'session' => 'resource',
       'command' => 'string',
-      'pty=' => 'bool',
+      'pty=' => 'null|string',
       'env=' => 'array<array-key, mixed>|null',
       'width=' => 'int',
       'height=' => 'int',
@@ -8022,6 +8022,7 @@ return array (
     array (
       0 => 'bool',
       'data' => 'array<array-key, mixed>|string',
+      'length=' => 'int|null',
     ),
     'swoole\\coroutine\\http\\client::setdefer' => 
     array (
@@ -8132,6 +8133,7 @@ return array (
       'filename' => 'string',
       'offset=' => 'int',
       'length=' => 'int',
+      'delete_file=' => 'bool',
     ),
     'swoole\\http\\response::status' => 
     array (
@@ -8396,6 +8398,7 @@ return array (
       'filename' => 'string',
       'offset=' => 'int',
       'length=' => 'int',
+      'delete_file=' => 'bool',
     ),
     'swoole\\server::sendmessage' => 
     array (
@@ -8471,7 +8474,7 @@ return array (
     ),
     'swoole\\server\\port::set' => 
     array (
-      0 => 'void',
+      0 => 'bool',
       'settings' => 'array<array-key, mixed>',
     ),
     'swoole\\table::column' => 
@@ -8484,6 +8487,7 @@ return array (
     'swoole\\table::count' => 
     array (
       0 => 'int',
+      'mode=' => 'int',
     ),
     'swoole\\table::create' => 
     array (
@@ -8698,6 +8702,7 @@ return array (
       0 => 'int',
       'ms' => 'int',
       'callback' => 'callable',
+      '...params=' => 'mixed',
     ),
     'swoole_timer_exists' => 
     array (
@@ -8709,6 +8714,7 @@ return array (
       0 => 'int',
       'ms' => 'int',
       'callback' => 'callable',
+      '...params=' => 'mixed',
     ),
     'swoole_version' => 
     array (

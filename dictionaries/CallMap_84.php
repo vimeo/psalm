@@ -323,7 +323,15 @@ return array (
   array (
     0 => 'void',
   ),
+  'amqpconnection::disabledefaultca' => 
+  array (
+    0 => 'void',
+  ),
   'amqpconnection::disconnect' => 
+  array (
+    0 => 'void',
+  ),
+  'amqpconnection::enabledefaultca' => 
   array (
     0 => 'void',
   ),
@@ -407,7 +415,15 @@ return array (
   array (
     0 => 'float',
   ),
+  'amqpconnection::io' => 
+  array (
+    0 => 'AMQPConnectionIO',
+  ),
   'amqpconnection::isconnected' => 
+  array (
+    0 => 'bool',
+  ),
+  'amqpconnection::isdefaultcaenabled' => 
   array (
     0 => 'bool',
   ),
@@ -548,6 +564,22 @@ return array (
   'amqpconnectionexception::gettraceasstring' => 
   array (
     0 => 'string',
+  ),
+  'amqpconnectionio::__construct' => 
+  array (
+    0 => 'void',
+  ),
+  'amqpconnectionio::getstream' => 
+  array (
+    0 => 'mixed',
+  ),
+  'amqpconnectionio::hasbufferedinput' => 
+  array (
+    0 => 'bool',
+  ),
+  'amqpconnectionio::sendheartbeat' => 
+  array (
+    0 => 'void',
   ),
   'amqpdecimal::__construct' => 
   array (
@@ -3783,6 +3815,7 @@ return array (
     0 => 'bool',
     'cid' => 'int',
     'throw_exception=' => 'bool',
+    'reason=' => 'mixed',
   ),
   'co::create' => 
   array (
@@ -3934,7 +3967,7 @@ return array (
   ),
   'co::statvfs' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'path' => 'string',
   ),
   'co::suspend' => 
@@ -4267,165 +4300,12 @@ return array (
   ),
   'co\\defer' => 
   array (
-    0 => 'mixed',
+    0 => 'void',
     'fn' => 'callable',
-  ),
-  'co\\fastcgi\\client::__construct' => 
-  array (
-    0 => 'void',
-    'host' => 'string',
-    'port=' => 'int',
-    'ssl=' => 'bool',
-  ),
-  'co\\fastcgi\\client::call' => 
-  array (
-    0 => 'string',
-    'url' => 'string',
-    'path' => 'string',
-    'data=' => 'mixed',
-    'timeout=' => 'float',
-  ),
-  'co\\fastcgi\\client::execute' => 
-  array (
-    0 => 'Swoole\\FastCGI\\Response',
-    'request' => 'Swoole\\FastCGI\\Request',
-    'timeout=' => 'float',
-  ),
-  'co\\fastcgi\\client::ioexception' => 
-  array (
-    0 => 'void',
-    'errno=' => 'int|null',
-  ),
-  'co\\fastcgi\\client::parseurl' => 
-  array (
-    0 => 'array<array-key, mixed>',
-    'url' => 'string',
-  ),
-  'co\\fastcgi\\client\\exception::__construct' => 
-  array (
-    0 => 'void',
-    'message=' => 'string',
-    'code=' => 'int',
-    'previous=' => 'Throwable|null',
-  ),
-  'co\\fastcgi\\client\\exception::__tostring' => 
-  array (
-    0 => 'string',
-  ),
-  'co\\fastcgi\\client\\exception::__wakeup' => 
-  array (
-    0 => 'void',
-  ),
-  'co\\fastcgi\\client\\exception::getcode' => 
-  array (
-    0 => 'mixed',
-  ),
-  'co\\fastcgi\\client\\exception::getfile' => 
-  array (
-    0 => 'string',
-  ),
-  'co\\fastcgi\\client\\exception::getline' => 
-  array (
-    0 => 'int',
-  ),
-  'co\\fastcgi\\client\\exception::getmessage' => 
-  array (
-    0 => 'string',
-  ),
-  'co\\fastcgi\\client\\exception::getprevious' => 
-  array (
-    0 => 'Throwable|null',
-  ),
-  'co\\fastcgi\\client\\exception::gettrace' => 
-  array (
-    0 => 'array<array-key, mixed>',
-  ),
-  'co\\fastcgi\\client\\exception::gettraceasstring' => 
-  array (
-    0 => 'string',
-  ),
-  'co\\fastcgi\\proxy::__construct' => 
-  array (
-    0 => 'void',
-    'url' => 'string',
-    'documentRoot=' => 'string',
-  ),
-  'co\\fastcgi\\proxy::getparam' => 
-  array (
-    0 => 'null|string',
-    'name' => 'string',
-  ),
-  'co\\fastcgi\\proxy::getparams' => 
-  array (
-    0 => 'array<array-key, mixed>',
-  ),
-  'co\\fastcgi\\proxy::pass' => 
-  array (
-    0 => 'void',
-    'userRequest' => 'Swoole\\FastCGI\\HttpRequest|Swoole\\Http\\Request',
-    'userResponse' => 'Swoole\\Http\\Response',
-  ),
-  'co\\fastcgi\\proxy::staticfilefiltrate' => 
-  array (
-    0 => 'bool',
-    'request' => 'Swoole\\FastCGI\\HttpRequest',
-    'userResponse' => 'Swoole\\Http\\Response',
-  ),
-  'co\\fastcgi\\proxy::translaterequest' => 
-  array (
-    0 => 'Swoole\\FastCGI\\HttpRequest',
-    'userRequest' => 'Swoole\\Http\\Request',
-  ),
-  'co\\fastcgi\\proxy::translateresponse' => 
-  array (
-    0 => 'void',
-    'response' => 'Swoole\\FastCGI\\HttpResponse',
-    'userResponse' => 'Swoole\\Http\\Response',
-  ),
-  'co\\fastcgi\\proxy::withaddedparams' => 
-  array (
-    0 => 'self',
-    'params' => 'array<array-key, mixed>',
-  ),
-  'co\\fastcgi\\proxy::withhttps' => 
-  array (
-    0 => 'self',
-    'https' => 'bool',
-  ),
-  'co\\fastcgi\\proxy::withindex' => 
-  array (
-    0 => 'self',
-    'index' => 'string',
-  ),
-  'co\\fastcgi\\proxy::withoutparam' => 
-  array (
-    0 => 'self',
-    'name' => 'string',
-  ),
-  'co\\fastcgi\\proxy::withparam' => 
-  array (
-    0 => 'self',
-    'name' => 'string',
-    'value' => 'string',
-  ),
-  'co\\fastcgi\\proxy::withparams' => 
-  array (
-    0 => 'self',
-    'params' => 'array<array-key, mixed>',
-  ),
-  'co\\fastcgi\\proxy::withstaticfilefilter' => 
-  array (
-    0 => 'self',
-    'filter' => 'callable|null',
-  ),
-  'co\\fastcgi\\proxy::withtimeout' => 
-  array (
-    0 => 'self',
-    'timeout' => 'float',
   ),
   'co\\go' => 
   array (
-    0 => 'mixed',
+    0 => 'false|int',
     'fn' => 'callable',
     '...args=' => 'mixed',
   ),
@@ -4672,7 +4552,8 @@ return array (
   'co\\http\\client::setdata' => 
   array (
     0 => 'bool',
-    'data' => 'array<array-key, mixed>|string',
+    'data' => 'mixed',
+    'length=' => 'int|null',
   ),
   'co\\http\\client::setdefer' => 
   array (
@@ -4744,6 +4625,11 @@ return array (
     'port=' => 'int',
     'ssl=' => 'bool',
     'reuse_port=' => 'bool',
+  ),
+  'co\\http\\server::flushhttp2queue' => 
+  array (
+    0 => 'void',
+    'conn' => 'Swoole\\Coroutine\\Socket',
   ),
   'co\\http\\server::handle' => 
   array (
@@ -4895,7 +4781,7 @@ return array (
   ),
   'co\\run' => 
   array (
-    0 => 'mixed',
+    0 => 'bool',
     'fn' => 'callable',
     '...args=' => 'mixed',
   ),
@@ -4937,6 +4823,11 @@ return array (
   array (
     0 => 'void',
     'fn' => 'callable',
+  ),
+  'co\\server::istransientaccepterror' => 
+  array (
+    0 => 'bool',
+    'errCode' => 'int',
   ),
   'co\\server::set' => 
   array (
@@ -5012,6 +4903,10 @@ return array (
     'port=' => 'int',
     'timeout=' => 'float',
   ),
+  'co\\socket::export' => 
+  array (
+    0 => 'mixed',
+  ),
   'co\\socket::getboundcid' => 
   array (
     0 => 'int',
@@ -5049,6 +4944,8 @@ return array (
   array (
     0 => 'false|string',
     'length=' => 'int',
+    'timeout=' => 'float',
+    'flags=' => 'int',
   ),
   'co\\socket::readvector' => 
   array (
@@ -5242,7 +5139,7 @@ return array (
   ),
   'co\\system::statvfs' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'path' => 'string',
   ),
   'co\\system::wait' => 
@@ -24095,7 +23992,7 @@ return array (
   ),
   'eventhttprequest::gethost' => 
   array (
-    0 => 'null|string',
+    0 => 'string',
   ),
   'eventhttprequest::getinputbuffer' => 
   array (
@@ -24119,7 +24016,7 @@ return array (
   ),
   'eventhttprequest::geturi' => 
   array (
-    0 => 'null|string',
+    0 => 'string',
   ),
   'eventhttprequest::removeheader' => 
   array (
@@ -31602,6 +31499,7 @@ return array (
   array (
     0 => 'false|int',
     'func' => 'callable',
+    '...params=' => 'mixed',
   ),
   'gopher_parsedir' => 
   array (
@@ -69057,6 +68955,11 @@ return array (
     0 => 'string',
     'value' => 'string',
   ),
+  'redis::_digest' => 
+  array (
+    0 => 'string',
+    'value' => 'mixed',
+  ),
   'redis::_pack' => 
   array (
     0 => 'string',
@@ -69137,6 +69040,22 @@ return array (
     'end=' => 'int',
     'bybit=' => 'bool',
   ),
+  'redis::bitrangeintarray' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    'key' => 'string',
+    'start' => 'int',
+    'end' => 'int',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
+  'redis::bless' => 
+  array (
+    0 => 'mixed',
+    'command' => 'string',
+    'key=' => 'int|null|string',
+    'directive=' => 'null|string',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'redis::blmove' => 
   array (
     0 => 'false|string',
@@ -69145,6 +69064,16 @@ return array (
     'wherefrom' => 'string',
     'whereto' => 'string',
     'timeout' => 'float',
+  ),
+  'redis::blmovem' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    'src' => 'string',
+    'dst' => 'string',
+    'wherefrom' => 'string',
+    'whereto' => 'string',
+    'timeout' => 'float',
+    'options=' => 'array<array-key, mixed>|null',
   ),
   'redis::blmpop' => 
   array (
@@ -69309,11 +69238,22 @@ return array (
     0 => 'int',
     'key' => 'array<array-key, string>',
   ),
+  'redis::delex' => 
+  array (
+    0 => 'false|int',
+    'key' => 'string',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'redis::delifeq' => 
   array (
     0 => 'false|int',
     'key' => 'string',
     'value' => 'mixed',
+  ),
+  'redis::digest' => 
+  array (
+    0 => 'false|string',
+    'key' => 'string',
   ),
   'redis::discard' => 
   array (
@@ -69442,6 +69382,15 @@ return array (
     0 => 'array<array-key, mixed>|bool|string',
     'operation' => 'string',
     '...args=' => 'mixed',
+  ),
+  'redis::gcra' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    'key' => 'string',
+    'maxBurst' => 'int',
+    'requestsPerPeriod' => 'int',
+    'period' => 'int',
+    'tokens=' => 'int',
   ),
   'redis::geoadd' => 
   array (
@@ -69681,6 +69630,14 @@ return array (
     'key' => 'string',
     'member' => 'string',
   ),
+  'redis::himport' => 
+  array (
+    0 => 'bool|int',
+    'op' => 'string',
+    'hash=' => 'null|string',
+    'fieldset=' => 'null|string',
+    'fields=' => 'array<array-key, mixed>',
+  ),
   'redis::hincrby' => 
   array (
     0 => 'int',
@@ -69820,6 +69777,13 @@ return array (
     'key' => 'string',
     'value' => 'float',
   ),
+  'redis::increx' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    'key' => 'string',
+    'value=' => 'float|int|null',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'redis::info' => 
   array (
     0 => 'array<array-key, mixed>',
@@ -69871,6 +69835,15 @@ return array (
     'dst' => 'string',
     'wherefrom' => 'string',
     'whereto' => 'string',
+  ),
+  'redis::lmovem' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    'src' => 'string',
+    'dst' => 'string',
+    'wherefrom' => 'string',
+    'whereto' => 'string',
+    'options=' => 'array<array-key, mixed>|null',
   ),
   'redis::lmpop' => 
   array (
@@ -69959,6 +69932,12 @@ return array (
   array (
     0 => 'bool',
     'key_values' => 'array<array-key, mixed>',
+  ),
+  'redis::msetex' => 
+  array (
+    0 => 'false|int',
+    'key_vals' => 'array<array-key, mixed>',
+    'expiry=' => 'array<array-key, mixed>|float|int|null',
   ),
   'redis::msetnx' => 
   array (
@@ -70104,6 +70083,10 @@ return array (
     'command' => 'string',
     '...args=' => 'mixed',
   ),
+  'redis::reconnect' => 
+  array (
+    0 => 'bool',
+  ),
   'redis::rename' => 
   array (
     0 => 'bool',
@@ -70207,6 +70190,12 @@ return array (
     0 => 'array<array-key, mixed>',
     'key' => 'string',
     '...other_keys=' => 'string',
+  ),
+  'redis::sdiffcard' => 
+  array (
+    0 => 'false|int',
+    'keys' => 'array<array-key, mixed>',
+    'options=' => 'array<array-key, mixed>|null',
   ),
   'redis::sdiffstore' => 
   array (
@@ -70444,6 +70433,12 @@ return array (
     'key' => 'string',
     '...other_keys=' => 'string',
   ),
+  'redis::sunioncard' => 
+  array (
+    0 => 'false|int',
+    'keys' => 'array<array-key, mixed>',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'redis::sunionstore' => 
   array (
     0 => 'int',
@@ -70612,6 +70607,14 @@ return array (
     'group' => 'string',
     'ids' => 'array<array-key, mixed>',
   ),
+  'redis::xackdel' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    'key' => 'string',
+    'group' => 'string',
+    'ids' => 'array<array-key, mixed>',
+    'mode=' => 'null|string',
+  ),
   'redis::xadd' => 
   array (
     0 => 'false|string',
@@ -70648,6 +70651,13 @@ return array (
     0 => 'false|int',
     'key' => 'string',
     'ids' => 'array<array-key, mixed>',
+  ),
+  'redis::xdelex' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    'key' => 'string',
+    'ids' => 'array<array-key, mixed>',
+    'mode=' => 'null|string',
   ),
   'redis::xgroup' => 
   array (
@@ -71138,6 +71148,26 @@ return array (
     'pattern=' => 'null|string',
     'count=' => 'int',
   ),
+  'redisblessscaniterator::current' => 
+  array (
+    0 => 'mixed',
+  ),
+  'redisblessscaniterator::key' => 
+  array (
+    0 => 'mixed',
+  ),
+  'redisblessscaniterator::next' => 
+  array (
+    0 => 'void',
+  ),
+  'redisblessscaniterator::rewind' => 
+  array (
+    0 => 'void',
+  ),
+  'redisblessscaniterator::valid' => 
+  array (
+    0 => 'bool',
+  ),
   'rediscluster::__construct' => 
   array (
     0 => 'void',
@@ -71153,6 +71183,11 @@ return array (
   array (
     0 => 'string',
     'value' => 'string',
+  ),
+  'rediscluster::_digest' => 
+  array (
+    0 => 'string',
+    'value' => 'mixed',
   ),
   'rediscluster::_masters' => 
   array (
@@ -71240,6 +71275,23 @@ return array (
     'end=' => 'int',
     'bybit=' => 'bool',
   ),
+  'rediscluster::bitrangeintarray' => 
+  array (
+    0 => 'RedisCluster|array<array-key, mixed>|false',
+    'key' => 'string',
+    'start' => 'int',
+    'end' => 'int',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
+  'rediscluster::bless' => 
+  array (
+    0 => 'mixed',
+    'command' => 'string',
+    'key=' => 'int|null|string',
+    'directive=' => 'null|string',
+    'options=' => 'array<array-key, mixed>|null',
+    'key_or_address=' => 'array<array-key, mixed>|null|string',
+  ),
   'rediscluster::blmove' => 
   array (
     0 => 'false|string',
@@ -71248,6 +71300,16 @@ return array (
     'wherefrom' => 'string',
     'whereto' => 'string',
     'timeout' => 'float',
+  ),
+  'rediscluster::blmovem' => 
+  array (
+    0 => 'RedisCluster|array<array-key, mixed>|false',
+    'src' => 'string',
+    'dst' => 'string',
+    'wherefrom' => 'string',
+    'whereto' => 'string',
+    'timeout' => 'float',
+    'options=' => 'array<array-key, mixed>|null',
   ),
   'rediscluster::blmpop' => 
   array (
@@ -71379,11 +71441,22 @@ return array (
     0 => 'int',
     'key' => 'array<array-key, string>',
   ),
+  'rediscluster::delex' => 
+  array (
+    0 => 'RedisCluster|false|int',
+    'key' => 'string',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'rediscluster::delifeq' => 
   array (
     0 => 'RedisCluster|false|int',
     'key' => 'string',
     'value' => 'mixed',
+  ),
+  'rediscluster::digest' => 
+  array (
+    0 => 'RedisCluster|false|string',
+    'key' => 'string',
   ),
   'rediscluster::discard' => 
   array (
@@ -71483,6 +71556,15 @@ return array (
     0 => 'bool',
     'key_or_address' => 'array{0: string, 1: int}|string',
     'async=' => 'bool',
+  ),
+  'rediscluster::gcra' => 
+  array (
+    0 => 'RedisCluster|array<array-key, mixed>|false',
+    'key' => 'string',
+    'maxBurst' => 'int',
+    'requestsPerPeriod' => 'int',
+    'period' => 'int',
+    'tokens=' => 'int',
   ),
   'rediscluster::geoadd' => 
   array (
@@ -71694,6 +71776,14 @@ return array (
     'key' => 'string',
     'member' => 'string',
   ),
+  'rediscluster::himport' => 
+  array (
+    0 => 'RedisCluster|bool|int',
+    'op' => 'string',
+    'hash' => 'string',
+    'fieldset=' => 'null|string',
+    'fields=' => 'array<array-key, mixed>',
+  ),
   'rediscluster::hincrby' => 
   array (
     0 => 'int',
@@ -71834,6 +71924,13 @@ return array (
     'key' => 'string',
     'value' => 'float',
   ),
+  'rediscluster::increx' => 
+  array (
+    0 => 'RedisCluster|array<array-key, mixed>|false',
+    'key' => 'string',
+    'value=' => 'float|int|null',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'rediscluster::info' => 
   array (
     0 => 'array<array-key, mixed>',
@@ -71889,6 +71986,15 @@ return array (
     'dst' => 'string',
     'wherefrom' => 'string',
     'whereto' => 'string',
+  ),
+  'rediscluster::lmovem' => 
+  array (
+    0 => 'RedisCluster|array<array-key, mixed>|false',
+    'src' => 'string',
+    'dst' => 'string',
+    'wherefrom' => 'string',
+    'whereto' => 'string',
+    'options=' => 'array<array-key, mixed>|null',
   ),
   'rediscluster::lmpop' => 
   array (
@@ -71960,6 +72066,12 @@ return array (
   array (
     0 => 'bool',
     'key_values' => 'array<array-key, mixed>',
+  ),
+  'rediscluster::msetex' => 
+  array (
+    0 => 'RedisCluster|false|int',
+    'key_vals' => 'array<array-key, mixed>',
+    'expiry=' => 'array<array-key, mixed>|float|int|null',
   ),
   'rediscluster::msetnx' => 
   array (
@@ -72072,6 +72184,10 @@ return array (
     'command' => 'string',
     '...args=' => 'mixed',
   ),
+  'rediscluster::reconnect' => 
+  array (
+    0 => 'bool',
+  ),
   'rediscluster::rename' => 
   array (
     0 => 'bool',
@@ -72163,6 +72279,12 @@ return array (
     0 => 'list<string>',
     'key' => 'string',
     '...other_keys=' => 'string',
+  ),
+  'rediscluster::sdiffcard' => 
+  array (
+    0 => 'RedisCluster|false|int',
+    'keys' => 'array<array-key, mixed>',
+    'options=' => 'array<array-key, mixed>|null',
   ),
   'rediscluster::sdiffstore' => 
   array (
@@ -72321,6 +72443,12 @@ return array (
     0 => 'list<string>',
     'keys' => 'array<array-key, string>',
   ),
+  'rediscluster::sunioncard' => 
+  array (
+    0 => 'RedisCluster|false|int',
+    'keys' => 'array<array-key, mixed>',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'rediscluster::sunionstore' => 
   array (
     0 => 'int',
@@ -72448,6 +72576,13 @@ return array (
     'member' => 'mixed',
     'options=' => 'array<array-key, mixed>|null',
   ),
+  'rediscluster::wait' => 
+  array (
+    0 => 'RedisCluster|false|int',
+    'key_or_address' => 'array<array-key, mixed>|string',
+    'numreplicas' => 'int',
+    'timeout' => 'int',
+  ),
   'rediscluster::waitaof' => 
   array (
     0 => 'RedisCluster|array<array-key, mixed>|false',
@@ -72468,6 +72603,14 @@ return array (
     'key' => 'string',
     'group' => 'string',
     'ids' => 'array<array-key, mixed>',
+  ),
+  'rediscluster::xackdel' => 
+  array (
+    0 => 'RedisCluster|array<array-key, mixed>|false',
+    'key' => 'string',
+    'group' => 'string',
+    'ids' => 'array<array-key, mixed>',
+    'mode=' => 'null|string',
   ),
   'rediscluster::xadd' => 
   array (
@@ -72504,6 +72647,13 @@ return array (
     0 => 'RedisCluster|false|int',
     'key' => 'string',
     'ids' => 'array<array-key, mixed>',
+  ),
+  'rediscluster::xdelex' => 
+  array (
+    0 => 'RedisCluster|array<array-key, mixed>|false',
+    'key' => 'string',
+    'ids' => 'array<array-key, mixed>',
+    'mode=' => 'null|string',
   ),
   'rediscluster::xgroup' => 
   array (
@@ -85095,7 +85245,7 @@ return array (
   ),
   'sqlite3result::columnname' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
     'column' => 'int',
   ),
   'sqlite3result::columntype' => 
@@ -85932,7 +86082,7 @@ return array (
     0 => 'false|resource',
     'session' => 'resource',
     'command' => 'string',
-    'pty=' => 'bool',
+    'pty=' => 'null|string',
     'env=' => 'array<array-key, mixed>|null',
     'width=' => 'int',
     'height=' => 'int',
@@ -85952,8 +86102,8 @@ return array (
   ),
   'ssh2_forward_accept' => 
   array (
-    0 => 'false|resource',
-    'listener' => 'resource',
+    0 => 'mixed',
+    'listener' => 'mixed',
     '&host=' => 'null|string',
     '&port=' => 'int|null',
   ),
@@ -85964,6 +86114,23 @@ return array (
     'port' => 'int',
     'host=' => 'string',
     'max_connections=' => 'int',
+  ),
+  'ssh2_hostkey' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    'session' => 'mixed',
+  ),
+  'ssh2_keepalive_config' => 
+  array (
+    0 => 'void',
+    'session' => 'mixed',
+    'want_reply' => 'bool',
+    'interval' => 'int',
+  ),
+  'ssh2_keepalive_send' => 
+  array (
+    0 => 'false|int',
+    'session' => 'mixed',
   ),
   'ssh2_methods_negotiated' => 
   array (
@@ -86021,6 +86188,19 @@ return array (
   array (
     0 => 'bool',
     'channel' => 'mixed',
+  ),
+  'ssh2_send_signal' => 
+  array (
+    0 => 'bool',
+    'channel' => 'mixed',
+    'signal' => 'string',
+  ),
+  'ssh2_set_timeout' => 
+  array (
+    0 => 'void',
+    'session' => 'mixed',
+    'seconds' => 'int',
+    'microseconds=' => 'int',
   ),
   'ssh2_sftp' => 
   array (
@@ -89509,7 +89689,7 @@ return array (
   ),
   'swoole\\arrayobject::key' => 
   array (
-    0 => 'mixed',
+    0 => 'int|null|string',
   ),
   'swoole\\arrayobject::keys' => 
   array (
@@ -89544,7 +89724,7 @@ return array (
   array (
     0 => 'static',
     'fn' => 'callable',
-    '...args=' => 'mixed',
+    '...args=' => 'array<array-key, mixed>',
   ),
   'swoole\\arrayobject::natcasesort' => 
   array (
@@ -89556,11 +89736,11 @@ return array (
   ),
   'swoole\\arrayobject::next' => 
   array (
-    0 => 'mixed',
+    0 => 'void',
   ),
   'swoole\\arrayobject::offsetexists' => 
   array (
-    0 => 'mixed',
+    0 => 'bool',
     'key' => 'mixed',
   ),
   'swoole\\arrayobject::offsetget' => 
@@ -89634,7 +89814,7 @@ return array (
   ),
   'swoole\\arrayobject::rewind' => 
   array (
-    0 => 'mixed',
+    0 => 'void',
   ),
   'swoole\\arrayobject::rsort' => 
   array (
@@ -89700,6 +89880,7 @@ return array (
   array (
     0 => 'self',
     'string' => 'Stringable|Swoole\\StringObject|string',
+    'allowed_classes=' => 'array<array-key, mixed>|bool',
   ),
   'swoole\\arrayobject::usort' => 
   array (
@@ -90134,10 +90315,26 @@ return array (
     'constructor' => 'callable',
     'size=' => 'int',
     'proxy=' => 'null|string',
+    'destructor=' => 'callable|null',
+  ),
+  'swoole\\connectionpool::assertcanreturn' => 
+  array (
+    0 => 'void',
+    'connection' => 'mixed',
   ),
   'swoole\\connectionpool::close' => 
   array (
     0 => 'void',
+  ),
+  'swoole\\connectionpool::discard' => 
+  array (
+    0 => 'void',
+    'connection' => 'object',
+  ),
+  'swoole\\connectionpool::dispose' => 
+  array (
+    0 => 'void',
+    'connection' => 'object',
   ),
   'swoole\\connectionpool::fill' => 
   array (
@@ -90157,6 +90354,12 @@ return array (
     0 => 'void',
     'connection' => 'mixed',
   ),
+  'swoole\\connectionpool::withconnection' => 
+  array (
+    0 => 'mixed',
+    'callback' => 'callable',
+    'timeout=' => 'float',
+  ),
   'swoole\\coroutine::call_user_func' => 
   array (
     0 => 'mixed',
@@ -90175,6 +90378,7 @@ return array (
     0 => 'bool',
     'cid' => 'int',
     'throw_exception=' => 'bool',
+    'reason=' => 'mixed',
   ),
   'swoole\\coroutine::cli_wait' => 
   array (
@@ -90330,7 +90534,7 @@ return array (
   ),
   'swoole\\coroutine::statvfs' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'path' => 'string',
   ),
   'swoole\\coroutine::suspend' => 
@@ -90391,6 +90595,7 @@ return array (
     0 => 'array<array-key, mixed>',
     'tasks' => 'array<array-key, mixed>',
     'timeout=' => 'float',
+    '&completed=' => 'mixed',
   ),
   'swoole\\coroutine\\canceledexception::__construct' => 
   array (
@@ -90426,6 +90631,10 @@ return array (
   'swoole\\coroutine\\canceledexception::getprevious' => 
   array (
     0 => 'Throwable|null',
+  ),
+  'swoole\\coroutine\\canceledexception::getreason' => 
+  array (
+    0 => 'mixed',
   ),
   'swoole\\coroutine\\canceledexception::gettrace' => 
   array (
@@ -90726,169 +90935,16 @@ return array (
   ),
   'swoole\\coroutine\\deadlock_check' => 
   array (
-    0 => 'mixed',
+    0 => 'void',
   ),
   'swoole\\coroutine\\defer' => 
   array (
-    0 => 'mixed',
+    0 => 'void',
     'fn' => 'callable',
-  ),
-  'swoole\\coroutine\\fastcgi\\client::__construct' => 
-  array (
-    0 => 'void',
-    'host' => 'string',
-    'port=' => 'int',
-    'ssl=' => 'bool',
-  ),
-  'swoole\\coroutine\\fastcgi\\client::call' => 
-  array (
-    0 => 'string',
-    'url' => 'string',
-    'path' => 'string',
-    'data=' => 'mixed',
-    'timeout=' => 'float',
-  ),
-  'swoole\\coroutine\\fastcgi\\client::execute' => 
-  array (
-    0 => 'Swoole\\FastCGI\\Response',
-    'request' => 'Swoole\\FastCGI\\Request',
-    'timeout=' => 'float',
-  ),
-  'swoole\\coroutine\\fastcgi\\client::ioexception' => 
-  array (
-    0 => 'void',
-    'errno=' => 'int|null',
-  ),
-  'swoole\\coroutine\\fastcgi\\client::parseurl' => 
-  array (
-    0 => 'array<array-key, mixed>',
-    'url' => 'string',
-  ),
-  'swoole\\coroutine\\fastcgi\\client\\exception::__construct' => 
-  array (
-    0 => 'void',
-    'message=' => 'string',
-    'code=' => 'int',
-    'previous=' => 'Throwable|null',
-  ),
-  'swoole\\coroutine\\fastcgi\\client\\exception::__tostring' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\coroutine\\fastcgi\\client\\exception::__wakeup' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\coroutine\\fastcgi\\client\\exception::getcode' => 
-  array (
-    0 => 'mixed',
-  ),
-  'swoole\\coroutine\\fastcgi\\client\\exception::getfile' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\coroutine\\fastcgi\\client\\exception::getline' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\coroutine\\fastcgi\\client\\exception::getmessage' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\coroutine\\fastcgi\\client\\exception::getprevious' => 
-  array (
-    0 => 'Throwable|null',
-  ),
-  'swoole\\coroutine\\fastcgi\\client\\exception::gettrace' => 
-  array (
-    0 => 'array<array-key, mixed>',
-  ),
-  'swoole\\coroutine\\fastcgi\\client\\exception::gettraceasstring' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\coroutine\\fastcgi\\proxy::__construct' => 
-  array (
-    0 => 'void',
-    'url' => 'string',
-    'documentRoot=' => 'string',
-  ),
-  'swoole\\coroutine\\fastcgi\\proxy::getparam' => 
-  array (
-    0 => 'null|string',
-    'name' => 'string',
-  ),
-  'swoole\\coroutine\\fastcgi\\proxy::getparams' => 
-  array (
-    0 => 'array<array-key, mixed>',
-  ),
-  'swoole\\coroutine\\fastcgi\\proxy::pass' => 
-  array (
-    0 => 'void',
-    'userRequest' => 'Swoole\\FastCGI\\HttpRequest|Swoole\\Http\\Request',
-    'userResponse' => 'Swoole\\Http\\Response',
-  ),
-  'swoole\\coroutine\\fastcgi\\proxy::staticfilefiltrate' => 
-  array (
-    0 => 'bool',
-    'request' => 'Swoole\\FastCGI\\HttpRequest',
-    'userResponse' => 'Swoole\\Http\\Response',
-  ),
-  'swoole\\coroutine\\fastcgi\\proxy::translaterequest' => 
-  array (
-    0 => 'Swoole\\FastCGI\\HttpRequest',
-    'userRequest' => 'Swoole\\Http\\Request',
-  ),
-  'swoole\\coroutine\\fastcgi\\proxy::translateresponse' => 
-  array (
-    0 => 'void',
-    'response' => 'Swoole\\FastCGI\\HttpResponse',
-    'userResponse' => 'Swoole\\Http\\Response',
-  ),
-  'swoole\\coroutine\\fastcgi\\proxy::withaddedparams' => 
-  array (
-    0 => 'self',
-    'params' => 'array<array-key, mixed>',
-  ),
-  'swoole\\coroutine\\fastcgi\\proxy::withhttps' => 
-  array (
-    0 => 'self',
-    'https' => 'bool',
-  ),
-  'swoole\\coroutine\\fastcgi\\proxy::withindex' => 
-  array (
-    0 => 'self',
-    'index' => 'string',
-  ),
-  'swoole\\coroutine\\fastcgi\\proxy::withoutparam' => 
-  array (
-    0 => 'self',
-    'name' => 'string',
-  ),
-  'swoole\\coroutine\\fastcgi\\proxy::withparam' => 
-  array (
-    0 => 'self',
-    'name' => 'string',
-    'value' => 'string',
-  ),
-  'swoole\\coroutine\\fastcgi\\proxy::withparams' => 
-  array (
-    0 => 'self',
-    'params' => 'array<array-key, mixed>',
-  ),
-  'swoole\\coroutine\\fastcgi\\proxy::withstaticfilefilter' => 
-  array (
-    0 => 'self',
-    'filter' => 'callable|null',
-  ),
-  'swoole\\coroutine\\fastcgi\\proxy::withtimeout' => 
-  array (
-    0 => 'self',
-    'timeout' => 'float',
   ),
   'swoole\\coroutine\\go' => 
   array (
-    0 => 'mixed',
+    0 => 'false|int',
     'fn' => 'callable',
     '...args=' => 'mixed',
   ),
@@ -91254,6 +91310,7 @@ return array (
   array (
     0 => 'bool',
     'data' => 'array<array-key, mixed>|string',
+    'length=' => 'int|null',
   ),
   'swoole\\coroutine\\http\\client::setdefer' => 
   array (
@@ -91325,6 +91382,13 @@ return array (
     'statusCode' => 'int',
     'headers' => 'array<array-key, mixed>|null',
     'cookies' => 'array<array-key, mixed>|null',
+  ),
+  'swoole\\coroutine\\http\\clientproxy::fromheaders' => 
+  array (
+    0 => 'self',
+    'body' => 'string',
+    'lines' => 'array<array-key, mixed>',
+    'defaultStatus=' => 'int',
   ),
   'swoole\\coroutine\\http\\clientproxy::getbody' => 
   array (
@@ -91406,6 +91470,11 @@ return array (
     'port=' => 'int',
     'ssl=' => 'bool',
     'reuse_port=' => 'bool',
+  ),
+  'swoole\\coroutine\\http\\server::flushhttp2queue' => 
+  array (
+    0 => 'void',
+    'conn' => 'Swoole\\Coroutine\\Socket',
   ),
   'swoole\\coroutine\\http\\server::handle' => 
   array (
@@ -91575,6 +91644,7 @@ return array (
     'list' => 'array<array-key, mixed>',
     'fn' => 'callable',
     'timeout=' => 'float',
+    '&completed=' => 'mixed',
   ),
   'swoole\\coroutine\\parallel' => 
   array (
@@ -91584,7 +91654,7 @@ return array (
   ),
   'swoole\\coroutine\\run' => 
   array (
-    0 => 'mixed',
+    0 => 'bool',
     'fn' => 'callable',
     '...args=' => 'mixed',
   ),
@@ -91626,6 +91696,11 @@ return array (
   array (
     0 => 'void',
     'fn' => 'callable',
+  ),
+  'swoole\\coroutine\\server::istransientaccepterror' => 
+  array (
+    0 => 'bool',
+    'errCode' => 'int',
   ),
   'swoole\\coroutine\\server::set' => 
   array (
@@ -91701,6 +91776,10 @@ return array (
     'port=' => 'int',
     'timeout=' => 'float',
   ),
+  'swoole\\coroutine\\socket::export' => 
+  array (
+    0 => 'mixed',
+  ),
   'swoole\\coroutine\\socket::getboundcid' => 
   array (
     0 => 'int',
@@ -91738,6 +91817,8 @@ return array (
   array (
     0 => 'false|string',
     'length=' => 'int',
+    'timeout=' => 'float',
+    'flags=' => 'int',
   ),
   'swoole\\coroutine\\socket::readvector' => 
   array (
@@ -91931,7 +92012,7 @@ return array (
   ),
   'swoole\\coroutine\\system::statvfs' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'path' => 'string',
   ),
   'swoole\\coroutine\\system::wait' => 
@@ -92083,6 +92164,12 @@ return array (
   array (
     0 => 'string',
   ),
+  'swoole\\curl\\handler::checkprotocol' => 
+  array (
+    0 => 'bool',
+    'scheme' => 'string',
+    'redirect=' => 'bool',
+  ),
   'swoole\\curl\\handler::close' => 
   array (
     0 => 'void',
@@ -92102,24 +92189,42 @@ return array (
   ),
   'swoole\\curl\\handler::exec' => 
   array (
-    0 => 'mixed',
+    0 => 'bool|string',
   ),
   'swoole\\curl\\handler::execute' => 
   array (
-    0 => 'mixed',
+    0 => 'bool|string',
+    '&callbackUpload' => 'mixed',
+  ),
+  'swoole\\curl\\handler::executerequest' => 
+  array (
+    0 => 'bool',
+    'client' => 'Swoole\\Coroutine\\Http\\Client',
+    'deadline' => 'float|null',
+    '&timedOut' => 'bool',
   ),
   'swoole\\curl\\handler::getcontent' => 
   array (
-    0 => 'mixed',
+    0 => 'null|string',
   ),
   'swoole\\curl\\handler::getinfo' => 
   array (
     0 => 'mixed',
+    'opt=' => 'int|null',
+  ),
+  'swoole\\curl\\handler::getorigin' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'urlInfo' => 'array<array-key, mixed>',
   ),
   'swoole\\curl\\handler::getredirecturl' => 
   array (
     0 => 'array<array-key, mixed>',
     'location' => 'string',
+  ),
+  'swoole\\curl\\handler::getrequestheaders' => 
+  array (
+    0 => 'array<array-key, mixed>',
   ),
   'swoole\\curl\\handler::geturl' => 
   array (
@@ -92135,20 +92240,40 @@ return array (
     0 => 'bool',
     'proxyIp' => 'null|string',
     'proxyPort' => 'int|null',
+    'deadline' => 'float|null',
   ),
   'swoole\\curl\\handler::isavailable' => 
   array (
     0 => 'bool',
   ),
+  'swoole\\curl\\handler::readcallbackupload' => 
+  array (
+    0 => 'int|null',
+    'stream' => 'mixed',
+    'size' => 'int',
+    'deadline' => 'float|null',
+    'timeBegin' => 'float',
+  ),
+  'swoole\\curl\\handler::remainingtimeout' => 
+  array (
+    0 => 'float',
+    'deadline' => 'float|null',
+    'timeout=' => 'float',
+  ),
+  'swoole\\curl\\handler::removedotsegments' => 
+  array (
+    0 => 'string',
+    'path' => 'string',
+  ),
   'swoole\\curl\\handler::reset' => 
   array (
-    0 => 'mixed',
+    0 => 'bool',
   ),
   'swoole\\curl\\handler::seterror' => 
   array (
     0 => 'void',
-    'code' => 'mixed',
-    'msg=' => 'mixed',
+    'code' => 'int',
+    'msg=' => 'string',
   ),
   'swoole\\curl\\handler::setheader' => 
   array (
@@ -92173,6 +92298,11 @@ return array (
     0 => 'void',
     'port' => 'int',
   ),
+  'swoole\\curl\\handler::settimeouterror' => 
+  array (
+    0 => 'bool',
+    'timeBegin' => 'float',
+  ),
   'swoole\\curl\\handler::seturl' => 
   array (
     0 => 'bool',
@@ -92189,10 +92319,35 @@ return array (
     0 => 'string',
     'parsedUrl' => 'array<array-key, mixed>',
   ),
+  'swoole\\curl\\handler::updateresponseinfo' => 
+  array (
+    0 => 'void',
+    'client' => 'Swoole\\Coroutine\\Http\\Client',
+    'timeBegin' => 'float',
+  ),
+  'swoole\\curl\\handler::usenextaddress' => 
+  array (
+    0 => 'Swoole\\Coroutine\\Http\\Client',
+    'client' => 'Swoole\\Coroutine\\Http\\Client',
+    'connectTimeout=' => 'float|null',
+    'bodyLength=' => 'int|null',
+  ),
+  'swoole\\database\\detectslostconnections::causedbyerrorinfo' => 
+  array (
+    0 => 'bool',
+    'info' => 'array<array-key, mixed>',
+  ),
   'swoole\\database\\detectslostconnections::causedbylostconnection' => 
   array (
     0 => 'bool',
     'e' => 'Throwable',
+  ),
+  'swoole\\database\\detectslostconnections::matches' => 
+  array (
+    0 => 'bool',
+    'message' => 'string',
+    'state' => 'string',
+    'driverError' => 'int',
   ),
   'swoole\\database\\mysqliconfig::getcharset' => 
   array (
@@ -92217,6 +92372,10 @@ return array (
   'swoole\\database\\mysqliconfig::getport' => 
   array (
     0 => 'int',
+  ),
+  'swoole\\database\\mysqliconfig::getretryonlostconnection' => 
+  array (
+    0 => 'bool',
   ),
   'swoole\\database\\mysqliconfig::getunixsocket' => 
   array (
@@ -92255,6 +92414,11 @@ return array (
   array (
     0 => 'self',
     'port' => 'int',
+  ),
+  'swoole\\database\\mysqliconfig::withretryonlostconnection' => 
+  array (
+    0 => 'self',
+    'retry' => 'bool',
   ),
   'swoole\\database\\mysqliconfig::withunixsocket' => 
   array (
@@ -92315,9 +92479,24 @@ return array (
     'config' => 'Swoole\\Database\\MysqliConfig',
     'size=' => 'int',
   ),
+  'swoole\\database\\mysqlipool::assertcanreturn' => 
+  array (
+    0 => 'void',
+    'connection' => 'mixed',
+  ),
+  'swoole\\database\\mysqlipool::clean' => 
+  array (
+    0 => 'bool',
+    'connection' => 'Swoole\\Database\\MysqliProxy',
+  ),
   'swoole\\database\\mysqlipool::close' => 
   array (
     0 => 'void',
+  ),
+  'swoole\\database\\mysqlipool::discard' => 
+  array (
+    0 => 'void',
+    'connection' => 'object',
   ),
   'swoole\\database\\mysqlipool::fill' => 
   array (
@@ -92336,6 +92515,12 @@ return array (
   array (
     0 => 'void',
     'connection' => 'mixed',
+  ),
+  'swoole\\database\\mysqlipool::withconnection' => 
+  array (
+    0 => 'mixed',
+    'callback' => 'callable',
+    'timeout=' => 'float',
   ),
   'swoole\\database\\mysqliproxy::__call' => 
   array (
@@ -92369,7 +92554,7 @@ return array (
   'swoole\\database\\mysqliproxy::__isset' => 
   array (
     0 => 'mixed',
-    'name' => 'mixed',
+    'name' => 'string',
   ),
   'swoole\\database\\mysqliproxy::__set' => 
   array (
@@ -92385,7 +92570,7 @@ return array (
   'swoole\\database\\mysqliproxy::change_user' => 
   array (
     0 => 'bool',
-    'user' => 'string',
+    'username' => 'string',
     'password' => 'string',
     'database' => 'null|string',
   ),
@@ -92397,6 +92582,14 @@ return array (
   array (
     0 => 'bool',
   ),
+  'swoole\\database\\mysqliproxy::islost' => 
+  array (
+    0 => 'bool',
+  ),
+  'swoole\\database\\mysqliproxy::markaslost' => 
+  array (
+    0 => 'void',
+  ),
   'swoole\\database\\mysqliproxy::options' => 
   array (
     0 => 'bool',
@@ -92406,6 +92599,11 @@ return array (
   'swoole\\database\\mysqliproxy::reconnect' => 
   array (
     0 => 'void',
+  ),
+  'swoole\\database\\mysqliproxy::rememberautocommit' => 
+  array (
+    0 => 'void',
+    'enable' => 'bool',
   ),
   'swoole\\database\\mysqliproxy::reset' => 
   array (
@@ -92421,6 +92619,15 @@ return array (
     0 => 'bool',
     'option' => 'int',
     'value' => 'mixed',
+  ),
+  'swoole\\database\\mysqliproxy::setretryonlostconnection' => 
+  array (
+    0 => 'void',
+    'retry' => 'bool',
+  ),
+  'swoole\\database\\mysqliproxy::shouldretryonlostconnection' => 
+  array (
+    0 => 'bool',
   ),
   'swoole\\database\\mysqlistatementproxy::__call' => 
   array (
@@ -92456,7 +92663,7 @@ return array (
   'swoole\\database\\mysqlistatementproxy::__isset' => 
   array (
     0 => 'mixed',
-    'name' => 'mixed',
+    'name' => 'string',
   ),
   'swoole\\database\\mysqlistatementproxy::__set' => 
   array (
@@ -92472,19 +92679,23 @@ return array (
   'swoole\\database\\mysqlistatementproxy::attr_set' => 
   array (
     0 => 'bool',
-    'attr' => 'mixed',
-    'mode' => 'mixed',
+    'attribute' => 'int',
+    'value' => 'int',
   ),
   'swoole\\database\\mysqlistatementproxy::bind_param' => 
   array (
     0 => 'bool',
-    'types' => 'mixed',
-    '&...arguments=' => 'mixed',
+    'types' => 'string',
+    '&...vars=' => 'mixed',
   ),
   'swoole\\database\\mysqlistatementproxy::bind_result' => 
   array (
     0 => 'bool',
-    '&...arguments=' => 'mixed',
+    '&...vars=' => 'mixed',
+  ),
+  'swoole\\database\\mysqlistatementproxy::reprepare' => 
+  array (
+    0 => 'void',
   ),
   'swoole\\database\\objectproxy::__call' => 
   array (
@@ -92518,7 +92729,7 @@ return array (
   'swoole\\database\\objectproxy::__isset' => 
   array (
     0 => 'mixed',
-    'name' => 'mixed',
+    'name' => 'string',
   ),
   'swoole\\database\\objectproxy::__set' => 
   array (
@@ -92562,6 +92773,10 @@ return array (
   'swoole\\database\\pdoconfig::getport' => 
   array (
     0 => 'int',
+  ),
+  'swoole\\database\\pdoconfig::getretryonlostconnection' => 
+  array (
+    0 => 'bool',
   ),
   'swoole\\database\\pdoconfig::getunixsocket' => 
   array (
@@ -92610,6 +92825,11 @@ return array (
     0 => 'self',
     'port' => 'int',
   ),
+  'swoole\\database\\pdoconfig::withretryonlostconnection' => 
+  array (
+    0 => 'self',
+    'retry' => 'bool',
+  ),
   'swoole\\database\\pdoconfig::withunixsocket' => 
   array (
     0 => 'self',
@@ -92626,6 +92846,16 @@ return array (
     'config' => 'Swoole\\Database\\PDOConfig',
     'size=' => 'int',
   ),
+  'swoole\\database\\pdopool::assertcanreturn' => 
+  array (
+    0 => 'void',
+    'connection' => 'mixed',
+  ),
+  'swoole\\database\\pdopool::clean' => 
+  array (
+    0 => 'bool',
+    'connection' => 'Swoole\\Database\\PDOProxy',
+  ),
   'swoole\\database\\pdopool::close' => 
   array (
     0 => 'void',
@@ -92634,6 +92864,11 @@ return array (
   array (
     0 => 'string',
     'driver' => 'string',
+  ),
+  'swoole\\database\\pdopool::discard' => 
+  array (
+    0 => 'void',
+    'connection' => 'object',
   ),
   'swoole\\database\\pdopool::fill' => 
   array (
@@ -92652,6 +92887,12 @@ return array (
   array (
     0 => 'void',
     'connection' => 'mixed',
+  ),
+  'swoole\\database\\pdopool::withconnection' => 
+  array (
+    0 => 'mixed',
+    'callback' => 'callable',
+    'timeout=' => 'float',
   ),
   'swoole\\database\\pdoproxy::__call' => 
   array (
@@ -92685,7 +92926,7 @@ return array (
   'swoole\\database\\pdoproxy::__isset' => 
   array (
     0 => 'mixed',
-    'name' => 'mixed',
+    'name' => 'string',
   ),
   'swoole\\database\\pdoproxy::__set' => 
   array (
@@ -92697,6 +92938,11 @@ return array (
   array (
     0 => 'void',
     'name' => 'string',
+  ),
+  'swoole\\database\\pdoproxy::errorinfoislostconnection' => 
+  array (
+    0 => 'bool',
+    'info' => 'array<array-key, mixed>',
   ),
   'swoole\\database\\pdoproxy::getround' => 
   array (
@@ -92736,6 +92982,15 @@ return array (
     'attribute' => 'int',
     'value' => 'mixed',
   ),
+  'swoole\\database\\pdoproxy::setretryonlostconnection' => 
+  array (
+    0 => 'void',
+    'retry' => 'bool',
+  ),
+  'swoole\\database\\pdoproxy::shouldretryonlostconnection' => 
+  array (
+    0 => 'bool',
+  ),
   'swoole\\database\\pdostatementproxy::__call' => 
   array (
     0 => 'mixed',
@@ -92769,7 +93024,7 @@ return array (
   'swoole\\database\\pdostatementproxy::__isset' => 
   array (
     0 => 'mixed',
-    'name' => 'mixed',
+    'name' => 'string',
   ),
   'swoole\\database\\pdostatementproxy::__set' => 
   array (
@@ -92785,32 +93040,47 @@ return array (
   'swoole\\database\\pdostatementproxy::bindcolumn' => 
   array (
     0 => 'bool',
-    'column' => 'mixed',
-    '&param' => 'mixed',
-    'type=' => 'mixed',
-    'maxlen=' => 'mixed',
-    'driverdata=' => 'mixed',
+    'column' => 'int|string',
+    '&var' => 'mixed',
+    'type=' => 'int',
+    'maxLength=' => 'int',
+    'driverOptions=' => 'mixed',
   ),
   'swoole\\database\\pdostatementproxy::bindparam' => 
   array (
     0 => 'bool',
-    'parameter' => 'mixed',
-    '&variable' => 'mixed',
-    'data_type=' => 'mixed',
-    'length=' => 'mixed',
-    'driver_options=' => 'mixed',
+    'param' => 'int|string',
+    '&var' => 'mixed',
+    'type=' => 'int',
+    'maxLength=' => 'int',
+    'driverOptions=' => 'mixed',
   ),
   'swoole\\database\\pdostatementproxy::bindvalue' => 
   array (
     0 => 'bool',
-    'parameter' => 'mixed',
+    'param' => 'int|string',
     'value' => 'mixed',
-    'data_type=' => 'mixed',
+    'type=' => 'int',
+  ),
+  'swoole\\database\\pdostatementproxy::errorinfoislostconnection' => 
+  array (
+    0 => 'bool',
+    'statementInfo' => 'array<array-key, mixed>',
+    'connectionInfo' => 'array<array-key, mixed>',
   ),
   'swoole\\database\\pdostatementproxy::parameterkey' => 
   array (
     0 => 'int|string',
     'param' => 'int|string',
+  ),
+  'swoole\\database\\pdostatementproxy::reexecute' => 
+  array (
+    0 => 'mixed',
+    'arguments' => 'array<array-key, mixed>',
+  ),
+  'swoole\\database\\pdostatementproxy::reprepare' => 
+  array (
+    0 => 'bool',
   ),
   'swoole\\database\\pdostatementproxy::setattribute' => 
   array (
@@ -92822,7 +93092,7 @@ return array (
   array (
     0 => 'bool',
     'mode' => 'int',
-    '...params=' => 'mixed',
+    '...args=' => 'mixed',
   ),
   'swoole\\database\\redisconfig::getauth' => 
   array (
@@ -92917,9 +93187,24 @@ return array (
     'config' => 'Swoole\\Database\\RedisConfig',
     'size=' => 'int',
   ),
+  'swoole\\database\\redispool::assertcanreturn' => 
+  array (
+    0 => 'void',
+    'connection' => 'mixed',
+  ),
+  'swoole\\database\\redispool::clean' => 
+  array (
+    0 => 'bool',
+    'connection' => 'Redis',
+  ),
   'swoole\\database\\redispool::close' => 
   array (
     0 => 'void',
+  ),
+  'swoole\\database\\redispool::discard' => 
+  array (
+    0 => 'void',
+    'connection' => 'object',
   ),
   'swoole\\database\\redispool::fill' => 
   array (
@@ -92938,6 +93223,12 @@ return array (
   array (
     0 => 'void',
     'connection' => 'mixed',
+  ),
+  'swoole\\database\\redispool::withconnection' => 
+  array (
+    0 => 'mixed',
+    'callback' => 'callable',
+    'timeout=' => 'float',
   ),
   'swoole\\error::__construct' => 
   array (
@@ -93178,1381 +93469,6 @@ return array (
   'swoole\\exitexception::gettraceasstring' => 
   array (
     0 => 'string',
-  ),
-  'swoole\\fastcgi\\frameparser::hasframe' => 
-  array (
-    0 => 'bool',
-    'binaryBuffer' => 'string',
-  ),
-  'swoole\\fastcgi\\frameparser::parseframe' => 
-  array (
-    0 => 'Swoole\\FastCGI\\Record',
-    '&binaryBuffer' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::__tostring' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::convertheadernametoparamname' => 
-  array (
-    0 => 'mixed',
-    'name' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::convertparamnametoheadername' => 
-  array (
-    0 => 'mixed',
-    'name' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::getbody' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::getcontentlength' => 
-  array (
-    0 => 'int|null',
-  ),
-  'swoole\\fastcgi\\httprequest::getcontenttype' => 
-  array (
-    0 => 'null|string',
-  ),
-  'swoole\\fastcgi\\httprequest::getdocumentroot' => 
-  array (
-    0 => 'null|string',
-  ),
-  'swoole\\fastcgi\\httprequest::getdocumenturi' => 
-  array (
-    0 => 'null|string',
-  ),
-  'swoole\\fastcgi\\httprequest::geterror' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::getgatewayinterface' => 
-  array (
-    0 => 'null|string',
-  ),
-  'swoole\\fastcgi\\httprequest::getheader' => 
-  array (
-    0 => 'null|string',
-    'name' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::getheaders' => 
-  array (
-    0 => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\httprequest::getkeepconn' => 
-  array (
-    0 => 'bool',
-  ),
-  'swoole\\fastcgi\\httprequest::getmethod' => 
-  array (
-    0 => 'null|string',
-  ),
-  'swoole\\fastcgi\\httprequest::getparam' => 
-  array (
-    0 => 'null|string',
-    'name' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::getparams' => 
-  array (
-    0 => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\httprequest::getquerystring' => 
-  array (
-    0 => 'null|string',
-  ),
-  'swoole\\fastcgi\\httprequest::getredirectstatus' => 
-  array (
-    0 => 'null|string',
-  ),
-  'swoole\\fastcgi\\httprequest::getremoteaddr' => 
-  array (
-    0 => 'null|string',
-  ),
-  'swoole\\fastcgi\\httprequest::getremoteport' => 
-  array (
-    0 => 'int|null',
-  ),
-  'swoole\\fastcgi\\httprequest::getrequesturi' => 
-  array (
-    0 => 'null|string',
-  ),
-  'swoole\\fastcgi\\httprequest::getscheme' => 
-  array (
-    0 => 'null|string',
-  ),
-  'swoole\\fastcgi\\httprequest::getscriptfilename' => 
-  array (
-    0 => 'null|string',
-  ),
-  'swoole\\fastcgi\\httprequest::getscriptname' => 
-  array (
-    0 => 'null|string',
-  ),
-  'swoole\\fastcgi\\httprequest::getserveraddr' => 
-  array (
-    0 => 'null|string',
-  ),
-  'swoole\\fastcgi\\httprequest::getservername' => 
-  array (
-    0 => 'null|string',
-  ),
-  'swoole\\fastcgi\\httprequest::getserverport' => 
-  array (
-    0 => 'int|null',
-  ),
-  'swoole\\fastcgi\\httprequest::getserverprotocol' => 
-  array (
-    0 => 'null|string',
-  ),
-  'swoole\\fastcgi\\httprequest::getserversoftware' => 
-  array (
-    0 => 'null|string',
-  ),
-  'swoole\\fastcgi\\httprequest::withaddedparams' => 
-  array (
-    0 => 'static',
-    'params' => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\httprequest::withbody' => 
-  array (
-    0 => 'self',
-    'body' => 'Stringable|array<array-key, mixed>|string',
-  ),
-  'swoole\\fastcgi\\httprequest::withcontentlength' => 
-  array (
-    0 => 'self',
-    'contentLength' => 'int',
-  ),
-  'swoole\\fastcgi\\httprequest::withcontenttype' => 
-  array (
-    0 => 'self',
-    'contentType' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withdocumentroot' => 
-  array (
-    0 => 'self',
-    'documentRoot' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withdocumenturi' => 
-  array (
-    0 => 'self',
-    'documentUri' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::witherror' => 
-  array (
-    0 => 'static',
-    'error' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withgatewayinterface' => 
-  array (
-    0 => 'self',
-    'gatewayInterface' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withheader' => 
-  array (
-    0 => 'self',
-    'name' => 'string',
-    'value' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withheaders' => 
-  array (
-    0 => 'self',
-    'headers' => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\httprequest::withkeepconn' => 
-  array (
-    0 => 'self',
-    'keepConn' => 'bool',
-  ),
-  'swoole\\fastcgi\\httprequest::withmethod' => 
-  array (
-    0 => 'self',
-    'method' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutcontentlength' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutcontenttype' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutdocumentroot' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutdocumenturi' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutgatewayinterface' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutheader' => 
-  array (
-    0 => 'void',
-    'name' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutmethod' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutparam' => 
-  array (
-    0 => 'static',
-    'name' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutquerystring' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutredirectstatus' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutremoteaddr' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutremoteport' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutrequesturi' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutscheme' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutscriptfilename' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutscriptname' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutserveraddr' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutservername' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutserverport' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutserverprotocol' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\fastcgi\\httprequest::withoutserversoftware' => 
-  array (
-    0 => 'void',
-  ),
-  'swoole\\fastcgi\\httprequest::withparam' => 
-  array (
-    0 => 'static',
-    'name' => 'string',
-    'value' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withparams' => 
-  array (
-    0 => 'static',
-    'params' => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\httprequest::withprotocolversion' => 
-  array (
-    0 => 'self',
-    'protocolVersion' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withquery' => 
-  array (
-    0 => 'self',
-    'query' => 'mixed',
-  ),
-  'swoole\\fastcgi\\httprequest::withquerystring' => 
-  array (
-    0 => 'self',
-    'queryString' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withredirectstatus' => 
-  array (
-    0 => 'self',
-    'redirectStatus' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withremoteaddr' => 
-  array (
-    0 => 'self',
-    'remoteAddr' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withremoteport' => 
-  array (
-    0 => 'self',
-    'remotePort' => 'int',
-  ),
-  'swoole\\fastcgi\\httprequest::withrequesturi' => 
-  array (
-    0 => 'self',
-    'requestUri' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withscheme' => 
-  array (
-    0 => 'self',
-    'scheme' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withscriptfilename' => 
-  array (
-    0 => 'self',
-    'scriptFilename' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withscriptname' => 
-  array (
-    0 => 'self',
-    'scriptName' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withserveraddr' => 
-  array (
-    0 => 'self',
-    'serverAddr' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withservername' => 
-  array (
-    0 => 'self',
-    'serverName' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withserverport' => 
-  array (
-    0 => 'self',
-    'serverPort' => 'int',
-  ),
-  'swoole\\fastcgi\\httprequest::withserverprotocol' => 
-  array (
-    0 => 'self',
-    'serverProtocol' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withserversoftware' => 
-  array (
-    0 => 'self',
-    'serverSoftware' => 'string',
-  ),
-  'swoole\\fastcgi\\httprequest::withuri' => 
-  array (
-    0 => 'self',
-    'uri' => 'string',
-  ),
-  'swoole\\fastcgi\\httpresponse::__construct' => 
-  array (
-    0 => 'void',
-    'records=' => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\httpresponse::getbody' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\httpresponse::geterror' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\httpresponse::getheader' => 
-  array (
-    0 => 'null|string',
-    'name' => 'string',
-  ),
-  'swoole\\fastcgi\\httpresponse::getheaders' => 
-  array (
-    0 => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\httpresponse::getparam' => 
-  array (
-    0 => 'null|string',
-    'name' => 'string',
-  ),
-  'swoole\\fastcgi\\httpresponse::getparams' => 
-  array (
-    0 => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\httpresponse::getreasonphrase' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\httpresponse::getsetcookieheaderlines' => 
-  array (
-    0 => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\httpresponse::getstatuscode' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\httpresponse::verify' => 
-  array (
-    0 => 'bool',
-    'records' => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\httpresponse::withaddedparams' => 
-  array (
-    0 => 'static',
-    'params' => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\httpresponse::withbody' => 
-  array (
-    0 => 'self',
-    'body' => 'Stringable|string',
-  ),
-  'swoole\\fastcgi\\httpresponse::witherror' => 
-  array (
-    0 => 'static',
-    'error' => 'string',
-  ),
-  'swoole\\fastcgi\\httpresponse::withheader' => 
-  array (
-    0 => 'self',
-    'name' => 'string',
-    'value' => 'string',
-  ),
-  'swoole\\fastcgi\\httpresponse::withheaders' => 
-  array (
-    0 => 'self',
-    'headers' => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\httpresponse::withoutparam' => 
-  array (
-    0 => 'static',
-    'name' => 'string',
-  ),
-  'swoole\\fastcgi\\httpresponse::withparam' => 
-  array (
-    0 => 'static',
-    'name' => 'string',
-    'value' => 'string',
-  ),
-  'swoole\\fastcgi\\httpresponse::withparams' => 
-  array (
-    0 => 'static',
-    'params' => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\httpresponse::withreasonphrase' => 
-  array (
-    0 => 'self',
-    'reasonPhrase' => 'string',
-  ),
-  'swoole\\fastcgi\\httpresponse::withsetcookieheaderline' => 
-  array (
-    0 => 'self',
-    'value' => 'string',
-  ),
-  'swoole\\fastcgi\\httpresponse::withstatuscode' => 
-  array (
-    0 => 'self',
-    'statusCode' => 'int',
-  ),
-  'swoole\\fastcgi\\message::getbody' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\message::geterror' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\message::getparam' => 
-  array (
-    0 => 'null|string',
-    'name' => 'string',
-  ),
-  'swoole\\fastcgi\\message::getparams' => 
-  array (
-    0 => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\message::withaddedparams' => 
-  array (
-    0 => 'static',
-    'params' => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\message::withbody' => 
-  array (
-    0 => 'self',
-    'body' => 'Stringable|string',
-  ),
-  'swoole\\fastcgi\\message::witherror' => 
-  array (
-    0 => 'static',
-    'error' => 'string',
-  ),
-  'swoole\\fastcgi\\message::withoutparam' => 
-  array (
-    0 => 'static',
-    'name' => 'string',
-  ),
-  'swoole\\fastcgi\\message::withparam' => 
-  array (
-    0 => 'static',
-    'name' => 'string',
-    'value' => 'string',
-  ),
-  'swoole\\fastcgi\\message::withparams' => 
-  array (
-    0 => 'static',
-    'params' => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\record::__tostring' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record::getcontentdata' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record::getcontentlength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record::getpaddinglength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record::getrequestid' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record::gettype' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record::getversion' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record::packpayload' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record::setcontentdata' => 
-  array (
-    0 => 'self',
-    'data' => 'string',
-  ),
-  'swoole\\fastcgi\\record::setrequestid' => 
-  array (
-    0 => 'self',
-    'requestId' => 'int',
-  ),
-  'swoole\\fastcgi\\record::unpack' => 
-  array (
-    0 => 'static',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record::unpackpayload' => 
-  array (
-    0 => 'void',
-    'self' => 'self',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\abortrequest::__construct' => 
-  array (
-    0 => 'void',
-    'requestId' => 'int',
-  ),
-  'swoole\\fastcgi\\record\\abortrequest::__tostring' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\abortrequest::getcontentdata' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\abortrequest::getcontentlength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\abortrequest::getpaddinglength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\abortrequest::getrequestid' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\abortrequest::gettype' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\abortrequest::getversion' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\abortrequest::packpayload' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\abortrequest::setcontentdata' => 
-  array (
-    0 => 'self',
-    'data' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\abortrequest::setrequestid' => 
-  array (
-    0 => 'self',
-    'requestId' => 'int',
-  ),
-  'swoole\\fastcgi\\record\\abortrequest::unpack' => 
-  array (
-    0 => 'static',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\abortrequest::unpackpayload' => 
-  array (
-    0 => 'void',
-    'self' => 'self',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\beginrequest::__construct' => 
-  array (
-    0 => 'void',
-    'role=' => 'int',
-    'flags=' => 'int',
-    'reserved=' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\beginrequest::__tostring' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\beginrequest::getcontentdata' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\beginrequest::getcontentlength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\beginrequest::getflags' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\beginrequest::getpaddinglength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\beginrequest::getrequestid' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\beginrequest::getrole' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\beginrequest::gettype' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\beginrequest::getversion' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\beginrequest::packpayload' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\beginrequest::setcontentdata' => 
-  array (
-    0 => 'self',
-    'data' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\beginrequest::setrequestid' => 
-  array (
-    0 => 'self',
-    'requestId' => 'int',
-  ),
-  'swoole\\fastcgi\\record\\beginrequest::unpack' => 
-  array (
-    0 => 'static',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\beginrequest::unpackpayload' => 
-  array (
-    0 => 'void',
-    'self' => 'Swoole\\FastCGI\\Record',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\data::__construct' => 
-  array (
-    0 => 'void',
-    'contentData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\data::__tostring' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\data::getcontentdata' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\data::getcontentlength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\data::getpaddinglength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\data::getrequestid' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\data::gettype' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\data::getversion' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\data::packpayload' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\data::setcontentdata' => 
-  array (
-    0 => 'self',
-    'data' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\data::setrequestid' => 
-  array (
-    0 => 'self',
-    'requestId' => 'int',
-  ),
-  'swoole\\fastcgi\\record\\data::unpack' => 
-  array (
-    0 => 'static',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\data::unpackpayload' => 
-  array (
-    0 => 'void',
-    'self' => 'self',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\endrequest::__construct' => 
-  array (
-    0 => 'void',
-    'protocolStatus=' => 'int',
-    'appStatus=' => 'int',
-    'reserved=' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\endrequest::__tostring' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\endrequest::getappstatus' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\endrequest::getcontentdata' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\endrequest::getcontentlength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\endrequest::getpaddinglength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\endrequest::getprotocolstatus' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\endrequest::getrequestid' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\endrequest::gettype' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\endrequest::getversion' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\endrequest::packpayload' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\endrequest::setcontentdata' => 
-  array (
-    0 => 'self',
-    'data' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\endrequest::setrequestid' => 
-  array (
-    0 => 'self',
-    'requestId' => 'int',
-  ),
-  'swoole\\fastcgi\\record\\endrequest::unpack' => 
-  array (
-    0 => 'static',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\endrequest::unpackpayload' => 
-  array (
-    0 => 'void',
-    'self' => 'Swoole\\FastCGI\\Record',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\getvalues::__construct' => 
-  array (
-    0 => 'void',
-    'keys' => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\record\\getvalues::__tostring' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\getvalues::getcontentdata' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\getvalues::getcontentlength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\getvalues::getpaddinglength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\getvalues::getrequestid' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\getvalues::gettype' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\getvalues::getvalues' => 
-  array (
-    0 => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\record\\getvalues::getversion' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\getvalues::packpayload' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\getvalues::setcontentdata' => 
-  array (
-    0 => 'self',
-    'data' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\getvalues::setrequestid' => 
-  array (
-    0 => 'self',
-    'requestId' => 'int',
-  ),
-  'swoole\\fastcgi\\record\\getvalues::unpack' => 
-  array (
-    0 => 'static',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\getvalues::unpackpayload' => 
-  array (
-    0 => 'void',
-    'self' => 'Swoole\\FastCGI\\Record',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\getvaluesresult::__construct' => 
-  array (
-    0 => 'void',
-    'values' => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\record\\getvaluesresult::__tostring' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\getvaluesresult::getcontentdata' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\getvaluesresult::getcontentlength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\getvaluesresult::getpaddinglength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\getvaluesresult::getrequestid' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\getvaluesresult::gettype' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\getvaluesresult::getvalues' => 
-  array (
-    0 => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\record\\getvaluesresult::getversion' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\getvaluesresult::packpayload' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\getvaluesresult::setcontentdata' => 
-  array (
-    0 => 'self',
-    'data' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\getvaluesresult::setrequestid' => 
-  array (
-    0 => 'self',
-    'requestId' => 'int',
-  ),
-  'swoole\\fastcgi\\record\\getvaluesresult::unpack' => 
-  array (
-    0 => 'static',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\getvaluesresult::unpackpayload' => 
-  array (
-    0 => 'void',
-    'self' => 'Swoole\\FastCGI\\Record',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\params::__construct' => 
-  array (
-    0 => 'void',
-    'values' => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\record\\params::__tostring' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\params::getcontentdata' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\params::getcontentlength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\params::getpaddinglength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\params::getrequestid' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\params::gettype' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\params::getvalues' => 
-  array (
-    0 => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\record\\params::getversion' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\params::packpayload' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\params::setcontentdata' => 
-  array (
-    0 => 'self',
-    'data' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\params::setrequestid' => 
-  array (
-    0 => 'self',
-    'requestId' => 'int',
-  ),
-  'swoole\\fastcgi\\record\\params::unpack' => 
-  array (
-    0 => 'static',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\params::unpacklength' => 
-  array (
-    0 => 'int',
-    'binaryData' => 'string',
-    'contentLength' => 'int',
-    '&offset' => 'int',
-  ),
-  'swoole\\fastcgi\\record\\params::unpackpayload' => 
-  array (
-    0 => 'void',
-    'self' => 'Swoole\\FastCGI\\Record',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stderr::__construct' => 
-  array (
-    0 => 'void',
-    'contentData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stderr::__tostring' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stderr::getcontentdata' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stderr::getcontentlength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\stderr::getpaddinglength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\stderr::getrequestid' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\stderr::gettype' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\stderr::getversion' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\stderr::packpayload' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stderr::setcontentdata' => 
-  array (
-    0 => 'self',
-    'data' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stderr::setrequestid' => 
-  array (
-    0 => 'self',
-    'requestId' => 'int',
-  ),
-  'swoole\\fastcgi\\record\\stderr::unpack' => 
-  array (
-    0 => 'static',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stderr::unpackpayload' => 
-  array (
-    0 => 'void',
-    'self' => 'self',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stdin::__construct' => 
-  array (
-    0 => 'void',
-    'contentData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stdin::__tostring' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stdin::getcontentdata' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stdin::getcontentlength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\stdin::getpaddinglength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\stdin::getrequestid' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\stdin::gettype' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\stdin::getversion' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\stdin::packpayload' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stdin::setcontentdata' => 
-  array (
-    0 => 'self',
-    'data' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stdin::setrequestid' => 
-  array (
-    0 => 'self',
-    'requestId' => 'int',
-  ),
-  'swoole\\fastcgi\\record\\stdin::unpack' => 
-  array (
-    0 => 'static',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stdin::unpackpayload' => 
-  array (
-    0 => 'void',
-    'self' => 'self',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stdout::__construct' => 
-  array (
-    0 => 'void',
-    'contentData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stdout::__tostring' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stdout::getcontentdata' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stdout::getcontentlength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\stdout::getpaddinglength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\stdout::getrequestid' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\stdout::gettype' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\stdout::getversion' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\stdout::packpayload' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stdout::setcontentdata' => 
-  array (
-    0 => 'self',
-    'data' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stdout::setrequestid' => 
-  array (
-    0 => 'self',
-    'requestId' => 'int',
-  ),
-  'swoole\\fastcgi\\record\\stdout::unpack' => 
-  array (
-    0 => 'static',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\stdout::unpackpayload' => 
-  array (
-    0 => 'void',
-    'self' => 'self',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\unknowntype::__construct' => 
-  array (
-    0 => 'void',
-    'type' => 'int',
-    'reserved=' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\unknowntype::__tostring' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\unknowntype::getcontentdata' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\unknowntype::getcontentlength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\unknowntype::getpaddinglength' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\unknowntype::getrequestid' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\unknowntype::gettype' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\unknowntype::getunrecognizedtype' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\unknowntype::getversion' => 
-  array (
-    0 => 'int',
-  ),
-  'swoole\\fastcgi\\record\\unknowntype::packpayload' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\record\\unknowntype::setcontentdata' => 
-  array (
-    0 => 'self',
-    'data' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\unknowntype::setrequestid' => 
-  array (
-    0 => 'self',
-    'requestId' => 'int',
-  ),
-  'swoole\\fastcgi\\record\\unknowntype::unpack' => 
-  array (
-    0 => 'static',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\record\\unknowntype::unpackpayload' => 
-  array (
-    0 => 'void',
-    'self' => 'Swoole\\FastCGI\\Record',
-    'binaryData' => 'string',
-  ),
-  'swoole\\fastcgi\\request::__tostring' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\request::getbody' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\request::geterror' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\request::getkeepconn' => 
-  array (
-    0 => 'bool',
-  ),
-  'swoole\\fastcgi\\request::getparam' => 
-  array (
-    0 => 'null|string',
-    'name' => 'string',
-  ),
-  'swoole\\fastcgi\\request::getparams' => 
-  array (
-    0 => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\request::withaddedparams' => 
-  array (
-    0 => 'static',
-    'params' => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\request::withbody' => 
-  array (
-    0 => 'self',
-    'body' => 'Stringable|string',
-  ),
-  'swoole\\fastcgi\\request::witherror' => 
-  array (
-    0 => 'static',
-    'error' => 'string',
-  ),
-  'swoole\\fastcgi\\request::withkeepconn' => 
-  array (
-    0 => 'self',
-    'keepConn' => 'bool',
-  ),
-  'swoole\\fastcgi\\request::withoutparam' => 
-  array (
-    0 => 'static',
-    'name' => 'string',
-  ),
-  'swoole\\fastcgi\\request::withparam' => 
-  array (
-    0 => 'static',
-    'name' => 'string',
-    'value' => 'string',
-  ),
-  'swoole\\fastcgi\\request::withparams' => 
-  array (
-    0 => 'static',
-    'params' => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\response::__construct' => 
-  array (
-    0 => 'void',
-    'records' => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\response::getbody' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\response::geterror' => 
-  array (
-    0 => 'string',
-  ),
-  'swoole\\fastcgi\\response::getparam' => 
-  array (
-    0 => 'null|string',
-    'name' => 'string',
-  ),
-  'swoole\\fastcgi\\response::getparams' => 
-  array (
-    0 => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\response::verify' => 
-  array (
-    0 => 'bool',
-    'records' => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\response::withaddedparams' => 
-  array (
-    0 => 'static',
-    'params' => 'array<array-key, mixed>',
-  ),
-  'swoole\\fastcgi\\response::withbody' => 
-  array (
-    0 => 'self',
-    'body' => 'Stringable|string',
-  ),
-  'swoole\\fastcgi\\response::witherror' => 
-  array (
-    0 => 'static',
-    'error' => 'string',
-  ),
-  'swoole\\fastcgi\\response::withoutparam' => 
-  array (
-    0 => 'static',
-    'name' => 'string',
-  ),
-  'swoole\\fastcgi\\response::withparam' => 
-  array (
-    0 => 'static',
-    'name' => 'string',
-    'value' => 'string',
-  ),
-  'swoole\\fastcgi\\response::withparams' => 
-  array (
-    0 => 'static',
-    'params' => 'array<array-key, mixed>',
   ),
   'swoole\\http\\client::__destruct' => 
   array (
@@ -94851,6 +93767,24 @@ return array (
     'filename' => 'string',
     'offset=' => 'int',
     'length=' => 'int',
+    'delete_file=' => 'bool',
+  ),
+  'swoole\\http\\response::sendhttp2file' => 
+  array (
+    0 => 'void',
+    'file' => 'string',
+    'offset' => 'int',
+    'length' => 'int',
+  ),
+  'swoole\\http\\response::sendhttp2response' => 
+  array (
+    0 => 'void',
+    'content' => 'string',
+  ),
+  'swoole\\http\\response::sendstaticfile' => 
+  array (
+    0 => 'void',
+    'request' => 'Swoole\\Http\\Request',
   ),
   'swoole\\http\\response::setcookie' => 
   array (
@@ -94870,7 +93804,7 @@ return array (
   array (
     0 => 'bool',
     'key' => 'string',
-    'value' => 'array<array-key, mixed>|string',
+    'value' => 'Stringable|array<array-key, mixed>|string',
     'format=' => 'bool',
   ),
   'swoole\\http\\response::setrawcookie' => 
@@ -95093,9 +94027,10 @@ return array (
   array (
     0 => 'bool',
     'conn_fd' => 'int',
-    'filename' => 'string',
+    'filename' => 'Swoole\\SendFile|string',
     'offset=' => 'int',
     'length=' => 'int',
+    'delete_file=' => 'bool',
   ),
   'swoole\\http\\server::sendmessage' => 
   array (
@@ -95208,6 +94143,7 @@ return array (
     'uri=' => 'null|string',
     'uriOptions=' => 'array<array-key, mixed>',
     'driverOptions=' => 'array<array-key, mixed>',
+    'transport=' => 'Swoole\\RemoteObject\\Client|null',
   ),
   'swoole\\mongodb\\client::__get' => 
   array (
@@ -95277,6 +94213,274 @@ return array (
   'swoole\\mongodb\\client::valid' => 
   array (
     0 => 'bool',
+  ),
+  'swoole\\mongodb\\clientpool::__construct' => 
+  array (
+    0 => 'void',
+    'size' => 'int',
+    'uri=' => 'null|string',
+    'uriOptions=' => 'array<array-key, mixed>',
+    'driverOptions=' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\clientpool::close' => 
+  array (
+    0 => 'void',
+  ),
+  'swoole\\mongodb\\clientpool::get' => 
+  array (
+    0 => 'Swoole\\MongoDB\\Client',
+    'timeout=' => 'float',
+  ),
+  'swoole\\mongodb\\clientpool::withclient' => 
+  array (
+    0 => 'mixed',
+    'callback' => 'callable',
+    'timeout=' => 'float',
+  ),
+  'swoole\\mongodb\\clientslot::__construct' => 
+  array (
+    0 => 'void',
+    'uri' => 'null|string',
+    'uriOptions' => 'array<array-key, mixed>',
+    'driverOptions' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\clientslot::checkout' => 
+  array (
+    0 => 'Swoole\\MongoDB\\Client',
+  ),
+  'swoole\\mongodb\\clientslot::current' => 
+  array (
+    0 => 'Swoole\\MongoDB\\Client',
+  ),
+  'swoole\\mongodb\\cursorbatch::finitepipeline' => 
+  array (
+    0 => 'bool',
+    'pipeline' => 'mixed',
+  ),
+  'swoole\\mongodb\\cursorbatch::read' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'cursor' => 'MongoDB\\Driver\\Cursor',
+    'start' => 'string',
+    'all=' => 'bool',
+  ),
+  'swoole\\mongodb\\cursorbatch::supports' => 
+  array (
+    0 => 'bool',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    'options' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\cursorbuffer::__construct' => 
+  array (
+    0 => 'void',
+    'client' => 'Swoole\\RemoteObject\\Client',
+    'id' => 'int',
+    'typeMap' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\cursorbuffer::advancebatch' => 
+  array (
+    0 => 'void',
+  ),
+  'swoole\\mongodb\\cursorbuffer::call' => 
+  array (
+    0 => 'bool',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    '&result' => 'mixed',
+  ),
+  'swoole\\mongodb\\cursorbuffer::fetch' => 
+  array (
+    0 => 'void',
+    'all=' => 'bool',
+  ),
+  'swoole\\mongodb\\cursorbuffer::iterate' => 
+  array (
+    0 => 'bool',
+    'method' => 'string',
+    '&result' => 'mixed',
+  ),
+  'swoole\\mongodb\\cursorbuffer::read' => 
+  array (
+    0 => 'mixed',
+    'method' => 'string',
+  ),
+  'swoole\\mongodb\\cursorbuffer::settypemap' => 
+  array (
+    0 => 'void',
+    'typemap' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\cursorbuffer::started' => 
+  array (
+    0 => 'bool',
+  ),
+  'swoole\\mongodb\\cursorbuffer::supported' => 
+  array (
+    0 => 'bool',
+  ),
+  'swoole\\mongodb\\cursorbuffer::toarray' => 
+  array (
+    0 => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\remotecollection::call' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'client' => 'Swoole\\RemoteObject\\Client',
+    'id' => 'int',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\remotecollection::decode' => 
+  array (
+    0 => 'void',
+    'client' => 'Swoole\\RemoteObject\\Client',
+    '&reply' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\remotecollection::encode' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\remotecollection::foriterator' => 
+  array (
+    0 => 'null|string',
+    'iterator' => 'mixed',
+    'method' => 'string',
+  ),
+  'swoole\\mongodb\\remotecollection::formethod' => 
+  array (
+    0 => 'null|string',
+    'method' => 'string',
+  ),
+  'swoole\\mongodb\\remotecollection::forobject' => 
+  array (
+    0 => 'null|string',
+    'object' => 'mixed',
+  ),
+  'swoole\\mongodb\\remotecollection::init' => 
+  array (
+    0 => 'void',
+  ),
+  'swoole\\mongodb\\remotecollection::invoke' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'object' => 'object',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    'context' => 'Swoole\\RemoteObject\\Context',
+  ),
+  'swoole\\mongodb\\remotecollection::iterate' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'iterator' => 'object',
+    'context' => 'Swoole\\RemoteObject\\Context',
+  ),
+  'swoole\\mongodb\\remotecollection::prepare' => 
+  array (
+    0 => 'array<array-key, mixed>|null',
+    'collection' => 'MongoDB\\Collection',
+    'method' => 'string',
+    '&args' => 'array<array-key, mixed>',
+    'negotiated' => 'bool',
+  ),
+  'swoole\\mongodb\\remotecollection::proxy' => 
+  array (
+    0 => 'null|string',
+    'class' => 'string',
+  ),
+  'swoole\\mongodb\\remotecollection::register' => 
+  array (
+    0 => 'void',
+    'target' => 'string',
+    'methods' => 'array<array-key, mixed>',
+    'iterator' => 'string',
+    'operation' => 'string',
+  ),
+  'swoole\\mongodb\\remotecollection::registerproxy' => 
+  array (
+    0 => 'void',
+    'class' => 'string',
+    'handler' => 'string',
+  ),
+  'swoole\\mongodb\\remotecollection::supportstypemap' => 
+  array (
+    0 => 'bool',
+    'map' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\selectioncache::__construct' => 
+  array (
+    0 => 'void',
+    'client' => 'Swoole\\RemoteObject\\Client',
+    'root' => 'Swoole\\RemoteObject',
+    'database=' => 'null|string',
+    'collection=' => 'null|string',
+  ),
+  'swoole\\mongodb\\selectioncache::call' => 
+  array (
+    0 => 'bool',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    '&result' => 'mixed',
+  ),
+  'swoole\\mongodb\\selectioncache::checkconnection' => 
+  array (
+    0 => 'void',
+  ),
+  'swoole\\mongodb\\selectioncache::defaultoptions' => 
+  array (
+    0 => 'bool',
+    'args' => 'array<array-key, mixed>',
+    'required' => 'int',
+  ),
+  'swoole\\mongodb\\selectioncache::resolve' => 
+  array (
+    0 => 'Swoole\\RemoteObject',
+  ),
+  'swoole\\mongodb\\selectioncache::select' => 
+  array (
+    0 => 'Swoole\\RemoteObject',
+    'db' => 'string',
+    'collection' => 'null|string',
+    'property' => 'bool',
+  ),
+  'swoole\\mongodb\\valuecodec::decodevalue' => 
+  array (
+    0 => 'object',
+    'raw' => 'string',
+  ),
+  'swoole\\mongodb\\valuecodec::pack' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'values' => 'array<array-key, mixed>',
+    'depth=' => 'int',
+  ),
+  'swoole\\mongodb\\valuecodec::unpack' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'payload' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\writesnapshot::__construct' => 
+  array (
+    0 => 'void',
+    'values' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\writesnapshot::call' => 
+  array (
+    0 => 'bool',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    '&result' => 'mixed',
+  ),
+  'swoole\\mongodb\\writesnapshot::capture' => 
+  array (
+    0 => 'array<array-key, mixed>|null',
+    'result' => 'object',
+  ),
+  'swoole\\mongodb\\writesnapshot::encodeids' => 
+  array (
+    0 => 'null|string',
+    'ids' => 'array<array-key, mixed>',
   ),
   'swoole\\multibytestringobject::__construct' => 
   array (
@@ -95365,7 +94569,7 @@ return array (
   ),
   'swoole\\multibytestringobject::ltrim' => 
   array (
-    0 => 'self',
+    0 => 'static',
   ),
   'swoole\\multibytestringobject::pos' => 
   array (
@@ -95399,7 +94603,7 @@ return array (
   ),
   'swoole\\multibytestringobject::rtrim' => 
   array (
-    0 => 'self',
+    0 => 'static',
   ),
   'swoole\\multibytestringobject::split' => 
   array (
@@ -95462,11 +94666,15 @@ return array (
     'sql' => 'string',
     'callback' => 'callable',
   ),
+  'swoole\\nameresolver::__clone' => 
+  array (
+    0 => 'mixed',
+  ),
   'swoole\\nameresolver::__construct' => 
   array (
     0 => 'void',
-    'url' => 'mixed',
-    'prefix=' => 'mixed',
+    'url' => 'string',
+    'prefix=' => 'string',
   ),
   'swoole\\nameresolver::checkresponse' => 
   array (
@@ -95475,8 +94683,18 @@ return array (
   ),
   'swoole\\nameresolver::checkserverurl' => 
   array (
-    0 => 'mixed',
+    0 => 'void',
     'url' => 'string',
+  ),
+  'swoole\\nameresolver::clearcache' => 
+  array (
+    0 => 'void',
+    'name=' => 'null|string',
+  ),
+  'swoole\\nameresolver::decoderesponse' => 
+  array (
+    0 => 'array<array-key, mixed>|stdClass',
+    'response' => 'Swoole\\Coroutine\\Http\\ClientProxy',
   ),
   'swoole\\nameresolver::getcluster' => 
   array (
@@ -95485,11 +94703,23 @@ return array (
   ),
   'swoole\\nameresolver::getfilter' => 
   array (
-    0 => 'mixed',
+    0 => 'callable|null',
+  ),
+  'swoole\\nameresolver::getserverip' => 
+  array (
+    0 => 'string',
   ),
   'swoole\\nameresolver::hasfilter' => 
   array (
     0 => 'bool',
+  ),
+  'swoole\\nameresolver::heartbeat' => 
+  array (
+    0 => 'mixed',
+    'name' => 'string',
+    'ip' => 'string',
+    'port' => 'int',
+    'options=' => 'array<array-key, mixed>',
   ),
   'swoole\\nameresolver::join' => 
   array (
@@ -95511,31 +94741,117 @@ return array (
     0 => 'mixed',
     'name' => 'string',
   ),
+  'swoole\\nameresolver::notifywaiters' => 
+  array (
+    0 => 'void',
+    'key' => 'string',
+    'cluster' => 'Swoole\\NameResolver\\Cluster|null',
+    'error' => 'Throwable|null',
+  ),
+  'swoole\\nameresolver::prepareregistrationoptions' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'name' => 'string',
+    'ip' => 'string',
+    'port' => 'int',
+    'options' => 'array<array-key, mixed>',
+    'interval' => 'float',
+  ),
+  'swoole\\nameresolver::register' => 
+  array (
+    0 => 'Swoole\\NameResolver\\Registration',
+    'name' => 'string',
+    'ip' => 'string',
+    'port' => 'int',
+    'options=' => 'array<array-key, mixed>',
+    'interval=' => 'float',
+  ),
+  'swoole\\nameresolver::request' => 
+  array (
+    0 => 'Swoole\\Coroutine\\Http\\ClientProxy',
+    'method' => 'string',
+    'path' => 'string',
+    'body=' => 'mixed',
+    'query=' => 'array<array-key, mixed>',
+    'headers=' => 'array<array-key, mixed>',
+  ),
+  'swoole\\nameresolver::requestblocking' => 
+  array (
+    0 => 'Swoole\\Coroutine\\Http\\ClientProxy',
+    'method' => 'string',
+    'path' => 'string',
+    'body' => 'mixed',
+    'query' => 'array<array-key, mixed>',
+    'headers' => 'array<array-key, mixed>',
+  ),
+  'swoole\\nameresolver::resolvecluster' => 
+  array (
+    0 => 'Swoole\\NameResolver\\Cluster|null',
+    'name' => 'string',
+  ),
+  'swoole\\nameresolver::validatename' => 
+  array (
+    0 => 'void',
+    'name' => 'string',
+  ),
+  'swoole\\nameresolver::validatenode' => 
+  array (
+    0 => 'void',
+    'name' => 'string',
+    'ip' => 'string',
+    'port' => 'int',
+    'weight=' => 'float|int',
+  ),
+  'swoole\\nameresolver::withcache' => 
+  array (
+    0 => 'self',
+    'ttl' => 'float',
+    'capacity=' => 'int',
+    'negativeTtl=' => 'float',
+  ),
   'swoole\\nameresolver::withfilter' => 
   array (
     0 => 'self',
     'fn' => 'callable',
+  ),
+  'swoole\\nameresolver::withhttpoptions' => 
+  array (
+    0 => 'self',
+    'options' => 'array<array-key, mixed>',
+  ),
+  'swoole\\nameresolver::withtimeout' => 
+  array (
+    0 => 'self',
+    'seconds' => 'float',
   ),
   'swoole\\nameresolver\\cluster::add' => 
   array (
     0 => 'void',
     'host' => 'string',
     'port' => 'int',
-    'weight=' => 'int',
+    'weight=' => 'float|int',
   ),
   'swoole\\nameresolver\\cluster::count' => 
   array (
     0 => 'int',
   ),
+  'swoole\\nameresolver\\cluster::getnodes' => 
+  array (
+    0 => 'array<array-key, mixed>',
+  ),
   'swoole\\nameresolver\\cluster::pop' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+  ),
+  'swoole\\nameresolver\\consul::__clone' => 
   array (
     0 => 'mixed',
   ),
   'swoole\\nameresolver\\consul::__construct' => 
   array (
     0 => 'void',
-    'url' => 'mixed',
-    'prefix=' => 'mixed',
+    'url' => 'string',
+    'prefix=' => 'string',
   ),
   'swoole\\nameresolver\\consul::checkresponse' => 
   array (
@@ -95544,8 +94860,26 @@ return array (
   ),
   'swoole\\nameresolver\\consul::checkserverurl' => 
   array (
-    0 => 'mixed',
+    0 => 'void',
     'url' => 'string',
+  ),
+  'swoole\\nameresolver\\consul::clearcache' => 
+  array (
+    0 => 'void',
+    'name=' => 'null|string',
+  ),
+  'swoole\\nameresolver\\consul::consulrequest' => 
+  array (
+    0 => 'Swoole\\Coroutine\\Http\\ClientProxy',
+    'method' => 'string',
+    'path' => 'string',
+    'body=' => 'mixed',
+    'query=' => 'array<array-key, mixed>',
+  ),
+  'swoole\\nameresolver\\consul::decoderesponse' => 
+  array (
+    0 => 'array<array-key, mixed>|stdClass',
+    'response' => 'Swoole\\Coroutine\\Http\\ClientProxy',
   ),
   'swoole\\nameresolver\\consul::enablemaintenancemode' => 
   array (
@@ -95553,6 +94887,8 @@ return array (
     'name' => 'string',
     'ip' => 'string',
     'port' => 'int',
+    'enable=' => 'bool',
+    'reason=' => 'string',
   ),
   'swoole\\nameresolver\\consul::getcluster' => 
   array (
@@ -95561,7 +94897,11 @@ return array (
   ),
   'swoole\\nameresolver\\consul::getfilter' => 
   array (
-    0 => 'mixed',
+    0 => 'callable|null',
+  ),
+  'swoole\\nameresolver\\consul::getserverip' => 
+  array (
+    0 => 'string',
   ),
   'swoole\\nameresolver\\consul::getserviceid' => 
   array (
@@ -95573,6 +94913,14 @@ return array (
   'swoole\\nameresolver\\consul::hasfilter' => 
   array (
     0 => 'bool',
+  ),
+  'swoole\\nameresolver\\consul::heartbeat' => 
+  array (
+    0 => 'bool',
+    'name' => 'string',
+    'ip' => 'string',
+    'port' => 'int',
+    'options=' => 'array<array-key, mixed>',
   ),
   'swoole\\nameresolver\\consul::join' => 
   array (
@@ -95594,10 +94942,89 @@ return array (
     0 => 'mixed',
     'name' => 'string',
   ),
+  'swoole\\nameresolver\\consul::prepareregistrationoptions' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'name' => 'string',
+    'ip' => 'string',
+    'port' => 'int',
+    'options' => 'array<array-key, mixed>',
+    'interval' => 'float',
+  ),
+  'swoole\\nameresolver\\consul::register' => 
+  array (
+    0 => 'Swoole\\NameResolver\\Registration',
+    'name' => 'string',
+    'ip' => 'string',
+    'port' => 'int',
+    'options=' => 'array<array-key, mixed>',
+    'interval=' => 'float',
+  ),
+  'swoole\\nameresolver\\consul::request' => 
+  array (
+    0 => 'Swoole\\Coroutine\\Http\\ClientProxy',
+    'method' => 'string',
+    'path' => 'string',
+    'body=' => 'mixed',
+    'query=' => 'array<array-key, mixed>',
+    'headers=' => 'array<array-key, mixed>',
+  ),
+  'swoole\\nameresolver\\consul::updatehealth' => 
+  array (
+    0 => 'bool',
+    'checkId' => 'string',
+    'status' => 'string',
+    'output=' => 'string',
+  ),
+  'swoole\\nameresolver\\consul::validatename' => 
+  array (
+    0 => 'void',
+    'name' => 'string',
+  ),
+  'swoole\\nameresolver\\consul::validatenode' => 
+  array (
+    0 => 'void',
+    'name' => 'string',
+    'ip' => 'string',
+    'port' => 'int',
+    'weight=' => 'float|int',
+  ),
+  'swoole\\nameresolver\\consul::withcache' => 
+  array (
+    0 => 'self',
+    'ttl' => 'float',
+    'capacity=' => 'int',
+    'negativeTtl=' => 'float',
+  ),
+  'swoole\\nameresolver\\consul::withdatacenter' => 
+  array (
+    0 => 'self',
+    'datacenter' => 'string',
+  ),
   'swoole\\nameresolver\\consul::withfilter' => 
   array (
     0 => 'self',
     'fn' => 'callable',
+  ),
+  'swoole\\nameresolver\\consul::withhttpoptions' => 
+  array (
+    0 => 'self',
+    'options' => 'array<array-key, mixed>',
+  ),
+  'swoole\\nameresolver\\consul::withnamespace' => 
+  array (
+    0 => 'self',
+    'namespace' => 'string',
+  ),
+  'swoole\\nameresolver\\consul::withtimeout' => 
+  array (
+    0 => 'self',
+    'seconds' => 'float',
+  ),
+  'swoole\\nameresolver\\consul::withtoken' => 
+  array (
+    0 => 'self',
+    'token' => 'string',
   ),
   'swoole\\nameresolver\\context::__construct' => 
   array (
@@ -95648,11 +95075,20 @@ return array (
   array (
     0 => 'string',
   ),
+  'swoole\\nameresolver\\nacos::__clone' => 
+  array (
+    0 => 'mixed',
+  ),
   'swoole\\nameresolver\\nacos::__construct' => 
   array (
     0 => 'void',
-    'url' => 'mixed',
-    'prefix=' => 'mixed',
+    'url' => 'string',
+    'prefix=' => 'string',
+  ),
+  'swoole\\nameresolver\\nacos::checkmutation' => 
+  array (
+    0 => 'void',
+    'response' => 'Swoole\\Coroutine\\Http\\ClientProxy',
   ),
   'swoole\\nameresolver\\nacos::checkresponse' => 
   array (
@@ -95661,8 +95097,18 @@ return array (
   ),
   'swoole\\nameresolver\\nacos::checkserverurl' => 
   array (
-    0 => 'mixed',
+    0 => 'void',
     'url' => 'string',
+  ),
+  'swoole\\nameresolver\\nacos::clearcache' => 
+  array (
+    0 => 'void',
+    'name=' => 'null|string',
+  ),
+  'swoole\\nameresolver\\nacos::decoderesponse' => 
+  array (
+    0 => 'array<array-key, mixed>|stdClass',
+    'response' => 'Swoole\\Coroutine\\Http\\ClientProxy',
   ),
   'swoole\\nameresolver\\nacos::getcluster' => 
   array (
@@ -95671,11 +95117,30 @@ return array (
   ),
   'swoole\\nameresolver\\nacos::getfilter' => 
   array (
-    0 => 'mixed',
+    0 => 'callable|null',
+  ),
+  'swoole\\nameresolver\\nacos::getserverip' => 
+  array (
+    0 => 'string',
   ),
   'swoole\\nameresolver\\nacos::hasfilter' => 
   array (
     0 => 'bool',
+  ),
+  'swoole\\nameresolver\\nacos::heartbeat' => 
+  array (
+    0 => 'float',
+    'name' => 'string',
+    'ip' => 'string',
+    'port' => 'int',
+    'options=' => 'array<array-key, mixed>',
+  ),
+  'swoole\\nameresolver\\nacos::instance' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'name' => 'string',
+    'ip' => 'string',
+    'port' => 'int',
   ),
   'swoole\\nameresolver\\nacos::join' => 
   array (
@@ -95697,16 +95162,109 @@ return array (
     0 => 'mixed',
     'name' => 'string',
   ),
+  'swoole\\nameresolver\\nacos::nacosrequest' => 
+  array (
+    0 => 'Swoole\\Coroutine\\Http\\ClientProxy',
+    'method' => 'string',
+    'path' => 'string',
+    'params' => 'array<array-key, mixed>',
+  ),
+  'swoole\\nameresolver\\nacos::prepareregistrationoptions' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'name' => 'string',
+    'ip' => 'string',
+    'port' => 'int',
+    'options' => 'array<array-key, mixed>',
+    'interval' => 'float',
+  ),
+  'swoole\\nameresolver\\nacos::register' => 
+  array (
+    0 => 'Swoole\\NameResolver\\Registration',
+    'name' => 'string',
+    'ip' => 'string',
+    'port' => 'int',
+    'options=' => 'array<array-key, mixed>',
+    'interval=' => 'float',
+  ),
+  'swoole\\nameresolver\\nacos::request' => 
+  array (
+    0 => 'Swoole\\Coroutine\\Http\\ClientProxy',
+    'method' => 'string',
+    'path' => 'string',
+    'body=' => 'mixed',
+    'query=' => 'array<array-key, mixed>',
+    'headers=' => 'array<array-key, mixed>',
+  ),
+  'swoole\\nameresolver\\nacos::validatename' => 
+  array (
+    0 => 'void',
+    'name' => 'string',
+  ),
+  'swoole\\nameresolver\\nacos::validatenode' => 
+  array (
+    0 => 'void',
+    'name' => 'string',
+    'ip' => 'string',
+    'port' => 'int',
+    'weight=' => 'float|int',
+  ),
+  'swoole\\nameresolver\\nacos::withaccesstoken' => 
+  array (
+    0 => 'self',
+    'token' => 'string',
+  ),
+  'swoole\\nameresolver\\nacos::withcache' => 
+  array (
+    0 => 'self',
+    'ttl' => 'float',
+    'capacity=' => 'int',
+    'negativeTtl=' => 'float',
+  ),
+  'swoole\\nameresolver\\nacos::withcluster' => 
+  array (
+    0 => 'self',
+    'cluster' => 'string',
+  ),
+  'swoole\\nameresolver\\nacos::withephemeral' => 
+  array (
+    0 => 'self',
+    'ephemeral' => 'bool',
+  ),
   'swoole\\nameresolver\\nacos::withfilter' => 
   array (
     0 => 'self',
     'fn' => 'callable',
   ),
+  'swoole\\nameresolver\\nacos::withgroup' => 
+  array (
+    0 => 'self',
+    'group' => 'string',
+  ),
+  'swoole\\nameresolver\\nacos::withhttpoptions' => 
+  array (
+    0 => 'self',
+    'options' => 'array<array-key, mixed>',
+  ),
+  'swoole\\nameresolver\\nacos::withnamespace' => 
+  array (
+    0 => 'self',
+    'namespace' => 'string',
+  ),
+  'swoole\\nameresolver\\nacos::withtimeout' => 
+  array (
+    0 => 'self',
+    'seconds' => 'float',
+  ),
+  'swoole\\nameresolver\\redis::__clone' => 
+  array (
+    0 => 'mixed',
+  ),
   'swoole\\nameresolver\\redis::__construct' => 
   array (
     0 => 'void',
-    'url' => 'mixed',
-    'prefix=' => 'mixed',
+    'url' => 'string',
+    'prefix=' => 'string',
   ),
   'swoole\\nameresolver\\redis::checkresponse' => 
   array (
@@ -95715,12 +95273,29 @@ return array (
   ),
   'swoole\\nameresolver\\redis::checkserverurl' => 
   array (
-    0 => 'mixed',
+    0 => 'void',
     'url' => 'string',
+  ),
+  'swoole\\nameresolver\\redis::clearcache' => 
+  array (
+    0 => 'void',
+    'name=' => 'null|string',
   ),
   'swoole\\nameresolver\\redis::connect' => 
   array (
+    0 => 'Redis',
+  ),
+  'swoole\\nameresolver\\redis::decoderesponse' => 
+  array (
+    0 => 'array<array-key, mixed>|stdClass',
+    'response' => 'Swoole\\Coroutine\\Http\\ClientProxy',
+  ),
+  'swoole\\nameresolver\\redis::execute' => 
+  array (
     0 => 'mixed',
+    'script' => 'string',
+    'name' => 'string',
+    'arguments=' => 'array<array-key, mixed>',
   ),
   'swoole\\nameresolver\\redis::getcluster' => 
   array (
@@ -95729,11 +95304,23 @@ return array (
   ),
   'swoole\\nameresolver\\redis::getfilter' => 
   array (
-    0 => 'mixed',
+    0 => 'callable|null',
+  ),
+  'swoole\\nameresolver\\redis::getserverip' => 
+  array (
+    0 => 'string',
   ),
   'swoole\\nameresolver\\redis::hasfilter' => 
   array (
     0 => 'bool',
+  ),
+  'swoole\\nameresolver\\redis::heartbeat' => 
+  array (
+    0 => 'bool',
+    'name' => 'string',
+    'ip' => 'string',
+    'port' => 'int',
+    'options=' => 'array<array-key, mixed>',
   ),
   'swoole\\nameresolver\\redis::join' => 
   array (
@@ -95755,10 +95342,200 @@ return array (
     0 => 'mixed',
     'name' => 'string',
   ),
+  'swoole\\nameresolver\\redis::prepareregistrationoptions' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'name' => 'string',
+    'ip' => 'string',
+    'port' => 'int',
+    'options' => 'array<array-key, mixed>',
+    'interval' => 'float',
+  ),
+  'swoole\\nameresolver\\redis::register' => 
+  array (
+    0 => 'Swoole\\NameResolver\\Registration',
+    'name' => 'string',
+    'ip' => 'string',
+    'port' => 'int',
+    'options=' => 'array<array-key, mixed>',
+    'interval=' => 'float',
+  ),
+  'swoole\\nameresolver\\redis::request' => 
+  array (
+    0 => 'Swoole\\Coroutine\\Http\\ClientProxy',
+    'method' => 'string',
+    'path' => 'string',
+    'body=' => 'mixed',
+    'query=' => 'array<array-key, mixed>',
+    'headers=' => 'array<array-key, mixed>',
+  ),
+  'swoole\\nameresolver\\redis::validatename' => 
+  array (
+    0 => 'void',
+    'name' => 'string',
+  ),
+  'swoole\\nameresolver\\redis::validatenode' => 
+  array (
+    0 => 'void',
+    'name' => 'string',
+    'ip' => 'string',
+    'port' => 'int',
+    'weight=' => 'float|int',
+  ),
+  'swoole\\nameresolver\\redis::withcache' => 
+  array (
+    0 => 'self',
+    'ttl' => 'float',
+    'capacity=' => 'int',
+    'negativeTtl=' => 'float',
+  ),
   'swoole\\nameresolver\\redis::withfilter' => 
   array (
     0 => 'self',
     'fn' => 'callable',
+  ),
+  'swoole\\nameresolver\\redis::withhttpoptions' => 
+  array (
+    0 => 'self',
+    'options' => 'array<array-key, mixed>',
+  ),
+  'swoole\\nameresolver\\redis::withtimeout' => 
+  array (
+    0 => 'self',
+    'seconds' => 'float',
+  ),
+  'swoole\\nameresolver\\redis::withtlsoptions' => 
+  array (
+    0 => 'self',
+    'options' => 'array<array-key, mixed>',
+  ),
+  'swoole\\nameresolver\\redis::withttl' => 
+  array (
+    0 => 'self',
+    'seconds' => 'float',
+  ),
+  'swoole\\nameresolver\\registration::__clone' => 
+  array (
+    0 => 'mixed',
+  ),
+  'swoole\\nameresolver\\registration::__construct' => 
+  array (
+    0 => 'void',
+    'resolver' => 'Swoole\\NameResolver',
+    'name' => 'string',
+    'ip' => 'string',
+    'port' => 'int',
+    'options' => 'array<array-key, mixed>',
+    'interval' => 'float',
+  ),
+  'swoole\\nameresolver\\registration::__serialize' => 
+  array (
+    0 => 'array<array-key, mixed>',
+  ),
+  'swoole\\nameresolver\\registration::__unserialize' => 
+  array (
+    0 => 'void',
+    'data' => 'array<array-key, mixed>',
+  ),
+  'swoole\\nameresolver\\registration::deregister' => 
+  array (
+    0 => 'bool',
+  ),
+  'swoole\\nameresolver\\registration::getlasterror' => 
+  array (
+    0 => 'Throwable|null',
+  ),
+  'swoole\\nameresolver\\registration::getlastheartbeat' => 
+  array (
+    0 => 'float|null',
+  ),
+  'swoole\\nameresolver\\registration::heartbeatifrunning' => 
+  array (
+    0 => 'void',
+  ),
+  'swoole\\nameresolver\\registration::isrunning' => 
+  array (
+    0 => 'bool',
+  ),
+  'swoole\\nameresolver\\registration::onerror' => 
+  array (
+    0 => 'self',
+    'handler' => 'callable',
+  ),
+  'swoole\\nameresolver\\registration::recover' => 
+  array (
+    0 => 'void',
+    'error' => 'Swoole\\NameResolver\\Exception',
+  ),
+  'swoole\\nameresolver\\registration::renew' => 
+  array (
+    0 => 'void',
+  ),
+  'swoole\\nameresolver\\registration::renewifrunning' => 
+  array (
+    0 => 'void',
+  ),
+  'swoole\\nameresolver\\registration::run' => 
+  array (
+    0 => 'void',
+  ),
+  'swoole\\nameresolver\\registration::stop' => 
+  array (
+    0 => 'bool',
+  ),
+  'swoole\\nameresolver\\registration::stoprenewal' => 
+  array (
+    0 => 'void',
+  ),
+  'swoole\\nameresolver\\serviceregistration::__construct' => 
+  array (
+    0 => 'void',
+    'config' => 'array<array-key, mixed>',
+  ),
+  'swoole\\nameresolver\\serviceregistration::configuration' => 
+  array (
+    0 => 'array<array-key, mixed>|null',
+    'server' => 'object',
+    'settings' => 'array<array-key, mixed>',
+  ),
+  'swoole\\nameresolver\\serviceregistration::finish' => 
+  array (
+    0 => 'void',
+  ),
+  'swoole\\nameresolver\\serviceregistration::isactive' => 
+  array (
+    0 => 'bool',
+  ),
+  'swoole\\nameresolver\\serviceregistration::report' => 
+  array (
+    0 => 'void',
+    'error' => 'Throwable',
+  ),
+  'swoole\\nameresolver\\serviceregistration::run' => 
+  array (
+    0 => 'void',
+  ),
+  'swoole\\nameresolver\\serviceregistration::shutdownserver' => 
+  array (
+    0 => 'void',
+    'server' => 'Swoole\\Server',
+  ),
+  'swoole\\nameresolver\\serviceregistration::start' => 
+  array (
+    0 => 'Swoole\\NameResolver\\Registration|null',
+    'server' => 'object',
+    'settings' => 'array<array-key, mixed>',
+  ),
+  'swoole\\nameresolver\\serviceregistration::startserver' => 
+  array (
+    0 => 'void',
+    'server' => 'Swoole\\Server',
+  ),
+  'swoole\\nameresolver\\serviceregistration::stopserver' => 
+  array (
+    0 => 'void',
+    'server' => 'Swoole\\Server',
+    'deregister=' => 'bool',
   ),
   'swoole\\objectproxy::__call' => 
   array (
@@ -95788,7 +95565,7 @@ return array (
   'swoole\\objectproxy::__isset' => 
   array (
     0 => 'mixed',
-    'name' => 'mixed',
+    'name' => 'string',
   ),
   'swoole\\objectproxy::__set' => 
   array (
@@ -95963,6 +95740,10 @@ return array (
     'func' => 'callable',
     'enableCoroutine=' => 'bool',
   ),
+  'swoole\\process\\manager::assertstopped' => 
+  array (
+    0 => 'void',
+  ),
   'swoole\\process\\manager::getipctype' => 
   array (
     0 => 'int',
@@ -95980,6 +95761,10 @@ return array (
   array (
     0 => 'self',
     'msgQueueKey' => 'int',
+  ),
+  'swoole\\process\\manager::shutdown' => 
+  array (
+    0 => 'bool',
   ),
   'swoole\\process\\manager::start' => 
   array (
@@ -96066,6 +95851,10 @@ return array (
     'func' => 'callable',
     'enableCoroutine=' => 'bool',
   ),
+  'swoole\\process\\processmanager::assertstopped' => 
+  array (
+    0 => 'void',
+  ),
   'swoole\\process\\processmanager::getipctype' => 
   array (
     0 => 'int',
@@ -96083,6 +95872,10 @@ return array (
   array (
     0 => 'self',
     'msgQueueKey' => 'int',
+  ),
+  'swoole\\process\\processmanager::shutdown' => 
+  array (
+    0 => 'bool',
   ),
   'swoole\\process\\processmanager::start' => 
   array (
@@ -96199,7 +95992,7 @@ return array (
   ),
   'swoole\\redis\\server::gethandler' => 
   array (
-    0 => 'Closure',
+    0 => 'callable|null',
     'command' => 'string',
   ),
   'swoole\\redis\\server::getlasterror' => 
@@ -96278,9 +96071,10 @@ return array (
   array (
     0 => 'bool',
     'conn_fd' => 'int',
-    'filename' => 'string',
+    'filename' => 'Swoole\\SendFile|string',
     'offset=' => 'int',
     'length=' => 'int',
+    'delete_file=' => 'bool',
   ),
   'swoole\\redis\\server::sendmessage' => 
   array (
@@ -96362,11 +96156,16 @@ return array (
     'method' => 'string',
     'args' => 'array<array-key, mixed>',
   ),
+  'swoole\\remoteobject::__clone' => 
+  array (
+    0 => 'void',
+  ),
   'swoole\\remoteobject::__construct' => 
   array (
     0 => 'void',
-    'coroutineId' => 'mixed',
-    'clientId' => 'mixed',
+    'coroutineId' => 'int',
+    'clientId' => 'string',
+    'proxy=' => 'Swoole\\RemoteObject\\LocalProxy|null',
   ),
   'swoole\\remoteobject::__destruct' => 
   array (
@@ -96411,6 +96210,10 @@ return array (
     0 => 'void',
     'property' => 'string',
   ),
+  'swoole\\remoteobject::boundclient' => 
+  array (
+    0 => 'Swoole\\RemoteObject\\Client',
+  ),
   'swoole\\remoteobject::call' => 
   array (
     0 => 'mixed',
@@ -96442,6 +96245,11 @@ return array (
   'swoole\\remoteobject::getobjectid' => 
   array (
     0 => 'int',
+  ),
+  'swoole\\remoteobject::iterate' => 
+  array (
+    0 => 'mixed',
+    'method' => 'string',
   ),
   'swoole\\remoteobject::key' => 
   array (
@@ -96487,6 +96295,75 @@ return array (
   array (
     0 => 'bool',
   ),
+  'swoole\\remoteobject\\adapter::call' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'client' => 'Swoole\\RemoteObject\\Client',
+    'id' => 'int',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+  ),
+  'swoole\\remoteobject\\adapter::decode' => 
+  array (
+    0 => 'void',
+    'client' => 'Swoole\\RemoteObject\\Client',
+    '&reply' => 'array<array-key, mixed>',
+  ),
+  'swoole\\remoteobject\\adapter::encode' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+  ),
+  'swoole\\remoteobject\\adapter::foriterator' => 
+  array (
+    0 => 'null|string',
+    'iterator' => 'mixed',
+    'method' => 'string',
+  ),
+  'swoole\\remoteobject\\adapter::formethod' => 
+  array (
+    0 => 'null|string',
+    'method' => 'string',
+  ),
+  'swoole\\remoteobject\\adapter::forobject' => 
+  array (
+    0 => 'null|string',
+    'object' => 'mixed',
+  ),
+  'swoole\\remoteobject\\adapter::invoke' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'object' => 'object',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    'context' => 'Swoole\\RemoteObject\\Context',
+  ),
+  'swoole\\remoteobject\\adapter::iterate' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'iterator' => 'object',
+    'context' => 'Swoole\\RemoteObject\\Context',
+  ),
+  'swoole\\remoteobject\\adapter::proxy' => 
+  array (
+    0 => 'null|string',
+    'class' => 'string',
+  ),
+  'swoole\\remoteobject\\adapter::register' => 
+  array (
+    0 => 'void',
+    'target' => 'string',
+    'methods' => 'array<array-key, mixed>',
+    'iterator' => 'string',
+    'operation' => 'string',
+  ),
+  'swoole\\remoteobject\\adapter::registerproxy' => 
+  array (
+    0 => 'void',
+    'class' => 'string',
+    'handler' => 'string',
+  ),
   'swoole\\remoteobject\\client::__clone' => 
   array (
     0 => 'mixed',
@@ -96508,6 +96385,10 @@ return array (
     'fn' => 'string',
     '...args=' => 'mixed',
   ),
+  'swoole\\remoteobject\\client::connectiontoken' => 
+  array (
+    0 => 'WeakReference|null',
+  ),
   'swoole\\remoteobject\\client::create' => 
   array (
     0 => 'Swoole\\RemoteObject',
@@ -96519,6 +96400,14 @@ return array (
     0 => 'mixed',
     'path' => 'string',
     'array' => 'array<array-key, mixed>',
+  ),
+  'swoole\\remoteobject\\client::flushreleasedobjects' => 
+  array (
+    0 => 'void',
+  ),
+  'swoole\\remoteobject\\client::flushreleasequeue' => 
+  array (
+    0 => 'void',
   ),
   'swoole\\remoteobject\\client::genuuid' => 
   array (
@@ -96533,15 +96422,57 @@ return array (
     0 => 'null|static',
     'clientId' => 'string',
   ),
+  'swoole\\remoteobject\\client::pinconnection' => 
+  array (
+    0 => 'void',
+  ),
   'swoole\\remoteobject\\client::ping' => 
   array (
     0 => 'bool',
+  ),
+  'swoole\\remoteobject\\client::release' => 
+  array (
+    0 => 'void',
+    'objectId' => 'int',
+  ),
+  'swoole\\remoteobject\\client::request' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'path' => 'string',
+    'array' => 'array<array-key, mixed>',
+  ),
+  'swoole\\remoteobject\\client::withlock' => 
+  array (
+    0 => 'mixed',
+    'callback' => 'callable',
   ),
   'swoole\\remoteobject\\context::__construct' => 
   array (
     0 => 'void',
     'request' => 'Swoole\\Http\\Request',
     'response' => 'Swoole\\Http\\Response',
+  ),
+  'swoole\\remoteobject\\context::checkdata' => 
+  array (
+    0 => 'void',
+    'item' => 'mixed',
+    'depth=' => 'int',
+  ),
+  'swoole\\remoteobject\\context::decode' => 
+  array (
+    0 => 'mixed',
+    'value' => 'string',
+  ),
+  'swoole\\remoteobject\\context::decoderequest' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'body' => 'false|string',
+  ),
+  'swoole\\remoteobject\\context::encoderawrequest' => 
+  array (
+    0 => 'string',
+    'params' => 'array<array-key, mixed>',
+    'field' => 'string',
   ),
   'swoole\\remoteobject\\context::end' => 
   array (
@@ -96569,6 +96500,11 @@ return array (
   array (
     0 => 'string',
     'name' => 'string',
+  ),
+  'swoole\\remoteobject\\context::rawfield' => 
+  array (
+    0 => 'null|string',
+    'params' => 'array<array-key, mixed>',
   ),
   'swoole\\remoteobject\\exception::__construct' => 
   array (
@@ -96643,12 +96579,27 @@ return array (
     0 => 'void',
     'ctx' => 'Swoole\\RemoteObject\\Context',
   ),
+  'swoole\\remoteobject\\server::_clone' => 
+  array (
+    0 => 'void',
+    'ctx' => 'Swoole\\RemoteObject\\Context',
+  ),
   'swoole\\remoteobject\\server::_destroy' => 
   array (
     0 => 'void',
     'ctx' => 'Swoole\\RemoteObject\\Context',
   ),
+  'swoole\\remoteobject\\server::_destroy_batch' => 
+  array (
+    0 => 'void',
+    'ctx' => 'Swoole\\RemoteObject\\Context',
+  ),
   'swoole\\remoteobject\\server::_isset_property' => 
+  array (
+    0 => 'void',
+    'ctx' => 'Swoole\\RemoteObject\\Context',
+  ),
+  'swoole\\remoteobject\\server::_iterate' => 
   array (
     0 => 'void',
     'ctx' => 'Swoole\\RemoteObject\\Context',
@@ -96706,13 +96657,33 @@ return array (
   'swoole\\remoteobject\\server::addobject' => 
   array (
     0 => 'int',
+    'ctx' => 'Swoole\\RemoteObject\\Context',
     'object' => 'mixed',
+  ),
+  'swoole\\remoteobject\\server::decodearguments' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'ctx' => 'Swoole\\RemoteObject\\Context',
+    'key=' => 'string',
+  ),
+  'swoole\\remoteobject\\server::decodevalue' => 
+  array (
+    0 => 'mixed',
+    'ctx' => 'Swoole\\RemoteObject\\Context',
+    'name' => 'string',
   ),
   'swoole\\remoteobject\\server::marshal' => 
   array (
     0 => 'mixed',
     'ctx' => 'Swoole\\RemoteObject\\Context',
     'data' => 'mixed',
+  ),
+  'swoole\\remoteobject\\server::onclose' => 
+  array (
+    0 => 'void',
+    'server' => 'Swoole\\Http\\Server',
+    'fd' => 'Swoole\\Server\\Event|int',
+    'reactorId=' => 'int',
   ),
   'swoole\\remoteobject\\server::onrequest' => 
   array (
@@ -96723,6 +96694,32 @@ return array (
   'swoole\\remoteobject\\server::onstart' => 
   array (
     0 => 'void',
+  ),
+  'swoole\\remoteobject\\server::releaseconnection' => 
+  array (
+    0 => 'void',
+    'fd' => 'int',
+  ),
+  'swoole\\remoteobject\\server::releaseids' => 
+  array (
+    0 => 'array<array-key, mixed>',
+    'ctx' => 'Swoole\\RemoteObject\\Context',
+    'field' => 'string',
+  ),
+  'swoole\\remoteobject\\server::releaseobject' => 
+  array (
+    0 => 'void',
+    'objectId' => 'int',
+  ),
+  'swoole\\remoteobject\\server::releaseobjects' => 
+  array (
+    0 => 'void',
+    'objects' => 'array<array-key, mixed>',
+  ),
+  'swoole\\remoteobject\\server::resolveobject' => 
+  array (
+    0 => 'mixed',
+    'objectId' => 'int|string',
   ),
   'swoole\\remoteobject\\server::start' => 
   array (
@@ -96746,6 +96743,11 @@ return array (
   array (
     0 => 'bool',
     'flags' => 'int',
+  ),
+  'swoole\\sendfile::__construct' => 
+  array (
+    0 => 'void',
+    'filename' => 'string',
   ),
   'swoole\\server::__construct' => 
   array (
@@ -96929,6 +96931,7 @@ return array (
     'filename' => 'string',
     'offset=' => 'int',
     'length=' => 'int',
+    'delete_file=' => 'bool',
   ),
   'swoole\\server::sendmessage' => 
   array (
@@ -97007,6 +97010,10 @@ return array (
     0 => 'int',
     'a' => 'array<array-key, mixed>',
   ),
+  'swoole\\server\\admin::getmemorysize' => 
+  array (
+    0 => 'int',
+  ),
   'swoole\\server\\admin::getobjectmemorysize' => 
   array (
     0 => 'int',
@@ -97014,18 +97021,23 @@ return array (
   ),
   'swoole\\server\\admin::getprocesscpuusage' => 
   array (
-    0 => 'mixed',
-    'pid' => 'mixed',
+    0 => 'array<array-key, mixed>',
+    'pid' => 'int|string',
+  ),
+  'swoole\\server\\admin::getprocessinfofromps' => 
+  array (
+    0 => 'array<array-key, mixed>|null',
+    'pid' => 'int|string',
   ),
   'swoole\\server\\admin::getprocessmemoryrealusage' => 
   array (
-    0 => 'mixed',
-    'pid=' => 'mixed',
+    0 => 'int',
+    'pid=' => 'int|string',
   ),
   'swoole\\server\\admin::getprocessstatus' => 
   array (
-    0 => 'mixed',
-    'pid=' => 'mixed',
+    0 => 'array<array-key, mixed>',
+    'pid=' => 'int|string',
   ),
   'swoole\\server\\admin::getstringmemorysize' => 
   array (
@@ -97040,34 +97052,34 @@ return array (
   ),
   'swoole\\server\\admin::handlergetall' => 
   array (
-    0 => 'mixed',
+    0 => 'array<array-key, mixed>',
     'server' => 'Swoole\\Server',
     'process' => 'Swoole\\StringObject',
-    'cmd' => 'mixed',
-    'data' => 'mixed',
+    'cmd' => 'string',
+    'data' => 'array<array-key, mixed>|null',
     'json_decode=' => 'bool',
   ),
   'swoole\\server\\admin::handlergetallreactor' => 
   array (
-    0 => 'mixed',
-    'cmd' => 'mixed',
-    'data' => 'mixed',
+    0 => 'array<array-key, mixed>',
+    'cmd' => 'string',
+    'data' => 'array<array-key, mixed>|null',
     'server' => 'Swoole\\Server',
     'json_decode=' => 'bool',
   ),
   'swoole\\server\\admin::handlergetalltaskworker' => 
   array (
-    0 => 'mixed',
-    'cmd' => 'mixed',
-    'data' => 'mixed',
+    0 => 'array<array-key, mixed>',
+    'cmd' => 'string',
+    'data' => 'array<array-key, mixed>|null',
     'server' => 'Swoole\\Server',
     'json_decode=' => 'bool',
   ),
   'swoole\\server\\admin::handlergetallworker' => 
   array (
-    0 => 'mixed',
-    'cmd' => 'mixed',
-    'data' => 'mixed',
+    0 => 'array<array-key, mixed>',
+    'cmd' => 'string',
+    'data' => 'array<array-key, mixed>|null',
     'server' => 'Swoole\\Server',
     'json_decode=' => 'bool',
   ),
@@ -97103,17 +97115,17 @@ return array (
   ),
   'swoole\\server\\admin::handlergetmanager' => 
   array (
-    0 => 'mixed',
-    'cmd' => 'mixed',
-    'data' => 'mixed',
+    0 => 'array<array-key, mixed>',
+    'cmd' => 'string',
+    'data' => 'array<array-key, mixed>|null',
     'server' => 'Swoole\\Server',
     'json_decode=' => 'bool',
   ),
   'swoole\\server\\admin::handlergetmaster' => 
   array (
-    0 => 'mixed',
-    'cmd' => 'mixed',
-    'data' => 'mixed',
+    0 => 'array<array-key, mixed>',
+    'cmd' => 'string',
+    'data' => 'array<array-key, mixed>|null',
     'server' => 'Swoole\\Server',
     'json_decode=' => 'bool',
   ),
@@ -97173,7 +97185,7 @@ return array (
   ),
   'swoole\\server\\admin::handlermulti' => 
   array (
-    0 => 'mixed',
+    0 => 'array<array-key, mixed>',
     'server' => 'Swoole\\Server',
     'list' => 'array<array-key, mixed>',
   ),
@@ -97194,9 +97206,14 @@ return array (
   ),
   'swoole\\server\\admin::json' => 
   array (
-    0 => 'mixed',
+    0 => 'false|string',
     'data' => 'mixed',
-    'code=' => 'mixed',
+    'code=' => 'int',
+  ),
+  'swoole\\server\\admin::shellexec' => 
+  array (
+    0 => 'string',
+    'command' => 'string',
   ),
   'swoole\\server\\admin::start' => 
   array (
@@ -97292,7 +97309,7 @@ return array (
   ),
   'swoole\\server\\port::set' => 
   array (
-    0 => 'void',
+    0 => 'bool',
     'settings' => 'array<array-key, mixed>',
   ),
   'swoole\\server\\task::finish' => 
@@ -97374,7 +97391,7 @@ return array (
   ),
   'swoole\\stringobject::ipos' => 
   array (
-    0 => 'mixed',
+    0 => 'false|int',
     'needle' => 'string',
   ),
   'swoole\\stringobject::lastindexof' => 
@@ -97393,7 +97410,7 @@ return array (
   ),
   'swoole\\stringobject::ltrim' => 
   array (
-    0 => 'self',
+    0 => 'static',
   ),
   'swoole\\stringobject::pos' => 
   array (
@@ -97425,7 +97442,7 @@ return array (
   ),
   'swoole\\stringobject::rtrim' => 
   array (
-    0 => 'self',
+    0 => 'static',
   ),
   'swoole\\stringobject::split' => 
   array (
@@ -97440,7 +97457,7 @@ return array (
   ),
   'swoole\\stringobject::substr' => 
   array (
-    0 => 'mixed',
+    0 => 'static',
     'offset' => 'int',
     'length=' => 'int|null',
   ),
@@ -97463,6 +97480,25 @@ return array (
     'table_size' => 'int',
     'conflict_proportion=' => 'float',
   ),
+  'swoole\\table::add' => 
+  array (
+    0 => 'bool',
+    'key' => 'string',
+    'values' => 'array<array-key, mixed>',
+  ),
+  'swoole\\table::cmpdel' => 
+  array (
+    0 => 'bool',
+    'key' => 'string',
+    'expected' => 'array<array-key, mixed>',
+  ),
+  'swoole\\table::cmpset' => 
+  array (
+    0 => 'bool',
+    'key' => 'string',
+    'expected' => 'array<array-key, mixed>',
+    'values' => 'array<array-key, mixed>',
+  ),
   'swoole\\table::column' => 
   array (
     0 => 'bool',
@@ -97473,6 +97509,7 @@ return array (
   'swoole\\table::count' => 
   array (
     0 => 'int',
+    'mode=' => 'int',
   ),
   'swoole\\table::create' => 
   array (
@@ -97519,6 +97556,12 @@ return array (
     'key' => 'string',
     'field=' => 'null|string',
   ),
+  'swoole\\table::getdel' => 
+  array (
+    0 => 'array<array-key, mixed>|false|float|int|string',
+    'key' => 'string',
+    'field=' => 'null|string',
+  ),
   'swoole\\table::getmemorysize' => 
   array (
     0 => 'int',
@@ -97556,6 +97599,12 @@ return array (
   array (
     0 => 'array<array-key, mixed>|false',
   ),
+  'swoole\\table::update' => 
+  array (
+    0 => 'bool',
+    'key' => 'string',
+    'values' => 'array<array-key, mixed>',
+  ),
   'swoole\\table::valid' => 
   array (
     0 => 'bool',
@@ -97566,15 +97615,24 @@ return array (
     'runnableClass' => 'string',
     'threadNum' => 'int',
   ),
+  'swoole\\thread\\pool::containsonlydeclarations' => 
+  array (
+    0 => 'bool',
+    'statements' => 'array<array-key, mixed>',
+  ),
+  'swoole\\thread\\pool::createrunner' => 
+  array (
+    0 => 'string',
+  ),
   'swoole\\thread\\pool::createthread' => 
   array (
     0 => 'void',
-    'index' => 'mixed',
+    'index' => 'int',
   ),
   'swoole\\thread\\pool::isvalidphpfile' => 
   array (
     0 => 'bool',
-    'filePath' => 'mixed',
+    'filePath' => 'string',
   ),
   'swoole\\thread\\pool::shutdown' => 
   array (
@@ -97602,8 +97660,8 @@ return array (
   'swoole\\thread\\runnable::__construct' => 
   array (
     0 => 'void',
-    'running' => 'mixed',
-    'index' => 'mixed',
+    'running' => 'Swoole\\Thread\\Atomic',
+    'index' => 'int',
   ),
   'swoole\\thread\\runnable::isrunning' => 
   array (
@@ -97796,7 +97854,7 @@ return array (
   ),
   'swoole\\websocket\\closeframe::unpack' => 
   array (
-    0 => 'Swoole\\WebSocket\\Frame',
+    0 => 'Swoole\\WebSocket\\Frame|false',
     'data' => 'string',
   ),
   'swoole\\websocket\\frame::__tostring' => 
@@ -97812,7 +97870,7 @@ return array (
   ),
   'swoole\\websocket\\frame::unpack' => 
   array (
-    0 => 'Swoole\\WebSocket\\Frame',
+    0 => 'Swoole\\WebSocket\\Frame|false',
     'data' => 'string',
   ),
   'swoole\\websocket\\server::__construct' => 
@@ -98027,9 +98085,10 @@ return array (
   array (
     0 => 'bool',
     'conn_fd' => 'int',
-    'filename' => 'string',
+    'filename' => 'Swoole\\SendFile|string',
     'offset=' => 'int',
     'length=' => 'int',
+    'delete_file=' => 'bool',
   ),
   'swoole\\websocket\\server::sendmessage' => 
   array (
@@ -98119,7 +98178,7 @@ return array (
   'swoole_array_list' => 
   array (
     0 => 'Swoole\\ArrayObject',
-    '...arrray=' => 'mixed',
+    '...array=' => 'mixed',
   ),
   'swoole_async_dns_lookup' => 
   array (
@@ -98234,14 +98293,20 @@ return array (
   ),
   'swoole_curl_exec' => 
   array (
-    0 => 'mixed',
+    0 => 'bool|string',
     'obj' => 'Swoole\\Curl\\Handler',
   ),
   'swoole_curl_getinfo' => 
   array (
     0 => 'mixed',
     'obj' => 'Swoole\\Curl\\Handler',
-    'opt=' => 'int',
+    'opt=' => 'int|null',
+  ),
+  'swoole_curl_getinfo_integer' => 
+  array (
+    0 => 'false|int',
+    'info' => 'array<array-key, mixed>',
+    'opt' => 'int',
   ),
   'swoole_curl_init' => 
   array (
@@ -98250,12 +98315,12 @@ return array (
   ),
   'swoole_curl_multi_getcontent' => 
   array (
-    0 => 'mixed',
+    0 => 'null|string',
     'obj' => 'Swoole\\Curl\\Handler',
   ),
   'swoole_curl_reset' => 
   array (
-    0 => 'mixed',
+    0 => 'void',
     'obj' => 'Swoole\\Curl\\Handler',
   ),
   'swoole_curl_setopt' => 
@@ -98269,7 +98334,7 @@ return array (
   array (
     0 => 'bool',
     'obj' => 'Swoole\\Curl\\Handler',
-    'array' => 'mixed',
+    'array' => 'array<array-key, mixed>',
   ),
   'swoole_dns_check_record' => 
   array (
@@ -98281,16 +98346,16 @@ return array (
   array (
     0 => 'bool',
     'hostname' => 'string',
-    '&hosts' => 'array<array-key, mixed>',
-    '&weights=' => 'array<array-key, mixed>|null',
+    '&hosts' => 'mixed',
+    '&weights=' => 'mixed',
   ),
   'swoole_dns_get_record' => 
   array (
     0 => 'array<array-key, mixed>|false',
     'hostname' => 'string',
     'type=' => 'int',
-    '&authoritative_name_servers=' => 'array<array-key, mixed>|null',
-    '&additional_records=' => 'array<array-key, mixed>|null',
+    '&authoritative_name_servers=' => 'mixed',
+    '&additional_records=' => 'mixed',
     'raw=' => 'bool',
   ),
   'swoole_errno' => 
@@ -98372,10 +98437,14 @@ return array (
   ),
   'swoole_exec' => 
   array (
-    0 => 'mixed',
+    0 => 'false|string',
     'command' => 'string',
     '&output=' => 'mixed',
     '&returnVar=' => 'mixed',
+  ),
+  'swoole_get_default_remote_object_api_key' => 
+  array (
+    0 => 'string',
   ),
   'swoole_get_default_remote_object_client' => 
   array (
@@ -98419,15 +98488,15 @@ return array (
   ),
   'swoole_gethostbynamel' => 
   array (
-    0 => 'mixed',
+    0 => 'array<array-key, mixed>|false',
     'domain' => 'string',
   ),
   'swoole_getmxrr' => 
   array (
     0 => 'bool',
     'hostname' => 'string',
-    '&hosts' => 'array<array-key, mixed>',
-    '&weights=' => 'array<array-key, mixed>|null',
+    '&hosts' => 'mixed',
+    '&weights=' => 'mixed',
   ),
   'swoole_hashcode' => 
   array (
@@ -98493,7 +98562,8 @@ return array (
     'to' => 'string',
     'subject' => 'string',
     'message' => 'string',
-    'headers=' => 'array<array-key, mixed>',
+    'additional_headers=' => 'array<array-key, mixed>|string',
+    'additional_params=' => 'string',
   ),
   'swoole_mbstring' => 
   array (
@@ -98685,16 +98755,16 @@ return array (
     0 => 'array<array-key, mixed>',
     'hostname' => 'string',
     'type' => 'int',
-    'authoritative_name_servers=' => 'array<array-key, mixed>|null',
-    'additional_records=' => 'array<array-key, mixed>|null',
+    'authoritative_name_servers=' => 'mixed',
+    'additional_records=' => 'mixed',
     'raw=' => 'bool',
   ),
   'swoole_real_getmxrr' => 
   array (
     0 => 'array<array-key, mixed>',
     'hostname' => 'string',
-    'hosts=' => 'array<array-key, mixed>|null',
-    'weights=' => 'array<array-key, mixed>|null',
+    'hosts=' => 'mixed',
+    'weights=' => 'mixed',
   ),
   'swoole_select' => 
   array (
@@ -98711,12 +98781,12 @@ return array (
   ),
   'swoole_shell_exec' => 
   array (
-    0 => 'mixed',
+    0 => 'false|null|string',
     'cmd' => 'string',
   ),
   'swoole_socket_accept' => 
   array (
-    0 => 'mixed',
+    0 => 'Swoole\\Coroutine\\Socket|false',
     'socket' => 'Swoole\\Coroutine\\Socket',
   ),
   'swoole_socket_bind' => 
@@ -98728,41 +98798,46 @@ return array (
   ),
   'swoole_socket_clear_error' => 
   array (
-    0 => 'mixed',
+    0 => 'void',
     'socket=' => 'Swoole\\Coroutine\\Socket|null',
   ),
   'swoole_socket_close' => 
   array (
-    0 => 'mixed',
+    0 => 'void',
     'socket' => 'Swoole\\Coroutine\\Socket',
   ),
   'swoole_socket_connect' => 
   array (
-    0 => 'mixed',
+    0 => 'bool',
     'socket' => 'Swoole\\Coroutine\\Socket',
     'address' => 'string',
     'port=' => 'int',
   ),
   'swoole_socket_create' => 
   array (
-    0 => 'mixed',
+    0 => 'Swoole\\Coroutine\\Socket|false',
     'domain' => 'int',
     'type' => 'int',
     'protocol' => 'int',
   ),
   'swoole_socket_create_listen' => 
   array (
-    0 => 'mixed',
+    0 => 'Swoole\\Coroutine\\Socket|false',
     'port' => 'int',
     'backlog=' => 'int',
   ),
   'swoole_socket_create_pair' => 
   array (
-    0 => 'mixed',
+    0 => 'bool',
     'domain' => 'int',
     'type' => 'int',
     'protocol' => 'int',
-    '&pair' => 'array<array-key, mixed>',
+    '&pair' => 'mixed',
+  ),
+  'swoole_socket_export_stream' => 
+  array (
+    0 => 'mixed',
+    'socket' => 'Swoole\\Coroutine\\Socket',
   ),
   'swoole_socket_get_option' => 
   array (
@@ -98780,14 +98855,14 @@ return array (
   ),
   'swoole_socket_getpeername' => 
   array (
-    0 => 'mixed',
+    0 => 'bool',
     'socket' => 'Swoole\\Coroutine\\Socket',
     '&address' => 'mixed',
     '&port=' => 'mixed',
   ),
   'swoole_socket_getsockname' => 
   array (
-    0 => 'mixed',
+    0 => 'bool',
     'socket' => 'Swoole\\Coroutine\\Socket',
     '&address' => 'mixed',
     '&port=' => 'mixed',
@@ -98808,16 +98883,21 @@ return array (
     'socket' => 'Swoole\\Coroutine\\Socket',
     'backlog=' => 'int',
   ),
+  'swoole_socket_nonblocking_warning' => 
+  array (
+    0 => 'void',
+    'function' => 'string',
+  ),
   'swoole_socket_read' => 
   array (
-    0 => 'mixed',
+    0 => 'false|string',
     'socket' => 'Swoole\\Coroutine\\Socket',
     'length' => 'int',
     'type=' => 'int',
   ),
   'swoole_socket_recv' => 
   array (
-    0 => 'mixed',
+    0 => 'false|int',
     'socket' => 'Swoole\\Coroutine\\Socket',
     '&buffer' => 'mixed',
     'length' => 'int',
@@ -98825,7 +98905,7 @@ return array (
   ),
   'swoole_socket_recvfrom' => 
   array (
-    0 => 'mixed',
+    0 => 'false|int',
     'socket' => 'Swoole\\Coroutine\\Socket',
     '&buffer' => 'mixed',
     'length' => 'int',
@@ -98835,7 +98915,7 @@ return array (
   ),
   'swoole_socket_send' => 
   array (
-    0 => 'mixed',
+    0 => 'false|int',
     'socket' => 'Swoole\\Coroutine\\Socket',
     'buffer' => 'string',
     'length' => 'int',
@@ -98843,7 +98923,7 @@ return array (
   ),
   'swoole_socket_sendto' => 
   array (
-    0 => 'mixed',
+    0 => 'false|int',
     'socket' => 'Swoole\\Coroutine\\Socket',
     'buffer' => 'string',
     'length' => 'int',
@@ -98853,12 +98933,12 @@ return array (
   ),
   'swoole_socket_set_block' => 
   array (
-    0 => 'mixed',
+    0 => 'bool',
     'socket' => 'Swoole\\Coroutine\\Socket',
   ),
   'swoole_socket_set_nonblock' => 
   array (
-    0 => 'mixed',
+    0 => 'bool',
     'socket' => 'Swoole\\Coroutine\\Socket',
   ),
   'swoole_socket_set_option' => 
@@ -98885,10 +98965,10 @@ return array (
   ),
   'swoole_socket_write' => 
   array (
-    0 => 'mixed',
+    0 => 'false|int',
     'socket' => 'Swoole\\Coroutine\\Socket',
     'buffer' => 'string',
-    'length=' => 'int',
+    'length=' => 'int|null',
   ),
   'swoole_strerror' => 
   array (
@@ -98919,12 +98999,6 @@ return array (
     'length=' => 'int',
     'options=' => 'array<array-key, mixed>',
   ),
-  'swoole_table' => 
-  array (
-    0 => 'Swoole\\Table',
-    'size' => 'int',
-    'fields' => 'string',
-  ),
   'swoole_test_kernel_coroutine' => 
   array (
     0 => 'void',
@@ -98936,6 +99010,7 @@ return array (
     0 => 'int',
     'ms' => 'int',
     'callback' => 'callable',
+    '...params=' => 'mixed',
   ),
   'swoole_timer_clear' => 
   array (
@@ -98969,6 +99044,7 @@ return array (
     0 => 'int',
     'ms' => 'int',
     'callback' => 'callable',
+    '...params=' => 'mixed',
   ),
   'swoole_tracer_leak_detect' => 
   array (

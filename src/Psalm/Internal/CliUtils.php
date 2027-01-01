@@ -13,6 +13,7 @@ use Psalm\Exception\ConfigCreationException;
 use Psalm\Exception\ConfigException;
 use Psalm\Exception\ConfigNotFoundException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Cli\TestExitGuard;
 use Psalm\Report;
 use RuntimeException;
 use UnexpectedValueException;
@@ -21,9 +22,12 @@ use function array_filter;
 use function array_key_exists;
 use function array_slice;
 use function assert;
+use function class_exists;
 use function count;
 use function define;
 use function dirname;
+use function error_clear_last;
+use function error_get_last;
 use function extension_loaded;
 use function fgets;
 use function file_exists;
@@ -33,6 +37,7 @@ use function fwrite;
 use function getenv;
 use function implode;
 use function in_array;
+use function ini_get;
 use function ini_set;
 use function is_array;
 use function is_dir;
@@ -91,27 +96,33 @@ final class CliUtils
         }
 
         $autoload_files = [];
-
         foreach ($autoload_roots as $autoload_root) {
             $has_autoloader = false;
 
-            $nested_autoload_file = dirname($autoload_root, 2) . DIRECTORY_SEPARATOR . 'autoload.php';
-
-            // note: don't realpath $nested_autoload_file, or phar version will fail
-            if (file_exists($nested_autoload_file)) {
-                if (!in_array($nested_autoload_file, $autoload_files, false)) {
-                    $autoload_files[] = $nested_autoload_file;
-                }
-                $has_autoloader = true;
-            }
-
+            // check if the current dir has a vendor first, before loading any parent directories
+            // since composer uses a flat dependency model, there's only 1 vendor and no nesting
+            // except if psalm would scope the vendor with php-scoper - which we do, but only distribute as phar
+            // therefore that's not an issue here
+            // unless there's a different composer.json path, but that means a different autoload_root iteration too
+            // fix https://github.com/vimeo/psalm/issues/7381
             $vendor_autoload_file =
                 $autoload_root . DIRECTORY_SEPARATOR . $vendor_dir . DIRECTORY_SEPARATOR . 'autoload.php';
 
             // note: don't realpath $vendor_autoload_file, or phar version will fail
             if (file_exists($vendor_autoload_file)) {
-                if (!in_array($vendor_autoload_file, $autoload_files, false)) {
+                if (!in_array($vendor_autoload_file, $autoload_files, true)) {
                     $autoload_files[] = $vendor_autoload_file;
+                }
+                $has_autoloader = true;
+            }
+
+            // if the working/root dir is not vendor/vimeo/psalm, make sure we load psalm's autoloader too
+            $nested_autoload_file = dirname($autoload_root, 2) . DIRECTORY_SEPARATOR . 'autoload.php';
+
+            // note: don't realpath $nested_autoload_file, or phar version will fail
+            if (!$has_autoloader && file_exists($nested_autoload_file)) {
+                if (!in_array($nested_autoload_file, $autoload_files, true)) {
+                    $autoload_files[] = $nested_autoload_file;
                 }
                 $has_autoloader = true;
             }
@@ -125,8 +136,7 @@ final class CliUtils
                         . 'to specify a particular project to run Psalm on.';
                 }
 
-                fwrite(STDERR, $error_message . PHP_EOL);
-                exit(1);
+                self::rejectUsage($error_message);
             }
         }
 
@@ -147,20 +157,11 @@ final class CliUtils
         }
 
         if ($first_autoloader === null && !$in_phar) {
-            if (!$autoload_files) {
-                fwrite(STDERR, 'Failed to find a valid Composer autoloader' . "\n");
-            } else {
-                fwrite(
-                    STDERR,
-                    'Failed to find a valid Composer autoloader in ' . implode(', ', $autoload_files) . "\n",
-                );
-            }
-
-            fwrite(
-                STDERR,
-                'Please make sure you’ve run `composer install` in the current directory before using Psalm.' . "\n",
+            self::rejectUsage(
+                'Failed to find a valid Composer autoloader'
+                    . ($autoload_files ? ' in ' . implode(', ', $autoload_files) : '') . PHP_EOL
+                    . 'Please make sure you’ve run `composer install` in the current directory before using Psalm.',
             );
-            exit(1);
         }
 
         define('PSALM_VERSION', VersionUtils::getPsalmVersion());
@@ -293,7 +294,7 @@ final class CliUtils
             if (str_starts_with($input_path, '--') && strlen($input_path) > 2) {
                 // ignore --config psalm.xml
                 // ignore common phpunit args that accept a class instead of a path, as this can cause issues on Windows
-                $ignored_arguments = ['config', 'printer', 'root'];
+                $ignored_arguments = ['config', 'printer', 'root', 'test-receipt'];
 
                 if (in_array(substr($input_path, 2), $ignored_arguments, true)) {
                     ++$i;
@@ -319,20 +320,17 @@ final class CliUtils
 
         foreach ($filtered_input_paths as $path_to_check) {
             if ($path_to_check[0] === '-') {
-                fwrite(STDERR, 'Invalid usage, expecting psalm [options] [file...]' . PHP_EOL);
-                exit(1);
+                self::rejectUsage('Invalid usage, expecting psalm [options] [file...]');
             }
 
             if (!file_exists($path_to_check)) {
-                fwrite(STDERR, 'Cannot locate ' . $path_to_check . PHP_EOL);
-                exit(1);
+                self::rejectUsage('Cannot locate ' . $path_to_check);
             }
 
             $path_to_check = realpath($path_to_check);
 
             if (!$path_to_check) {
-                fwrite(STDERR, 'Error getting realpath for file' . PHP_EOL);
-                exit(1);
+                self::rejectUsage('Error getting realpath for file');
             }
 
             $paths_to_check[] = $path_to_check;
@@ -362,12 +360,10 @@ final class CliUtils
                 } catch (ConfigNotFoundException $e) {
                     if (!$create_if_non_existent) {
                         if (in_array($output_format, [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM])) {
-                            fwrite(
-                                STDERR,
+                            self::rejectUsage(
                                 'Could not locate a config XML file in path ' . $current_dir
-                                    . '. Have you run \'psalm --init\' ?' . PHP_EOL,
+                                    . '. Have you run \'psalm --init\' ?',
                             );
-                            exit(1);
                         }
 
                         throw $e;
@@ -381,11 +377,7 @@ final class CliUtils
                 }
             }
         } catch (ConfigException | ConfigCreationException $e) {
-            fwrite(
-                STDERR,
-                $e->getMessage() . PHP_EOL,
-            );
-            exit(1);
+            self::rejectUsage($e->getMessage());
         }
 
         $config->setComposerClassLoader($first_autoloader);
@@ -470,6 +462,8 @@ final class CliUtils
             ini_set('display_startup_errors', '1');
 
             $memoryLimit = '-1';
+            $source = '--memory-limit';
+            $variable = (string) getenv('PSALM_MEMORY_LIMIT');
 
             if (array_key_exists('memory-limit', $options)) {
                 $memoryLimit = $options['memory-limit'];
@@ -477,9 +471,39 @@ final class CliUtils
                 if (!is_scalar($memoryLimit)) {
                     throw new ConfigException('Invalid memory limit specified.');
                 }
+            } elseif ($variable !== '') {
+                $memoryLimit = $variable;
+                $source = 'PSALM_MEMORY_LIMIT';
             }
 
-            ini_set('memory_limit', (string) $memoryLimit);
+            $memoryLimit = (string) $memoryLimit;
+
+            // ErrorHandler would throw the warning of a value that PHP rejects or changes
+            error_clear_last();
+            $previous = @ini_set('memory_limit', $memoryLimit);
+            $warning = error_get_last();
+
+            // PHP 8.5 lowers the ini value to max_memory_limit but leaves the allocator at the old limit
+            $maximum = ini_get('max_memory_limit');
+
+            if ($maximum !== false && ini_get('memory_limit') === $maximum) {
+                @ini_set('memory_limit', $maximum);
+            }
+
+            error_clear_last();
+
+            if ($previous === false) {
+                fwrite(STDERR, $source . ': cannot set the memory limit to "' . $memoryLimit . '"' . PHP_EOL);
+                exit(1);
+            }
+
+            // the process that XdebugHandler restarts comes here again, after the first one printed this
+            $restarted = str_starts_with((string) getenv('PSALM_ALLOW_XDEBUG'), 'internal|')
+                || str_starts_with((string) getenv('PSALTER_ALLOW_XDEBUG'), 'internal|');
+
+            if ($warning !== null && !$restarted) {
+                fwrite(STDERR, $source . ': ' . $warning['message'] . PHP_EOL);
+            }
         }
     }
 
@@ -489,8 +513,7 @@ final class CliUtils
 
         if (isset($options['php-version'])) {
             if (!is_string($options['php-version'])) {
-                fwrite(STDERR, 'Expecting a version number in the format x.y' . PHP_EOL);
-                exit(1);
+                self::rejectUsage('Expecting a version number in the format x.y');
             }
             $version = $options['php-version'];
             $source = 'cli';
@@ -504,13 +527,25 @@ final class CliUtils
             try {
                 $project_analyzer->setPhpVersion($version, $source);
             } catch (UnexpectedValueException $e) {
-                fwrite(
-                    STDERR,
-                    $e->getMessage() . PHP_EOL,
-                );
-                exit(1);
+                self::rejectUsage($e->getMessage());
             }
         }
+    }
+
+    /**
+     * Ends the process with 1, also in a test run: Psalm can't start with these arguments, this config or this
+     * installation
+     */
+    public static function rejectUsage(string $message): never
+    {
+        fwrite(STDERR, $message . PHP_EOL);
+
+        // only the psalm command loads it before the autoloaders, which may be what is missing
+        if (class_exists(TestExitGuard::class, false)) {
+            TestExitGuard::setExitStatus(1);
+        }
+
+        exit(1);
     }
 
     public static function runningInCI(): bool

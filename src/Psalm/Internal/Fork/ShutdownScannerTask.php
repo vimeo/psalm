@@ -10,6 +10,7 @@ use Amp\Sync\Channel;
 use Override;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Codebase\Scanner;
+use Psalm\Internal\Perf;
 use Psalm\IssueBuffer;
 
 use const PHP_EOL;
@@ -33,11 +34,13 @@ final class ShutdownScannerTask implements Task
         $project_analyzer = ProjectAnalyzer::getInstance();
         $codebase = $project_analyzer->getCodebase();
         $statements_provider = $codebase->statements_provider;
+        $perf = Perf\Collector::workerData();
 
         return [
             'classlikes_data' => $codebase->classlikes->getThreadData(),
             'scanner_data' => $codebase->scanner->getThreadData(),
             'issues' => IssueBuffer::getIssuesData(),
+            'issue_handlers' => $codebase->config->getIssueHandlerSuppressions(),
             'changed_members' => $statements_provider->getChangedMembers(),
             'unchanged_signature_members' => $statements_provider->getUnchangedSignatureMembers(),
             'diff_map' => $statements_provider->getDiffMap(),
@@ -48,6 +51,6 @@ final class ShutdownScannerTask implements Task
             'taint_data' => $codebase->taint_flow_graph,
             'global_constants' => $codebase->getAllStubbedConstants(),
             'global_functions' => $codebase->functions->getAllStubbedFunctions(),
-        ];
+        ] + ($perf !== null ? ['perf' => $perf] : []);
     }
 }
