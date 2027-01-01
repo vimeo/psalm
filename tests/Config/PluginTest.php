@@ -781,6 +781,14 @@ final class PluginTest extends DeferredAnalyzerTestCase
                     public function cacheDir(): string { return \Tests\KernelTest::dir(); }
                 }
 
+                trait Output {
+                    public function dump(): void { print_r($_GET); }
+                }
+
+                final class Page { use Output; }
+
+                final class PageTest extends \Tests\TestCase { use Output; }
+
                 final class Importer {
                     use \Tests\UsedByApp;
 
@@ -862,6 +870,8 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
         self::assertSame(
             [
+                // a class using the same trait as a test
+                'app.php:13 TaintedHtml',
                 'helpers.php:19 TaintedHtml',
                 'helpers.php:4 CliOnlyCall',
                 // a trait of the file in a class of another one
