@@ -1477,17 +1477,15 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'arrayUnionWithAnAccumulatorInALoop' => [
+            'multiplyWithAnAccumulatorInALoop' => [
                 'code' => '<?php
-                    /** @param list<int> $ids */
-                    function plus(array $ids): ?int {
+                    /** @param list<float> $xs */
+                    function multiply(array $xs): void {
                         $r = null;
-                        foreach ($ids as $id) {
-                            $r = $r === null ? ["a" => $id] : $r + ["b" => "x"];
+                        foreach ($xs as $x) {
+                            $r = $r === null ? $x : $r * 2;
                         }
-                        $a = $r === null ? null : $r["a"];
-                        /** @psalm-check-type-exact $a = int|null */;
-                        return $a;
+                        /** @psalm-check-type-exact $r = float|null */;
                     }',
             ],
             'arrayUnionAssignmentWithAnAccumulatorInALoop' => [
@@ -7159,6 +7157,32 @@ final class BinaryOperationTest extends TestCase
                         }
                     }',
                 'error_message' => 'NoValueGivenDocblockType',
+                'error_levels' => ['DocblockTypeContradiction'],
+            ],
+            'moduloByZeroOfWhatADocblockRulesOutHasNoValue' => [
+                'code' => '<?php
+                    /** @param int $value */
+                    function modulo($value): void {
+                        if (!is_int($value)) {
+                            $rest = $value % 0;
+                        }
+                    }',
+                'error_message' => 'NoValue',
+                'error_levels' => ['DocblockTypeContradiction'],
+            ],
+            'moduloByAZeroKeyOfATemplateOfWhatADocblockRulesOutHasNoValue' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<0, int>
+                     * @param int $value
+                     * @param key-of<T> $key
+                     */
+                    function modulo($value, $key): void {
+                        if (!is_int($value)) {
+                            $rest = $value % $key;
+                        }
+                    }',
+                'error_message' => 'NoValue',
                 'error_levels' => ['DocblockTypeContradiction'],
             ],
             'concatenateNegativeIntRightSideIsNotNumeric' => [
