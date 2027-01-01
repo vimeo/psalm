@@ -244,7 +244,7 @@ final class LoopStartTypes
     }
 
     /**
-     * @psalm-pure
+     * @psalm-mutation-free
      */
     private static function isFalsy(Expr $expr): bool
     {

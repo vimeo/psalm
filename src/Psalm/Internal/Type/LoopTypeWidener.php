@@ -414,8 +414,6 @@ final class LoopTypeWidener
 
     /**
      * The strings the next iterations add to when the variable started as none (`$a = 5; while ($b) { $a .= 'x'; }`)
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function widenNewStrings(Union $start_type, Union $end_type): Union
     {
@@ -594,20 +592,6 @@ final class LoopTypeWidener
         }
 
         return $widened_var_types;
-    }
-
-    /**
-     * Whether an iteration nested once more what it started with (`$node = ['next' => $node]`)
-     *
-     * @psalm-capabilities read-props|write-this-props
-     */
-    public static function nestsDeeper(Union $start_type, Union $end_type): bool
-    {
-        $start_depth = self::getArrayDepth($start_type);
-
-        return $start_depth !== null
-            && (self::getArrayDepth($end_type) ?? 0) > $start_depth
-            && self::getNestingKeys($start_type, $start_type, $end_type, []) !== [];
     }
 
     /**

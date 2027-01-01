@@ -405,6 +405,25 @@ final class LoopPassesTest extends TestCase
                 }',
             3,
         ];
+        yield 'genericObjectMadeInNestedLoopsStartsNoMorePasses' => [
+            '<?php
+                function counted(): void {}
+
+                /** @param list<int> $list */
+                function f(array $list): void {
+                    $iterator = null;
+                    foreach ($list as $_1) {
+                        foreach ($list as $_2) {
+                            counted();
+                            if ($iterator !== null) {
+                                $iterator->next();
+                            }
+                            $iterator = new ArrayIterator($list);
+                        }
+                    }
+                }',
+            3,
+        ];
         yield 'nestedDoWhileDefiningAVariable' => [
             '<?php
                 function counted(): void {}

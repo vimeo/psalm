@@ -534,7 +534,9 @@ final class LoopCarriedVars
             // the value compared is the one the step gave
             $is_stepped = $counter instanceof Expr\PreInc || $counter instanceof Expr\PreDec;
 
-            if ($is_stepped || $counter instanceof Expr\PostInc || $counter instanceof Expr\PostDec) {
+            if ($counter instanceof Expr\PreInc || $counter instanceof Expr\PreDec
+                || $counter instanceof Expr\PostInc || $counter instanceof Expr\PostDec
+            ) {
                 $counter = $counter->var;
             }
 
@@ -552,7 +554,7 @@ final class LoopCarriedVars
     }
 
     /**
-     * @psalm-pure
+     * @psalm-mutation-free
      */
     private static function getInt(Expr $expr): ?int
     {

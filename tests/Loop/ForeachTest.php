@@ -2063,6 +2063,38 @@ final class ForeachTest extends TestCase
                     }
                     PHP,
             ],
+            'clampOfAnotherVariableDoesNotBoundACounterInANestedLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    foreach ([1, 2] as $z) {
+                        $i = 0;
+                        foreach ([1, 2, 3] as $_) {
+                            if ($i === 5000) {
+                                echo "reached";
+                            }
+                            echo min($z, 5), min($z, 100);
+                            $i += rand(1, 3);
+                        }
+                    }
+                    PHP,
+            ],
+            'literalMovedByUnshiftInANestedLoopReachesTheNextItems' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<string> $list */
+                    function f(array $list): void {
+                        foreach ($list as $_1) {
+                            $path = ["root"];
+                            foreach ($list as $_2) {
+                                if (isset($path[2]) && $path[2] === "dir") {
+                                    echo "reached";
+                                }
+                                array_unshift($path, "dir");
+                            }
+                        }
+                    }
+                    PHP,
+            ],
             'foreachLinkedListBuiltByNestingIsWidened' => [
                 'code' => '<?php
                     /** @param list<string> $names */

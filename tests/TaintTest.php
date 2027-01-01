@@ -57904,6 +57904,24 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintMovingThroughManyVariablesReachesTheFirst' => [
+                'code' => '<?php
+                    $a = $b = $c = $d = $e = $f = $g = $h = $i = $j = "";
+                    foreach ([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] as $_) {
+                        echo $a;
+                        $a = trim($b);
+                        $b = trim($c);
+                        $c = trim($d);
+                        $d = trim($e);
+                        $e = trim($f);
+                        $f = trim($g);
+                        $g = trim($h);
+                        $h = trim($i);
+                        $i = trim($j);
+                        $j = (string) $_GET["a"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'unpackedProgramOfACommandInAFinallyIsTainted' => [
                 'code' => '<?php // --taint-analysis
                     /** @param list<string> $args */
