@@ -948,6 +948,18 @@ final class AtomicTypeComparator
             }
         }
 
+        // an object of a class Psalm doesn't know may have __invoke(): it is reported where the class is named
+        if ($atomic_comparison_result
+            && ($container_type_part instanceof TCallable || $container_type_part instanceof TCallableObject)
+            && $input_type_part instanceof TNamedObject
+            && !$input_type_part->extra_types
+            && ObjectComparator::isOfAnUnknownClass($codebase, $input_type_part)
+        ) {
+            $atomic_comparison_result->fails_on_an_unknown_class = true;
+
+            return false;
+        }
+
         // an object `is_callable()` found callable, of a class or interface not declaring __invoke() itself
         if ($container_type_part instanceof TCallable
             && $input_type_part instanceof TNamedObject

@@ -135,8 +135,11 @@ final class ObjectComparator
                     $atomic_comparison_result->type_coerced = true;
                 }
 
-                // a class Psalm doesn't know may be any class, but the other types of an intersection are checked
-                if (!$lacks_static
+                // a class Psalm doesn't know may be any class, but the other types of an intersection are checked. A
+                // template is chosen by the caller, so no class is sure to be of it
+                if ($atomic_comparison_result
+                    && !$lacks_static
+                    && !$intersection_container_type instanceof TTemplateParam
                     && (self::isOfAnUnknownClass($codebase, $intersection_container_type)
                         || array_any(
                             $intersection_input_types,
@@ -152,10 +155,8 @@ final class ObjectComparator
             }
         }
 
-        if ($fails_on_an_unknown_class) {
-            if ($atomic_comparison_result) {
-                $atomic_comparison_result->fails_on_an_unknown_class = true;
-            }
+        if ($fails_on_an_unknown_class && $atomic_comparison_result) {
+            $atomic_comparison_result->fails_on_an_unknown_class = true;
 
             return false;
         }
@@ -166,7 +167,7 @@ final class ObjectComparator
     /**
      * @psalm-capabilities read-props
      */
-    private static function isOfAnUnknownClass(Codebase $codebase, Atomic $type): bool
+    public static function isOfAnUnknownClass(Codebase $codebase, Atomic $type): bool
     {
         return $type instanceof TNamedObject
             && !$codebase->classlike_storage_provider->has($codebase->classlikes->getUnAliasedNameLc($type->value));
