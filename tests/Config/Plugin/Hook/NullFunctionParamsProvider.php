@@ -9,9 +9,6 @@ use Psalm\Plugin\EventHandler\Event\FunctionParamsProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionParamsProviderInterface;
 use Psalm\Storage\FunctionLikeParameter;
 
-/**
- * @psalm-suppress UnusedClass registered as a plugin via test config, instantiated by reflection
- */
 final class NullFunctionParamsProvider implements FunctionParamsProviderInterface
 {
     /**

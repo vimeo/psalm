@@ -6,10 +6,32 @@ See [Custom taint sources](custom_taint_sources.md#taint-source-annotation),
 [Conditional sources](custom_taint_sources.md#conditional-sources) and
 [Class constants](custom_taint_sources.md#class-constants).
 
+## `@psalm-taint-source <taint-type>` on a property
+
+Each read of the property is a source. A property takes neither a conditional taint type nor `return['key']`. See
+[Properties](custom_taint_sources.md#properties).
+
+## `@psalm-taint-source <taint-type> $<param-name>`
+
+In the docblock of a function or method, or inline before a parameter without `$<param-name>`: what the body gets in
+the parameter is a source. See [Parameters](custom_taint_sources.md#parameters). Older versions of Psalm ignored
+`$<param-name>` and made what the function returns a source: remove `$<param-name>` to keep that.
+
+```php
+<?php // --taint-analysis
+
+/** @psalm-taint-source input $query */
+function search(string $query): void {
+    echo $query; // TaintedHtml
+}
+```
+
 ## `@psalm-taint-source none`
 
 An override that isn't a source of what the method it overrides is a source of. See
-[Custom taint sources](custom_taint_sources.md#taint-source-annotation).
+[Custom taint sources](custom_taint_sources.md#taint-source-annotation). On a property, a redeclaration that isn't a
+source of what the property it redeclares or implements is a source of. See
+[Properties](custom_taint_sources.md#properties).
 
 ## `@psalm-taint-sink <taint-type #conditional> <param-name>`
 
@@ -27,8 +49,12 @@ See [What Psalm can't see](index.md#what-psalm-cant-see).
 
 You can write `~(<taint-type>|<taint-type>)` (or `~<taint-type>` for one) for any `<taint-type>` in these annotations
 to match every taint except the ones you list. It matches built-in taints (`user_secret`, `system_secret` and
-`secret_key` too) and custom taints, even if another annotation registers them later. You can list aliases, like
-`input`. Write it without spaces.
+`secret_key` too) and custom taints, even if another annotation registers them later, but never `hardcoded_secret`
+(see [TaintedHardcodedSecret](../running_psalm/issues/TaintedHardcodedSecret.md)): a value written in the code isn't
+something coming in or going out. It doesn't match `pii` either, except in `@psalm-taint-escape`: only an annotation
+naming personal data gives it or is a sink of it (see [TaintedPii](../running_psalm/issues/TaintedPii.md)), and an
+escape of every taint but a few, like the `~secret_key` of hashes, removes it. You can list aliases, like `input`.
+Write it without spaces.
 
 ```php
 <?php // --taint-analysis

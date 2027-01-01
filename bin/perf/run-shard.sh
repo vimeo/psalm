@@ -126,6 +126,9 @@ fetch_and_install() {
     git -C "$PROJ" -c advice.detachedHead=false checkout -q FETCH_HEAD || return 1
     if [ -n "$before_install" ]; then (cd "$PROJ" && bash -c "$before_install") || return 1; fi
     if [ "$composer" = true ] && [ -f "$PROJ/composer.json" ]; then
+        # --no-dev still resolves require-dev: a security advisory on a package never installed here fails the install.
+        (cd "$PROJ" && jq 'del(."require-dev")' composer.json > composer.json.tmp && mv composer.json.tmp composer.json) \
+            || return 1
         # Some projects require self.version; a checkout has no tag.
         (cd "$PROJ" && COMPOSER_ROOT_VERSION="${tag#v}" composer update --no-dev --no-scripts --no-plugins \
             --ignore-platform-reqs --no-interaction --no-progress) || return 1
@@ -151,7 +154,8 @@ install_project() {
     fi
 }
 
-# Generates psalm-perf.xml; loadLibraryPlugins=false only if both checkouts know it. after_install may patch it.
+# Generates psalm-perf.xml; loadLibraryPlugins=false only if both checkouts know it, and never for a project with
+# library_plugins: true. after_install may patch it.
 write_config() {
     local flag='' after_install
     if grep -q loadLibraryPlugins "$BASE_DIR/config.xsd" 2>/dev/null \
@@ -231,8 +235,12 @@ run_once() {
     if [ "$rev" = head ]; then psalm_dir=$HEAD_DIR; fi
     prefix="$RUNDIR/$rev-$n"
 
+    # Plugins cache there; the Laravel plugin names its directory after the cwd, which base and head share.
+    rm -rf "$prefix.tmp"
+    mkdir "$prefix.tmp"
+
     start="$(now)"
-    (cd "$PROJ" && /usr/bin/time "$TIME_FLAG" -o "$prefix.time" "$TIMEOUT_BIN" -k 20 "$TIMEOUT" \
+    (export TMPDIR="$prefix.tmp" && cd "$PROJ" && /usr/bin/time "$TIME_FLAG" -o "$prefix.time" "$TIMEOUT_BIN" -k 20 "$TIMEOUT" \
         php "${PHP_FLAGS[@]}" "$psalm_dir/psalm" --root="$PROJ" -c "$PROJ/psalm-perf.xml" --no-cache --no-progress \
         --ignore-baseline --threads=1 --output-format=console --report="$prefix.report.json" \
         --memory-limit="$MEMORY_LIMIT" ${PROFILING:+"--debug-performance=$prefix.profile.json"}) > "$prefix.log" 2>&1 < /dev/null || rc=$?
@@ -309,7 +317,9 @@ write_result() {
     result="$(aggregate "$rev" "$sha")"
     report="$RUNDIR/$rev-1.report.json"
     if [ "$(jq -r '.status' <<< "$result")" = ok ]; then
-        if count="$(php "$SCRIPT_DIR/perf.php" normalize "$report" "$PROJ" "$OUT/$rev/$NAME.issues.json")"; then
+        local psalm_dir=$BASE_DIR
+        if [ "$rev" = head ]; then psalm_dir=$HEAD_DIR; fi
+        if count="$(php "$SCRIPT_DIR/perf.php" normalize "$report" "$PROJ" "$psalm_dir" "$OUT/$rev/$NAME.issues.json")"; then
             result="$(jq --argjson c "$count" '.issue_count = $c' <<< "$result")"
             if [ -s "$RUNDIR/$rev-1.profile.json" ]; then
                 cp "$RUNDIR/$rev-1.profile.json" "$OUT/$rev/$NAME.profile.json" \

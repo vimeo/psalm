@@ -25,6 +25,8 @@ final class TIntRange extends TInt
         public ?int $max_bound,
         bool $from_docblock = false,
         public ?string $dependent_list_key = null,
+        // the id of the list this int is the count of
+        public ?string $dependent_list_count = null,
     ) {
         parent::__construct($from_docblock);
     }
@@ -87,11 +89,8 @@ final class TIntRange extends TInt
 
     public function contains(int $i): bool
     {
-        return
-            ($this->min_bound === null && $this->max_bound === null) ||
-            ($this->min_bound === null && $this->max_bound >= $i) ||
-            ($this->max_bound === null && $this->min_bound <= $i) ||
-            ($this->min_bound <= $i && $this->max_bound >= $i);
+        return ($this->min_bound === null || $this->min_bound <= $i)
+            && ($this->max_bound === null || $this->max_bound >= $i);
     }
 
     /**
@@ -151,6 +150,16 @@ final class TIntRange extends TInt
     }
 
     /**
+     * The range between other bounds, still bound to the list it is a key or the count of: a narrower one is too
+     *
+     * @psalm-mutation-free
+     */
+    public function setBounds(?int $min_bound, ?int $max_bound): self
+    {
+        return new self($min_bound, $max_bound, false, $this->dependent_list_key, $this->dependent_list_count);
+    }
+
+    /**
      * @psalm-pure
      */
     public static function intersectIntRanges(TIntRange $int_range1, TIntRange $int_range2): ?TIntRange
@@ -171,6 +180,12 @@ final class TIntRange extends TInt
             return null;
         }
 
-        return new self($new_min_bound, $new_max_bound);
+        // some of the keys of a list are keys of it
+        return new self(
+            $new_min_bound,
+            $new_max_bound,
+            dependent_list_key: $int_range1->dependent_list_key ?? $int_range2->dependent_list_key,
+            dependent_list_count: $int_range1->dependent_list_count ?? $int_range2->dependent_list_count,
+        );
     }
 }

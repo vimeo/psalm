@@ -26,15 +26,15 @@ use function is_subclass_of;
 /**
  * @api
  */
-final class PluginRegistrationSocket implements RegistrationInterface
+final readonly class PluginRegistrationSocket implements RegistrationInterface
 {
     /**
      * @internal
      * @psalm-mutation-free
      */
     public function __construct(
-        public readonly Config $config,
-        public readonly Codebase $codebase,
+        public Config $config,
+        public Codebase $codebase,
     ) {
     }
 

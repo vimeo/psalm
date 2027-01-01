@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider;
 
 use InvalidArgumentException;
+use Psalm\Internal\Codebase\Functions;
 use Psalm\Storage\FileStorage;
 
+use function array_intersect_key;
 use function strtolower;
 
 /**
@@ -42,13 +44,19 @@ final class FileStorageProvider
      */
     public function get(string $file_path): FileStorage
     {
-        $key = strtolower($file_path);
+        return self::$storage[strtolower($file_path)]
+            ?? throw new InvalidArgumentException('Could not get file storage for ' . $file_path);
+    }
 
-        if (!isset(self::$storage[$key])) {
-            throw new InvalidArgumentException('Could not get file storage for ' . $file_path);
-        }
-
-        return self::$storage[$key];
+    /**
+     * Like get(), but null for a file that is not scanned, or no longer: the storages of the files that reached it
+     * still name it when it is deleted
+     *
+     * @psalm-capabilities read-globals
+     */
+    public function find(string $file_path): ?FileStorage
+    {
+        return self::$storage[strtolower($file_path)] ?? null;
     }
 
     /**
@@ -120,7 +128,7 @@ final class FileStorageProvider
 
     /**
      * @return array<string, FileStorage>
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function getNew(): array
     {
@@ -128,13 +136,51 @@ final class FileStorageProvider
     }
 
     /**
-     * @param array<lowercase-string, FileStorage> $more
-     * @psalm-external-mutation-free
+     * @param array<lowercase-string, FileStorage> $more the storages another process scanned
+     * @psalm-capabilities read-props|write-props|write-refs|read-globals|write-globals
      */
-    public function addMore(array $more): void
+    public function addMore(array $more, Functions $functions): void
     {
+        foreach ($more as $file_path_lc => $storage) {
+            if (isset(self::$storage[$file_path_lc])) {
+                $functions->replaceGlobalFunctions(self::$storage[$file_path_lc], $storage);
+            }
+
+            $this->cache?->replace($storage);
+        }
+
         self::$new_storage = [...self::$new_storage, ...$more];
         self::$storage = [...self::$storage, ...$more];
+    }
+
+    /**
+     * Puts the storages in the order a single process would have created them, once those of the scanning processes
+     * are added: which of several declarations of a constant is used depends on it.
+     *
+     * @param array<lowercase-string, FileStorage> $earlier the storages from before the scanning processes started
+     * @param array<string, FileStorage> $earlier_new the new ones among them
+     * @param array<string, string> $scanned_files the paths of the scanned files as keys, in the order of the scan
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public function orderScanned(array $earlier, array $earlier_new, array $scanned_files): void
+    {
+        $ordered = array_intersect_key(self::$storage, $earlier);
+        $ordered_new = array_intersect_key(self::$new_storage, $earlier_new);
+
+        foreach ($scanned_files as $file_path => $_) {
+            $file_path_lc = strtolower($file_path);
+
+            if (isset(self::$storage[$file_path_lc])) {
+                $ordered[$file_path_lc] = self::$storage[$file_path_lc];
+            }
+
+            if (isset(self::$new_storage[$file_path_lc])) {
+                $ordered_new[$file_path_lc] = self::$new_storage[$file_path_lc];
+            }
+        }
+
+        self::$storage = $ordered + self::$storage;
+        self::$new_storage = $ordered_new + self::$new_storage;
     }
 
     /**
@@ -152,7 +198,7 @@ final class FileStorageProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function deleteAll(): void
     {
@@ -160,7 +206,7 @@ final class FileStorageProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function populated(): void
     {

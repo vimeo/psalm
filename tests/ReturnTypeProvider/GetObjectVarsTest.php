@@ -76,6 +76,35 @@ final class GetObjectVarsTest extends TestCase
             'assertions' => ['$ret' => 'array{prop: string}'],
         ];
 
+        yield 'untypedPropertiesAreMixed' => [
+            'code' => '<?php
+                final class Point {
+                    public $x = 0;
+                    public $y = 0;
+                    public string $label = "";
+                }
+
+                final class Legacy {
+                    public $id = 1;
+                    public $name = "x";
+                }
+
+                class Open {
+                    public $id = 1;
+                    public string $name = "x";
+                }
+
+                $point = get_object_vars(new Point);
+                $legacy = get_object_vars(new Legacy);
+                $open = get_object_vars(new Open);',
+            'assertions' => [
+                '$point===' => 'array{label: string, x: mixed, y: mixed}',
+                '$legacy===' => 'array{id: mixed, name: mixed}',
+                '$open===' => 'array{id: mixed, name: string, ...<string, mixed>}',
+            ],
+            'ignored_issues' => ['MissingPropertyType'],
+        ];
+
         yield 'omitsPrivateAndProtectedPropertiesWhenCalledOutsideOfClassScope' => [
             'code' => '<?php
                 final class C {
@@ -194,6 +223,52 @@ final class GetObjectVarsTest extends TestCase
             ],
             'ignored_issues' => [],
             'php_version' => '8.0',
+        ];
+
+        yield 'propertiesOfAClassExtendingAGenericClassHaveItsTypeArguments' => [
+            'code' => '<?php
+                /** @template T */
+                abstract class Base {
+                    /** @var T */
+                    public $item;
+
+                    /** @param T $item */
+                    public function __construct($item) {
+                        $this->item = $item;
+                    }
+                }
+
+                /** @extends Base<int> */
+                final class IntBox extends Base {}
+
+                /**
+                 * @template U
+                 * @extends Base<list<U>>
+                 */
+                final class ListBox extends Base {}
+
+                /** @param ListBox<string> $list */
+                function f(IntBox $int, ListBox $list): void {
+                    $int_vars = get_object_vars($int);
+                    /** @psalm-check-type-exact $int_vars = array{item: int} */
+                    $list_vars = get_object_vars($list);
+                    /** @psalm-check-type-exact $list_vars = array{item: list<string>} */
+                }',
+        ];
+
+        yield 'propertiesOfAFinalClassAllowingDynamicPropertiesMayHaveOtherKeys' => [
+            'code' => '<?php
+                #[AllowDynamicProperties]
+                final class Taxonomy {
+                    public string $name = "";
+                }
+
+                $vars = get_object_vars(new Taxonomy);',
+            'assertions' => [
+                '$vars===' => 'array{name: string, ...<string, mixed>}',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.2',
         ];
 
         yield 'dynamicProperties' => [

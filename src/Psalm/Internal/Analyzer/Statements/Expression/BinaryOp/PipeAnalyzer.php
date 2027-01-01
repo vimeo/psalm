@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements\Expression\BinaryOp;
 
+use PhpParser\Node;
 use PhpParser\Node\Arg;
 use PhpParser\Node\ArgPlaceholder;
 use PhpParser\Node\Expr;
@@ -16,6 +17,7 @@ use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
 use PhpParser\Node\VariadicPlaceholder;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\PartialApplicationAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -73,7 +75,7 @@ final class PipeAnalyzer
             ? self::createDirectCall($direct_call[0], $direct_call[1], $value, $attributes)
             : new VirtualFuncCall(
                 $right,
-                [new VirtualArg($value, false, false, $value->getAttributes())],
+                [self::createArg($value, $value)],
                 $attributes,
             );
 
@@ -86,10 +88,6 @@ final class PipeAnalyzer
             $statements_analyzer->node_data->getType($call) ?? Type::getMixed(),
         );
 
-        if ($call->getAttribute('pure', false)) {
-            $stmt->setAttribute('pure', true);
-        }
-
         return true;
     }
 
@@ -99,6 +97,7 @@ final class PipeAnalyzer
      * because it is a compile error, which the partial application reports.
      *
      * @return array{FuncCall|MethodCall|StaticCall, list<Arg|ArgPlaceholder|VariadicPlaceholder>}|null
+     * @psalm-capabilities read-props
      */
     private static function getDirectCall(Expr $right): ?array
     {
@@ -128,7 +127,8 @@ final class PipeAnalyzer
 
                 $placeholders++;
             } elseif ($arg->name !== null) {
-                $has_named = $has_named_or_unpacked = true;
+                $has_named = true;
+                $has_named_or_unpacked = true;
 
                 if ($arg instanceof ArgPlaceholder) {
                     $placeholders++;
@@ -150,10 +150,10 @@ final class PipeAnalyzer
      * dedupe, data-flow specialization), and the pipe, like every pipe of a chain, starts with its left-hand side.
      *
      * @return array<string, mixed>
+     * @psalm-capabilities read-props
      */
     private static function getCallAttributes(Pipe $stmt, FuncCall|MethodCall|StaticCall|null $callee): array
     {
-        $right = $stmt->right;
         $start = null;
 
         if (($callee instanceof MethodCall || $callee instanceof StaticCall) && $callee->name instanceof Identifier) {
@@ -169,6 +169,8 @@ final class PipeAnalyzer
             $attributes['startFilePos'] = $start->getStartFilePos();
             $attributes['startTokenPos'] = $start->getStartTokenPos();
         } else {
+            $right = $stmt->right;
+
             // between the operands, at the end of the `|>` or of a parenthesis around the right-hand side
             $attributes['startLine'] = $right->getStartLine();
             $attributes['startFilePos'] = $right->getStartFilePos() - 1;
@@ -176,6 +178,18 @@ final class PipeAnalyzer
         }
 
         return $attributes;
+    }
+
+    /** The argument giving the piped value to the call, where $placeholder is */
+    private static function createArg(Expr $value, Node $placeholder, ?Identifier $name = null): VirtualArg
+    {
+        return new VirtualArg(
+            $value,
+            false,
+            false,
+            [ArgumentAnalyzer::GIVEN_BY_CODE_ATTRIBUTE => true] + $placeholder->getAttributes(),
+            $name,
+        );
     }
 
     /**
@@ -188,21 +202,13 @@ final class PipeAnalyzer
         Expr $value,
         array $attributes,
     ): Expr {
-        $has_placeholder = false;
-
-        foreach ($raw_args as $raw_arg) {
-            $has_placeholder = $has_placeholder || $raw_arg instanceof ArgPlaceholder;
-        }
-
         $args = [];
 
         foreach ($raw_args as $raw_arg) {
             if ($raw_arg instanceof ArgPlaceholder) {
-                $args[] = new VirtualArg($value, false, false, $raw_arg->getAttributes(), $raw_arg->name);
+                $args[] = self::createArg($value, $raw_arg, $raw_arg->name);
             } elseif ($raw_arg instanceof VariadicPlaceholder) {
-                if (!$has_placeholder) {
-                    $args[] = new VirtualArg($value, false, false, $raw_arg->getAttributes());
-                }
+                $args[] = self::createArg($value, $raw_arg);
             } else {
                 $args[] = $raw_arg;
             }

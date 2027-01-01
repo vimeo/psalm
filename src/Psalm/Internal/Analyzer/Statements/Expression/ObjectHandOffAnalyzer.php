@@ -14,6 +14,8 @@ use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\IncludedBodies;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -23,7 +25,6 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 use WeakMap;
 
 use function in_array;
@@ -131,7 +132,10 @@ final class ObjectHandOffAnalyzer
         }
     }
 
-    private static function getCallableStorage(
+    /**
+     * The function-like a TClosure::$callable_id names
+     */
+    public static function getCallableStorage(
         StatementsAnalyzer $statements_analyzer,
         string $callable_id,
     ): ?FunctionLikeStorage {
@@ -139,18 +143,14 @@ final class ObjectHandOffAnalyzer
             return FunctionCallReturnTypeFetcher::getClosureStorage($statements_analyzer, $callable_id);
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if ($callable_id === '') {
             return null;
         }
 
         if (!str_contains($callable_id, '::')) {
-            try {
-                return $codebase->functions->getStorage($statements_analyzer, strtolower($callable_id));
-            } catch (UnexpectedValueException) {
-                return null;
-            }
+            return $codebase->functions->findStorage($statements_analyzer, strtolower($callable_id));
         }
 
         $method_id = MethodIdentifier::wrap($callable_id);
@@ -203,7 +203,7 @@ final class ObjectHandOffAnalyzer
             return 0;
         }
 
-        $file_key = $statements_analyzer->getRootFilePath() . "\0" . $statements_analyzer->getFilePath();
+        $file_key = IncludedBodies::getMemoKey($statements_analyzer);
 
         if (self::$callee_hand_offs === null || self::$callee_hand_offs_file !== $file_key) {
             /** @var WeakMap<FunctionLikeStorage, int> */
@@ -249,6 +249,29 @@ final class ObjectHandOffAnalyzer
         return $hands_over_receiver && ($callee_capabilities & Capabilities::WRITE_THIS_PROPS) !== 0
             ? Capabilities::WRITE_PROPS
             : Capabilities::NONE;
+    }
+
+    /** @psalm-capabilities read-props */
+    public static function isFiberSuspend(MethodStorage $storage): bool
+    {
+        return $storage->cased_name === 'suspend' && $storage->defining_fqcln === 'Fiber';
+    }
+
+    /**
+     * While a generator or a fiber is suspended, the rest of the program runs, and may write any property or global
+     */
+    public static function forgetWhatMayChangeWhileSuspended(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+    ): void {
+        FunctionCallAnalyzer::forgetWhatCallablesMayWrite(
+            $context,
+            $statements_analyzer->codebase->config,
+            Capabilities::ALL,
+            [],
+        );
+
+        GlobalAnalyzer::forgetGlobals($statements_analyzer, $context);
     }
 
     /** @psalm-capabilities read-props */
@@ -483,7 +506,7 @@ final class ObjectHandOffAnalyzer
 
         foreach ($node->getSubNodeNames() as $name) {
             /** @var mixed $sub_node */
-            $sub_node = $node->$name;
+            $sub_node = $node->{$name};
 
             /** @var mixed $item */
             foreach (is_array($sub_node) ? $sub_node : [$sub_node] as $item) {

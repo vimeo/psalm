@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 
 use PhpParser;
 use Psalm\CodeLocation;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\IntMask;
 use Psalm\Issue\IntMaskComparison;
@@ -13,8 +14,10 @@ use Psalm\IssueBuffer;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Union;
 
+use function array_any;
 use function strtolower;
 
 /**
@@ -104,8 +107,9 @@ final class IntMaskComparisonAnalyzer
 
         [$needle_position, $needle_name, $haystack_position, $haystack_name] = self::SEARCH_FUNCTIONS[$function_id];
 
-        $needle = self::getArg($stmt, $needle_position, $needle_name);
-        $haystack = self::getArg($stmt, $haystack_position, $haystack_name);
+        $args = $stmt->getArgs();
+        $needle = ArgumentsAnalyzer::getArgByPositionOrName($args, $needle_position, $needle_name)?->value;
+        $haystack = ArgumentsAnalyzer::getArgByPositionOrName($args, $haystack_position, $haystack_name)?->value;
 
         $needle_type = $needle ? $statements_analyzer->node_data->getType($needle) : null;
         $haystack_type = $haystack ? $statements_analyzer->node_data->getType($haystack) : null;
@@ -155,7 +159,8 @@ final class IntMaskComparisonAnalyzer
                 if ($atomic->value !== 0 && (!$allow_full || $atomic->value !== $mask_type->int_mask_bits)) {
                     return true;
                 }
-            } elseif (IntMask::isNonLiteralInt($atomic)) {
+            } elseif (IntMask::isNonLiteralInt($atomic) && !$atomic instanceof TMixed) {
+                // a value of no known type is compared with whatever it holds, not tested for bits
                 return true;
             }
         }
@@ -184,34 +189,14 @@ final class IntMaskComparisonAnalyzer
             return false;
         }
 
-        foreach ([$mask->left, $mask->right] as $operand) {
-            if ($other_id === ExpressionIdentifier::getExtendedVarId($operand, $fq_class_name, $statements_analyzer)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    private static function getArg(
-        PhpParser\Node\Expr\FuncCall $stmt,
-        int $position,
-        string $name,
-    ): ?PhpParser\Node\Expr {
-        foreach ($stmt->getArgs() as $i => $arg) {
-            if ($arg->unpack) {
-                return null;
-            }
-
-            if ($arg->name !== null ? $arg->name->name === $name : $i === $position) {
-                return $arg->value;
-            }
-        }
-
-        return null;
+        return array_any(
+            [$mask->left, $mask->right],
+            static fn(PhpParser\Node\Expr $operand): bool => $other_id === ExpressionIdentifier::getExtendedVarId(
+                $operand,
+                $fq_class_name,
+                $statements_analyzer,
+            ),
+        );
     }
 
     private static function report(

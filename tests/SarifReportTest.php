@@ -82,6 +82,15 @@ final class SarifReportTest extends TestCase
             [601, 644],
             ['tags' => ['security', 'external/cwe/cwe-601', 'external/cwe/cwe-644'], 'security-severity' => '6.1'],
         ];
+        yield 'personal data leaking' => [
+            'TaintedPii',
+            true,
+            [359, 532, 209],
+            [
+                'tags' => ['security', 'external/cwe/cwe-359', 'external/cwe/cwe-532', 'external/cwe/cwe-209'],
+                'security-severity' => '5.3',
+            ],
+        ];
         yield 'a security issue without a score or a weakness of its own' => [
             'TaintedCustom',
             true,
@@ -143,5 +152,47 @@ final class SarifReportTest extends TestCase
         self::assertSame($type, $rule['id']);
         self::assertSame($type, $report['runs'][0]['results'][0]['ruleId']);
         self::assertSame($expected_properties, $rule['properties']);
+    }
+
+    public function testARuleDescribesTheLastIssueOfItsType(): void
+    {
+        $issues_data = [];
+        foreach ([79, 80] as $cwe_id) {
+            $issues_data[] = new IssueData(
+                IssueData::SEVERITY_ERROR,
+                1,
+                1,
+                'UndocumentedIssue',
+                'message',
+                'file.php',
+                '/',
+                '',
+                '',
+                0,
+                0,
+                0,
+                0,
+                1,
+                1,
+                documentation_url: 'https://example.com/' . $cwe_id,
+                cwe_ids: [$cwe_id],
+            );
+        }
+
+        /** @var array{runs: list<array{tool: array{driver: array{rules: list<array<string, mixed>>}}}>} $report */
+        $report = json_decode((new SarifReport($issues_data, [], new ReportOptions()))->create(), true);
+
+        self::assertSame(
+            [
+                [
+                    'id' => 'UndocumentedIssue',
+                    'name' => 'UndocumentedIssue',
+                    'shortDescription' => ['text' => 'UndocumentedIssue'],
+                    'properties' => ['tags' => ['maintainability', 'external/cwe/cwe-080']],
+                    'helpUri' => 'https://example.com/80',
+                ],
+            ],
+            $report['runs'][0]['tool']['driver']['rules'],
+        );
     }
 }

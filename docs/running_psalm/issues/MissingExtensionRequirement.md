@@ -47,6 +47,9 @@ function f(Redis $redis, mixed $x, string $s): void {      // no issue: type dec
     if (function_exists('iconv')) {
         iconv('UTF-8', 'ASCII', $s);                        // no issue
     }
+    if ($x instanceof Imagick) {
+        Imagick::COLOR_BLACK;                               // no issue
+    }
 
     strlen($s); json_encode($x); new DateTime();            // no issue: the core extensions need no declaration
 }

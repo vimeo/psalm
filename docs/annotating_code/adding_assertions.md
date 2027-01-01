@@ -86,6 +86,29 @@ function takesA(A $a) : void {
 }
 ```
 
+Combined, each side gets its own assertions:
+
+```php
+<?php
+/**
+ * @psalm-assert-if-true string $s
+ * @psalm-assert-if-true null $i
+ * @psalm-assert-if-false null $s
+ * @psalm-assert-if-false int $i
+ */
+function hasString(?string $s, ?int $i): bool {
+    return $s !== null;
+}
+
+function f(?string $s, ?int $i): int {
+    if (hasString($s, $i)) {
+        return strlen($s); // $s is string
+    }
+
+    return $i; // $i is int
+}
+```
+
 As well as getting Psalm to understand that the given data must be a certain type, you can also show that a variable must be not null:
 
 ```php
@@ -107,6 +130,27 @@ And you can check on null values:
  */
 function isNull($value): bool {
   return ($value === null);
+}
+```
+
+### Asserting empty values
+
+In an assertion, `empty` and `falsy` are the values `empty()` is true for, also inside a union or a generic (elsewhere, `empty` is `never`):
+
+```php
+<?php
+/** @psalm-assert empty $value */
+function isEmpty(mixed $value): void {}
+
+/** @psalm-assert iterable<empty|null> $value */
+function allNullOrEmpty(mixed $value): void {}
+
+/** @param list<int|bool> $l */
+function f(?string $s, array $l): void {
+  isEmpty($s);
+  /** @psalm-check-type-exact $s = ''|'0'|null */
+  allNullOrEmpty($l);
+  /** @psalm-check-type-exact $l = list<0|false> */
 }
 ```
 
@@ -160,6 +204,35 @@ function isCli(): bool {
 }
 ```
 
+### Asserting with a conditional return type
+
+A [conditional return type](type_syntax/conditional_types.md) on a parameter asserts its condition, as `@psalm-assert-if-true` and `@psalm-assert-if-false` do for `true : false`, and `@psalm-assert` for `void : never`, unless the docblock asserts on that parameter:
+
+```php
+<?php
+/** @return ($value is int ? true : false) */
+function isInt(mixed $value): bool {
+  return is_int($value);
+}
+
+/** @return ($value is string ? void : never) */
+function assertString(mixed $value): void {
+  if (!is_string($value)) {
+    throw new InvalidArgumentException('not a string');
+  }
+}
+
+function f(int|string $a, mixed $b): void {
+  if (isInt($a)) {
+    /** @psalm-check-type-exact $a = int */
+  } else {
+    /** @psalm-check-type-exact $a = string */
+  }
+  assertString($b);
+  /** @psalm-check-type-exact $b = string */
+}
+```
+
 ### Asserting return values of methods
 
 You can also use the `@psalm-assert-if-true` and `@psalm-assert-if-false` annotations to assert return values of
@@ -206,7 +279,39 @@ if( $result->hasException() ) {
 }
 ```
 
-The assertion on `$this->getException()` only holds because the class is annotated as [immutable](https://psalm.dev/docs/annotating_code/supported_annotations/#psalm-immutable). For a mutable class, enable [method call memoization](https://psalm.dev/docs/running_psalm/configuration/#memoizemethodcallresults) in the config file.
+The assertion on `$this->getException()` only holds because Psalm knows `getException()` doesn't change the object, here because the class is annotated as [immutable](https://psalm.dev/docs/annotating_code/supported_annotations/#psalm-immutable). A final class, or a getter annotated `@psalm-capabilities read-props`, works too. Otherwise, enable [method call memoization](https://psalm.dev/docs/running_psalm/configuration/#memoizemethodcallresults) in the config file.
+
+An assertion can be about what a method returns for some arguments. They are parameters of the asserting method or
+literals, and the assertion holds for calls given the same values:
+
+```php
+<?php
+final class Translations {
+    /** @param array<string, string> $translations */
+    public function __construct(private array $translations) {}
+
+    /** @psalm-capabilities read-props */
+    public function get(string $locale): ?string {
+        return $this->translations[$locale] ?? null;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     * @psalm-assert-if-true !null $this->get($locale)
+     */
+    public function has(string $locale): bool {
+        return isset($this->translations[$locale]);
+    }
+}
+
+function greet(Translations $translations, string $locale): string {
+    if ($translations->has($locale)) {
+        return $translations->get($locale); // string
+    }
+
+    return $translations->get('en') ?? 'Hello'; // ?string
+}
+```
 
 
 You can use `@psalm-this-out` to change the template arguments of a method after a method call, to reflect changes to the object's internal state.  

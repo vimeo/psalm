@@ -289,6 +289,18 @@ final class PhpDeprecations
     }
 
     /**
+     * Whether getMethodMessage() has a message for the method
+     *
+     * @psalm-pure
+     */
+    public static function isDeprecatedMethod(string $declaring_method_id): bool
+    {
+        $declaring_method_id = strtolower($declaring_method_id);
+
+        return isset(self::PDO_DRIVER_METHODS[$declaring_method_id]) || isset(self::METHODS[$declaring_method_id]);
+    }
+
+    /**
      * Why the builtin method $cased_method_id, declared as $declaring_method_id, is deprecated, if it is
      *
      * @psalm-pure
