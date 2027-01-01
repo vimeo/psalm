@@ -3232,8 +3232,10 @@ class Reconciler
                             || ($existing_key_type_part instanceof TNamedObject
                                 && strtolower($existing_key_type_part->value) === 'stdclass')
                         ) {
-                            $class_property_type = self::getIntersectedShape($existing_key_type_part, $property_name)
-                                ->properties[$property_name] ?? Type::getMixed();
+                            $shape = self::getIntersectedShape($existing_key_type_part, $property_name);
+                            $class_property_type = $shape !== null
+                                ? $shape->properties[$property_name]
+                                : Type::getMixed();
                         } elseif ($existing_key_type_part instanceof TNamedObject) {
                             if (!$codebase->classOrInterfaceExists($existing_key_type_part->value)) {
                                 $class_property_type = Type::getMixed();
