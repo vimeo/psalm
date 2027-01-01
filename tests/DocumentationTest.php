@@ -394,6 +394,10 @@ final class DocumentationTest extends TestCase
                     $ignored_issues = ['InvalidReturnStatement'];
                     break;
 
+                case 'PossiblyInvalidReturnType':
+                    $ignored_issues = ['PossiblyInvalidReturnStatement'];
+                    break;
+
                 case 'MixedStringOffsetAssignment':
                     $ignored_issues = ['MixedAssignment'];
                     break;
