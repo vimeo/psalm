@@ -1595,6 +1595,98 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
             ],
+            'addOnlyTheDocblockOfAMissingClass80' => [
+                'input' => '<?php
+                    final class Form
+                    {
+                        private $value;
+
+                        public function __construct()
+                        {
+                            $this->value = new Missing();
+                        }
+                    }',
+                'output' => '<?php
+                    final class Form
+                    {
+                        /**
+                         * @var Missing
+                         */
+                        private $value;
+
+                        public function __construct()
+                        {
+                            $this->value = new Missing();
+                        }
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => false,
+            ],
+            'addTheGeneralDocblockOfAPropertyThatMayHoldAMissingClass80' => [
+                'input' => '<?php
+                    class Form
+                    {
+                        public $value = 1;
+
+                        public $inherited = 1;
+
+                        public function __construct(bool $missing)
+                        {
+                            if ($missing) {
+                                $this->value = new Missing();
+                                $this->inherited = new Missing();
+                            }
+                        }
+                    }
+
+                    class ChildForm extends Form
+                    {
+                        public $inherited = 1;
+                    }
+
+                    function reset_form(Form $form): void
+                    {
+                        $form->value = 2;
+                    }',
+                'output' => '<?php
+                    class Form
+                    {
+                        /**
+                         * @var Missing|int
+                         */
+                        public $value = 1;
+
+                        /**
+                         * @var Missing|int
+                         */
+                        public $inherited = 1;
+
+                        public function __construct(bool $missing)
+                        {
+                            if ($missing) {
+                                $this->value = new Missing();
+                                $this->inherited = new Missing();
+                            }
+                        }
+                    }
+
+                    class ChildForm extends Form
+                    {
+                        /**
+                         * @var int
+                         */
+                        public $inherited = 1;
+                    }
+
+                    function reset_form(Form $form): void
+                    {
+                        $form->value = 2;
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => false,
+            ],
             'dontAddATypeForTheResultOfACallThatReturnsNothing' => [
                 'input' => '<?php
                     final class Options {
