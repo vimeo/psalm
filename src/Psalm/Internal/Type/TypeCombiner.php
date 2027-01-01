@@ -544,22 +544,7 @@ final class TypeCombiner
             $combination->value_types['scalar'] = new TScalar;
         }
 
-        if ($combination->named_object_types !== null) {
-            foreach ($combination->value_types as $key => $atomic_type) {
-                if (($atomic_type instanceof TEnumCase && isset($combination->named_object_types[$atomic_type->value]))
-                    || self::isShapeOfANamedObjectOf($combination->named_object_types, $atomic_type)
-                ) {
-                    unset($combination->value_types[$key]);
-                }
-            }
-            foreach ($combination->named_object_types as $key => $named_object) {
-                $combination->named_object_types[$key] = $named_object->setIsStatic(
-                    $combination->object_static[$named_object->value] ?? false,
-                    $combination->object_static_resolved[$named_object->value] ?? false,
-                );
-            }
-            $combination->value_types += $combination->named_object_types;
-        }
+        $combination->value_types = self::getValueTypesWithNamedObjects($combination);
 
         if (($iterable = $combination->value_types['iterable'] ?? null) instanceof TIterable) {
             $combination->value_types['iterable'] = $iterable->setIntersectionTypes(
@@ -1122,6 +1107,38 @@ final class TypeCombiner
                 => $extra_type->getId() === $extra_types_2[$key]->getId(),
             ARRAY_FILTER_USE_BOTH,
         );
+    }
+
+    /**
+     * The value types with the named objects, without the enum cases and the object shapes of their classes
+     *
+     * @return array<string, Atomic>
+     * @psalm-mutation-free
+     */
+    private static function getValueTypesWithNamedObjects(TypeCombination $combination): array
+    {
+        $value_types = $combination->value_types;
+
+        if ($combination->named_object_types === null) {
+            return $value_types;
+        }
+
+        foreach ($value_types as $key => $atomic_type) {
+            if (($atomic_type instanceof TEnumCase && isset($combination->named_object_types[$atomic_type->value]))
+                || self::isShapeOfANamedObjectOf($combination->named_object_types, $atomic_type)
+            ) {
+                unset($value_types[$key]);
+            }
+        }
+
+        foreach ($combination->named_object_types as $key => $named_object) {
+            $value_types[$key] ??= $named_object->setIsStatic(
+                $combination->object_static[$named_object->value] ?? false,
+                $combination->object_static_resolved[$named_object->value] ?? false,
+            );
+        }
+
+        return $value_types;
     }
 
     /**
