@@ -558,6 +558,7 @@ final class ExistingAtomicStaticCallAnalyzer
             if ($context->self !== null) {
                 MethodCallPurityAnalyzer::forgetWhatAncestorMethodWrites(
                     $statements_analyzer,
+                    $stmt,
                     $codebase,
                     $context,
                     $method_id,
