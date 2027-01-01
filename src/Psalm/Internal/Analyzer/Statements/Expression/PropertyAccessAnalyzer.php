@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements\Expression;
 
+use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticPropertyFetch;
 use PhpParser\Node\VarLikeIdentifier;
@@ -38,6 +39,8 @@ use Psalm\Storage\PropertyStorage;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
 
+use function array_any;
+use function array_map;
 use function count;
 use function explode;
 use function preg_match;
@@ -53,7 +56,7 @@ final class PropertyAccessAnalyzer
 {
     /**
      * The first of the types that is a class declaring the property, preferably not as a private property of another
-     * class than $self
+     * class than $self or as one of an interface it implements
      *
      * @param array<Atomic> $types
      */
@@ -63,7 +66,7 @@ final class PropertyAccessAnalyzer
         string $prop_name,
         ?string $self,
     ): ?TNamedObject {
-        $class_with_private_property = null;
+        $fallback = null;
 
         foreach ($types as $type) {
             if (!$type instanceof TNamedObject
@@ -73,20 +76,69 @@ final class PropertyAccessAnalyzer
                 continue;
             }
 
-            if (!self::isPrivateToAnotherClass($codebase, $type->value, $prop_name, $self)) {
+            if (!self::isPrivateToAnotherClass($codebase, $type->value, $prop_name, $self)
+                && !self::isInheritedFromInterface($codebase, $type->value, $prop_name)
+            ) {
                 return $type;
             }
 
-            $class_with_private_property ??= $type;
+            $fallback ??= $type;
         }
 
-        return $class_with_private_property;
+        return $fallback;
+    }
+
+    /**
+     * Whether an abstract class has the property only from an interface it implements
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function isInheritedFromInterface(
+        Codebase $codebase,
+        string $fq_class_name,
+        string $prop_name,
+    ): bool {
+        $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
+        $declaring_class = $class_storage->declaring_property_ids[$prop_name] ?? null;
+
+        return $class_storage->abstract
+            && $declaring_class !== null
+            && $codebase->classlike_storage_provider->get($declaring_class)->is_interface;
+    }
+
+    /**
+     * The interface declaring the hook for the access, of those of an abstract class that leaves the property to its
+     * children
+     */
+    public static function findInterfaceWithInheritedHook(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $prop_name,
+        bool $is_write,
+    ): ?string {
+        if (!self::isInheritedFromInterface($codebase, $class_storage->name, $prop_name)) {
+            return null;
+        }
+
+        $interface = self::findInterfaceWithPropertyHook(
+            $codebase,
+            array_map(
+                static fn(string $interface): TNamedObject => new TNamedObject($interface),
+                $class_storage->class_implements,
+            ),
+            $prop_name,
+            $is_write,
+        );
+
+        return $interface !== null
+            ? $codebase->classlike_storage_provider->get($interface->value)->declaring_property_ids[$prop_name]
+            : null;
     }
 
     /**
      * The part of an intersection that declares the property: a class, or else an interface with a hook for the
      * access, unless a part is a final class, which would have to declare the property. The hook wins over a private
-     * property, which a child of the class can redeclare.
+     * property, which a child of the class can redeclare, and over the property of an interface the class implements.
      *
      * @param array<Atomic> $parts
      */
@@ -101,6 +153,7 @@ final class PropertyAccessAnalyzer
 
         if ($declaring_class !== null
             && !self::isPrivateToAnotherClass($codebase, $declaring_class->value, $prop_name, $self)
+            && !self::isInheritedFromInterface($codebase, $declaring_class->value, $prop_name)
         ) {
             return $declaring_class;
         }
@@ -284,7 +337,7 @@ final class PropertyAccessAnalyzer
      */
     public static function isInaccessibleFromOutside(
         StatementsAnalyzer $statements_analyzer,
-        PropertyFetch $stmt,
+        Expr $stmt,
         Context $context,
         string $property_id,
         string $fq_class_name,
@@ -626,6 +679,23 @@ final class PropertyAccessAnalyzer
     }
 
     /**
+     * Whether a property that a docblock of the class declares exists without `__get()` or `__set()`: where the config
+     * or `#[AllowDynamicProperties]` lets the docblock stand for it, or in an ArrayObject or an ArrayIterator, which
+     * read and write it as an item (ARRAY_AS_PROPS)
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function hasPseudoPropertiesWithoutMagicMethod(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+    ): bool {
+        return $codebase->config->use_phpdoc_property_without_magic_or_parent
+            || isset($class_storage->parent_classes['arrayobject'])
+            || isset($class_storage->parent_classes['arrayiterator'])
+            || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase);
+    }
+
+    /**
      * A property a docblock of its class declares is only read through `__get()` (written through `__set()`) unless
      * the config says otherwise: the message of an undefined one says so
      *
@@ -679,12 +749,10 @@ final class PropertyAccessAnalyzer
      */
     public static function intersectsWithPhantomClass(Context $context, array $intersection_types): bool
     {
-        foreach ($intersection_types as $intersection_type) {
-            if ($intersection_type instanceof TNamedObject && $context->isPhantomClass($intersection_type->value)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $intersection_types,
+            static fn(Atomic $intersection_type): bool => $intersection_type instanceof TNamedObject
+                && $context->isPhantomClass($intersection_type->value),
+        );
     }
 }

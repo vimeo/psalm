@@ -515,7 +515,7 @@ final class DatabaseTaints
                 $call_location,
             );
 
-            if ($result === 'value' || $result === 'column' || $result === 'value_or_row') {
+            if (in_array($result, ['value', 'column', 'value_or_row'], true)) {
                 if ($offset === 0) {
                     $graph->addPath($read_node, $result_node, $result === 'column' ? 'arrayvalue-assignment' : '=');
                 }
@@ -599,7 +599,7 @@ final class DatabaseTaints
             $return_type = $return_type->addParentNodes([$rows_node->id => $rows_node]);
         } elseif ($spec[0] === 'execute' && ($spec['result'] ?? 'none') !== 'none') {
             // a result apart from the statement, which holds the rows (`@psalm-database-execute $params result`)
-            $fetch_spec = ['fetch', 'result' => $spec['result'] ?? 'result'];
+            $fetch_spec = ['fetch', 'result' => $spec['result']];
             if (isset($spec['statement'])) {
                 $fetch_spec['from'] = $spec['statement'];
             }

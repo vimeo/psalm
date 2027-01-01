@@ -10,7 +10,6 @@ use Psalm\Plugin\RegistrationInterface;
 use Psalm\Tests\Config\Plugin\Hook\KeyedGetterCapabilitiesProvider;
 use SimpleXMLElement;
 
-/** @psalm-suppress UnusedClass */
 final class MethodCapabilitiesPlugin implements PluginEntryPointInterface
 {
     #[Override]

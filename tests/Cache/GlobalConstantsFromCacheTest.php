@@ -25,7 +25,10 @@ use Psalm\Tests\TestCase;
 use function basename;
 use function define;
 use function defined;
+use function gc_collect_cycles;
 use function microtime;
+use function sys_get_temp_dir;
+use function uniqid;
 
 use const DIRECTORY_SEPARATOR;
 use const PHP_VERSION_ID;
@@ -298,11 +301,25 @@ final class GlobalConstantsFromCacheTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function provideHoistConstants(): iterable
+    {
+        yield 'without hoistConstants' => [false];
+        // which makes it a constant of the file: from the cache, the storage of the file is the one of a scan that
+        // visited the method
+        yield 'with hoistConstants' => [true];
+    }
+
+    /**
      * The scan of an autoloaded file scans the files of the classes it names without their methods
      */
-    public function testShallowScanDoesNotRegisterWhatAMethodDefines(): void
+    #[DataProvider('provideHoistConstants')]
+    public function testShallowScanDoesNotRegisterWhatAMethodDefines(bool $hoist_constants): void
     {
         $config = self::createConfig(false);
+        $config->hoist_constants = $hoist_constants;
         $providers = self::createProviders(
             $config,
             ['a.php' => '<?php final class A { public static function f(): void { define("ONLY_IN_A_METHOD", 1); } }'],
@@ -319,6 +336,89 @@ final class GlobalConstantsFromCacheTest extends TestCase
 
         self::assertTrue($codebase->classlike_storage_provider->has('A'));
         self::assertNull($codebase->getStubbedConstantType('ONLY_IN_A_METHOD'));
+        // nor through the storage of the file, which docblock names and wildcards read
+        self::assertFalse(ConstFetchAnalyzer::isDeclaredInCode($codebase, 'ONLY_IN_A_METHOD'));
+    }
+
+    /**
+     * The shallow scan of the file leaves the storages of the deep one in the cache on disk, for the next run that
+     * analyzes the file: there the generator has its yield
+     */
+    public function testShallowScanWithHoistedConstantsKeepsTheDeepScanInTheDiskCache(): void
+    {
+        $cache_directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-hoisted-shallow-', true);
+        $config = self::createConfig(false);
+        $config->hoist_constants = true;
+        $config->cache_directory = $cache_directory;
+        $files = [
+            'a.php' => '<?php
+                final class A {
+                    public function m(): void { define("LOCAL", 1); }
+
+                    /** @return Generator<int, int> */
+                    public function g(): Generator { yield 1; }
+                }',
+        ];
+
+        try {
+            $issues_of_the_first_run = $this->analyze($config, self::createProviders($config, $files, null, true));
+            self::releaseTheCache();
+
+            RuntimeCaches::clearAll();
+            $codebase = (new ProjectAnalyzer($config, self::createProviders($config, $files, null, true)))
+                ->getCodebase();
+            $codebase->register_autoload_files = true;
+            $codebase->scanner->addFileToShallowScan(
+                $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'a.php',
+            );
+            $codebase->scanFiles();
+            unset($codebase);
+            self::releaseTheCache();
+
+            $issues_of_the_last_run = $this->analyze($config, self::createProviders($config, $files, null, true));
+        } finally {
+            self::releaseTheCache();
+            Config::removeCacheDirectory($cache_directory);
+        }
+
+        self::assertSame([], $issues_of_the_first_run);
+        self::assertSame([], $issues_of_the_last_run);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideConstantsDefinedInAMethodAndOutside(): iterable
+    {
+        yield 'outside first' => [
+            '<?php define("BOTH", 1); final class A { public static function f(): void { define("BOTH", 2); } }',
+        ];
+        yield 'method first' => [
+            '<?php final class A { public static function f(): void { define("BOTH", 2); } } define("BOTH", 1);',
+        ];
+        yield 'const statement' => [
+            '<?php final class A { public static function f(): void { define("BOTH", 2); } } const BOTH = 1;',
+        ];
+    }
+
+    #[DataProvider('provideConstantsDefinedInAMethodAndOutside')]
+    public function testShallowScanRegistersWhatAMethodAndTheFileDefineWithHoistedConstants(string $contents): void
+    {
+        $config = self::createConfig(false);
+        $config->hoist_constants = true;
+        $providers = self::createProviders($config, ['a.php' => $contents]);
+        $this->analyze($config, $providers);
+        RuntimeCaches::clearAll();
+
+        $codebase = (new ProjectAnalyzer($config, $providers))->getCodebase();
+        $codebase->register_autoload_files = true;
+        $codebase->scanner->addFileToShallowScan(
+            $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'a.php',
+        );
+        $codebase->scanFiles();
+
+        self::assertSame('1', $codebase->getStubbedConstantType('BOTH')?->getId());
     }
 
     /**
@@ -458,7 +558,7 @@ final class GlobalConstantsFromCacheTest extends TestCase
         $this->analyze($config, $providers);
 
         $cache = $providers->file_storage_provider->cache;
-        self::assertNotNull($cache);
+        self::assertInstanceOf(FileStorageCacheProvider::class, $cache);
 
         return $cache->getLatestFromCache(
             $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'a.php',
@@ -635,11 +735,27 @@ final class GlobalConstantsFromCacheTest extends TestCase
     }
 
     /**
+     * The providers of the last project analyzer hold the lock of the cache on disk
+     */
+    private static function releaseTheCache(): void
+    {
+        $config = self::createConfig(false);
+        new ProjectAnalyzer($config, self::createProviders($config, []));
+        gc_collect_cycles();
+    }
+
+    /**
      * @param array<string, string> $files the contents by name in `src`
      * @param ?Providers $earlier what holds the caches, new ones if null
+     * @param bool $on_disk whether new caches of the storages are kept on disk
      */
-    private static function createProviders(Config $config, array $files, ?Providers $earlier = null): Providers
-    {
+    private static function createProviders(
+        Config $config,
+        array $files,
+        ?Providers $earlier = null,
+        bool $on_disk = false,
+    ): Providers {
+        $mode = $on_disk ? CacheMode::Persistent : CacheMode::Memory;
         $file_provider = new FakeFileProvider();
         foreach ($files as $name => $contents) {
             $file_provider->registerFile(
@@ -652,9 +768,8 @@ final class GlobalConstantsFromCacheTest extends TestCase
         return new Providers(
             $file_provider,
             $earlier->parser_cache_provider ?? new ParserCacheProvider($config, CacheMode::Memory),
-            $earlier->file_storage_provider->cache ?? new FileStorageCacheProvider($config, '', CacheMode::Memory),
-            $earlier->classlike_storage_provider->cache
-                ?? new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
+            $earlier->file_storage_provider->cache ?? new FileStorageCacheProvider($config, '', $mode),
+            $earlier->classlike_storage_provider->cache ?? new ClassLikeStorageCacheProvider($config, '', $mode),
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
             new ProjectCacheProvider(),
         );

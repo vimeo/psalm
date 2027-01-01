@@ -204,7 +204,8 @@ final class MethodSignatureInheritor
             return;
         }
 
-        if (InternalCallMapHandler::inCallMap((string) new MethodIdentifier($class_storage->name, $method_name))
+        if (!$class_storage->user_defined
+            && InternalCallMapHandler::inCallMap((string) new MethodIdentifier($class_storage->name, $method_name))
             && (!$class_storage->stubbed || !$storage->stubbed)
         ) {
             return;
@@ -633,7 +634,7 @@ final class MethodSignatureInheritor
             }
         }
 
-        return $widened_types
+        return $widened_types !== []
             ? Type::combineUnionTypes($inherited_type, new Union($widened_types), $this->codebase, false, false)
             : $inherited_type;
     }

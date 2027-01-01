@@ -7,6 +7,7 @@ namespace Psalm\Storage;
 use Psalm\Codebase;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Storage\Assertion\Any;
 use Psalm\Type\Atomic;
@@ -42,6 +43,7 @@ final class Possibilities
     }
 
     /**
+     * @param non-falsy-string|null $this_var_id
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public function getUntemplatedCopy(
@@ -74,6 +76,12 @@ final class Possibilities
                 if ($union === null) {
                     $assertion_rules = [new Any()];
                     break;
+                }
+
+                // the types computed from an alias are known already, like `Price['amount']`
+                if ($codebase !== null && TypeExpander::isOfUnknownAlias($codebase, [$assertion_type], $union)) {
+                    $assertion_rules[] = new Any();
+                    continue;
                 }
 
                 foreach ($union->getAtomicTypes() as $atomic_type) {

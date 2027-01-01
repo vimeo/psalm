@@ -308,7 +308,9 @@ function weightedSummary(array $w): string
  */
 function totalRow(array $projects): ?string
 {
-    $mb = $rss = $wall = ['base' => 0.0, 'head' => 0.0];
+    $mb = ['base' => 0.0, 'head' => 0.0];
+    $rss = ['base' => 0.0, 'head' => 0.0];
+    $wall = ['base' => 0.0, 'head' => 0.0];
     $issues = ['head' => 0, 'added' => 0, 'removed' => 0];
     $weighted = ['head' => 0, 'delta' => 0];
     $n = 0;
@@ -360,7 +362,8 @@ function totalRow(array $projects): ?string
  */
 function performanceWord(array $projects): string
 {
-    $compared = $improved = false;
+    $compared = false;
+    $improved = false;
     foreach ($projects as $p) {
         if ($p['base']['status'] === 'ok' && in_array($p['head']['status'], ['crash', 'timeout'], true)) {
             return 'regressed';

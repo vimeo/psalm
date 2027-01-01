@@ -92,6 +92,14 @@ final class FileStorage
     public array $registered_constants = [];
 
     /**
+     * Whether a define() in a function or a method of the file adds to $constants, as hoistConstants makes it do: a
+     * scan that skips their bodies gives other constants
+     *
+     * @internal
+     */
+    public bool $has_function_like_constants = false;
+
+    /**
      * The constants declared here with @deprecated or #[\Deprecated]
      *
      * @var array<string, true>
@@ -115,7 +123,18 @@ final class FileStorage
 
     public bool $deep_scan = false;
 
+    /**
+     * Whether the file has statements other than functions, classes and includes, `use` and `declare` among them
+     */
     public bool $has_extra_statements = false;
+
+    /**
+     * The files it includes if it does nothing else than declaring functions and classes, null otherwise. The path is
+     * empty for an include Psalm can't resolve.
+     *
+     * @var list<string>|null
+     */
+    public ?array $only_includes = null;
 
     public bool $has_visitor_issues = false;
 

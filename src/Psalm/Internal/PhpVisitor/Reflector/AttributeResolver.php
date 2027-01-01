@@ -17,6 +17,7 @@ use Psalm\Storage\AttributeStorage;
 use Psalm\Storage\FileStorage;
 use Psalm\Type;
 
+use function in_array;
 use function strtolower;
 
 /**
@@ -29,9 +30,7 @@ final class AttributeResolver
      */
     public static function isDeprecation(string $fq_class_name): bool
     {
-        return $fq_class_name === 'Deprecated'
-            || $fq_class_name === 'Psalm\\Deprecated'
-            || $fq_class_name === 'JetBrains\\PhpStorm\\Deprecated';
+        return in_array($fq_class_name, ['Deprecated', 'Psalm\\Deprecated', 'JetBrains\\PhpStorm\\Deprecated'], true);
     }
 
     /**

@@ -40,6 +40,7 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_diff_key;
 use function array_fill_keys;
 use function array_filter;
@@ -817,12 +818,13 @@ final class IfElseAnalyzer
     ): void {
         $array_var_ids = [];
         $arrays_before = [];
+        $keys_added = [];
 
         foreach ($end_contexts as $i => $end_context) {
             $arrays_before[$i] = [];
 
             foreach ($end_context->arrays_before_item_writes as $item_var_id => $item_write) {
-                [$array_before, $array_type_id, $array_var_id] = $item_write;
+                [$array_before, $array_type_id, $array_var_id, , $key_added] = $item_write;
 
                 if (isset($end_context->vars_in_scope[$array_var_id])
                     && $end_context->vars_in_scope[$array_var_id]->getId() === $array_type_id
@@ -830,6 +832,7 @@ final class IfElseAnalyzer
                 ) {
                     $array_var_ids[$item_var_id] = $array_var_id;
                     $arrays_before[$i][$item_var_id] = $array_before;
+                    $keys_added[$item_var_id] = $key_added || ($keys_added[$item_var_id] ?? false);
                 }
             }
         }
@@ -860,6 +863,7 @@ final class IfElseAnalyzer
                     $array_type->getId(),
                     $array_var_id,
                     $context->parent_remove_vars,
+                    $keys_added[$item_var_id] ?? false,
                 ];
             }
         }
@@ -941,17 +945,14 @@ final class IfElseAnalyzer
         string $var_id,
         bool $is_possibly_in_scope,
     ): bool {
-        foreach ($stamps as $changed_var_id => $stamp) {
-            if ($stamp !== ($parent_remove_vars[$changed_var_id] ?? null)
+        return array_any(
+            $stamps,
+            static fn(int $stamp, string $changed_var_id): bool
+                => $stamp !== ($parent_remove_vars[$changed_var_id] ?? null)
                 && ($changed_var_id === $var_id
                     ? $is_possibly_in_scope
-                    : ExpressionIdentifier::dependsOnVar($var_id, $changed_var_id))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                    : ExpressionIdentifier::dependsOnVar($var_id, $changed_var_id)),
+        );
     }
 
     /**
@@ -1123,7 +1124,7 @@ final class IfElseAnalyzer
         array $negated_clauses,
         array $pre_if_vars,
     ): void {
-        if (!$negated_clauses) {
+        if ($negated_clauses === []) {
             return;
         }
 
@@ -1164,7 +1165,7 @@ final class IfElseAnalyzer
             }
         }
 
-        if ($new_clauses) {
+        if ($new_clauses !== []) {
             $context->clauses = Algebra::simplifyCNF([...$context->clauses, ...$new_clauses]);
         }
     }
@@ -1357,15 +1358,27 @@ final class IfElseAnalyzer
     ): IfConditionalScope {
         $phantom_classes_before_cond = $context->phantom_classes;
 
-        $if_conditional_scope = IfConditionalAnalyzer::analyze(
-            $statements_analyzer,
-            $stmt->cond,
-            $context,
-            $codebase,
-            $if_scope,
-            $branch_point,
-            true,
-        );
+        $edits_before = $stmt->getAttribute('rechecksSwitchCaseCondition')
+            ? IssueBuffer::startDiscardedRecording(is_trial: true)
+            : null;
+        $used_suppressions = $edits_before === null ? [] : IssueBuffer::getUsedSuppressions();
+
+        try {
+            $if_conditional_scope = IfConditionalAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->cond,
+                $context,
+                $codebase,
+                $if_scope,
+                $branch_point,
+                true,
+            );
+        } finally {
+            if ($edits_before !== null) {
+                IssueBuffer::stopDiscardedRecording($edits_before);
+                IssueBuffer::restoreUsedSuppressions($used_suppressions);
+            }
+        }
 
         $context->phantom_classes = [
             ...$phantom_classes_before_cond,
@@ -1380,8 +1393,8 @@ final class IfElseAnalyzer
 
     /**
      * Whether a branch only intersected the objects of a variable with interfaces or `callable-object`, which doesn't
-     * change the type of their properties, or only changed what the shape of a `(object) [...]` object records of
-     * them: the variable is of the same classes before and after
+     * change the type of their properties, or only changed what an object shape records of them (e.g. that a property
+     * is unset): the variable is of the same classes before and after
      *
      * @psalm-pure
      */
@@ -1486,7 +1499,8 @@ final class IfElseAnalyzer
     }
 
     /**
-     * The lowercase class of an object, `stdclass` for the shape of a `(object) [...]` object
+     * The lowercase class of an object, `stdclass` for the shape of a `(object) [...]` object and `object` for a shape
+     * of an object of any class
      *
      * @psalm-pure
      */
@@ -1504,6 +1518,8 @@ final class IfElseAnalyzer
                     return 'stdclass';
                 }
             }
+
+            return $atomic_type->extra_types === [] ? 'object' : null;
         }
 
         return null;

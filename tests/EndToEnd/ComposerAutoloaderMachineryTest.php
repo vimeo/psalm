@@ -20,6 +20,7 @@ use function realpath;
 use function rmdir;
 use function str_replace;
 use function str_starts_with;
+use function strval;
 use function trim;
 use function unlink;
 
@@ -174,7 +175,7 @@ final class ComposerAutoloaderMachineryTest extends TestCase
 
     private static function removeDirectory(string $dir): void
     {
-        foreach (array_map('strval', (array) glob($dir . '/{,.}[!.]*', GLOB_BRACE)) as $entry) {
+        foreach (array_map(strval(...), (array) glob($dir . '/{,.}[!.]*', GLOB_BRACE)) as $entry) {
             if (is_dir($entry)) {
                 self::removeDirectory($entry);
             } else {

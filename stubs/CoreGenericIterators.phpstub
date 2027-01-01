@@ -877,9 +877,9 @@ class EmptyIterator implements Iterator {
 }
 
 /**
- * @template-extends DirectoryIterator<string, FilesystemIterator|SplFileInfo|string>
+ * @template-implements SeekableIterator<string, SplFileInfo>
  */
-class FilesystemIterator extends DirectoryIterator
+class FilesystemIterator extends DirectoryIterator implements SeekableIterator
 {
     const CURRENT_AS_PATHNAME = 32;
     const CURRENT_AS_FILEINFO = 0;

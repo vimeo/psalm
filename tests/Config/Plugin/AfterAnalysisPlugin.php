@@ -10,7 +10,6 @@ use Psalm\Plugin\RegistrationInterface;
 use Psalm\Tests\Config\Plugin\Hook\AfterAnalysis;
 use SimpleXMLElement;
 
-/** @psalm-suppress UnusedClass */
 final class AfterAnalysisPlugin implements PluginEntryPointInterface
 {
     #[Override]

@@ -28,6 +28,7 @@ use function preg_replace_callback;
 use function sort;
 use function sprintf;
 use function str_replace;
+use function strnatcasecmp;
 use function trim;
 use function usort;
 
@@ -274,7 +275,7 @@ final class ErrorBaseline
         if ($include_php_versions) {
             $extensions = [...get_loaded_extensions(), ...get_loaded_extensions(true)];
 
-            usort($extensions, 'strnatcasecmp');
+            usort($extensions, strnatcasecmp(...));
 
             $filesNode->setAttribute('php-version', implode(";\n\t", [
                 'php:' . PHP_VERSION,

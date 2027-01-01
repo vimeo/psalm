@@ -59,7 +59,7 @@ final class ElseAnalyzer
         $original_context = clone $else_context;
         $changed_var_ids = [];
 
-        if ($else_types) {
+        if ($else_types !== []) {
             $reconciliation = $if_scope->negated_types_reconciliation;
 
             if ($reconciliation !== null
@@ -175,7 +175,7 @@ final class ElseAnalyzer
                 $phantom_classes_of_blocks[] = $else_context->phantom_classes;
             }
 
-            if ($phantom_classes_of_blocks) {
+            if ($phantom_classes_of_blocks !== []) {
                 $outer_context->phantom_classes = array_intersect_key(...$phantom_classes_of_blocks);
             }
         }
@@ -212,11 +212,8 @@ final class ElseAnalyzer
             );
         }
 
-        if (!$has_ending_statements) {
-            $if_scope->recordVarsPossiblyInScope($else_context, $outer_context, $has_leaving_statements);
-        }
-
         if (!$has_leaving_statements) {
+            $if_scope->recordVarsPossiblyInScope($else_context, $outer_context);
             $if_scope->reasonable_clauses = [];
             $outer_context->mergeVariableChecks($else_context);
         }
