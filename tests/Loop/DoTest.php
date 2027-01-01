@@ -534,6 +534,34 @@ final class DoTest extends TestCase
                     '$i===' => '-1',
                 ],
             ],
+            'whatIsOnlyAddedToHoldsWhatAnyNumberOfIterationsAdd' => [
+                'code' => '<?php
+                    $flags = 0;
+                    $string = "a";
+                    $count = 0;
+                    do {
+                        $flags ^= rand(0, 1) ? 1 : 4;
+                        $string .= "b";
+                        $count++;
+                    } while (rand(0, 1));
+                    /** @psalm-check-type $flags = 0|1|4|5 */;
+                    if ($string === "abb") {}
+                    if ($flags === 0) {}',
+                'assertions' => [
+                    '$count===' => 'int<1, max>',
+                ],
+            ],
+            'decrementInConditionReachesZero' => [
+                'code' => '<?php
+                    /** @param int<5, max> $count */
+                    function f(int $count, string $hash): string {
+                        do {
+                            $hash = strrev($hash);
+                        } while (--$count);
+                        /** @psalm-check-type-exact $count = 0 */;
+                        return $hash;
+                    }',
+            ],
             'postIncrementInConditionHoldsTheValueTheLoopExitsWith' => [
                 'code' => '<?php
                     $i = 5;

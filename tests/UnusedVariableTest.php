@@ -1470,6 +1470,96 @@ final class UnusedVariableTest extends TestCase
 
                     echo $a;',
             ],
+            'valueOfAnIterationReadByTheNextOneAfterAContinue' => [
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function f(array $tokens): void {
+                        $line = "";
+                        foreach ($tokens as $token) {
+                            echo $line;
+                            $line = "a";
+                            if ($token === "b") {
+                                continue;
+                            }
+                            $line = $token;
+                        }
+                    }',
+            ],
+            'valueOfAnIterationReadByTheNextOneAfterAnException' => [
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function f(array $tokens): void {
+                        $line = "";
+                        foreach ($tokens as $token) {
+                            echo $line;
+                            try {
+                                $line = "a";
+                                g($token);
+                                $line = $token;
+                            } catch (Exception) {
+                            }
+                        }
+                    }
+                    /** @throws Exception */
+                    function g(string $token): void {
+                        if ($token === "b") {
+                            throw new Exception();
+                        }
+                        echo $token;
+                    }',
+            ],
+            'valueOfAnIterationReadByTheNextOneAfterAnInnerLoop' => [
+                'code' => '<?php
+                    /** @param list<list<string>> $lines */
+                    function f(array $lines): void {
+                        $last = "";
+                        foreach ($lines as $tokens) {
+                            echo $last;
+                            $last = "none";
+                            foreach ($tokens as $token) {
+                                $last = "one";
+                                if ($token === "b") {
+                                    break;
+                                }
+                                $last = $token;
+                            }
+                        }
+                    }',
+            ],
+            'valueOfAnIterationReadByTheNextOneAfterASwitch' => [
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function f(array $tokens): void {
+                        $state = "start";
+                        foreach ($tokens as $token) {
+                            echo $state;
+                            switch ($token) {
+                                case "a":
+                                    $state = "a";
+                                    // no break
+                                case "b":
+                                    echo $token;
+                                    break;
+                                default:
+                                    $state = "other";
+                            }
+                        }
+                    }',
+            ],
+            'valueOfAnIterationReadByTheNextOneAfterAShortCircuit' => [
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function f(array $tokens): void {
+                        $last = "";
+                        $length = 0;
+                        foreach ($tokens as $token) {
+                            echo $last, $length;
+                            $last = "a";
+                            $token !== "" && ($last = $token) !== "b" && print("c");
+                            $length = $token === "d" ? ($last = "e") : "f";
+                        }
+                    }',
+            ],
             'ifVarReassignedInBranchWithUse' => [
                 'code' => '<?php
                     $a = true;
@@ -5734,6 +5824,60 @@ final class UnusedVariableTest extends TestCase
                         }
                     }',
                 'error_message' => 'UnusedForeachValue',
+            ],
+            'valueOverwrittenLaterInTheSameIteration' => [
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function wrap(array $tokens, int $width): string {
+                        $line = "";
+                        foreach ($tokens as $token) {
+                            if (strlen($token) > $width) {
+                                if ("" !== $line) {
+                                    echo $line;
+                                    $line = "";
+                                }
+                                $line = substr($token, 1);
+                                continue;
+                            }
+                            $line .= $token;
+                        }
+                        return $line;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:37 - $line is never',
+            ],
+            'decrementOverwrittenLaterInTheSameIteration' => [
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function f(array $tokens): int {
+                        $stack = [];
+                        $size = 0;
+                        foreach ($tokens as $token) {
+                            if ($size > 0 && $stack[$size - 1] === $token) {
+                                array_pop($stack);
+                                --$size;
+                            }
+                            $size = array_push($stack, $token);
+                        }
+                        return $size;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:35 - $size is never',
+            ],
+            'valueOverwrittenOnEveryPathOfTheSameIteration' => [
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function f(array $tokens): void {
+                        $last = "";
+                        foreach ($tokens as $token) {
+                            echo $last;
+                            $last = "a";
+                            if ($token === "b") {
+                                $last = "c";
+                            } else {
+                                $last = $token;
+                            }
+                        }
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - $last is never',
             ],
             'detectUnusedVariableInsideLoopCalledInFunction' => [
                 'code' => '<?php

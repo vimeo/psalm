@@ -1333,8 +1333,9 @@ final class IfElseAnalyzer
         $enclosing_loops = !self::callsAMethodWritingAProperty($if_conditional_scope);
 
         foreach ($narrowed_vars as $var_id => $reconciled_type) {
-            if (isset($post_if_context->vars_in_scope[$var_id])
-                && $post_if_context->vars_in_scope[$var_id]->hasMixed()
+            // a variable that only the right side of an `||` assigns is not always there after the condition
+            if ((($post_if_context->vars_in_scope[$var_id] ?? null)?->hasMixed()
+                    ?? isset($post_if_context->vars_possibly_in_scope[$var_id]))
                 && !$reconciled_type->hasMixed()
             ) {
                 $statements_analyzer->removeMixedAssignments($post_if_context, $var_id, $enclosing_loops);

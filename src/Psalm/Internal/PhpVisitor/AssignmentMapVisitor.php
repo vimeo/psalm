@@ -63,13 +63,6 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     private array $written_var_ids = [];
 
     /**
-     * The variables assigned the result of `|`, `&` or `^` (`$a |= $b`, `$a = $a | $b`)
-     *
-     * @var array<string, true>
-     */
-    private array $bitwise_var_ids = [];
-
-    /**
      * The variables given to a call, which may write them through a by-reference parameter
      *
      * @var array<string, true>
@@ -310,15 +303,10 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     {
         $right_var_id = ExpressionIdentifier::getRootVarId($node->expr, $this->this_class_name);
         $left_var_ids = $this->getAssignedRootVarIds($node->var);
-        $is_bitwise = self::isBitwise($node->expr);
 
         foreach ($left_var_ids as $left_var_id) {
             $this->assignment_map[$left_var_id][$right_var_id ?? $left_var_id] = true;
             $this->addWrittenVarId($left_var_id);
-
-            if ($is_bitwise) {
-                $this->bitwise_var_ids[$left_var_id] = true;
-            }
         }
 
         // what the sides change themselves (`$x = $counts['one']++`, `$a[$i++] = 1`) is in the map too
@@ -352,10 +340,6 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
         foreach ($var_ids as $var_id) {
             $this->assignment_map[$var_id][$var_id] = true;
             $this->addWrittenVarId($var_id);
-
-            if (self::isBitwise($node)) {
-                $this->bitwise_var_ids[$var_id] = true;
-            }
         }
     }
 
@@ -413,19 +397,6 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
                 $this->addDefinedVarId($var_id);
             }
         }
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function isBitwise(PhpParser\Node\Expr $expr): bool
-    {
-        return $expr instanceof PhpParser\Node\Expr\BinaryOp\BitwiseOr
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd
-            || $expr instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
-            || $expr instanceof PhpParser\Node\Expr\AssignOp\BitwiseOr
-            || $expr instanceof PhpParser\Node\Expr\AssignOp\BitwiseAnd
-            || $expr instanceof PhpParser\Node\Expr\AssignOp\BitwiseXor;
     }
 
     /**
@@ -738,15 +709,6 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     public function getByRefArgVarIds(): array
     {
         return $this->by_ref_arg_var_ids;
-    }
-
-    /**
-     * @return array<string, true>
-     * @psalm-mutation-free
-     */
-    public function getBitwiseVarIds(): array
-    {
-        return $this->bitwise_var_ids;
     }
 
     /**

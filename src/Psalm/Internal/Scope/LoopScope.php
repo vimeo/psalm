@@ -244,14 +244,6 @@ final class LoopScope
     public ?array $released_references = null;
 
     /**
-     * Kept by the outermost loop while it is analysed: what the variables each inner loop (by the id of its first
-     * node) defines held where its last pass started, and the ones only possibly defined there
-     *
-     * @var array<int, array{array<string, Union>, array<string, true>}>
-     */
-    public array $inner_loop_start_vars = [];
-
-    /**
      * Whether a break or continue ran where an `extract()` or an include may have defined variables, which the code
      * after the loop may read
      */

@@ -1287,12 +1287,13 @@ final class TryAnalyzer
             $case_scope->addEarlierBreakVars($break_vars_before_try);
         }
 
-        // an exception goes on from this finally to the one around it
-        if ($context->finally_scope !== null && !$finally_context->has_returned) {
+        // an exception goes on from this finally to the one around it, or to a catch
+        if (($context->finally_scope !== null || $context->try_scope !== null) && !$finally_context->has_returned) {
             foreach ($finally_context->vars_in_scope as $var_id => $type) {
                 if (isset($context->types_assigned_in_try[$var_id])
                     || $type !== ($old_context->vars_in_scope[$var_id] ?? null)
                 ) {
+                    self::addTypeToCatches($context, $var_id, $type, $codebase);
                     self::addTypeToFinally($context, $var_id, $type, $codebase);
                 }
             }

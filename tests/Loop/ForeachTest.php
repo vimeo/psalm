@@ -577,6 +577,33 @@ final class ForeachTest extends TestCase
                     '$after_outer===' => "'s'|1",
                 ],
             ],
+            'whatIsKnownOfAVariableOnlyGivenToCallsIsKept' => [
+                'code' => '<?php
+                    /** @param array<string>|string|null $x */
+                    function t($x): void {}
+
+                    /**
+                     * @param list<string> $l
+                     * @param array<string>|string|null $x
+                     */
+                    function f(array $l, $x): string {
+                        $s = "";
+                        if ($x) {
+                            $x = (array) $x;
+                            $y = implode("|", $x);
+                        }
+                        foreach ($l as $r) {
+                            if (strlen($r) > 3) {
+                                t($x);
+                            } elseif (!$x || $y . $r) {
+                                $s .= $r;
+                            }
+                        }
+                        return $s;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison', 'PossiblyInvalidCast'],
+            ],
             'mongodbCursorInterfaceWithoutTypeArgumentsYieldsDocuments' => [
                 'code' => '<?php
                     function rows(MongoDB\Driver\CursorInterface $cursor): void {
@@ -1660,6 +1687,218 @@ final class ForeachTest extends TestCase
                         }
                         /** @psalm-check-type-exact $l = list{1, 2, 3}|list{1} */;
                         return count($l);
+                    }',
+            ],
+            'whatARequestInputHoldsMovesToAnotherVariable' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function f(array $names): void {
+                        $x = null;
+                        $y = null;
+                        $z = 1;
+                        foreach ($names as $name) {
+                            $x = $y[$name] ?? $x;
+                            $y = $z === 2 ? $_POST : $_GET;
+                            $z = 2;
+                            $x = $x ?: "a";
+                        }
+                        /** @psalm-check-type $x = array<array-key, mixed>|string|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'whatIsWrittenBeforeAReturnDoesNotStartTheNextIteration' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, bool|string> $data
+                     * @param list<string> $names
+                     */
+                    function f(string $value, array $data, array $names): string {
+                        foreach ($names as $name) {
+                            if (!isset($data[$name])) {
+                                return $value;
+                            }
+                            if (rand(0, 1)) {
+                                $value = $data[$name];
+                                if (is_bool($value)) {
+                                    $value = (int) $value;
+                                }
+                                return (string) $value;
+                            }
+                        }
+                        return $value;
+                    }',
+            ],
+            'emptyItemsWrittenToAnEmptyArrayAreNotItself' => [
+                'code' => '<?php
+                    final class Cells {
+                        /** @var array<int, array<int, string>> */
+                        private array $cells = [];
+
+                        public function clear(int $height): void {
+                            $this->cells = [];
+                            for ($row = 0; $row < $height; ++$row) {
+                                $this->cells[$row] = [];
+                            }
+                        }
+
+                        public function get(int $row): string {
+                            return $this->cells[$row][0] ?? "";
+                        }
+                    }',
+            ],
+            'itemWrittenToByAnotherIterationKeepsItsOtherKeys' => [
+                'code' => '<?php
+                    /** @param list<string> $keys */
+                    function f(array $keys): void {
+                        $items = [];
+                        foreach ($keys as $key) {
+                            if (rand(0, 1)) {
+                                $items[$key] = ["title" => $key, "closed" => false];
+                            } elseif (rand(0, 1)) {
+                                $items[$key]["closed"] = true;
+                            }
+                        }
+                        foreach ($items as $item) {
+                            if ($item["closed"]) {
+                                echo $item["title"] ?? "";
+                            }
+                        }
+                    }',
+            ],
+            'breakLeavesWhatThePreviousIterationsAdded' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function f(array $names): void {
+                        $count = 0;
+                        $flags = 0;
+                        foreach ($names as $name) {
+                            $flags ^= rand(0, 1) ? 4 : 5;
+                            if ($name === "") {
+                                $count += 2;
+                                break;
+                            }
+                            $count--;
+                        }
+                        if ($count === 1) {}
+                        /** @psalm-check-type-exact $flags = 0|1|4|5 */;
+                    }',
+            ],
+            'whatAConditionNarrowedIsAddedNarrowed' => [
+                'code' => '<?php
+                    /** @return list<non-empty-string> */
+                    function f(string $s): array {
+                        $groups = [];
+                        foreach (explode(",", $s) as $group) {
+                            $group = trim($group);
+                            if ($group === "") {
+                                continue;
+                            }
+                            $groups[] = $group;
+                        }
+                        /** @psalm-check-type-exact $groups = list<non-empty-string> */
+                        return $groups;
+                    }',
+            ],
+            'arrayStartedOverBeforeAPushIsNotEmpty' => [
+                'code' => '<?php
+                    /** @param list<string> $l */
+                    function f(array $l): void {
+                        $a = null;
+                        foreach ($l as $v) {
+                            switch ($v) {
+                                case "a":
+                                    if ($a === null) {
+                                        $a = [];
+                                    }
+                                    $a[] = $v;
+                                    break;
+                                case "b":
+                                    break;
+                            }
+                        }
+                        /** @psalm-check-type-exact $a = non-empty-list<"a">|null */
+                    }',
+            ],
+            'unsetWhatAPreviousIterationDefined' => [
+                'code' => '<?php
+                    /** @param list<string> $l */
+                    function f(array $l): void {
+                        foreach ($l as $v) {
+                            unset($alias);
+                            if (rand(0, 1)) {
+                                $alias = $v;
+                            }
+                            echo $alias ?? "x";
+                        }
+                    }',
+            ],
+            'breakOutOfAnInnerLoopDoesNotLeaveAtEachIteration' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l): void {
+                        $n = 2;
+                        foreach ($l as $_) {
+                            while ($n-- > 0) {
+                                if (rand(0, 1) === 1) {
+                                    $n = 3;
+                                    break 2;
+                                }
+                            }
+                        }
+                        /** @psalm-check-type-exact $n = int<min, 3> */
+                    }',
+            ],
+            'intAssignedByAnotherIterationIsAddedTo' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function f(array $names): void {
+                        $count = 0;
+                        foreach ($names as $name) {
+                            for ($i = 0; $i < 3; $i++) {
+                                if ($name === "a") {
+                                    $count -= 3;
+                                }
+                                if ($name === "b") {
+                                    $count = 5;
+                                }
+                            }
+                        }
+                        if ($count === 2) {}
+                    }',
+            ],
+            'jumpOutOfTheStatementAroundLeavesWhatThePreviousIterationsAdded' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function f(array $names): void {
+                        $string = "a";
+                        switch (rand(0, 1)) {
+                            case 0:
+                                foreach ($names as $name) {
+                                    $string .= "b";
+                                    if ($name === "") {
+                                        break 2;
+                                    }
+                                }
+                                $string = "a";
+                        }
+                        if ($string === "abb") {}
+                    }
+
+                    /** @param list<string> $names */
+                    function g(array $names): void {
+                        $string = "a";
+                        try {
+                            foreach ($names as $name) {
+                                $string .= "b";
+                                if ($name === "") {
+                                    return;
+                                }
+                            }
+                            $string = "a";
+                        } finally {
+                            if ($string === "abb") {}
+                        }
                     }',
             ],
             'foreachLinkedListBuiltByNestingIsWidened' => [
