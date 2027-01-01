@@ -2960,7 +2960,11 @@ final class Config
         }
     }
 
-    private function loadPlugin(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
+    /**
+     * @internal
+     * @throws ConfigException
+     */
+    public function loadPlugin(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
     {
         if (isset($this->plugins[$pluginClassName])) {
             return $this->plugins[$pluginClassName];
