@@ -1985,7 +1985,11 @@ public static function bar() : int { return 1; }
                             }
                         }
                     }',
-                'migrations' => ['Ns1\A::make' => 'Ns2\B::make', 'Ns1\A' => 'Ns2\A'],
+                'migrations' => [
+                    'Ns1\A::make' => 'Ns2\B::make',
+                    'Ns1\A' => 'Ns2\A',
+                    'Ns1\D' => 'Ns2\D',
+                ],
                 'other_files' => ['otherfile.php' => '<?php namespace Ns1; class OtherFile {}'],
             ],
             'moveAnonymousClassDocblockWithinItsMovedNamespaceBlock' => [
@@ -2023,7 +2027,12 @@ public static function bar() : int { return 1; }
                             }
                         }
                     }',
-                'migrations' => ['Ns1\A::make' => 'Ns1\B::make', 'Ns1\A' => 'Ns2\A'],
+                'migrations' => [
+                    'Ns1\A::make' => 'Ns1\B::make',
+                    'Ns1\A' => 'Ns2\A',
+                    'Ns1\B' => 'Ns2\B',
+                    'Ns1\D' => 'Ns2\D',
+                ],
                 'other_files' => ['otherfile.php' => '<?php namespace Ns1; class OtherFile {}'],
             ],
             'moveStaticMethodWithAnAnonymousClassAndAnEmptyTemplateAcrossNamespaces' => [
