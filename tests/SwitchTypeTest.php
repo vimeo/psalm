@@ -4556,6 +4556,32 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'switchTrueFallthroughKeepsTheSuppressionOfAStackOfEmptyCases' => [
+                'code' => '<?php
+                    function f(bool $a, ?string $t, bool $b): void {
+                        switch (true) {
+                            /** @psalm-suppress RiskyTruthyFalsyComparison */
+                            case $a:
+                            case $t:
+                            case $b:
+                                echo "1";
+                        }
+                    }',
+            ],
+            'switchTrueFallthroughKeepsTheSuppressionOfAStackAfterACaseBody' => [
+                'code' => '<?php
+                    function f(bool $a, bool $b, ?string $t, bool $c): void {
+                        switch (true) {
+                            case $a:
+                                echo "1";
+                            /** @psalm-suppress RiskyTruthyFalsyComparison */
+                            case $b:
+                            case $t:
+                            case $c:
+                                echo "2";
+                        }
+                    }',
+            ],
             'switchTrueMixedCaseConditionsAcrossTwoFallthroughs' => [
                 'code' => '<?php
                     /** @param array{k?: "a"|"b"|"c"} $a */
@@ -6591,6 +6617,34 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
+            ],
+            'switchTrueFallthroughSuppressionDoesNotCoverAnEmptyLabelAfterABody' => [
+                'code' => '<?php
+                    function f(?string $s, ?string $t, bool $b): void {
+                        switch (true) {
+                            /** @psalm-suppress RiskyTruthyFalsyComparison */
+                            case $s:
+                                echo "1";
+                            case $t:
+                            case $b:
+                                echo "2";
+                        }
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
+            ],
+            'switchTrueFallthroughStackSuppressionDoesNotCoverALabelWithABody' => [
+                'code' => '<?php
+                    function f(?string $s, ?string $t, bool $b): void {
+                        switch (true) {
+                            /** @psalm-suppress RiskyTruthyFalsyComparison */
+                            case $s:
+                            case $t:
+                                echo "1";
+                            case $b:
+                                echo "2";
+                        }
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
             ],
             'switchTrueFallthroughStillReportsRedundantIssetInOriginalLabel' => [
                 'code' => '<?php

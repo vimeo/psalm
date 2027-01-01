@@ -109,8 +109,7 @@ final class SwitchCaseAnalyzer
     ): ?bool {
         self::checkCaseSeparator($statements_analyzer, $case);
 
-        $entry_context = $switch_scope->entry_context;
-        $case_context = clone $entry_context;
+        $case_context = clone $switch_scope->entry_context;
 
         if ($statements_analyzer->codebase->alter_code && $case_context->branch_point === null) {
             $case_context->branch_point = (int) $stmt->getAttribute('startFilePos');
@@ -153,8 +152,8 @@ final class SwitchCaseAnalyzer
         $entry_negations = self::getEntryNegations($switch_scope, $switch_var_id, $case);
 
         $entry_formula = $entry_negations
-            ? Algebra::simplifyCNF([...$entry_context->clauses, ...$entry_negations])
-            : $entry_context->clauses;
+            ? Algebra::simplifyCNF([...$switch_scope->entry_context->clauses, ...$entry_negations])
+            : $switch_scope->entry_context->clauses;
 
         self::applyEntryContext(
             $statements_analyzer,
@@ -165,6 +164,7 @@ final class SwitchCaseAnalyzer
         );
 
         $case_equality_expr = null;
+        $vars_before_cond = $case_context->vars_in_scope;
 
         // a call is compared through a temporary variable holding its value
         $switch_condition = $switch_var_id !== null && str_starts_with($switch_var_id, '$__tmp_switch__')
@@ -182,14 +182,22 @@ final class SwitchCaseAnalyzer
                 $switch_scope,
                 $stmt->cond,
                 $case,
-                $context,
-                $original_context,
                 $case_context,
                 $entry_formula,
                 $falls_through,
             )) {
                 return false;
             }
+
+            self::addVarsChangedByCondition(
+                $statements_analyzer,
+                $switch_scope,
+                $case->cond,
+                $context,
+                $original_context,
+                $case_context,
+                $vars_before_cond,
+            );
 
             TimingComparisonAnalyzer::analyzeComparison(
                 $statements_analyzer,
@@ -936,8 +944,6 @@ final class SwitchCaseAnalyzer
         SwitchScope $switch_scope,
         PhpParser\Node\Expr $switch_cond,
         PhpParser\Node\Stmt\Case_ $case,
-        Context $context,
-        Context $original_context,
         Context $case_context,
         array $entry_formula,
         bool $falls_through,
@@ -966,10 +972,15 @@ final class SwitchCaseAnalyzer
 
         // Check truthiness before a synthetic if replays this label in the context of the whole group.
         if ($switches_on_true && $falls_through) {
-            $case_suppressions = array_diff_key(
-                StatementsAnalyzer::getDocblockSuppressions($case),
-                $statements_analyzer->getSuppressedIssues(),
-            );
+            $case_suppressions = StatementsAnalyzer::getDocblockSuppressions($case);
+            $fall_through_if = $switch_scope->fall_through_if;
+
+            // Empty cases that share a virtual if also share its first label's suppressions.
+            if (!$case->stmts && $fall_through_if && !self::hasOwnStatements($fall_through_if)) {
+                $case_suppressions += StatementsAnalyzer::getDocblockSuppressions($fall_through_if);
+            }
+
+            $case_suppressions = array_diff_key($case_suppressions, $statements_analyzer->getSuppressedIssues());
             IssueBuffer::addUnusedDocblockSuppressions(
                 $statements_analyzer->codebase,
                 $statements_analyzer->getFilePath(),
@@ -1020,16 +1031,6 @@ final class SwitchCaseAnalyzer
                 $vars_before_cond,
             );
         }
-
-        self::addVarsChangedByCondition(
-            $statements_analyzer,
-            $switch_scope,
-            $cond,
-            $context,
-            $original_context,
-            $case_context,
-            $vars_before_cond,
-        );
 
         return true;
     }
