@@ -1130,6 +1130,16 @@ final class InstancePropertyFetchAnalyzer
                     );
                 }
             }
+        } elseif (UnsetAnalyzer::writesFetchedProperty($context, $stmt, $stmt_type)
+            && !isset($class_storage->declaring_method_ids['__unset'])
+        ) {
+            InstancePropertyAssignmentAnalyzer::checkDynamicPropertyWrite(
+                $statements_analyzer,
+                $stmt,
+                $property_id,
+                $class_storage,
+                $context,
+            );
         }
 
         AtomicPropertyFetchAnalyzer::signalFetchMutation(

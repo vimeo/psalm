@@ -8613,6 +8613,10 @@ final class PropertyTypeTest extends TestCase
 
                     function f(Point $point): void {
                         unset($point->x);
+
+                        if (isset($point->y)) {
+                            unset($point->y);
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],

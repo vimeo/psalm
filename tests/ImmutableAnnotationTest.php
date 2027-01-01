@@ -1619,6 +1619,37 @@ final class ImmutableAnnotationTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
+            'unsetOfADynamicPropertyOfAnImmutableObjectAfterIsset' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    #[AllowDynamicProperties]
+                    final class Point {}
+
+                    function f(Point $point): void {
+                        if (isset($point->x)) {
+                            unset($point->x);
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'unsetOfADynamicPropertyOfAnImmutableObjectAfterARead' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    #[AllowDynamicProperties]
+                    final class Point {}
+
+                    function f(Point $point): string {
+                        $x = (string) $point->x;
+                        unset($point->x);
+
+                        return $x;
+                    }',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
             'preventUnset' => [
                 'code' => '<?php
                     /**
