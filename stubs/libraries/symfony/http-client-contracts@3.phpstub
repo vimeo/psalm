@@ -1,0 +1,11 @@
+<?php
+
+// @psalm-package-version ^3
+
+namespace Symfony\Contracts\HttpClient;
+
+interface HttpClientInterface
+{
+    /** @psalm-taint-sink ssrf $options['base_uri'] */
+    public function withOptions(array $options): static;
+}

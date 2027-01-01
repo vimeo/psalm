@@ -25,6 +25,7 @@ use Psalm\Internal\Scope\ReboundClosureScope;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\TypeVisitor\CapturedValueVisitor;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
+use Psalm\Internal\TypeVisitor\KeyOfListReleaser;
 use Psalm\Issue\DuplicateParam;
 use Psalm\Issue\ImpureByReferenceAssignment;
 use Psalm\Issue\PossiblyUndefinedVariable;
@@ -956,6 +957,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     private static function getCapturedType(Union $type): Union
     {
         (new CapturedValueVisitor())->traverse($type);
+        // the closure may run once the list has changed
+        (new KeyOfListReleaser(null))->traverse($type);
 
         return $type;
     }
@@ -1088,6 +1091,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         }
 
         $closure_analyzer = new ClosureAnalyzer($stmt, $statements_analyzer, $bound_class);
+
+        $context->reads_of_unset_properties?->addThoseOfClosure($statements_analyzer, $stmt, $context);
 
         // Apart from what it captures, a closure sees the properties as they are declared, or what a readonly one
         // holds where the closure is made: the pass that collects initialisations would analyse it as the regular

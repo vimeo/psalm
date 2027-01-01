@@ -12,6 +12,7 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
 use function array_keys;
+use function assert;
 use function count;
 use function ctype_alnum;
 use function ctype_space;
@@ -179,14 +180,15 @@ final class PatternGroups
     ): TKeyedArray|TArray|null {
         $unmatched_as_null = ($flags & PREG_UNMATCHED_AS_NULL) !== 0;
         $last_group = count($groups) - 1;
-        $properties = [];
+        $group_keys = [];
         $names = [];
         $group = 0;
+        $has_names = false;
 
         foreach ($keys as $key) {
-            $names[] = $key;
-
             if (!is_int($key)) {
+                $names[] = $key;
+                $has_names = true;
                 continue;
             }
 
@@ -194,6 +196,50 @@ final class PatternGroups
                 return null;
             }
 
+            $group_keys[$group] = [...$names, $key];
+            $names = [];
+            $group++;
+        }
+
+        if ($group !== count($groups)) {
+            return null;
+        }
+
+        // An optional group is missing at the end of $matches unless a later group took part: keep the possible
+        // prefixes apart so that isset() of a later group keeps the groups before it.
+        if (!$unmatched_as_null && $has_names && $last_present_group < $last_group) {
+            $shapes = [];
+            for ($last_present = $last_present_group; $last_present <= $last_group; $last_present++) {
+                $properties = [];
+                for ($group = 0; $group <= $last_present; $group++) {
+                    [$is_certain, $not_empty] = $groups[$group];
+                    $type = self::getGroupType(
+                        $not_empty ? Type::getNonEmptyString() : new Union([new TString()]),
+                        !$is_certain && $group < $last_present,
+                        $flags,
+                    );
+
+                    foreach ($group_keys[$group] as $key) {
+                        $properties[$key] = $type;
+                    }
+                }
+
+                assert($properties !== []);
+                $shapes[] = TKeyedArray::make($properties);
+            }
+
+            assert($shapes !== []);
+            $combined = TypeCombiner::combine($shapes);
+            if ($combined->isSingleAtomic()) {
+                $shape = $combined->getSingleAtomic();
+                if ($shape instanceof TKeyedArray || $shape instanceof TArray) {
+                    return $shape;
+                }
+            }
+        }
+
+        $properties = [];
+        for ($group = 0; $group < count($groups); $group++) {
             [$is_certain, $not_empty] = $groups[$group];
 
             // a group that takes no part in the match is unmatched, or without PREG_UNMATCHED_AS_NULL is missing if no
@@ -204,16 +250,9 @@ final class PatternGroups
                 $flags,
             );
 
-            foreach ($names as $name) {
-                $properties[$name] = $type->setPossiblyUndefined(!$unmatched_as_null && $group > $last_present_group);
+            foreach ($group_keys[$group] as $key) {
+                $properties[$key] = $type->setPossiblyUndefined(!$unmatched_as_null && $group > $last_present_group);
             }
-
-            $names = [];
-            $group++;
-        }
-
-        if ($properties === [] || $group !== count($groups)) {
-            return null;
         }
 
         return TKeyedArray::make($properties, null, null, count($properties) === $group);

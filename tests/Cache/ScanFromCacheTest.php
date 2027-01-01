@@ -338,6 +338,51 @@ final class ScanFromCacheTest extends TestCase
     }
 
     /**
+     * Nothing but the string names the class, which only Composer finds
+     */
+    #[DataProvider('provideClassesNamedByAString')]
+    public function testClassThatOnlyAStringNames(string $code): void
+    {
+        $library_path = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-cached-library-', true) . '.php';
+        file_put_contents(
+            $library_path,
+            '<?php namespace PsalmTestCachedLibrary;
+            final class Named { public static function f(int $i): int { return $i; } }',
+        );
+
+        try {
+            [$config, $file_provider, $providers] = $this->createProviders();
+            $file_provider->registerFile($this->srcPath('usage.php'), $code);
+            $loader = new ClassLoader();
+            $loader->addClassMap(['PsalmTestCachedLibrary\Named' => $library_path]);
+            $config->setComposerClassLoader([$loader]);
+
+            $issues = $this->analyze($config, $providers);
+            self::assertNotContains('usage.php:UndefinedClass', $issues);
+            self::assertSame($issues, $this->analyze($config, $providers));
+        } finally {
+            unlink($library_path);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideClassesNamedByAString(): iterable
+    {
+        yield 'is_a' => [
+            '<?php
+            function f(object $o): bool { return is_a($o, "\PsalmTestCachedLibrary\Named"); }',
+        ];
+        yield 'callback' => [
+            '<?php
+            /** @return list<int> */
+            function f(): array { return array_map("PsalmTestCachedLibrary\Named::f", [1, 2]); }',
+        ];
+    }
+
+    /**
      * A file the autoloader ran gives an old name with class_alias() in a loop, which a scan can't follow, and declares
      * it under `if (false)` to deprecate it: the alias wins over the declaration, also when the file comes from the cache
      */

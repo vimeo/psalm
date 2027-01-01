@@ -1298,7 +1298,9 @@ final class AssignmentAnalyzer
         }
 
         if ($var_id && isset($context->vars_in_scope[$var_id])) {
-            if ($context->vars_in_scope[$var_id]->isVoid()) {
+            $is_void = $context->vars_in_scope[$var_id]->isVoid();
+
+            if ($is_void) {
                 IssueBuffer::maybeAdd(
                     new AssignmentToVoid(
                         'Cannot assign ' . $var_id . ' to type void',
@@ -1307,9 +1309,9 @@ final class AssignmentAnalyzer
                     $statements_analyzer->getSuppressedIssues(),
                 );
 
-                $context->vars_in_scope[$var_id] = Type::getNull();
-
-                return $context->vars_in_scope[$var_id];
+                $context->vars_in_scope[$var_id] = Type::getNull()->setParentNodes(
+                    $context->vars_in_scope[$var_id]->parent_nodes,
+                );
             }
 
             // in a pass a loop analyses again, the value stays never
@@ -1339,7 +1341,7 @@ final class AssignmentAnalyzer
                 $context->has_returned = false;
             }
 
-            // what is read of the variable is a use of what it is assigned, never or not
+            // what is read of the variable is a use of what it is assigned, never, void or not
             self::analyzeAssignValueDataFlow(
                 $statements_analyzer,
                 $codebase,
@@ -1352,7 +1354,7 @@ final class AssignmentAnalyzer
                 $removed_taints,
             );
 
-            if ($stays_never) {
+            if ($is_void || $stays_never) {
                 return $context->vars_in_scope[$var_id];
             }
         }
@@ -1734,6 +1736,7 @@ final class AssignmentAnalyzer
             && $existing_var_type !== null
             // a possibly undefined variable is defined by the annotation
             && !$existing_var_type->possibly_undefined
+            && !$existing_var_type->possibly_undefined_from_try
             && $existing_var_type->getId() === $var_comment_type->getId()
             && !$var_comment_type->isMixed(true)
         ) {
