@@ -841,6 +841,25 @@ final class ArithmeticOpAnalyzer
                 return false;
             }
 
+            // multiplying a number by that 0 gives 0, whatever a loop does to the number
+            $multiplied_type_part = match (true) {
+                !$parent instanceof PhpParser\Node\Expr\BinaryOp\Mul => null,
+                $right_zero !== null && $left_zero === null => $left_type_part,
+                $left_zero !== null && $right_zero === null => $right_type_part,
+                default => null,
+            };
+
+            if ($multiplied_type_part instanceof TInt || $multiplied_type_part instanceof TFloat) {
+                $result_type = Type::combineUnionTypes(
+                    new Union([$multiplied_type_part instanceof TInt ? new TLiteralInt(0) : new TLiteralFloat(0.0)]),
+                    $result_type,
+                );
+                $has_valid_left_operand = true;
+                $has_valid_right_operand = true;
+
+                return false;
+            }
+
             $left_type_part = $left_zero ?? $left_type_part;
             $right_type_part = $right_zero ?? $right_type_part;
         }

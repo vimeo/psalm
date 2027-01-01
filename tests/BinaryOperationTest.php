@@ -4401,6 +4401,31 @@ final class BinaryOperationTest extends TestCase
                         return $total;
                     }',
             ],
+            'nullMultipliedInALoopKeepsTheBoundOfTheProduct' => [
+                'code' => '<?php
+                    /**
+                     * @param int<1, max>|null $n
+                     * @return int<0, max>
+                     */
+                    function product(array $xs, ?int $n): int {
+                        $p = 1;
+                        foreach ($xs as $_) {
+                            /** @psalm-suppress PossiblyNullOperand */
+                            $p *= $n;
+                        }
+                        /** @psalm-check-type-exact $p = int<0, max> */;
+                        return $p;
+                    }
+
+                    function scaled(?int $n, ?float $f): void {
+                        /** @psalm-suppress PossiblyNullOperand */
+                        $int = $n * 3;
+                        /** @psalm-check-type-exact $int = int */;
+                        /** @psalm-suppress PossiblyNullOperand */
+                        $float = 1.5 * $f;
+                        /** @psalm-check-type-exact $float = float */;
+                    }',
+            ],
             'nullPlusNullIsTheIntZero' => [
                 'code' => '<?php
                     function f(?float $a, ?float $b): void {
