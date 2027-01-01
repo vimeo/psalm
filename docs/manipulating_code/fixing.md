@@ -481,7 +481,8 @@ new A();
 
 ### PossiblyUnusedMethod
 
-This removes protected/public unused methods, except constructors.
+This removes protected/public unused methods, except constructors and the methods that the code it keeps calls,
+overrides or has to implement.
 
 Running `vendor/bin/psalter --issues=PossiblyUnusedMethod` on
 
@@ -535,7 +536,8 @@ new A();
 
 ### PossiblyUnusedProperty
 
-This removes protected/public unused properties, except properties that are still written.
+This removes protected/public unused properties, except properties that the code it keeps reads, writes,
+overrides or has to implement.
 
 Running `vendor/bin/psalter --issues=PossiblyUnusedProperty` on
 
