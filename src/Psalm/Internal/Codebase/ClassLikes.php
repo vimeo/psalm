@@ -241,6 +241,7 @@ final class ClassLikes
      * for the syntactic migration of references in unanalysed trait members.
      *
      * @return array{used_traits: array<lowercase-string, true>, analysed_trait_methods: array<lowercase-string, true>}
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function getTraitUsageForMigration(): array
     {
