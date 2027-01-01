@@ -124,6 +124,14 @@ final class AtomicMethodCallAnalysisResult
     public array $property_writer_counts = [];
 
     /**
+     * The properties the call writes for a type of the receiver that hides them from the calling code, or that runs the
+     * method of a mixin, and that are to be read again after it, by var id
+     *
+     * @var array<string, true>
+     */
+    public array $properties_to_read_again = [];
+
+    /**
      * The types of the receiver the purity of the call was analysed for, with their template types
      * and the generic receiver, if any
      *

@@ -35,6 +35,7 @@ use function hrtime;
 use function implode;
 use function in_array;
 use function is_array;
+use function is_object;
 use function json_decode;
 use function json_encode;
 use function ksort;
@@ -906,7 +907,7 @@ final class TaintFlowGraphTest extends TestCase
         $outer_paths = $graph->startFile('a.php');
         $graph->addPath($a, $b, '=');
         $graph->addPath($a, $b, '=', 0, TaintKind::INPUT_HTML | TaintKind::INPUT_SQL);
-        $graph->endFile($outer_paths);
+        $graph->endAnalysis($outer_paths);
         $this->assertSame(
             ['=' => TaintKind::INPUT_HTML | TaintKind::INPUT_SQL],
             $this->getRemovedTaints($graph, $a, $b),
@@ -915,14 +916,14 @@ final class TaintFlowGraphTest extends TestCase
         $outer_paths = $graph->startFile('a.php');
         $graph->addPath($a, $b, '=');
         $included_outer_paths = $graph->startFile('b.php');
-        $graph->endFile($included_outer_paths);
+        $graph->endAnalysis($included_outer_paths);
         $graph->addPath($a, $b, '=', 0, TaintKind::INPUT_HTML | TaintKind::INPUT_SHELL);
-        $graph->endFile($outer_paths);
+        $graph->endAnalysis($outer_paths);
         $this->assertSame(['=' => TaintKind::INPUT_HTML], $this->getRemovedTaints($graph, $a, $b));
 
         $outer_paths = $graph->startFile('a.php');
         $graph->addPath($a, $b, 'arg', 0, TaintKind::INPUT_FILE);
-        $graph->endFile($outer_paths);
+        $graph->endAnalysis($outer_paths);
         $this->assertSame(
             ['=' => TaintKind::INPUT_HTML, 'arg' => TaintKind::INPUT_FILE],
             $this->getRemovedTaints($graph, $a, $b),
@@ -933,11 +934,44 @@ final class TaintFlowGraphTest extends TestCase
         foreach ([TaintKind::INPUT_SQL, TaintKind::INPUT_SHELL] as $other_taint) {
             $outer_paths = $graph->startFile('a.php');
             $graph->addPath($a, $c, 'arraykey-fetch+arrayvalue-fetch', 0, TaintKind::INPUT_HTML | $other_taint);
-            $graph->endFile($outer_paths);
+            $graph->endAnalysis($outer_paths);
         }
         $step = DataFlowNode::getForPathVariant($a->id, $a, 'arraykey-fetch');
         $step = DataFlowNode::getForPathVariant($step->id, $step, 'arrayvalue-fetch');
         $this->assertSame(['=' => TaintKind::INPUT_HTML], $this->getRemovedTaints($graph, $step, $c));
+    }
+
+    /**
+     * An analysis of statements from another state replaces the paths it has added, but not those of the analyses
+     * before it, also inside another one.
+     */
+    public function testPathsOfTheAnalysesFromEachStateAreKept(): void
+    {
+        $location = new Raw('$a = 1;', self::$src_dir_path . 'somefile.php', 'somefile.php', 0, 4);
+        $a = DataFlowNode::getForAssignment('$a', $location);
+        $b = DataFlowNode::getForAssignment('$b', $location);
+        $graph = new TaintFlowGraph();
+        $graph->addNode($a);
+        $all = TaintKind::INPUT_HTML | TaintKind::INPUT_SQL | TaintKind::INPUT_SHELL | TaintKind::INPUT_FILE;
+
+        $graph->addPath($a, $b, '=', 0, $all);
+        $outer_paths = $graph->startOtherState();
+        $graph->addPath($a, $b, '=');
+        $graph->addPath($a, $b, '=', 0, $all & ~TaintKind::INPUT_FILE);
+        $inner_paths = $graph->startOtherState();
+        $graph->addPath($a, $b, '=', 0, $all & ~TaintKind::INPUT_SHELL);
+        $graph->endAnalysis($inner_paths);
+        $this->assertSame(
+            ['=' => TaintKind::INPUT_HTML | TaintKind::INPUT_SQL],
+            $this->getRemovedTaints($graph, $a, $b),
+        );
+
+        $graph->addPath($a, $b, '=', 0, TaintKind::INPUT_HTML);
+        $graph->endAnalysis($outer_paths);
+        $this->assertSame(['=' => TaintKind::INPUT_HTML], $this->getRemovedTaints($graph, $a, $b));
+
+        $graph->addPath($a, $b, '=', 0, $all);
+        $this->assertSame(['=' => $all], $this->getRemovedTaints($graph, $a, $b));
     }
 
     /**
@@ -1458,6 +1492,40 @@ final class TaintFlowGraphTest extends TestCase
             $this->assertSame($edges[$a->id][$b->id], $edges[$b->id][$c->id]);
             $this->assertNotSame($edges[$a->id][$b->id], $edges[$a->id][$c->id]);
         }
+    }
+
+    /**
+     * The nodes added while a file is analysed, by it or by a file it includes, don't keep their locations past its end
+     */
+    public function testNodesAreEncodedAtTheEndOfTheirFile(): void
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $location = new Raw('$a = 1;', $file_path, 'somefile.php', 0, 4);
+        $a = DataFlowNode::getForAssignment('$a', $location);
+        $b = DataFlowNode::getForAssignment('$b', $location);
+        $c = DataFlowNode::getForAssignment('$c', $location);
+
+        $graph = new TaintFlowGraph();
+        $outer_paths = $graph->startFile('a.php');
+        $graph->addNode($a);
+        $graph->addNode($b);
+        $included_outer_paths = $graph->startFile('b.php');
+        $graph->addNode($b);
+        $graph->endAnalysis($included_outer_paths);
+        $graph->addNode($a);
+        $graph->addNode($c);
+
+        $property = new ReflectionProperty(TaintFlowGraph::class, 'nodes');
+        /** @var array<string, string|DataFlowNode> $nodes */
+        $nodes = $property->getValue($graph);
+        $this->assertSame([$a->id => $a, $c->id => $c], array_filter($nodes, is_object(...)));
+
+        $graph->endAnalysis($outer_paths);
+
+        /** @var array<string, string|DataFlowNode> $nodes */
+        $nodes = $property->getValue($graph);
+        $this->assertSame([$a->id, $b->id, $c->id], array_keys($nodes));
+        $this->assertSame([], array_filter($nodes, is_object(...)));
     }
 
     /**

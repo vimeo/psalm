@@ -2145,6 +2145,22 @@ final class UnusedVariableTest extends TestCase
                         return $n;
                     }',
             ],
+            'prefixIncrementInTheFirstOperandOfAndIsUsedThroughItsResult' => [
+                'code' => '<?php
+                    function f(int $a): void {
+                        if (++$a && rand(0, 1) === 1) {
+                            echo "a";
+                        }
+                    }',
+            ],
+            'prefixDecrementInALaterOperandOfAndIsUsedThroughItsResult' => [
+                'code' => '<?php
+                    function f(int $a): void {
+                        if (rand(0, 1) === 1 && --$a) {
+                            echo "a";
+                        }
+                    }',
+            ],
             'prefixIncrementOfAStringIsUsedThroughItsResult' => [
                 'code' => '<?php
                     /** @param numeric-string $s */
@@ -5482,6 +5498,19 @@ final class UnusedVariableTest extends TestCase
                             continue;
                         }
                         echo "";
+                    } while (rand(0, 1));
+                    echo $a;',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:21',
+            ],
+            'doWhileOverwrittenBeforeABreakAndABodyThatThrows' => [
+                'code' => '<?php
+                    $a = 5;
+                    do {
+                        if (rand(0, 1)) {
+                            $a = 6;
+                            break;
+                        }
+                        throw new Exception();
                     } while (rand(0, 1));
                     echo $a;',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:21',

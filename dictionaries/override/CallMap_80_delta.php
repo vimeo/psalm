@@ -7506,7 +7506,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fp' => 'resource',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'delimiter=' => 'string',
@@ -7515,7 +7515,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'stream' => 'resource',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'separator=' => 'string',
@@ -7527,14 +7527,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fp' => 'resource',
         'str' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'stream' => 'resource',
         'data' => 'string',
         'length=' => 'int|null',
@@ -7994,14 +7994,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fp' => 'resource',
         'str' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'stream' => 'resource',
         'data' => 'string',
         'length=' => 'int|null',
@@ -9391,14 +9391,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fp' => 'resource',
         'str' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'stream' => 'resource',
         'data' => 'string',
         'length=' => 'int|null',
@@ -9481,14 +9481,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fp' => 'resource',
         'str' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'stream' => 'resource',
         'data' => 'string',
         'length=' => 'int|null',
@@ -9996,7 +9996,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -10004,7 +10004,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -10015,14 +10015,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'charset=' => 'string',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'encoding=' => 'null|string',
@@ -19012,7 +19012,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -19020,7 +19020,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -19065,7 +19065,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -19073,7 +19073,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -19122,7 +19122,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -19130,7 +19130,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -19141,7 +19141,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -19149,7 +19149,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -35479,7 +35479,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'delimiter=' => 'string',
         'enclosure=' => 'string',
@@ -35487,7 +35487,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'separator=' => 'string',
         'enclosure=' => 'string',
@@ -35513,13 +35513,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'str' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'data' => 'string',
         'length=' => 'int',
       ),
@@ -35932,7 +35932,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'delimiter=' => 'string',
         'enclosure=' => 'string',
@@ -35940,7 +35940,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'fields' => 'array<array-key, Stringable|null|scalar>',
         'separator=' => 'string',
         'enclosure=' => 'string',
@@ -35966,13 +35966,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'str' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'data' => 'string',
         'length=' => 'int',
       ),
@@ -37344,14 +37344,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'int|string',
         'offset=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -37361,14 +37361,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'int|string',
         'offset=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
