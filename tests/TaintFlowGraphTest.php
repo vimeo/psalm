@@ -1510,11 +1510,11 @@ final class TaintFlowGraphTest extends TestCase
         $graph->addNode($b);
         $included_outer_paths = $graph->startFile('b.php');
         $graph->addNode($b);
-        $graph->endFile($included_outer_paths);
+        $graph->endAnalysis($included_outer_paths);
         $graph->addNode($a);
         $graph->addNode($c);
         $graph->addSink($c);
-        $graph->endFile($outer_paths);
+        $graph->endAnalysis($outer_paths);
 
         /** @var array<string, string|DataFlowNode> $nodes */
         $nodes = (new ReflectionProperty(TaintFlowGraph::class, 'nodes'))->getValue($graph);
