@@ -4702,7 +4702,8 @@ final class AssignmentAnalyzer
     /**
      * The variables in scope `$$name` may be: those the name may be, or every variable when it isn't known
      *
-     * @return list<string>
+     * @return list<non-falsy-string>
+     * @psalm-capabilities read-props
      */
     public static function getVariablesAVariableVariableMayBe(
         StatementsAnalyzer $statements_analyzer,
