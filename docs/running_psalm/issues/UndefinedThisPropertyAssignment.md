@@ -11,3 +11,17 @@ class A {
     }
 }
 ```
+
+In a class with `__set()`, Psalm reports [UndefinedMagicPropertyAssignment](UndefinedMagicPropertyAssignment.md) instead:
+
+```php
+<?php
+
+class B {
+    public function __set(string $name, string $value): void {}
+
+    public function bar(): void {
+        $this->foo = "bar"; // UndefinedMagicPropertyAssignment
+    }
+}
+```

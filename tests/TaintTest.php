@@ -39104,7 +39104,7 @@ final class TaintTest extends TestCase
 
                     /** @extends Bag<string> */
                     final class Model extends Bag {
-                        /** @psalm-suppress UndefinedThisPropertyFetch */
+                        /** @psalm-suppress UndefinedMagicPropertyFetch */
                         public function show(): void {
                             $this->set("title", (string) $_GET["x"]);
                             echo (string) $this->title;
