@@ -15,7 +15,9 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisWithIssuesTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use ReflectionClass;
 
+use function array_filter;
 use function array_map;
+use function array_values;
 use function method_exists;
 
 use const DIRECTORY_SEPARATOR;
@@ -69,6 +71,76 @@ final class MethodCallTest extends TestCase
             array_map(
                 static fn(IssueData $issue): string => $issue->type,
                 IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testAStaticCallOfAMethodANegatedCheckSaysIsMissingIsReported(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Open {}
+
+                function inIf(): void {
+                    if (!method_exists(Open::class, "a")) {
+                        Open::a();
+                    }
+                }
+
+                function inAnAnd(): void {
+                    if (!method_exists(Open::class, "b") && rand(0, 1)) {
+                        Open::b();
+                    }
+                }
+
+                function inTheRightOperand(): void {
+                    if (!method_exists(Open::class, "c") && Open::c()) {}
+                }
+
+                function inATernary(): string {
+                    return !method_exists(Open::class, "d") ? Open::d() : "";
+                }
+
+                function inAnElseif(): void {
+                    if (rand(0, 1)) {
+                    } elseif (!is_callable([Open::class, "e"])) {
+                        Open::e();
+                    }
+                }
+
+                function inAWhile(): void {
+                    while (method_exists(Open::class, "f") === false) {
+                        Open::f();
+                    }
+                }
+
+                function afterAnAssert(): void {
+                    assert(!is_callable("Open::g"));
+                    Open::g();
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                '6 Method Open::a does not exist',
+                '12 Method Open::b does not exist',
+                '17 Method Open::c does not exist',
+                '21 Method Open::d does not exist',
+                '27 Method Open::e does not exist',
+                '33 Method Open::f does not exist',
+                '39 Method Open::g does not exist',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ' ' . $issue->message,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->type === 'UndefinedMethod',
+                )),
             ),
         );
     }
@@ -6135,6 +6207,52 @@ final class MethodCallTest extends TestCase
                             ((object) $value)->guarded();
                         }
                     }',
+            ],
+            'negatedMethodExistsGuardsTheMethodWhereItIsFalse' => [
+                'code' => '<?php
+                    final class Open {}
+
+                    function inTheElse(): void {
+                        if (!method_exists(Open::class, "a")) {
+                            echo "missing";
+                        } else {
+                            Open::a();
+                        }
+                    }
+
+                    function inTheElseOfATernary(): string {
+                        return !method_exists(Open::class, "b") ? "" : Open::b();
+                    }
+
+                    function inTheRightOperandOfAnOr(): void {
+                        if (!method_exists(Open::class, "c") || Open::c()) {}
+                    }
+
+                    function afterADie(): void {
+                        !method_exists(Open::class, "d") and die();
+                        Open::d();
+                    }
+
+                    function underADoubleNegation(): void {
+                        if (!!method_exists(Open::class, "e")) {
+                            Open::e();
+                        }
+                    }
+
+                    function afterAnEarlyReturnOnAComparisonWithFalse(): void {
+                        if (method_exists(Open::class, "f") === false) {
+                            return;
+                        }
+                        Open::f();
+                    }
+
+                    function aPolyfilledFunction(): void {
+                        if (!function_exists("my_polyfill")) {
+                            my_polyfill();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
             ],
             'methodExistsAndIsCallableGuardTheMethodOfARelatedClass' => [
                 'code' => '<?php
