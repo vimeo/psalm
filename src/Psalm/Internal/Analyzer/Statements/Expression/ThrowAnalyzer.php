@@ -132,6 +132,41 @@ final class ThrowAnalyzer
                     while (($throw_atomic = array_pop($throw_atomic_types)) !== null) {
                         [$throw_atomic_type, $templates] = $throw_atomic;
 
+                        // a thrown `Marker&RuntimeException` is caught or declared as the
+                        // RuntimeException it is, not as Marker, whatever order they are written in
+                        if (($throw_atomic_type instanceof TNamedObject
+                                || $throw_atomic_type instanceof TTemplateParam)
+                            && $throw_atomic_type->extra_types
+                            && !UnionTypeComparator::isContainedBy(
+                                $codebase,
+                                new Union([$throw_atomic_type->setIntersectionTypes([])]),
+                                $exception_type,
+                            )
+                        ) {
+                            $throwable_extra_types = [];
+
+                            foreach ($throw_atomic_type->extra_types as $extra_type) {
+                                if (($extra_type instanceof TNamedObject
+                                        || $extra_type instanceof TTemplateParam)
+                                    && UnionTypeComparator::isContainedBy(
+                                        $codebase,
+                                        new Union([$extra_type->setIntersectionTypes([])]),
+                                        $exception_type,
+                                    )
+                                ) {
+                                    $throwable_extra_types[] = $extra_type;
+                                }
+                            }
+
+                            if ($throwable_extra_types) {
+                                foreach ($throwable_extra_types as $extra_type) {
+                                    $throw_atomic_types[] = [$extra_type, $templates];
+                                }
+
+                                continue;
+                            }
+                        }
+
                         if ($throw_atomic_type instanceof TTemplateParam) {
                             $templates[] = [$throw_atomic_type->param_name, $throw_atomic_type->defining_class];
 
