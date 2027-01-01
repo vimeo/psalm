@@ -414,7 +414,7 @@ final class ResultCacheTest extends TestCase
         $codebase->classlikes->addClassAlias('A', 'B');
 
         ReadRecorder::start();
-        $codebase->methods->getStorage(new MethodIdentifier('A', 'f'));
+        self::assertSame('f', $codebase->methods->getStorage(new MethodIdentifier('A', 'f'))->cased_name);
         self::assertSame([Fingerprints::CLASSLIKE . 'a'], ReadRecorder::stop());
 
         ReadRecorder::start();
