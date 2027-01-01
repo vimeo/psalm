@@ -28,6 +28,7 @@ final class YieldTypeCollector extends NodeVisitorAbstract
      */
     public function __construct(
         private readonly NodeDataProvider $nodes,
+        private readonly bool $has_unanalyzed_code,
     ) {
     }
 
@@ -37,6 +38,14 @@ final class YieldTypeCollector extends NodeVisitorAbstract
     #[Override]
     public function enterNode(Node $node): ?int
     {
+        if (($node instanceof Yield_ || $node instanceof YieldFrom)
+            && !$this->has_unanalyzed_code
+            && !$this->nodes->getType($node)
+        ) {
+            // it never runs
+            return null;
+        }
+
         if ($node instanceof Yield_) {
             $key_type = null;
 
@@ -44,9 +53,10 @@ final class YieldTypeCollector extends NodeVisitorAbstract
                 $key_type = $node_key_type;
             }
 
-            if ($node->value
-                && $value_type = $this->nodes->getType($node->value)
-            ) {
+            // a yield without a value yields null
+            $value_type = $node->value ? $this->nodes->getType($node->value) : Type::getNull();
+
+            if ($value_type) {
                 $generator_type = new TGenericObject(
                     'Generator',
                     [

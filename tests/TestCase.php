@@ -31,6 +31,7 @@ use function error_reporting;
 use function getcwd;
 use function implode;
 use function ini_set;
+use function is_array;
 use function is_string;
 use function preg_match;
 use function preg_quote;
@@ -41,7 +42,7 @@ use const ARRAY_FILTER_USE_KEY;
 use const DIRECTORY_SEPARATOR;
 use const E_ALL;
 
-class TestCase extends BaseTestCase
+abstract class TestCase extends BaseTestCase
 {
     /**
      * Null keeps the analyzer's default PHP version.
@@ -117,6 +118,9 @@ class TestCase extends BaseTestCase
             $this->testConfig,
             $providers,
         );
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->populator->may_share_equal_values = false;
+        IncludedBodiesCheck::install($codebase, self::fail(...));
 
         $php_version = static::ANALYSIS_PHP_VERSION;
         if ($php_version !== null) {
@@ -125,7 +129,7 @@ class TestCase extends BaseTestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|write-globals
      */
     #[Override]
     public function tearDown(): void
@@ -224,27 +228,27 @@ class TestCase extends BaseTestCase
 
     public static function assertArrayKeysAreStrings(array $array, string $message = ''): void
     {
-        $validKeys = array_filter($array, 'is_string', ARRAY_FILTER_USE_KEY);
-        self::assertTrue(count($array) === count($validKeys), $message);
+        $validKeys = array_filter($array, is_string(...), ARRAY_FILTER_USE_KEY);
+        self::assertCount(count($validKeys), $array, $message);
     }
 
     public static function assertArrayKeysAreZeroOrString(array $array, string $message = ''): void
     {
         $isZeroOrString = /** @param mixed $key */ static fn($key): bool => $key === 0 || is_string($key);
         $validKeys = array_filter($array, $isZeroOrString, ARRAY_FILTER_USE_KEY);
-        self::assertTrue(count($array) === count($validKeys), $message);
+        self::assertCount(count($validKeys), $array, $message);
     }
 
     public static function assertArrayValuesAreArrays(array $array, string $message = ''): void
     {
-        $validValues = array_filter($array, 'is_array');
-        self::assertTrue(count($array) === count($validValues), $message);
+        $validValues = array_filter($array, is_array(...));
+        self::assertCount(count($validValues), $array, $message);
     }
 
     public static function assertArrayValuesAreStrings(array $array, string $message = ''): void
     {
-        $validValues = array_filter($array, 'is_string');
-        self::assertTrue(count($array) === count($validValues), $message);
+        $validValues = array_filter($array, is_string(...));
+        self::assertCount(count($validValues), $array, $message);
     }
 
     public static function assertStringIsParsableType(string $type, string $message = ''): void
@@ -257,7 +261,7 @@ class TestCase extends BaseTestCase
             try {
                 $tokens = TypeTokenizer::tokenize($type);
                 $union = TypeParser::parseTokens($tokens);
-            } catch (Throwable $_e) {
+            } catch (Throwable) {
             }
             self::assertInstanceOf(Union::class, $union, $message);
         }

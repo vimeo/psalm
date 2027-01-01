@@ -11,12 +11,19 @@ use Psalm\Plugin\EventHandler\Event\MethodParamsProviderEvent;
 use Psalm\Plugin\EventHandler\MethodParamsProviderInterface;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
+use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Union;
 
 /**
  * @internal
  */
 final class PdoStatementSetFetchMode implements MethodParamsProviderInterface
 {
+    // the bits of the mode itself, the others are flags
+    private const FETCH_MODE_MASK = 0xF;
+    // PDO::FETCH_CLASSTYPE, whose value changed in PHP 8.5
+    private const FETCH_CLASSTYPE_FLAGS = 262_144 | 128;
+
     /**
      * @psalm-pure
      */
@@ -34,13 +41,14 @@ final class PdoStatementSetFetchMode implements MethodParamsProviderInterface
     {
         $statements_source = $event->getStatementsSource();
         $method_name_lowercase = $event->getMethodNameLowercase();
-        $context = $event->getContext();
-        $call_args = $event->getCallArgs();
         if (!$statements_source instanceof StatementsAnalyzer) {
             return null;
         }
 
         if ($method_name_lowercase === 'setfetchmode') {
+            $context = $event->getContext();
+            $call_args = $event->getCallArgs();
+
             if (!$context
                 || !$call_args
                 || ExpressionAnalyzer::analyze(
@@ -69,7 +77,7 @@ final class PdoStatementSetFetchMode implements MethodParamsProviderInterface
 
                 $value = $first_call_arg_type->getSingleIntLiteral()->value;
 
-                switch ($value) {
+                switch ($value & self::FETCH_MODE_MASK) {
                     case 7: // PDO::FETCH_COLUMN
                         $params[] = new FunctionLikeParameter(
                             'colno',
@@ -83,6 +91,11 @@ final class PdoStatementSetFetchMode implements MethodParamsProviderInterface
                         break;
 
                     case 8: // PDO::FETCH_CLASS
+                        // the class name comes from the first column
+                        if (($value & self::FETCH_CLASSTYPE_FLAGS) !== 0) {
+                            break;
+                        }
+
                         $params[] = new FunctionLikeParameter(
                             'classname',
                             false,
@@ -96,8 +109,8 @@ final class PdoStatementSetFetchMode implements MethodParamsProviderInterface
                         $params[] = new FunctionLikeParameter(
                             'ctorargs',
                             false,
-                            Type::getArray(),
-                            Type::getArray(),
+                            new Union([Type::getArrayAtomic(), new TNull()]),
+                            new Union([Type::getArrayAtomic(), new TNull()]),
                             null,
                             null,
                             true,

@@ -6,12 +6,21 @@ namespace Psalm\Internal\Scanner;
 
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidDocblock;
+use Psalm\Issue\MissingDocblockType;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\NamedArguments;
 
 /**
  * @internal
  * @psalm-import-type CapabilitySet from Capabilities
+ * @psalm-type VariableTag = array{
+ *     name: string,
+ *     type: string,
+ *     line_number: int,
+ *     start: int,
+ *     end: int,
+ *     description: ?string
+ * }
  */
 final class FunctionDocblockComment
 {
@@ -26,27 +35,17 @@ final class FunctionDocblockComment
     public ?int $return_type_line_number = null;
 
     /**
-     * @var array<
-     *     int,
-     *     array{
-     *         name:string,
-     *         type:string,
-     *         line_number: int,
-     *         start: int,
-     *         end: int,
-     *         description?: string
-     *     }
-     * >
+     * @var list<VariableTag>
      */
     public array $params = [];
 
     /**
-     * @var array<int, array{name:string, type:string, line_number: int}>
+     * @var list<VariableTag>
      */
     public array $params_out = [];
 
     /**
-     * @var array<int, array{name:string, type:string, line_number: int}>
+     * @var list<VariableTag>
      */
     public array $params_closure_this = [];
 
@@ -55,10 +54,7 @@ final class FunctionDocblockComment
      */
     public ?array $self_out = null;
 
-    /**
-     * @var array{type:string, line_number: int}|null
-     */
-    public ?array $if_this_is = null;
+    public ?string $if_this_is = null;
 
     /**
      * The signatures of the `@psalm-overload` tags: the text after the tag, and its offset in the docblock
@@ -68,7 +64,7 @@ final class FunctionDocblockComment
     public array $overloads = [];
 
     /**
-     * @var array<int, array{name:string, type:string, line_number: int, start: int, end: int}>
+     * @var list<VariableTag>
      */
     public array $globals = [];
 
@@ -98,6 +94,9 @@ final class FunctionDocblockComment
      * Whether or not to specialize a given call (useful for taint analysis)
      */
     public bool $specialize_call = false;
+
+    /** Whether the function-like has `@psalm-return-fresh` */
+    public bool $returns_fresh = false;
 
     /** Whether the function-like has `@psalm-cli-only` */
     public bool $cli_only = false;
@@ -146,6 +145,13 @@ final class FunctionDocblockComment
     public int $taint_source_types = 0;
 
     /**
+     * `@psalm-taint-source (<conditional>)`: the conditional types of the taints of what each call returns
+     *
+     * @var list<string>
+     */
+    public array $conditional_taint_sources = [];
+
+    /**
      * `@psalm-taint-source none`: a method that isn't a source of the taints the methods it overrides are sources of
      */
     public bool $no_taint_source = false;
@@ -158,7 +164,14 @@ final class FunctionDocblockComment
     public array $taint_source_keys = [];
 
     /**
-     * @var array<int, array{name:string}>
+     * `@psalm-taint-source <taint-type> $param`: the parameters whose values the body gets are sources
+     *
+     * @var list<array{name: string, taint: int}>
+     */
+    public array $taint_source_params = [];
+
+    /**
+     * @var list<string>
      */
     public array $assert_untainted_params = [];
 
@@ -166,7 +179,7 @@ final class FunctionDocblockComment
      * What is wrong with the docblock: FunctionLikeDocblockScanner keeps it in the storage of the function-like, whose
      * analysis reports it (Config reports those of the stubs, which aren't analyzed)
      *
-     * @var list<InvalidDocblock>
+     * @var list<InvalidDocblock|MissingDocblockType>
      */
     public array $docblock_issues = [];
 
@@ -198,16 +211,9 @@ final class FunctionDocblockComment
     public array $throws = [];
 
     /**
-     * @var array<int, array{string, ?string, ?string, bool}>
+     * @var list<TemplateTag>
      */
     public array $templates = [];
-
-    /**
-     * The default of each template that has one (`@template T of Bound = Default`), and its line.
-     *
-     * @var array<string, array{type: string, line_number: int}>
-     */
-    public array $template_defaults = [];
 
     /**
      * @var array<int, array{type: string, param_name: string}>
@@ -264,10 +270,11 @@ final class FunctionDocblockComment
 
     public bool $stub_override = false;
 
-    public int $since_php_major_version = 0;
+    public ?int $since_php_version_id = null;
 
-    public int $since_php_minor_version = 0;
-
+    /**
+     * @var non-falsy-string|null
+     */
     public ?string $description = null;
 
     /** @var array<string, array{lines:list<int>, suggested_replacement?:string}> */

@@ -111,6 +111,37 @@ Add settings to `coc-settings.json`:
 
 [Get the Psalm plugin here](https://marketplace.visualstudio.com/items?itemName=getpsalm.psalm-vscode-plugin) (Requires VS Code 1.26+):
 
+## Settings
+
+The editor can change the command-line options while the server runs. The server reads the `psalm` section of the
+client configuration when it starts and whenever the configuration changes, and also takes the same keys from the
+`initializationOptions` of the initialize request, as `{"psalm": {...}}`:
+
+```jsonc
+{
+  "psalm": {
+    "provideHover": false,            // --enable-provide-hover=false
+    "provideCompletion": true,        // --enable-autocomplete
+    "provideDefinition": true,        // --enable-provide-definition
+    "provideSignatureHelp": true,     // --enable-provide-signature-help
+    "provideDocumentSymbols": true,   // --enable-provide-document-symbols
+    "provideCodeActions": true,       // --enable-code-actions
+    "provideDiagnostics": true,       // --enable-provide-diagnostics, false clears the shown diagnostics
+    "hideWarnings": false,            // --show-diagnostic-warnings=true
+    "findUnusedVariables": true,      // findUnusedVariablesAndParams in psalm.xml
+    "baseline": "psalm-baseline.xml", // --use-baseline, "" for none
+    "onChangeDebounceMs": 200,        // --on-change-debounce-ms
+    "onOpenDebounceMs": 0,            // --on-open-debounce-ms
+    "onchangeLineLimit": 5000,        // --disable-on-change, 0 for no analysis while typing
+    "logLevel": 3                     // 1 error, 2 warning, 3 info, 4 log (--verbose)
+  }
+}
+```
+
+A key the editor leaves out keeps its current value. Changing `provideDiagnostics`, `hideWarnings`,
+`findUnusedVariables` or `baseline` analyzes the open files again. A change over `onchangeLineLimit` is analyzed once the
+limit allows it, or together with the open files.
+
 ## Running the server in a docker container
 
 Make sure you use `--map-folder` option. Using it without argument will map the server's CWD to the host's project root folder. You can also specify a custom mapping. For example:

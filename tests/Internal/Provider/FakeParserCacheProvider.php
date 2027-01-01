@@ -67,6 +67,55 @@ final class FakeParserCacheProvider extends ParserCacheProvider
      * @psalm-pure
      */
     #[Override]
+    public function loadLibraryStubIndex(string $dir, string $hash): ?array
+    {
+        return null;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    #[Override]
+    public function saveLibraryStubIndex(string $dir, string $hash, array $index): void
+    {
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    #[Override]
+    public function evictStatements(string $file_path): void
+    {
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    #[Override]
+    public function packStatements(string $file_path): void
+    {
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    #[Override]
+    public function unpackStatements(string $file_path): void
+    {
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    #[Override]
+    public function evictAllStatements(): void
+    {
+    }
+
+    /**
+     * @psalm-pure
+     */
+    #[Override]
     public function getHash(string $file_path): ?string
     {
         return null;

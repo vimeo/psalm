@@ -11,13 +11,9 @@ use Psalm\Type\Union;
 
 /**
  * @internal
- * @psalm-capabilities read-props|write-this-props|write-props|write-refs
  */
 final class ClosedInheritanceToUnion
 {
-    /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
-     */
     public static function map(Union $input, Codebase $codebase): Union
     {
         $new_types = [];
@@ -46,6 +42,25 @@ final class ClosedInheritanceToUnion
                 }
 
                 foreach ($replaced_inheritors->getAtomicTypes() as $replaced_atomic_type) {
+                    // an inheritor listed without its type arguments has those its `@implements` passes on
+                    if ($atomic_type instanceof TGenericObject
+                        && $replaced_atomic_type::class === TNamedObject::class
+                    ) {
+                        $replaced_atomic_type = AssertionReconciler::inferTemplateParamsFromParent(
+                            $codebase,
+                            $replaced_atomic_type,
+                            $atomic_type,
+                        );
+                    }
+
+                    // an inheritor is still an object of the types the inherited one is intersected with
+                    if ($atomic_type->extra_types && $replaced_atomic_type instanceof TNamedObject) {
+                        $replaced_atomic_type = $replaced_atomic_type->setIntersectionTypes([
+                            ...$replaced_atomic_type->extra_types,
+                            ...$atomic_type->extra_types,
+                        ]);
+                    }
+
                     $new_types[] = $replaced_atomic_type;
                 }
 
@@ -81,8 +96,8 @@ final class ClosedInheritanceToUnion
         $offset = 0;
 
         foreach ($storage->template_types as $template_name => $templates) {
-            foreach ($templates as $defining_class => $_) {
-                $lower_bounds[$template_name][$defining_class] = $object->type_params[$offset++];
+            foreach ($templates as $defining_class => $as_type) {
+                $lower_bounds[$template_name][$defining_class] = $object->type_params[$offset++] ?? $as_type;
             }
         }
 

@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
-use Closure;
 use PhpParser\Node\Arg;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ParamsProvider\ArrayFilterParamsProvider;
 use Psalm\Internal\Provider\ParamsProvider\ArrayMultisortParamsProvider;
 use Psalm\Internal\Provider\ParamsProvider\ArrayUArrayParamsProvider;
@@ -25,18 +23,11 @@ use function strtolower;
  */
 final class FunctionParamsProvider
 {
-    /**
-     * @var array<
-     *   lowercase-string,
-     *   array<Closure(FunctionParamsProviderEvent): ?array<int, FunctionLikeParameter>>
-     * >
-     */
-    private static array $handlers = [];
+    /** @use HookHandlersTrait<FunctionParamsProviderEvent, ?array<int, FunctionLikeParameter>> */
+    use HookHandlersTrait;
 
     public function __construct()
     {
-        self::$handlers = [];
-
         $this->registerClass(ArrayFilterParamsProvider::class);
         $this->registerClass(ArrayMultisortParamsProvider::class);
         $this->registerClass(ArrayUArrayParamsProvider::class);
@@ -48,29 +39,7 @@ final class FunctionParamsProvider
      */
     public function registerClass(string $class): void
     {
-        $callable = $class::getFunctionParams(...);
-
-        foreach ($class::getFunctionIds() as $function_id) {
-            $this->registerClosure($function_id, $callable);
-        }
-    }
-
-    /**
-     * @param Closure(FunctionParamsProviderEvent): ?array<int, FunctionLikeParameter> $c
-     */
-    public function registerClosure(string $fq_classlike_name, Closure $c): void
-    {
-        self::$handlers[strtolower($fq_classlike_name)][] = Perf\Collector::$enabled
-            ? Perf\Collector::wrap($c, 'FunctionParams')
-            : $c;
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    public function has(string $fq_classlike_name): bool
-    {
-        return isset(self::$handlers[strtolower($fq_classlike_name)]);
+        $this->registerHandler($class::getFunctionIds(), $class::getFunctionParams(...));
     }
 
     /**
@@ -84,7 +53,9 @@ final class FunctionParamsProvider
         ?Context $context = null,
         ?CodeLocation $code_location = null,
     ): ?array {
-        foreach (self::$handlers[strtolower($function_id)] ?? [] as $class_handler) {
+        $function_id = strtolower($function_id);
+
+        foreach ($this->handlers[$function_id] ?? [] as $class_handler) {
             $event = new FunctionParamsProviderEvent(
                 $statements_source,
                 $function_id,

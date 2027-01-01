@@ -31,16 +31,24 @@ use Psalm\Type\Union;
  *
  * @internal
  */
-final class TypeVariableResolvingNodeTypeProvider implements NodeTypeProvider
+final readonly class TypeVariableResolvingNodeTypeProvider implements NodeTypeProvider
 {
     /**
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly NodeDataProvider $node_data,
-        private readonly TypeVariableTracker $type_variable_tracker,
-        private readonly Codebase $codebase,
+        private NodeDataProvider $node_data,
+        private TypeVariableTracker $type_variable_tracker,
+        private Codebase $codebase,
     ) {
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function isViewOf(NodeDataProvider $node_data): bool
+    {
+        return $this->node_data === $node_data;
     }
 
     /**

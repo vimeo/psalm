@@ -41,6 +41,19 @@ return array (
         'datetime' => 'string',
       ),
     ),
+    'datetime::modify' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|static',
+        'modifier' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'static',
+        'modifier' => 'string',
+      ),
+    ),
     'gc_status' => 
     array (
       'old' => 
@@ -395,6 +408,91 @@ return array (
         'connection=' => 'PgSql\\Connection|null',
       ),
     ),
+    'pg_fetch_result' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|null|string',
+        'result' => 'PgSql\\Result',
+        'row' => 'int|string',
+        'field=' => 'int|string',
+      ),
+      'new' => 
+      array (
+        0 => 'false|null|string',
+        'result' => 'PgSql\\Result',
+        'row' => 'int|null|string',
+        'field=' => 'int|string',
+      ),
+    ),
+    'pg_field_is_null' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|int',
+        'result' => 'PgSql\\Result',
+        'row' => 'int|string',
+        'field=' => 'int|string',
+      ),
+      'new' => 
+      array (
+        0 => 'false|int',
+        'result' => 'PgSql\\Result',
+        'row' => 'int|null|string',
+        'field=' => 'int|string',
+      ),
+    ),
+    'pg_field_is_null\'1' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|int',
+        'result' => 'PgSql\\Result',
+        'row' => 'int',
+        'field' => 'int|string',
+      ),
+      'new' => 
+      array (
+        0 => 'false|int',
+        'result' => 'PgSql\\Result',
+        'row' => 'int|null',
+        'field' => 'int|string',
+      ),
+    ),
+    'pg_field_prtlen' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|int',
+        'result' => 'PgSql\\Result',
+        'row' => 'int|string',
+        'field=' => 'int|string',
+      ),
+      'new' => 
+      array (
+        0 => 'false|int',
+        'result' => 'PgSql\\Result',
+        'row' => 'int|null|string',
+        'field=' => 'int|string',
+      ),
+    ),
+    'pg_field_prtlen\'1' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|int',
+        'result' => 'PgSql\\Result',
+        'row' => 'int',
+        'field' => 'int|string',
+      ),
+      'new' => 
+      array (
+        0 => 'false|int',
+        'result' => 'PgSql\\Result',
+        'row' => 'int|null',
+        'field' => 'int|string',
+      ),
+    ),
     'pg_trace' => 
     array (
       'old' => 
@@ -482,26 +580,26 @@ return array (
         0 => 'bool',
         'open' => 'callable[impure](string, string):bool',
         'close=' => 'callable[impure]():bool',
-        'read=' => 'callable[impure](string):string',
+        'read=' => 'callable[impure](string):(false|string)',
         'write=' => 'callable[impure](string, string):bool',
         'destroy=' => 'callable[impure](string):bool',
-        'gc=' => 'callable[impure](string):bool',
+        'gc=' => 'callable[impure](int):(bool|int)',
         'create_sid=' => 'callable[impure]():string',
         'validate_sid=' => 'callable[impure](string):bool',
-        'update_timestamp=' => 'callable[impure](string):bool',
+        'update_timestamp=' => 'callable[impure](string, string):bool',
       ),
       'new' => 
       array (
         0 => 'bool',
         'open' => 'callable[impure](string, string):bool',
         'close=' => 'callable[impure]():bool',
-        'read=' => 'callable[impure](string):string',
+        'read=' => 'callable[impure](string):(false|string)',
         'write=' => 'callable[impure](string, string):bool',
         'destroy=' => 'callable[impure](string):bool',
-        'gc=' => 'callable[impure](string):bool',
+        'gc=' => 'callable[impure](int):(bool|int)',
         'create_sid=' => 'callable[impure]():string|null',
         'validate_sid=' => 'callable[impure](string):bool|null',
-        'update_timestamp=' => 'callable[impure](string):bool|null',
+        'update_timestamp=' => 'callable[impure](string, string):bool|null',
       ),
     ),
     'snmp_set_quick_print' => 
@@ -546,6 +644,21 @@ return array (
         'haystack' => 'string',
         'needle' => 'string',
         'before_needle=' => 'bool',
+      ),
+    ),
+    'xml_parser_get_option' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int|string',
+        'parser' => 'XMLParser',
+        'option' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool|int|string',
+        'parser' => 'XMLParser',
+        'option' => 'int',
       ),
     ),
   ),

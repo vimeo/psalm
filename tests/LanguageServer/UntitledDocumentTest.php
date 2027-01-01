@@ -114,6 +114,6 @@ final class UntitledDocumentTest extends TestCase
             new PathMapper((string) getcwd(), (string) getcwd()),
         );
 
-        return new TextDocument($server, $codebase, $this->project_analyzer);
+        return new TextDocument($server, $codebase);
     }
 }

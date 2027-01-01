@@ -41,6 +41,33 @@ final class ClassTemplateContravarianceTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'rawImplementationOfASinkOfItsTemplateOrAnIntFitsASinkOfInt' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    interface Sink {
+                        /** @param T $v */
+                        public function put(mixed $v): void;
+                    }
+
+                    /**
+                     * @template T
+                     * @implements Sink<T|int>
+                     */
+                    final class Impl implements Sink {
+                        #[Override]
+                        public function put(mixed $v): void {}
+                    }
+
+                    /** @param Sink<int> $_sink */
+                    function acceptsInt(Sink $_sink): void {}
+
+                    function example(Impl $x): void {
+                        acceptsInt($x);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'widerSinkFitsNarrowerSink' => [
                 'code' => self::SINK . '
                     /** @param Sink<int> $sink */
@@ -53,6 +80,24 @@ final class ClassTemplateContravarianceTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'sinkFitsAnArgumentWiderThanTheBound' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template-contravariant T of Animal */
+                    interface Sink {}
+
+                    /** @param Sink<mixed> $_sink */
+                    function takesMixed(Sink $_sink): void {}
+
+                    /** @param Sink<Animal> $sink */
+                    function give(Sink $sink): void {
+                        takesMixed($sink);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidTemplateParam'],
             ],
             'psalmAndPhpstanTagForms' => [
                 'code' => '<?php
@@ -355,6 +400,27 @@ final class ClassTemplateContravarianceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'contravariantTemplateInAPropertyWithOnlyASetHookAndNoValue' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    final class Box {
+                        /** @var T */
+                        public mixed $value {
+                            set(mixed $v) { $this->stored = $v; }
+                        }
+
+                        private mixed $stored = null;
+                    }
+
+                    /** @template-contravariant T */
+                    interface Writable {
+                        /** @var T */
+                        public mixed $value { set; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'contravariantTemplateInAClassStringParamAndACovariantOneInAClassStringReturn' => [
                 'code' => '<?php
                     /** @template-contravariant T */
@@ -451,6 +517,34 @@ final class ClassTemplateContravarianceTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'contravariantTemplateInAPropertyWithASetHookThatWritesTheValue' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    final class Box {
+                        /** @var T */
+                        public mixed $value {
+                            set(mixed $v) { $this->value = $v; }
+                        }
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34 - Template param T of Box is marked contravariant and cannot be used here',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'contravariantTemplateInAPropertyWithOnlyAGetHook' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    final class Box {
+                        /** @var T */
+                        public mixed $value {
+                            get => $this->stored;
+                        }
+
+                        private mixed $stored = null;
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34 - Template param T of Box is marked contravariant and cannot be used here',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'contravariantTemplateInTheClassStringReturnedByAMethod' => [
                 'code' => '<?php
                     /** @template-contravariant T */
@@ -482,6 +576,40 @@ final class ClassTemplateContravarianceTest extends TestCase
                     . ' - Argument 1 of takesWideSink expects Sink<int|string>, but Sink<int> provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'narrowerSinkDoesNotFitAnArgumentWiderThanTheBound' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template-contravariant T of Animal */
+                    interface Sink {}
+
+                    /** @param Sink<mixed> $_sink */
+                    function takesMixed(Sink $_sink): void {}
+
+                    /** @param Sink<Dog> $sink */
+                    function give(Sink $sink): void {
+                        takesMixed($sink);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => ['InvalidTemplateParam'],
+            ],
+            'sinkOfATemplateDoesNotFitASinkOfAUnionWithIt' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    interface Sink {}
+
+                    /**
+                     * @template T
+                     * @param Sink<T> $sink
+                     * @return Sink<T|int>
+                     */
+                    function give(Sink $sink): Sink {
+                        return $sink;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['InvalidReturnType'],
             ],
             'preventContravariantReturn' => [
                 'code' => '<?php
@@ -777,6 +905,121 @@ final class ClassTemplateContravarianceTest extends TestCase
                 'error_message' => 'MixedArgumentTypeCoercion',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'rawImplementationOfANestedSinkDoesNotFitASinkOfASinkOfInt' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    interface Sink {
+                        /** @param T $v */
+                        public function put(mixed $v): void;
+                    }
+
+                    /**
+                     * @template T
+                     * @implements Sink<Sink<T>|int>
+                     */
+                    final class Impl implements Sink {
+                        #[Override]
+                        public function put(mixed $v): void {}
+                    }
+
+                    /** @param Sink<Sink<int>> $_sink */
+                    function accepts(Sink $_sink): void {}
+
+                    function example(Impl $x): void {
+                        accepts($x);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'rawImplementationOfASinkOfAShapeWithARequiredKeyDoesNotFitASinkOfAnEmptyShape' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    interface Sink {
+                        /** @param T $v */
+                        public function put(mixed $v): void;
+                    }
+
+                    /**
+                     * @template T
+                     * @implements Sink<array{v: T}>
+                     */
+                    final class Impl implements Sink {
+                        #[Override]
+                        public function put(mixed $v): void {}
+                    }
+
+                    /** @param Sink<array{}> $_sink */
+                    function accepts(Sink $_sink): void {}
+
+                    function example(Impl $x): void {
+                        accepts($x);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'rawImplementationOfASinkOfItsTemplateOrAnIntIsACoercionFromMixedForASinkOfString' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    interface Sink {
+                        /** @param T $v */
+                        public function put(mixed $v): void;
+                    }
+
+                    /**
+                     * @template T
+                     * @implements Sink<T|int>
+                     */
+                    final class Impl implements Sink {
+                        #[Override]
+                        public function put(mixed $v): void {}
+                    }
+
+                    /** @param Sink<string> $_sink */
+                    function accepts(Sink $_sink): void {}
+
+                    function example(Impl $x): void {
+                        accepts($x);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'rawImplementationGivesTheTypeVariableOfAContainerParamItsBound' => [
+                'code' => '<?php
+                    /** @template-contravariant T */
+                    interface Sink {
+                        /** @param T $v */
+                        public function put(mixed $v): void;
+                    }
+
+                    /**
+                     * @template T
+                     * @implements Sink<T|int>
+                     */
+                    final class Impl implements Sink {
+                        #[Override]
+                        public function put(mixed $v): void {}
+                    }
+
+                    /** @template T */
+                    final class Coll {
+                        /** @param T $item */
+                        public function add(mixed $item): void {}
+                        /** @param Sink<T> $sink */
+                        public function drainInto(Sink $sink): void {}
+                    }
+
+                    function example(Impl $impl): void {
+                        $coll = new Coll();
+                        $coll->drainInto($impl);
+                        $coll->add("a");
+                    }',
+                'error_message' => 'IncompatibleTypeParameters',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'subclassOfASinkWithoutTypeArgsIsACoercionFromMixed' => [
                 'code' => self::SINK . '

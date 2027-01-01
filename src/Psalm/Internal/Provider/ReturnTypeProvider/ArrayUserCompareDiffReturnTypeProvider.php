@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
@@ -28,18 +29,7 @@ final class ArrayUserCompareDiffReturnTypeProvider implements FunctionReturnType
     #[Override]
     public static function getFunctionIds(): array
     {
-        return [
-            'array_diff_ukey',
-            'array_diff_uassoc',
-            'array_intersect_ukey',
-            'array_intersect_uassoc',
-            'array_udiff',
-            'array_udiff_assoc',
-            'array_udiff_uassoc',
-            'array_uintersect',
-            'array_uintersect_assoc',
-            'array_uintersect_uassoc',
-        ];
+        return ArgumentsAnalyzer::ARRAY_USER_COMPARE;
     }
 
     #[Override]

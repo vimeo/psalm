@@ -15,6 +15,7 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function array_keys;
 use function array_map;
 
 use const DIRECTORY_SEPARATOR;
@@ -194,6 +195,333 @@ final class AnnotationTest extends TestCase
         );
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testForeachVarCommentIsIgnoredWithDisableVarParsing(): void
+    {
+        $this->project_analyzer->getConfig()->disable_var_parsing = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                $a = 1;
+                /** @var string $a */
+                foreach ([1] as $_) {}
+                echo $a;',
+        );
+
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        self::assertSame('1', $context->vars_in_scope['$a']->getId());
+    }
+
+    public function testReferenceAssignmentVarCommentIsIgnoredWithDisableVarParsing(): void
+    {
+        $this->project_analyzer->getConfig()->disable_var_parsing = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                $a = 1;
+                /** @var int */
+                $b = &$a;
+                echo $b;',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testForeachVarWithoutTypeIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param list<int> $ints */
+                function f(array $ints): void {
+                    /** @var $x */
+                    foreach ($ints as $x) {
+                        echo $x;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['MissingDocblockType'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
+    /**
+     * @param list<string> $expected
+     */
+    #[DataProvider('providerVarDocblockIssues')]
+    public function testVarDocblockIssuesAreReportedOnce(string $code, array $expected): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, '<?php ' . $code);
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            $expected,
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerVarDocblockIssues(): iterable
+    {
+        yield 'malformedTypeAboveStatic' => [
+            'function f(): void {
+                /** @var array<int]> $a */
+                static $a = 1, $b = 2;
+            }',
+            ['InvalidDocblock: Invalid string array<int]> $a'],
+        ];
+        yield 'malformedTypeAboveGlobal' => [
+            'function f(): void {
+                /** @var array<int]> $argc */
+                global $argc, $argv;
+                echo $argc, count($argv);
+            }',
+            ['InvalidDocblock: Invalid string array<int]> $argc'],
+        ];
+        yield 'undefinedClassAboveStatic' => [
+            'function f(): void {
+                /** @var Undefined $a */
+                static $a, $b;
+            }',
+            [
+                'UndefinedDocblockClass: Docblock-defined class, interface or enum named Undefined does not exist',
+            ],
+        ];
+        yield 'unknownTagAndTypeAboveAssignment' => [
+            '/** @return mixed */
+            function m() { return 1; }
+            /**
+             * @psalm-foo
+             * @var int $a
+             */
+            $a = m();
+            /** @psalm-trace $a */
+            echo $a;',
+            ['InvalidDocblock: Unrecognised annotation @psalm-foo', 'Trace: $a: int'],
+        ];
+        yield 'malformedTypeAndAnotherAboveAssignment' => [
+            '/** @return array{mixed, mixed} */
+            function m() { return [1, 2]; }
+            /**
+             * @var array<int]> $a
+             * @var int $b
+             */
+            [$a, $b] = m();
+            /** @psalm-trace $b */
+            echo $b, gettype($a);',
+            [
+                'InvalidDocblock: Invalid string array<int]> $a',
+                'MixedAssignment: Unable to determine the type that $a is being assigned to',
+                'Trace: $b: int',
+            ],
+        ];
+        yield 'malformedTypeOfAReadonlyProperty' => [
+            'final class A {
+                /**
+                 * @readonly
+                 * @var array<int]>
+                 */
+                public int $p = 1;
+            }
+            (new A())->p = 2;',
+            ['InaccessibleProperty: A::$p is marked readonly', 'InvalidDocblock: Invalid string array<int]>'],
+        ];
+        yield 'malformedTypeOfAReadonlyPromotedProperty' => [
+            'final class A {
+                public function __construct(
+                    /**
+                     * @readonly
+                     * @var array<int]>
+                     */
+                    public int $p,
+                ) {}
+            }
+            (new A(1))->p = 2;',
+            [
+                'InaccessibleProperty: A::$p is marked readonly',
+                'InvalidDocblock: Invalid string array<int]> in docblock for A::__construct',
+            ],
+        ];
+        yield 'malformedTypeAndAnotherAboveForeach' => [
+            '/** @param list<mixed> $values */
+            function f(array $values): void {
+                /**
+                 * @var array<int]> $key
+                 * @var int $value
+                 */
+                foreach ($values as $value) {
+                    /** @psalm-trace $value */
+                    echo $value;
+                }
+            }',
+            ['InvalidDocblock: Invalid string array<int]> $key', 'Trace: $value: int'],
+        ];
+        yield 'unknownTagOfAClass' => [
+            '/**
+             * @psalm-foo
+             * @psalm-type Row = array{id: int}
+             * @property Row $row
+             */
+            final class A {
+                public function __get(string $name): mixed { return $name; }
+            }
+            $row = (new A())->row;
+            /** @psalm-trace $row */
+            echo $row["id"];',
+            ['Trace: $row: array{id: int}', 'InvalidDocblock: Unrecognised annotation @psalm-foo'],
+        ];
+        yield 'malformedMethodOfAClass' => [
+            '/**
+             * @method bad(int|array<int $x)
+             * @method int good()
+             */
+            final class A {
+                public function __call(string $name, array $args): mixed { return $name; }
+            }
+            $good = (new A())->good();
+            /** @psalm-trace $good */
+            echo $good;',
+            [
+                'Trace: $good: int',
+                'InvalidDocblock: bad(int|array<int $x) is not a valid method: Unterminated bracket in docblock for A',
+            ],
+        ];
+        yield 'malformedTagInADocblockWithAnImport' => [
+            '/** @psalm-type Row = array{id: int} */
+            final class Schema {}
+            /**
+             * @psalm-import-type Row from Schema
+             * @property array<int]> $p
+             */
+            /** The class */
+            final class A {
+                /** @return Row */
+                public function row(): array { return ["id" => 1]; }
+            }
+            $row = (new A())->row();
+            /** @psalm-trace $row */
+            echo $row["id"];',
+            ['Trace: $row: array{id: int}'],
+        ];
+        yield 'unknownTagOfAConstant' => [
+            'class A {
+                /**
+                 * @psalm-foo
+                 * @var list<int>
+                 */
+                public const P = [];
+            }
+            /** @param class-string<A> $class */
+            function f(string $class): void {
+                $p = $class::P;
+                /** @psalm-trace $p */
+                echo count($p);
+            }',
+            ['InvalidDocblock: Unrecognised annotation @psalm-foo', 'Trace: $p: list<int>'],
+        ];
+        yield 'unknownTagOfADeprecatedEnumCase' => [
+            'enum E {
+                /**
+                 * @psalm-foo
+                 * @deprecated
+                 */
+                case A;
+            }
+            echo E::A->name;',
+            [
+                'InvalidDocblock: Unrecognised annotation @psalm-foo',
+                'DeprecatedConstant: Enum Case E::A is marked as deprecated',
+            ],
+        ];
+        yield 'unknownTagOfAProperty' => [
+            'final class A {
+                /**
+                 * @psalm-foo
+                 * @var list<int>
+                 */
+                public array $p = [];
+            }
+            $p = (new A())->p;
+            /** @psalm-trace $p */
+            echo count($p);',
+            ['InvalidDocblock: Unrecognised annotation @psalm-foo', 'Trace: $p: list<int>'],
+        ];
+    }
+
+    public function testMalformedMethodDoesNotSealTheMethods(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @method int good() */
+                final class Sealed {}
+
+                /**
+                 * @method int good()
+                 * @method bad(int|array<int $x)
+                 */
+                final class Unreadable {}',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $storage_provider = $this->project_analyzer->getCodebase()->classlike_storage_provider;
+
+        self::assertTrue($storage_provider->get('Sealed')->sealed_methods);
+        self::assertNull($storage_provider->get('Unreadable')->sealed_methods);
+        self::assertSame(['good'], array_keys($storage_provider->get('Unreadable')->pseudo_methods));
+    }
+
+    public function testVariadicListAnnotationWithWrongValuesIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param list<int> $s */
+                function strings(string ...$s): void {
+                    echo implode(",", $s);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['Parameter $s has wrong type \'int\', should be \'string\''],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
     }
 
     #[DataProvider('providerClassTemplateWithInvalidBound')]
@@ -499,6 +827,32 @@ final class AnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testParamDefaultAllowedInConfigLeavesTheTemplateOfAClassStringBound(): void
+    {
+        Config::getInstance()->add_param_default_to_docblock_type = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class A {}
+
+                /**
+                 * @template T of object
+                 * @param class-string<T>|scalar $_x
+                 * @return T|null
+                 */
+                function make($_x = []) {
+                    return null;
+                }
+
+                $_a = make(A::class);
+                /** @psalm-check-type-exact $_a = A|null */;
+                make([]);',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testInvalidTypehintParamDefaultButAllowedInConfig(): void
     {
         $this->expectException(CodeException::class);
@@ -522,6 +876,162 @@ final class AnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'duplicatedParamTagLeavesTheOtherTagsOfTheDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @param string $string
+                     * @param string $string
+                     * @param array<int, string> $array
+                     * @return list<int>
+                     */
+                    function dup(string $string, array $array): array {
+                        /** @psalm-check-type-exact $array = array<int, string> */;
+                        /** @psalm-check-type-exact $string = string */;
+                        echo $string, count($array);
+
+                        return [];
+                    }
+
+                    $returned = dup("a", []);
+                    echo count($returned);',
+                'assertions' => [
+                    '$returned===' => 'list<int>',
+                ],
+                'ignored_issues' => ['InvalidDocblock'],
+            ],
+            'duplicatedParamTagsWithDifferentTypesLeaveTheTypeOfTheSignature' => [
+                'code' => '<?php
+                    /**
+                     * @param int $s
+                     * @param numeric-string $s
+                     * @param non-empty-string $other
+                     */
+                    function conflicting(string $s, string $other): void {
+                        /** @psalm-check-type-exact $s = string */;
+                        /** @psalm-check-type-exact $other = non-empty-string */;
+                        echo $s, $other;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidDocblock'],
+            ],
+            'duplicatedReturnTagLeavesTheOtherTagsOfTheDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, string> $array
+                     * @return list<int>
+                     * @return list<string>
+                     */
+                    function dupReturn(array $array): array {
+                        /** @psalm-check-type-exact $array = array<int, string> */;
+                        echo count($array);
+
+                        return [];
+                    }
+
+                    $returned = dupReturn([]);
+                    echo count($returned);',
+                'assertions' => [
+                    '$returned===' => 'array<array-key, mixed>',
+                ],
+                'ignored_issues' => ['InvalidDocblock', 'MixedAssignment'],
+            ],
+            'malformedTagLeavesTheOtherTagsOfTheDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, string> $names
+                     * @param array<int]> $other
+                     * @return list<string>
+                     * @throws
+                     */
+                    function values(array $names, array $other): array {
+                        return $other === [] ? array_values($names) : [];
+                    }
+
+                    $values = values(["a"], []);
+                    echo count($values);',
+                'assertions' => [
+                    '$values===' => 'list<string>',
+                ],
+                'ignored_issues' => ['InvalidDocblock', 'MissingDocblockType'],
+            ],
+            'duplicatedParamTagOfAMethodLeavesTheOtherTagsOfTheDocblock' => [
+                'code' => '<?php
+                    interface I {
+                        /**
+                         * @param string $string
+                         * @param string $string
+                         * @param array<int, string> $array
+                         */
+                        public function func(string $string, array $array): void;
+                    }
+
+                    final class C implements I {
+                        public function func(string $string, array $array): void {
+                            /** @psalm-check-type-exact $array = array<int, string> */;
+                            echo $string, count($array);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidDocblock'],
+            ],
+            'nonEmptyMixedTakesTruthyValuesAndMixedReturnsAnything' => [
+                'code' => '<?php
+                    /** @param non-empty-mixed $x */
+                    function nem($x): void {
+                        echo json_encode($x);
+                    }
+
+                    /** @param mixed $m */
+                    function anything($m): void {
+                        echo json_encode($m);
+                    }
+
+                    /** @return non-empty-mixed */
+                    function truthy() {
+                        return 1;
+                    }
+
+                    /** @return mixed */
+                    function whatever() {
+                        return null;
+                    }
+
+                    nem(1);
+                    nem("a");
+                    nem([1]);
+                    nem(truthy());
+                    anything(null);
+                    anything(false);',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'nonEmptyMixedValueIsAValidNonEmptyMixedReturn' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $x
+                     * @return non-empty-mixed
+                     */
+                    function f($x) {
+                        if (!$x) {
+                            throw new RuntimeException();
+                        }
+
+                        return $x;
+                    }
+
+                    /** @return non-empty-mixed */
+                    function g() {
+                        return f(1);
+                    }
+
+                    /**
+                     * @param mixed $x
+                     * @return non-empty-mixed
+                     */
+                    function h($x) {
+                        return f($x);
+                    }',
+            ],
             'invalidInlineDocblockIsSuppressedByTheFunction' => [
                 'code' => '<?php
                     /** @psalm-suppress InvalidDocblock */
@@ -571,7 +1081,6 @@ final class AnnotationTest extends TestCase
 
                     /**
                      * @param list<int> $list
-                     * @psalm-suppress InvalidDocblock
                      * @psalm-suppress MissingDocblockType
                      */
                     function misplacedVariable(array $list): int {
@@ -639,6 +1148,74 @@ final class AnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'suppressDocblockInFrontOfAnArgumentInATraitUsedByTwoClasses' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function take(int $i): void {
+                        echo $i;
+                    }
+
+                    trait T {
+                        public function run(mixed $m): void {
+                            take(/** @psalm-suppress MixedArgument */ $m);
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'suppressDocblockInFrontOfAnArgumentInAConstructor' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function take(int $i): void {
+                        echo $i;
+                    }
+
+                    final class A {
+                        private int $i;
+
+                        public function __construct(mixed $m) {
+                            take(/** @psalm-suppress MixedArgument */ $m);
+                            $this->i = 1;
+                        }
+
+                        public function get(): int {
+                            return $this->i;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'suppressDocblockInFrontOfAnArgumentInALoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function take(int $i): void {
+                        echo $i;
+                    }
+
+                    function f(int $times): void {
+                        $next = 1;
+                        for ($i = 0; $i < $times; $i++) {
+                            take(/** @psalm-suppress PossiblyNullArgument */ $next);
+                            $next = null;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'scalarAndMixedKeywordTypesInNamespace' => [
                 'code' => '<?php
                     namespace N;
@@ -653,6 +1230,33 @@ final class AnnotationTest extends TestCase
                         /** @psalm-check-type-exact $b = empty-scalar */
                         /** @psalm-check-type-exact $c = non-empty-mixed */
                         echo gettype($a), gettype($b), gettype($c);
+                    }',
+            ],
+            'invariantTypeArgumentInNamespace' => [
+                'code' => '<?php
+                    namespace N;
+
+                    /** @template T */
+                    final class Box {}
+
+                    /** @param Box<invariant int> $a */
+                    function f(Box $a): void {
+                        /** @psalm-check-type-exact $a = Box<int> */
+                        echo get_class($a);
+                    }',
+            ],
+            'largestIntConstantsAsIntRangeBoundsInNamespace' => [
+                'code' => '<?php
+                    namespace N;
+
+                    /**
+                     * @param int<\\PHP_INT_MIN, 5> $a
+                     * @param int<5, PHP_INT_MAX> $b
+                     */
+                    function f(int $a, int $b): void {
+                        /** @psalm-check-type-exact $a = int<min, 5> */
+                        /** @psalm-check-type-exact $b = int<5, max> */
+                        echo $a, $b;
                     }',
             ],
             'uppercaseStringKeywordTypesInNamespace' => [
@@ -690,6 +1294,132 @@ final class AnnotationTest extends TestCase
                 'assertions' => [
                     '$values===' => 'array<string, non-empty-scalar>',
                     '$all===' => 'list<non-empty-mixed>',
+                ],
+            ],
+            'capitalizedScalarNamesNoClassHasAreTheScalars' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /**
+                     * @param Boolean $a
+                     * @param Integer|null $b
+                     * @param list<DOUBLE> $c
+                     * @param array<Integer, Real> $d
+                     */
+                    function f($a, $b, $c, $d): void {
+                        /** @psalm-check-type-exact $a = bool */
+                        /** @psalm-check-type-exact $b = int|null */
+                        /** @psalm-check-type-exact $c = list<float> */
+                        /** @psalm-check-type-exact $d = array<int, float> */
+                        echo $a ? "yes" : "no", (int) $b, count($c), count($d);
+                    }
+
+                    f(true, 1, [1.0], [1 => 2.0]);
+
+                    final class P {
+                        /** @var Integer */
+                        public $x = 1;
+
+                        /** @return Boolean */
+                        public function get() {
+                            return true;
+                        }
+                    }
+
+                    /** @psalm-assert Integer $v */
+                    function assertInt(mixed $v): void {
+                        if (!is_int($v)) {
+                            throw new \Exception();
+                        }
+                    }
+
+                    function useIt(mixed $v): int {
+                        assertInt($v);
+                        return $v;
+                    }
+
+                    $p = new P();
+                    $x = $p->x;
+                    $got = $p->get();
+                    echo $x, $got ? "yes" : "no";',
+                'assertions' => [
+                    '$x===' => 'int',
+                    '$got===' => 'bool',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'capitalizedScalarNameOfAClassIsTheClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Boolean {}
+
+                    /** @param Boolean $b */
+                    function f($b): void {
+                        /** @psalm-check-type-exact $b = Boolean */
+                        echo get_class($b);
+                    }
+
+                    f(new Boolean());',
+            ],
+            'capitalizedScalarNameAsATypeArgumentOfAnImplementedInterface' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Source {
+                        /** @return T */
+                        public function get();
+                    }
+
+                    /** @implements Source<Integer> */
+                    final class IntSource implements Source {
+                        /** @return int */
+                        public function get() {
+                            return 1;
+                        }
+                    }
+
+                    /** @param Source<Integer> $s */
+                    function takesInteger(Source $s): int {
+                        return $s->get();
+                    }
+
+                    takesInteger(new IntSource());',
+            ],
+            'capitalizedScalarNameAsAParamOfAPseudoMethod' => [
+                'code' => '<?php
+                    namespace Lib {
+                        final class Thing {}
+                    }
+
+                    namespace App {
+                        use Lib\Thing;
+
+                        /** @method void put(Integer $i, Thing $t) */
+                        final class Puts {
+                            /** @param list<mixed> $a */
+                            public function __call(string $n, array $a): void {}
+                        }
+
+                        (new Puts())->put(1, new Thing());
+                    }',
+            ],
+            'capitalizedScalarNameInTheConditionOfAConditionalReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @param Integer|string $x
+                     * @return ($x is Integer ? Integer : string)
+                     */
+                    function cond($x) {
+                        return $x;
+                    }
+
+                    $i = cond(1);
+                    $s = cond("a");
+                    echo $i, $s;',
+                'assertions' => [
+                    '$i===' => 'int',
+                    '$s===' => 'string',
                 ],
             ],
             'spacesInTypesThatAreNotNames' => [
@@ -756,6 +1486,51 @@ final class AnnotationTest extends TestCase
 
                     takesFlags(E_ALL);
                 ',
+            ],
+            'numberLiteralsInDocblocks' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /**
+                     * @param +1 $plus
+                     * @param 017 $octal
+                     * @param 0x1F $hex
+                     * @param -0x1F $negativeHex
+                     * @param 0b101 $binary
+                     * @param 0o17 $explicitOctal
+                     * @param 1e3 $exponent
+                     * @param 1_000.5 $separators
+                     * @param .5 $noInteger
+                     * @param 1. $noFraction
+                     * @param int<0x10, 0xFF> $range
+                     */
+                    function numberLiterals(
+                        int $plus,
+                        int $octal,
+                        int $hex,
+                        int $negativeHex,
+                        int $binary,
+                        int $explicitOctal,
+                        float $exponent,
+                        float $separators,
+                        float $noInteger,
+                        float $noFraction,
+                        int $range,
+                    ): void {
+                        /** @psalm-check-type-exact $plus = 1 */
+                        /** @psalm-check-type-exact $octal = 15 */
+                        /** @psalm-check-type-exact $hex = 31 */
+                        /** @psalm-check-type-exact $negativeHex = -31 */
+                        /** @psalm-check-type-exact $binary = 5 */
+                        /** @psalm-check-type-exact $explicitOctal = 15 */
+                        /** @psalm-check-type-exact $exponent = 1000.0 */
+                        /** @psalm-check-type-exact $separators = 1000.5 */
+                        /** @psalm-check-type-exact $noInteger = 0.5 */
+                        /** @psalm-check-type-exact $noFraction = 1.0 */
+                        /** @psalm-check-type-exact $range = int<16, 255> */
+                        echo $plus, $octal, $hex, $negativeHex, $binary, $explicitOctal, $exponent, $separators,
+                            $noInteger, $noFraction, $range;
+                    }',
             ],
             'intMaskOfAConstantOfTheNamespaceTakesPrecedenceOverTheGlobalOne' => [
                 'code' => '<?php
@@ -826,6 +1601,50 @@ final class AnnotationTest extends TestCase
                     }
 
                     takesMask(E_ERROR);',
+            ],
+            'definedConstantsInIntMasksOfTypesOutsideTheSignature' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    /**
+                     * @template T of int-mask<DEFINED_LATER, E_ERROR, Flag::A>
+                     * @template U of int-mask-of<Flag::*>
+                     */
+                    final class Box {}
+
+                    /** @template T of list<int-mask<DEFINED_LATER, \\E_WARNING>|string> */
+                    function f(): void {}
+
+                    /** @psalm-assert int-mask<DEFINED_LATER, E_WARNING, Flag::A> $x */
+                    function check(int $x): void {
+                        echo $x;
+                    }
+
+                    interface Filler {
+                        /** @param-out int-mask<DEFINED_LATER, E_WARNING, Flag::A> $x */
+                        public function fill(?int &$x): void;
+
+                        /** @param-out int-mask-of<Flag::*> $x */
+                        public function fillOf(?int &$x): void;
+                    }
+
+                    interface HasFlags {
+                        /** @var int-mask<DEFINED_LATER, E_WARNING, Flag::A> */
+                        public int $flags { get; }
+
+                        /** @var int-mask-of<Flag::*> */
+                        public int $of { get; }
+                    }
+
+                    final class Flag {
+                        public const A = 1;
+                        public const B = 4;
+                    }
+
+                    const DEFINED_LATER = 8;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
             ],
             'selfAndStaticOfAGlobalTagAreTheClassOfTheMethod' => [
                 'code' => '<?php
@@ -914,6 +1733,337 @@ final class AnnotationTest extends TestCase
                         }
                     }',
             ],
+            'shapeKeysFromClassConstants' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class User {}
+
+                    final class Field {
+                        public const ID = "id";
+                        public const NAME = "name";
+                        public const NUM = 3;
+                        public const NUMERIC = "5";
+                    }
+
+                    function make(): array {
+                        return [];
+                    }
+
+                    /** @var array{Field::ID: int, Field::NAME: string} $array */
+                    $array = make();
+                    /** @var object{Field::ID: int} $object */
+                    $object = new \stdClass();
+                    /** @var array{Field::NUM: int, Field::NUMERIC: int} $ints */
+                    $ints = make();
+                    /** @var array{Field::ID?: int, name: string} $optional */
+                    $optional = make();
+                    /** @var array{Field::ID: int, ...} $open */
+                    $open = make();
+                    /** @var array{Field::ID: int, ...<string, string>} $unsealed */
+                    $unsealed = make();
+                    /** @var callable-array{Field::ID: int} $callable */
+                    $callable = make();
+                    /** @var non-empty-array{Field::ID?: int, Field::NAME?: string} $nonEmpty */
+                    $nonEmpty = make();
+                    /** @var array{User::class: User, Field::ID: int} $classString */
+                    $classString = make();
+                    /** @var array<string, int>&array{Field::ID: int} $intersection */
+                    $intersection = make();
+                    /** @var list<array{Field::ID: array{Field::ID: object{Field::ID: int}}}>|null $nested */
+                    $nested = make();
+                    /** @var key-of<array{Field::ID: int, Field::NAME: string}> $key */
+                    $key = "id";
+                    /** @var value-of<array{Field::ID: int, Field::NAME: string}> $value */
+                    $value = 1;',
+                'assertions' => [
+                    '$array===' => 'array{id: int, name: string}',
+                    '$object===' => 'object{id:int}',
+                    '$ints===' => 'array{3: int, 5: int}',
+                    '$optional===' => 'array{id?: int, name: string}',
+                    '$open===' => 'array{id: int, ...<array-key, mixed>}',
+                    '$unsealed===' => 'array{id: int, ...<string, string>}',
+                    '$callable===' => 'callable-array{id: int}',
+                    '$nonEmpty===' => 'non-empty-array{id?: int, name?: string}',
+                    '$classString===' => 'array{\'App\\\\User\'::class: App\\User, id: int}',
+                    '$intersection===' => 'array{id: int, ...<string, int>}',
+                    '$nested===' => 'list<array{id: array{id: object{id:int}}}>|null',
+                    '$key===' => '\'id\'|\'name\'',
+                    '$value===' => 'int|string',
+                ],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
+            'shapeKeysOfAClassDeclaredAfterTheFunction' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /**
+                     * @param array{Field::ID: int} $a
+                     * @param object{Field::ID: int} $o
+                     */
+                    function read(array $a, object $o): int {
+                        return $a["id"] + $o->id;
+                    }
+
+                    final class Field {
+                        public const ID = "id";
+                    }',
+            ],
+            'shapeKeysOfSelfAndStaticConstants' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KEY = "base";
+
+                        /** @var array{self::KEY: int} */
+                        public array $prop = ["base" => 1];
+
+                        /** @return array{static::KEY: int} */
+                        public function make(): array {
+                            throw new \LogicException();
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public const KEY = "child";
+                    }
+
+                    $base = (new Base())->make();
+                    $child = (new Child())->make();
+                    $prop = (new Child())->prop;',
+                'assertions' => [
+                    '$base===' => 'array{base: int}',
+                    '$child===' => 'array{child: int}',
+                    '$prop===' => 'array{base: int}',
+                ],
+                'ignored_issues' => ['InvalidClassConstantType', 'UnusedVariable'],
+            ],
+            'shapeKeysOfSelfConstantInATrait' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait HasKey {
+                        /** @param array{self::KEY: int} $a */
+                        public function read(array $a): int {
+                            return $a[self::KEY];
+                        }
+                    }
+
+                    final class UsesKey {
+                        use HasKey;
+
+                        public const KEY = "k";
+                    }
+
+                    echo (new UsesKey())->read(["k" => 1]);',
+            ],
+            'shapeKeysInATypeAlias' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Field {
+                        public const ID = "id";
+                    }
+
+                    /** @psalm-type Row = array{Field::ID: int} */
+                    final class Table {
+                        /** @param Row $row */
+                        public function read(array $row): int {
+                            return $row["id"];
+                        }
+                    }',
+            ],
+            'shapeKeysWithATemplateValue' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Field {
+                        public const ID = "id";
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{Field::ID: T} $a
+                     * @return T
+                     */
+                    function read(array $a) {
+                        return $a["id"];
+                    }
+
+                    $x = read(["id" => 5]);',
+                'assertions' => [
+                    '$x===' => '5',
+                ],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
+            'parentConstantInReturnDocblockOfNamespacedClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    final class Child extends Base {
+                        /** @return parent::KIND */
+                        public function kind(): string {
+                            return parent::KIND;
+                        }
+                    }
+
+                    $k = (new Child())->kind();
+                    echo $k;',
+                'assertions' => [
+                    '$k===' => "'base'",
+                ],
+            ],
+            'parentConstantInParamDocblockOfNamespacedClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    final class Child extends Base {
+                        /**
+                         * @param parent::KIND $k
+                         * @return parent::KIND
+                         */
+                        public function takes(string $k): string {
+                            return $k;
+                        }
+                    }
+
+                    $k = (new Child())->takes(Base::KIND);
+                    echo $k;',
+                'assertions' => [
+                    '$k===' => "'base'",
+                ],
+            ],
+            'parentConstantInInlineVarDocblockOfNamespacedClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    final class Child extends Base {
+                        /** @return parent::KIND */
+                        public function inlineVar(): string {
+                            /** @var parent::KIND $v */
+                            $v = parent::KIND;
+                            return $v;
+                        }
+                    }
+
+                    $v = (new Child())->inlineVar();
+                    echo $v;',
+                'assertions' => [
+                    '$v===' => "'base'",
+                ],
+                'ignored_issues' => ['UnnecessaryVarAnnotation'],
+            ],
+            'parentConstantInReturnDocblockOfNamespacedTrait' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    trait T {
+                        /** @return parent::KIND */
+                        public function traitKind(): string {
+                            return parent::KIND;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        use T;
+                    }
+
+                    $k = (new Child())->traitKind();
+                    echo $k;',
+                'assertions' => [
+                    '$k===' => "'base'",
+                ],
+            ],
+            'parentConstantInReturnDocblockOfNamespacedTraitOnSubclass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    trait T {
+                        /** @return parent::KIND */
+                        public function traitKind(): string {
+                            return parent::KIND;
+                        }
+                    }
+
+                    class Mid extends Base {
+                        use T;
+                    }
+
+                    final class Child extends Mid {
+                    }
+
+                    $k = (new Child())->traitKind();
+                    echo $k;',
+                'assertions' => [
+                    '$k===' => "'base'",
+                ],
+            ],
+            'parentConstantInReturnDocblockOfStaticTraitMethodOnSubclass' => [
+                'code' => '<?php
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    trait T {
+                        /** @return parent::KIND */
+                        public static function traitKind(): string {
+                            return parent::KIND;
+                        }
+                    }
+
+                    class Mid extends Base {
+                        use T;
+                        public const KIND = "mid";
+                    }
+
+                    final class Child extends Mid {
+                        public static function viaSelf(): string {
+                            $k = self::traitKind();
+                            /** @psalm-check-type-exact $k = "base" */
+                            return $k;
+                        }
+
+                        public static function viaParent(): string {
+                            $k = parent::traitKind();
+                            /** @psalm-check-type-exact $k = "base" */
+                            return $k;
+                        }
+                    }
+
+                    $mid = Mid::traitKind();
+                    $child = Child::traitKind();
+                    $closure = Child::traitKind(...);
+                    $called = $closure();
+                    echo $mid, $child, $called;',
+                'assertions' => [
+                    '$mid===' => "'base'",
+                    '$child===' => "'base'",
+                    '$called===' => "'base'",
+                ],
+                'ignored_issues' => ['InvalidClassConstantType'],
+                'php_version' => '8.1',
+            ],
             'psalmVarOverridesPhpstanVarOnProperty' => [
                 'code' => '<?php
                     class Foo {}
@@ -977,6 +2127,64 @@ final class AnnotationTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['UnnecessaryVarAnnotation'],
+            ],
+            'foreachVarCommentDropsKnownElementsOfPreviousType' => [
+                'code' => '<?php
+                    $a = [];
+                    $a["i"] = [1, 2];
+                    /** @var array{i: list<string>} $a */
+                    foreach ($a["i"] as $v) {
+                        echo $v;
+                    }',
+                'assertions' => [
+                    '$v===' => 'string',
+                ],
+            ],
+            'foreachDestructuringVarCommentOfOtherVariableIsNotUnnecessary' => [
+                'code' => '<?php
+                    /** @param list<array{int}> $arr */
+                    function f(array $arr): void {
+                        $a = 1;
+                        /** @var string $a */
+                        foreach ($arr as [$x]) {
+                            echo $x;
+                        }
+                        echo $a;
+                    }',
+            ],
+            'destructuringVarCommentOfOtherVariableIsNotUnnecessary' => [
+                'code' => '<?php
+                    /** @param array{int} $arr */
+                    function f(array $arr): void {
+                        $a = 1;
+                        /** @var string $a */
+                        [$x] = $arr;
+                        echo $x, $a;
+                    }',
+            ],
+            'foreachVarCommentOfLoopVariableIsNotComparedWithItsPreviousType' => [
+                'code' => '<?php
+                    /** @param list<int> $ints */
+                    function f(array $ints, string $v): void {
+                        echo $v;
+                        /** @var string $v */
+                        foreach ($ints as $v) {
+                            echo $v;
+                        }
+                    }',
+            ],
+            'varCommentOfOtherMixedTemplateVariableIsNotUnnecessary' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Foo {
+                        /** @param T $value */
+                        public function f($value): void {
+                            /** @var T $value */
+                            $x = 1;
+                            echo $x;
+                            echo json_encode($value);
+                        }
+                    }',
             ],
             'propertyWithNonAsciiName' => [
                 'code' => '<?php
@@ -1102,8 +2310,7 @@ final class AnnotationTest extends TestCase
                     interface Container {}
 
                     /**
-                     * @template T
-                     * @implements Container<T>
+                     * @implements Container<int>
                      */
                     final class SomeContainer implements Container {}
 
@@ -1127,7 +2334,7 @@ final class AnnotationTest extends TestCase
                      * @var string $foo
                      */
 
-                    use StdClass;
+                    use stdClass;
 
                     echo strlen($foo);',
             ],
@@ -1138,7 +2345,7 @@ final class AnnotationTest extends TestCase
                     /**
                      * @var string $foo
                      */
-                    use StdClass;
+                    use stdClass;
 
                     echo strlen($foo);',
             ],
@@ -1621,6 +2828,207 @@ final class AnnotationTest extends TestCase
                     foo(...["hello", "goodbye"]);
                     bar(...["hello", "goodbye"]);',
             ],
+            'variadicArrayAnnotationThatAcceptsStringKeys' => [
+                'code' => '<?php
+                    /** @param array<string> $s */
+                    function values(string ...$s): void {
+                        echo implode(",", $s);
+                    }
+                    /** @param array<int|string, string> $s */
+                    function intOrStringKeys(string ...$s): void {
+                        echo implode(",", $s);
+                    }
+                    /** @param array<string, string> $s */
+                    function stringKeys(string ...$s): void {
+                        echo implode(",", $s);
+                    }
+                    /** @param list<string> ...$s */
+                    function listItems(array ...$s): void {
+                        echo count($s);
+                    }
+                    /** @method void lists(list<string> ...$s) */
+                    interface WithMagicMethod {}
+                    /**
+                     * @param list<string> $s
+                     * @psalm-param array<string> $s
+                     */
+                    function replacedList(string ...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicListAnnotationWithoutNamedArguments' => [
+                'code' => '<?php
+                    /**
+                     * @no-named-arguments
+                     * @param list<string> $s
+                     * @return list<string>
+                     */
+                    function strings(string ...$s): array {
+                        return $s;
+                    }
+
+                    /** @no-named-arguments */
+                    final class A {
+                        /**
+                         * @param array<int, string> $s
+                         * @return list<string>
+                         */
+                        public function strings(string ...$s): array {
+                            return $s;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicListAnnotationBeforeNamedArguments' => [
+                'code' => '<?php
+                    /** @param list<string> $s */
+                    function strings(string ...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'variadicAnnotationWithAnArrayAndAnotherType' => [
+                'code' => '<?php
+                    final class Type {}
+
+                    /** @param Type|Type[] $types */
+                    function wrap(...$types): void {
+                        foreach ($types as $type) {
+                            /** @psalm-check-type-exact $type = Type|array<Type> */;
+                            echo is_array($type) ? "a" : "b";
+                        }
+                    }
+
+                    /** @param string|int[] $values */
+                    function untyped(...$values): int {
+                        return count($values);
+                    }
+
+                    /** @param string|int[] $values */
+                    function typed(string|int ...$values): int {
+                        return count($values);
+                    }
+
+                    /** @param Type|Type[] $types */
+                    function native_array(Type|array ...$types): int {
+                        /** @psalm-check-type-exact $types = array<array-key, Type|array<Type>> */;
+                        return count($types);
+                    }
+
+                    /** @param Type|Type[] $types */
+                    function native_iterable(Type|iterable ...$types): int {
+                        /** @psalm-check-type-exact $types = array<array-key, Type|array<Type>> */;
+                        return count($types);
+                    }
+
+                    /** @param Type|Type[] $types */
+                    function native_mixed(mixed ...$types): int {
+                        /** @psalm-check-type-exact $types = array<array-key, Type|array<Type>> */;
+                        return count($types);
+                    }
+
+
+                    wrap(new Type, [new Type, new Type]);
+                    echo untyped("a", [1]) + typed("a", 1);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicAnnotationWithAnArrayOrNull' => [
+                'code' => '<?php
+                    final class Type {}
+
+                    /** @param Type[]|null $types */
+                    function nullable(...$types): int {
+                        /** @psalm-check-type-exact $types = array<array-key, array<Type>|null> */;
+                        return count($types);
+                    }
+
+                    /** @param ?Type[] $types */
+                    function short_nullable(...$types): int {
+                        /** @psalm-check-type-exact $types = array<array-key, array<Type>|null> */;
+                        return count($types);
+                    }
+
+                    /** @param Type[]|null $types */
+                    function native_array(?array ...$types): int {
+                        /** @psalm-check-type-exact $types = array<array-key, array<Type>|null> */;
+                        return count($types);
+                    }
+
+                    /** @param Type[]|null $types */
+                    function native_item(?Type ...$types): int {
+                        /** @psalm-check-type-exact $types = array<array-key, Type|null> */;
+                        return count($types);
+                    }
+
+                    /** @param Type[] $types */
+                    function items(...$types): int {
+                        /** @psalm-check-type-exact $types = array<array-key, Type> */;
+                        return count($types);
+                    }
+
+                    echo nullable([new Type], null)
+                        + short_nullable([new Type], null)
+                        + native_array([new Type], null)
+                        + native_item(new Type, null)
+                        + items(new Type);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicAnnotationWithAnArrayOfClassStringsAndAnotherTypeBindsTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param array-key|class-string<T>[] $values
+                     * @return T
+                     */
+                    function make(int|string ...$values): object {
+                        throw new Exception((string) count($values));
+                    }
+
+                    $exception = make(Exception::class);
+                    echo $exception->getMessage();',
+                'assertions' => [
+                    '$exception===' => 'Exception',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicListAnnotationSuppressed' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $s
+                     * @psalm-suppress MismatchingDocblockParamType
+                     */
+                    function strings(string ...$s): void {
+                        echo implode(",", $s);
+                    }
+
+                    interface I {
+                        /**
+                         * @param list<string> $s
+                         * @psalm-suppress MismatchingDocblockParamType
+                         */
+                        public function strings(string ...$s): void;
+                    }
+                    final class InheritsTheDocblock implements I {
+                        public function strings(string ...$s): void {
+                            echo implode(",", $s);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'spreadOperatorByRefAnnotation' => [
                 'code' => '<?php
                     /**
@@ -1666,6 +3074,45 @@ final class AnnotationTest extends TestCase
                     }
 
                     acceptsLiteral(returnsLiteral());',
+            ],
+            'quotedLiteralKeepsItsSpacesAndCommas' => [
+                'code' => '<?php
+                    /** @return \'a  b\' */
+                    function a(): string {
+                        return "a  b";
+                    }
+
+                    /** @return \'a, }\' */
+                    function b(): string {
+                        return "a, }";
+                    }
+
+                    /** @return "a  b" */
+                    function c(): string {
+                        return "a  b";
+                    }
+
+                    /**
+                     * @return array{
+                     *     \'x  y\': int,
+                     *     "a, }": int,
+                     * }
+                     */
+                    function d(): array {
+                        return ["x  y" => 1, "a, }" => 2];
+                    }
+
+                    $a = a();
+                    $b = b();
+                    $c = c();
+                    $d = d();
+                    echo $a, $b, $c, count($d);',
+                'assertions' => [
+                    '$a===' => "'a  b'",
+                    '$b===' => "'a, }'",
+                    '$c===' => "'a  b'",
+                    '$d===' => "array{'a, }': int, 'x  y': int}",
+                ],
             ],
             'typeAliasBeforeClass' => [
                 'code' => '<?php
@@ -2009,6 +3456,52 @@ final class AnnotationTest extends TestCase
                         $a->bar();
                     }',
             ],
+            'nestedIntersections' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {}
+                    interface C {}
+                    interface D {}
+
+                    /** @return (A&B)&C */
+                    function left(): object {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return (A&B)&(C&D) */
+                    function both(): object {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return ((A&B)&C)&D */
+                    function deep(): object {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return (A&B)&C|D */
+                    function withUnion(): object {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return list<(A&B)&C> */
+                    function inGeneric(): array {
+                        return [];
+                    }
+
+                    $a = left();
+                    $b = both();
+                    $c = deep();
+                    $d = withUnion();
+                    $e = inGeneric();',
+                'assertions' => [
+                    '$a===' => 'A&B&C',
+                    '$b===' => 'A&B&C&D',
+                    '$c===' => 'A&B&C&D',
+                    '$d===' => 'A&B&C|D',
+                    '$e===' => 'list<A&B&C>',
+                ],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
             'allowClosingComma' => [
                 'code' => '<?php
                     /**
@@ -2278,6 +3771,70 @@ final class AnnotationTest extends TestCase
 
                     takesFlags(FileFlag::MODIFIED | FileFlag::NEW);',
             ],
+            'intMaskOfAUnionOfClassWildcards' => [
+                'code' => '<?php
+                    final class Output {
+                        public const OUTPUT_NORMAL = 1;
+                        public const OUTPUT_RAW = 2;
+                        public const VERBOSITY_QUIET = 16;
+                        public const VERBOSITY_DEBUG = 256;
+                        public const NAME = "output";
+
+                        /** @param int-mask-of<self::OUTPUT_*> $options */
+                        public function oneFamily(int $options): void
+                        {
+                            /** @psalm-check-type-exact $options = 0|1|2|3 */
+                            echo $options;
+                        }
+
+                        /** @param int-mask-of<self::OUTPUT_*|self::VERBOSITY_*> $options */
+                        public function twoFamilies(int $options): void
+                        {
+                            /** @psalm-check-type-exact $options = 0|1|2|3|16|17|18|19|256|257|258|259|272|273|274|275 */
+                            echo $options;
+                        }
+
+                        /** @param int-mask-of<self::OUTPUT_NORMAL|self::VERBOSITY_*> $options */
+                        public function aConstantAndAFamily(int $options): void
+                        {
+                            /** @psalm-check-type-exact $options = 0|1|16|17|256|257|272|273 */
+                            echo $options;
+                        }
+                    }
+
+                    function takes(Output $output): void
+                    {
+                        $output->twoFamilies(Output::OUTPUT_RAW | Output::VERBOSITY_DEBUG);
+                        $output->aConstantAndAFamily(Output::OUTPUT_NORMAL | Output::VERBOSITY_QUIET);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intMaskOfAUnionOfGlobalConstantWildcardAndAConstant' => [
+                'code' => '<?php
+                    /** @param int-mask-of<(FILTER_FLAG_*)|FILTER_NULL_ON_FAILURE> $options */
+                    function takes(int $options): void
+                    {
+                        echo $options;
+                    }
+
+                    takes(FILTER_FLAG_ALLOW_OCTAL | FILTER_NULL_ON_FAILURE);
+
+                    const PB_FLAG_A = 1;
+                    const PB_FLAG_B = 2;
+                    const PB_OTHER = 4;
+
+                    /** @param int-mask-of<(PB_FLAG_*)|PB_OTHER> $flags */
+                    function flags(int $flags): void
+                    {
+                        /** @psalm-check-type-exact $flags = 0|1|2|3|4|5|6|7 */
+                        echo $flags;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'intMaskOfWithZero' => [
                 'code' => '<?php
                     class FileFlag {
@@ -2290,6 +3847,74 @@ final class AnnotationTest extends TestCase
                     function takesFlags(int $_flags): void {}
 
                     takesFlags(0);
+                ',
+            ],
+            'intMaskOfInUnionWithLiteralInt' => [
+                'code' => '<?php
+                    final class FileFlag {
+                        public const OPEN = 1;
+                        public const MODIFIED = 2;
+
+                        /** @param int-mask-of<self::*>|-1 $flags */
+                        public static function literalLast(int $flags): void {
+                            echo $flags;
+                        }
+
+                        /** @param -1|int-mask-of<self::*> $flags */
+                        public static function literalFirst(int $flags): void {
+                            echo $flags;
+                        }
+
+                        /** @param int-mask<self::OPEN, self::MODIFIED>|8 $flags */
+                        public static function maskLiteralLast(int $flags): void {
+                            echo $flags;
+                        }
+
+                        /** @param 8|int-mask<self::OPEN, self::MODIFIED> $flags */
+                        public static function maskLiteralFirst(int $flags): void {
+                            echo $flags;
+                        }
+                    }
+
+                    FileFlag::literalLast(-1);
+                    FileFlag::literalLast(FileFlag::OPEN | FileFlag::MODIFIED);
+                    FileFlag::literalFirst(-1);
+                    FileFlag::literalFirst(0);
+                    FileFlag::maskLiteralLast(8);
+                    FileFlag::maskLiteralLast(3);
+                    FileFlag::maskLiteralFirst(8);
+                    FileFlag::maskLiteralFirst(1);
+                ',
+            ],
+            'intMaskOfInUnionWithIntRangeOrString' => [
+                'code' => '<?php
+                    final class FileFlag {
+                        public const OPEN = 1;
+                        public const MODIFIED = 2;
+
+                        /** @param int<10, 20>|int-mask-of<self::*> $flags */
+                        public static function orRange(int $flags): void {
+                            echo $flags;
+                        }
+
+                        /** @param \'all\'|int-mask-of<self::*>|-1 $flags */
+                        public static function orLiterals($flags): void {
+                            echo $flags;
+                        }
+
+                        /** @param int-mask-of<self::*>|int-mask<4, 8> $flags */
+                        public static function twoMasks(int $flags): void {
+                            echo $flags;
+                        }
+                    }
+
+                    FileFlag::orRange(15);
+                    FileFlag::orRange(3);
+                    FileFlag::orLiterals("all");
+                    FileFlag::orLiterals(-1);
+                    FileFlag::orLiterals(3);
+                    FileFlag::twoMasks(12);
+                    FileFlag::twoMasks(3);
                 ',
             ],
             'emptyStringFirst' => [
@@ -2377,6 +4002,33 @@ final class AnnotationTest extends TestCase
                         }
                     }',
                 'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'promotedPropertyStaysNullableWhenItsDocblockLeavesNullOut' => [
+                'code' => '<?php
+                    final class A
+                    {
+                        public function __construct(
+                            /** @var positive-int */
+                            public ?int $a,
+                            /** @var int */
+                            public ?int $b = null,
+                        ) {
+                        }
+                    }
+
+                    $a = new A(null);
+                    $_a = $a->a;
+                    $_b = $a->b;
+
+                    if ($a->b === null) {
+                        echo "null";
+                    }',
+                'assertions' => [
+                    '$_a===' => 'int<1, max>|null',
+                    '$_b===' => 'int|null',
+                ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -2562,6 +4214,267 @@ final class AnnotationTest extends TestCase
                     '$_a' => 'A|null',
                 ],
             ],
+            'spacesInsideATypeKeepItWhole' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class G {}
+
+                    interface R {
+                        /** @return G <int> */
+                        public function r1();
+
+                        /** @return int [] | null */
+                        public function r2();
+                    }
+
+                    /**
+                     * @param int [] $list the list
+                     * @return int[]
+                     */
+                    function f($list) { return $list; }
+
+                    /** @var R $r */
+                    $r = json_decode(\'1\');
+                    $_r1 = $r->r1();
+                    $_r2 = $r->r2();
+                    $_f = f([1]);',
+                'assertions' => [
+                    '$_r1' => 'G<int>',
+                    '$_r2' => 'array<array-key, int>|null',
+                    '$_f' => 'array<array-key, int>',
+                ],
+            ],
+            'repeatedSpacedEmptyBracketsKeepEveryDimension' => [
+                'code' => '<?php
+                    /**
+                     * @property int [] [] $p
+                     * @method m(): int [ ] [ ]
+                     */
+                    abstract class R {
+                        /** @return int [] [] */
+                        abstract public function r();
+
+                        /** @return $this [] [] */
+                        abstract public function t();
+
+                        /** @return mixed */
+                        public function __get(string $name) {
+                            throw new RuntimeException($name);
+                        }
+
+                        /** @return mixed */
+                        public function __call(string $name, array $args) {
+                            throw new RuntimeException($name);
+                        }
+                    }
+
+                    /**
+                     * @param int [] [] $list the list
+                     * @return int[][]
+                     */
+                    function f($list) { return $list; }
+
+                    /**
+                     * @param mixed $x
+                     * @psalm-assert int [] [] $x
+                     */
+                    function assertList($x): void {
+                        if (!is_array($x)) {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @var R $r */
+                    $r = json_decode(\'1\');
+                    $_r = $r->r();
+                    $_t = $r->t();
+                    $_p = $r->p;
+                    $_m = $r->m();
+                    $_f = f([[1]]);
+                    /** @var string [] [] $_v */
+                    $_v = json_decode(\'1\');
+                    $_a = json_decode(\'1\');
+                    assertList($_a);',
+                'assertions' => [
+                    '$_r' => 'array<array-key, array<array-key, int>>',
+                    '$_t' => 'array<array-key, array<array-key, R>>',
+                    '$_p' => 'array<array-key, array<array-key, int>>',
+                    '$_m' => 'array<array-key, array<array-key, int>>',
+                    '$_f' => 'array<array-key, array<array-key, int>>',
+                    '$_v' => 'array<array-key, array<array-key, string>>',
+                    '$_a' => 'array<array-key, array<array-key, int>>',
+                ],
+            ],
+            'descriptionsStartingLikeTypeSyntaxStayDescriptions' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    interface R {
+                        /** @return string <code>$value</code> */
+                        public function r1();
+
+                        /** @return string <https://example.org> */
+                        public function r2();
+
+                        /** @return int [Optional] */
+                        public function r3();
+
+                        /** @return int [optional] the count */
+                        public function r4();
+
+                        /** @return Foo <int> the foo */
+                        public function r5();
+
+                        /** @return string  ::1 on IPv6 loopback */
+                        public function r6();
+                    }
+
+                    /** @var string <code>$value</code> as text */
+                    $_v = json_decode(\'1\');
+
+                    /** @var callable (PHP 8 only): converts the response to a string */
+                    $_c = json_decode(\'1\');
+
+                    /** @var R $r */
+                    $r = json_decode(\'1\');
+                    $_r1 = $r->r1();
+                    $_r2 = $r->r2();
+                    $_r3 = $r->r3();
+                    $_r4 = $r->r4();
+                    $_r5 = $r->r5();
+                    $_r6 = $r->r6();',
+                'assertions' => [
+                    '$_v' => 'string',
+                    '$_c' => 'callable[impure]',
+                    '$_r1' => 'string',
+                    '$_r2' => 'string',
+                    '$_r3' => 'int',
+                    '$_r4' => 'int',
+                    '$_r5' => 'Foo',
+                    '$_r6' => 'string',
+                ],
+            ],
+            'spacesAtTheTopLevelOfATypeKeepItWhole' => [
+                'code' => '<?php
+                    final class Foo {
+                        public const BAR = 1;
+                        public const BAZ = 2;
+                    }
+
+                    interface R {
+                        /** @return ? int */
+                        public function r1();
+
+                        /** @return Foo :: BAR */
+                        public function r2();
+
+                        /** @return Foo:: * */
+                        public function r3();
+
+                        /** @return callable (int): void */
+                        public function r4();
+
+                        /** @return Closure ( int ) :  string the callback */
+                        public function r5();
+
+                        /** @return callable (see the docs) */
+                        public function r6();
+                    }
+
+                    /**
+                     * @param ? string $s
+                     * @param callable (int $a, string ...$b): void $cb
+                     * @return list{?string, callable(int, string...): void}
+                     */
+                    function f($s, $cb) { return [$s, $cb]; }
+
+                    /** @var R $r */
+                    $r = json_decode(\'1\');
+                    $_r1 = $r->r1();
+                    $_r2 = $r->r2();
+                    $_r3 = $r->r3();
+                    $_r4 = $r->r4();
+                    $_r5 = $r->r5();
+                    $_r6 = $r->r6();
+                    $_f = f(null, function (int $a, string ...$b): void {
+                        echo $a, implode(\'\', $b);
+                    });',
+                'assertions' => [
+                    '$_r1' => 'int|null',
+                    '$_r2' => 'int',
+                    '$_r3' => 'int',
+                    '$_r4' => 'callable[impure](int):void',
+                    '$_r5' => 'Closure[impure](int):string',
+                    '$_r6' => 'callable[impure]',
+                    '$_f' => 'list{null|string, callable[impure](int, string...):void}',
+                ],
+            ],
+            'htmlTagEndingTheLineOfATypeStartsTheDescription' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class G {}
+
+                    final class Char {
+                        /**
+                         * @var int <p>
+                         * The code point.
+                         * </p>
+                         */
+                        public $code = 1;
+                    }
+
+                    interface R {
+                        /**
+                         * @return int <p>
+                         * The code point.
+                         * </p>
+                         */
+                        public function r1();
+
+                        /**
+                         * @return Char <p>
+                         * A copy.
+                         * </p>
+                         */
+                        public function r2();
+
+                        /**
+                         * @return bool <P>
+                         * Whether it is a letter.</P>
+                         */
+                        public function r3();
+
+                        /**
+                         * @return int|null <p>
+                         * The digit, <p>if any</p>.
+                         * </p>
+                         */
+                        public function r4();
+
+                        /**
+                         * @return G <int>
+                         * the <b>generic</b> type
+                         */
+                        public function r5();
+                    }
+
+                    /** @var R $r */
+                    $r = json_decode(\'1\');
+                    $_r1 = $r->r1();
+                    $_r2 = $r->r2();
+                    $_r3 = $r->r3();
+                    $_r4 = $r->r4();
+                    $_r5 = $r->r5();
+                    $_code = $_r2->code;',
+                'assertions' => [
+                    '$_r1' => 'int',
+                    '$_r2' => 'Char',
+                    '$_r3' => 'bool',
+                    '$_r4' => 'int|null',
+                    '$_r5' => 'G<int>',
+                    '$_code' => 'int',
+                ],
+            ],
             'thisUnionWithSpacesAroundPipe' => [
                 'code' => '<?php
                     class T {
@@ -2583,6 +4496,53 @@ final class AnnotationTest extends TestCase
                     '$_b' => 'T|null',
                     '$_c' => 'T|null',
                 ],
+            ],
+            'thisArrayIsAnArrayOfStatic' => [
+                'code' => '<?php
+                    /**
+                     * @property $this[] $magic_items
+                     * @method $this[] magicCopies()
+                     */
+                    class A {
+                        /** @var $this[] */
+                        public array $items = [];
+
+                        public function __get(string $name): mixed { return null; }
+
+                        public function __call(string $name, array $args): mixed { return null; }
+
+                        /** @return $this[] */
+                        public function copies(): array { return [clone $this]; }
+
+                        /** @return $this [] | null */
+                        public function maybeCopies(): ?array { return null; }
+
+                        /** @return $this[][] */
+                        public function nestedCopies(): array { return [[clone $this]]; }
+
+                        /** @param $this[] $others */
+                        public function first(array $others): ?A { return $others[0] ?? null; }
+                    }
+
+                    final class B extends A {}
+
+                    $b = new B();
+                    $_copies = $b->copies();
+                    $_maybe_copies = $b->maybeCopies();
+                    $_nested_copies = $b->nestedCopies();
+                    $_items = $b->items;
+                    $_magic_items = $b->magic_items;
+                    $_magic_copies = $b->magicCopies();',
+                'assertions' => [
+                    '$_copies===' => 'array<array-key, B>',
+                    '$_maybe_copies===' => 'array<array-key, B>|null',
+                    '$_nested_copies===' => 'array<array-key, array<array-key, B>>',
+                    '$_items===' => 'array<array-key, B>',
+                    '$_magic_items===' => 'array<array-key, B&static>',
+                    '$_magic_copies===' => 'array<array-key, B>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'typesContinuedOnTheNextLine' => [
                 'code' => '<?php
@@ -2650,6 +4610,24 @@ final class AnnotationTest extends TestCase
                     '$_r' => 'A|null',
                     '$_p' => 'A|null',
                     '$_f' => 'A|null',
+                ],
+            ],
+            'unquotedDollarShapeKeyIsAStringKey' => [
+                'code' => '<?php
+                    /** @return array<array{image: array{$type: string}}> */
+                    function f() { return [["image" => ["\$type" => "x"]]]; }
+
+                    /**
+                     * @param int $a
+                     * @return array{$a: int}
+                     */
+                    function g($a) { return ["\$a" => $a]; }
+
+                    $_f = f();
+                    $_g = g(1);',
+                'assertions' => [
+                    '$_f===' => 'array<array-key, array{image: array{\'$type\': string}}>',
+                    '$_g===' => 'array{\'$a\': int}',
                 ],
             ],
             'phpstanParamWithStarProjectionNextToPsalmParam' => [
@@ -2838,6 +4816,44 @@ final class AnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'nonEmptyMixedParamDoesNotTakeNull' => [
+                'code' => '<?php
+                    /** @param non-empty-mixed $x */
+                    function nem($x): void {
+                        echo json_encode($x);
+                    }
+
+                    nem(null);',
+                'error_message' => 'NullArgument',
+            ],
+            'nonEmptyMixedParamDoesNotTakeFalse' => [
+                'code' => '<?php
+                    /** @param non-empty-mixed $x */
+                    function nem($x): void {
+                        echo json_encode($x);
+                    }
+
+                    nem(false);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'nonEmptyMixedParamMayNotTakeZeroOrAnEmptyArray' => [
+                'code' => '<?php
+                    /** @param non-empty-mixed $x */
+                    function nem($x): void {
+                        echo json_encode($x);
+                    }
+
+                    nem([]);',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'nonEmptyMixedReturnDoesNotTakeNull' => [
+                'code' => '<?php
+                    /** @return non-empty-mixed */
+                    function r() {
+                        return null;
+                    }',
+                'error_message' => 'NullableReturnStatement',
+            ],
             'invalidArrayKeyTypeIsShownWhole' => [
                 'code' => '<?php
                     /**
@@ -2865,6 +4881,105 @@ final class AnnotationTest extends TestCase
                     function dupVariadic(int ...$a): void {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:6:21 - Found duplicated @param or prefixed @param tag in docblock for dupVariadic',
+            ],
+            'methodParameterWithAnUnclosedGenericIsUnterminated' => [
+                'code' => '<?php
+                    /**
+                     * @method void bad(int|array<int $x)
+                     */
+                    final class M {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:5:33 - bad(int|array<int $x) is not a valid method: Unterminated bracket',
+            ],
+            'methodParameterWithATrailingCommaInAnEncapsulatedGenericIsUnterminated' => [
+                'code' => '<?php
+                    /**
+                     * @method void bad((int|array<int,) $x)
+                     */
+                    final class M {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:5:33 - bad((int|array<int,) $x) is not a valid method: Unterminated bracket',
+            ],
+            'methodParameterWithATrailingCommaInACallableGenericIsUnterminated' => [
+                'code' => '<?php
+                    /**
+                     * @method void bad(callable(array<int,):void $cb)
+                     */
+                    final class M {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:5:33 - bad(callable(array<int,):void $cb) is not a valid method: Unterminated bracket',
+            ],
+            'unparsableMethodParamTypeIsReportedWithTheExceptionMessageOnly' => [
+                'code' => '<?php
+                    /** @method void edge1(int<5, 3> $x) */
+                    final class E1 {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:33 - Badly-formatted @method string edge1(int<5,3> $x) - Min bound can\'t be greater than max bound, int<5, 3> given in docblock for E1',
+            ],
+            'returnTypeEndingInACommaInsideABracketIsUnterminated' => [
+                'code' => '<?php
+                    /** @return array<int, string, */
+                    function unterminated(): array {
+                        return [];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:21 - Unterminated bracket in docblock for unterminated',
+            ],
+            'returnTypeUnionWithAnUnterminatedBracketIsInvalid' => [
+                'code' => '<?php
+                    /** @return int|array<int */
+                    function unterminated(): int|array {
+                        return 1;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:21 - Unterminated bracket in docblock for unterminated',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'returnTypeNullableWithAnUnterminatedBracketIsInvalid' => [
+                'code' => '<?php
+                    /** @return ?array{a: int */
+                    function unterminated(): ?array {
+                        return null;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:21 - Unterminated bracket in docblock for unterminated',
+            ],
+            'extendsTypeEndingInACommaInsideABracketIsUnterminated' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Base {}
+                    /** @extends Base<int, */
+                    final class Child extends Base {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:5:21 - Unterminated bracket in docblock for Child',
+            ],
+            'useTypeEndingInACommaInsideABracketIsUnterminated' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Tr {}
+                    final class User {
+                        /** @use Tr<int, */
+                        use Tr;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:6:25 - Unterminated bracket in docblock for User',
+            ],
+            'varTypeEndingInACommaInsideABracketIsUnterminated' => [
+                'code' => '<?php
+                    class A {
+                        /** @var array{a: int, */
+                        public $v = [];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:25 - array{a: int, is not a valid type',
+            ],
+            'paramTypeEndingInACommaInsideABracketIsUnterminated' => [
+                'code' => '<?php
+                    /** @param array{a: int, $x */
+                    function unterminated(array $x): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:21',
             ],
             'suppressDocblockInFrontOfAnArgumentDoesNotCoverTheNextArgumentCheck' => [
                 'code' => <<<'PHP'
@@ -3035,6 +5150,71 @@ final class AnnotationTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'intMaskOfInUnionWithLiteralIntStillChecksTheArgument' => [
+                'code' => '<?php
+                    final class FileFlag {
+                        public const OPEN = 1;
+                        public const MODIFIED = 2;
+
+                        /** @param int-mask-of<self::*>|-1 $flags */
+                        public static function a(int $flags): void {
+                            echo $flags;
+                        }
+                    }
+
+                    FileFlag::a(-2);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'intMaskOfAUnionOfClassWildcardsStillChecksTheArgument' => [
+                'code' => '<?php
+                    final class Output {
+                        public const OUTPUT_NORMAL = 1;
+                        public const VERBOSITY_QUIET = 16;
+                    }
+
+                    /** @param int-mask-of<Output::OUTPUT_*|Output::VERBOSITY_*> $options */
+                    function takes(int $options): void {
+                        echo $options;
+                    }
+
+                    takes(2);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:27 - '
+                    . 'Argument 1 of takes expects 0|1|16|17, but 2 provided',
+            ],
+            'intMaskOfAUnionOfAWildcardAndANonConstantIsStillRejected' => [
+                'code' => '<?php
+                    final class Output {
+                        public const OUTPUT_NORMAL = 1;
+                    }
+
+                    /** @param int-mask-of<Output::OUTPUT_*|string> $options */
+                    function takes(int $options): void {
+                        echo $options;
+                    }',
+                'error_message' => 'InvalidDocblock',
+            ],
+            'intMaskOfAUnionOfAGlobalConstantWildcardThatMatchesNothingIsReported' => [
+                'code' => '<?php
+                    const PB_FOUR = 4;
+
+                    /** @param int-mask-of<(NOPE_*)|PB_FOUR> $options */
+                    function takes(int $options): void {
+                        echo $options;
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+            ],
+            'intMaskOfAUnionOfAGlobalConstantWildcardThatMatchesOnlyStringsIsReported' => [
+                'code' => '<?php
+                    const PB_STR_ONE = "a";
+                    const PB_STR_TWO = "b";
+                    const PB_FOUR = 4;
+
+                    /** @param int-mask-of<(PB_STR_*)|PB_FOUR> $options */
+                    function takes(int $options): void {
+                        echo $options;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32',
+            ],
             'intMaskOfClassWildcardMatchingAStringConstantStillChecksTheArgument' => [
                 'code' => '<?php
                     final class FileFlag {
@@ -3075,6 +5255,146 @@ final class AnnotationTest extends TestCase
                     }',
                 'error_message' => 'InvalidDocblock',
             ],
+            'shapeKeyOfANonLiteralConstant' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Field {
+                        public const RATIO = 1.5;
+                    }
+
+                    /** @param array{Field::RATIO: int} $a */
+                    function read(array $a): void {
+                        echo $a[0];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - '
+                    . 'Class constant App\\Field::RATIO must be a single int or string literal to be a shape key',
+            ],
+            'shapeKeyOfSelfConstantInATraitPropertyIsCheckedForEachClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    trait HasRow {
+                        /** @var array{self::KEY: int} */
+                        public array $row = ["k" => 1];
+                    }
+
+                    final class Good {
+                        use HasRow;
+
+                        public const KEY = "k";
+                    }
+
+                    final class Bad {
+                        use HasRow;
+
+                        public const KEY = 1.5;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34 - '
+                    . 'Class constant App\\Bad::KEY must be a single int or string literal to be a shape key',
+            ],
+            'shapeKeysGivenTwiceBySelfConstantAndALiteral' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Field {
+                        public const ID = "id";
+
+                        /** @param array{self::ID: int, id: string} $a */
+                        public function read(array $a): void {
+                            echo $a["id"];
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - '
+                    . 'Duplicate key id detected',
+            ],
+            'shapeKeyOfAClassConstantInAListShape' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Field {
+                        public const FIRST = 0;
+                    }
+
+                    /** @param list{Field::FIRST: int} $a */
+                    function read(array $a): void {
+                        echo $a[0];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - '
+                    . 'A list shape cannot describe a non-list',
+            ],
+            'shapeKeyOfAClassConstantWildcard' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Field {
+                        public const ID = "id";
+                    }
+
+                    /** @param array{Field::*: int} $a */
+                    function read(array $a): void {
+                        echo $a["id"];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - '
+                    . 'Invalid array shape key App\\Field::*, a class constant key must name a single constant',
+            ],
+            'shapeKeyConstantDoesNotMatchTheReturnedArray' => [
+                'code' => '<?php
+                    namespace App;
+
+                    final class Field {
+                        public const ID = "id";
+                    }
+
+                    /** @return array{Field::ID: int} */
+                    function make(): array {
+                        return ["id" => "x"];
+                    }',
+                'error_message' => 'declared return type \'array{id: int}\' for App\\make',
+            ],
+            'doubledSeparatorInANumberLiteral' => [
+                'code' => '<?php
+                    /** @return 1__000 */
+                    function returnsNumber(): int {
+                        return 1000;
+                    }',
+                'error_message' => "Invalid type '1__000' in docblock for returnsNumber",
+            ],
+            'hexadecimalLiteralOutOfTheIntRange' => [
+                'code' => '<?php
+                    /** @return 0x8000000000000000 */
+                    function returnsNumber(): float {
+                        return 1.0;
+                    }',
+                'error_message' => "Invalid type '0x8000000000000000' in docblock for returnsNumber",
+            ],
+            'unrecognisedPsalmAnnotationOnTraitUse' => [
+                'code' => '<?php
+                    trait T {}
+
+                    class A {
+                        /** @psalm-foo */
+                        use T;
+                    }',
+                'error_message' => 'InvalidDocblock',
+            ],
+            'unrecognisedPsalmAnnotationOnGlobalConst' => [
+                'code' => '<?php
+                    /** @psalm-foo */
+                    const X = 1;',
+                'error_message' => 'InvalidDocblock',
+            ],
+            'unrecognisedPsalmAnnotationOnDeprecatedNamespacedConst' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    /**
+                     * @deprecated
+                     * @psalm-foo
+                     */
+                    const X = 1;',
+                'error_message' => 'InvalidDocblock',
+            ],
             'intMaskOfAPartiallyQualifiedConstantDoesNotFallBackToTheGlobalOne' => [
                 'code' => '<?php
                     namespace Foo;
@@ -3111,6 +5431,95 @@ final class AnnotationTest extends TestCase
                     }',
                 'error_message' => 'UndefinedConstant',
             ],
+            'undefinedConstantInIntMaskOfAClassTemplateBound' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    /** @template T of int-mask<NOT_A_CONSTANT> */
+                    final class Box {}',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:',
+            ],
+            'undefinedConstantInIntMaskOfAFunctionTemplateBound' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    /** @template T of int-mask<NOT_A_CONSTANT> */
+                    function f(): void {}',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:',
+            ],
+            'undefinedConstantInIntMaskOfAnAssertion' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    /** @psalm-assert int-mask<NOT_A_CONSTANT> $x */
+                    function check(int $x): void {
+                        echo $x;
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:',
+            ],
+            'undefinedConstantInIntMaskOfAFunctionParamOut' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    /** @param-out int-mask<NOT_A_CONSTANT> $x */
+                    function fill(?int &$x): void {
+                        $x = 0;
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:',
+                'error_levels' => ['ReferenceConstraintViolation'],
+            ],
+            'undefinedConstantInIntMaskOfAMethodParamOut' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    interface Filler {
+                        /** @param-out int-mask<NOT_A_CONSTANT> $x */
+                        public function fill(?int &$x): void;
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:',
+            ],
+            'undefinedConstantInIntMaskOfAnInterfaceProperty' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    interface HasFlags {
+                        /** @var int-mask<NOT_A_CONSTANT> */
+                        public int $flags { get; }
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'undefinedConstantBesideDefinedOnesInIntMaskOfATemplateBound' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    const FLAG = 1;
+
+                    /** @template T of int-mask<FLAG, E_ERROR, NOT_A_CONSTANT> */
+                    final class Box {}',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:',
+            ],
+            'undefinedConstantInNestedIntMaskOfAParamOut' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    interface Filler {
+                        /** @param-out list<string|int-mask<1, NOT_A_CONSTANT>>|null $x */
+                        public function fill(?array &$x): void;
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:',
+            ],
+            'nonIntegerConstantInIntMaskOfATemplateBound' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    const NAME = "a";
+
+                    /** @template T of int-mask<NAME> */
+                    final class Box {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:',
+            ],
             'removedSelfAccessingCallableWithParamsIsInvalid' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3142,6 +5551,24 @@ final class AnnotationTest extends TestCase
                     function f(callable $f): void {}
                     PHP,
                 'error_message' => 'InvalidDocblock',
+            ],
+            'unrecognisedPsalmTagOnMethod' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @psalm-foo */
+                        public function m(): void {}
+                    }
+                    PHP,
+                'error_message' => 'Unrecognised annotation @psalm-foo',
+            ],
+            'unrecognisedPsalmTagOnStatement' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @psalm-foo */
+                    echo "a";
+                    PHP,
+                'error_message' => 'Unrecognised annotation @psalm-foo',
             ],
             'psalmVarWithTooManyTemplateParamsOnProperty' => [
                 'code' => '<?php
@@ -3225,6 +5652,64 @@ final class AnnotationTest extends TestCase
                     function f(): void {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21 - Badly-formatted @global in docblock for f',
             ],
+            'argumentOfACapitalizedScalarNameIsChecked' => [
+                'code' => '<?php
+                    /** @param Integer $a */
+                    function f($a): void {
+                        echo $a;
+                    }
+
+                    f("x");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:23 - Argument 1 of f expects int, but \'x\' provided',
+            ],
+            'fullyQualifiedCapitalizedScalarNameIsAClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /** @param \Boolean $b */
+                    function f($b): void {}',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Docblock-defined class, interface or enum named Boolean does not exist',
+            ],
+            'importedCapitalizedScalarNameIsAClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    use Foo\Integer;
+
+                    /** @param Integer $a */
+                    function f($a): void {}',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32 - Docblock-defined class, interface or enum named Foo\Integer does not exist',
+            ],
+            'capitalizedScalarNameOfAnImportedConstantIsTheConstant' => [
+                'code' => '<?php
+                    namespace Foo {
+                        const Integer = "x";
+                    }
+
+                    namespace App {
+                        use const Foo\Integer;
+
+                        /** @param Integer $a */
+                        function f($a): int {
+                            return $a;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36',
+            ],
+            'capitalizedIntKeyNameOfAnImportedConstantIsTheConstant' => [
+                'code' => '<?php
+                    namespace Foo {
+                        const Integer = "x";
+                    }
+
+                    namespace App {
+                        use const Foo\Integer;
+
+                        /** @param array<Integer, bool> $a */
+                        function f(array $a): void {}
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:36 - Invalid array key type App\Integer',
+            ],
             'globalDocblockUndefinedClass' => [
                 'code' => '<?php
                     /**
@@ -3281,6 +5766,48 @@ final class AnnotationTest extends TestCase
                         }
                     }',
                 'error_message' => 'MissingDocblockType',
+            ],
+            'variableArrayReturnIsAMisplacedVariable' => [
+                'code' => '<?php
+                    class C {
+                        /** @return $thisItems[] */
+                        public function items(): array {
+                            return [];
+                        }
+                    }',
+                'error_message' => 'MissingDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - Misplaced variable',
+            ],
+            'thisConstantReturnIsInvalid' => [
+                'code' => '<?php
+                    class C {
+                        public const BAR = 1;
+
+                        /** @return $this::BAR */
+                        public function bar(): int {
+                            return static::BAR;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Use static::BAR instead of $this::BAR',
+            ],
+            'thisConstantInAListIsInvalid' => [
+                'code' => '<?php
+                    class C {
+                        public const BAR = 1;
+
+                        /** @return list<$this::BAR> */
+                        public function bars(): array {
+                            return [static::BAR];
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Use static::BAR instead of $this::BAR',
+            ],
+            'thisClassInAListIsInvalid' => [
+                'code' => '<?php
+                    class C {
+                        /** @var list<$this::class> */
+                        public array $classes = [];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - list<$this::class> is not a valid type (Use static::class instead of $this::class',
             ],
             'invalidArrayKeyType' => [
                 'code' => '<?php
@@ -3396,6 +5923,16 @@ final class AnnotationTest extends TestCase
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21 - Badly-formatted @param',
             ],
+            'returnInBraces' => [
+                'code' => '<?php
+                    /**
+                     * @return {array}
+                     */
+                    function fooBar(): array {
+                        return [];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21 - Badly-formatted @return',
+            ],
             'invalidSlashWithString' => [
                 'code' => '<?php
                     /**
@@ -3482,6 +6019,38 @@ final class AnnotationTest extends TestCase
                         $myVar->otherMethod();
                     }',
                 'error_message' => 'MissingDocblockType',
+            ],
+            'foreachVarCommentOfOtherVariableIsUnnecessary' => [
+                'code' => '<?php
+                    function f(string $a): void {
+                        /** @var string $a */
+                        foreach ([1] as $_) {
+                            echo $a;
+                        }
+                    }',
+                'error_message' => 'UnnecessaryVarAnnotation',
+            ],
+            'foreachInvalidVarCommentIsReportedWhenTheLoopIsNotAnalyzed' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = 1;
+                        /**
+                         * @var array< $a
+                         * @psalm-suppress NullIterator
+                         */
+                        foreach (null as $_) {}
+                        echo $a;
+                    }',
+                'error_message' => 'InvalidDocblock',
+            ],
+            'foreachVarCommentOfOtherVariableIsADocblockType' => [
+                'code' => '<?php
+                    function f(): void {
+                        $x = rand(0, 1) ? "a" : 1;
+                        /** @var string $x */
+                        foreach ($x === null ? [] : [1] as $_) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'dontOverrideSameType' => [
                 'code' => '<?php
@@ -3671,6 +6240,15 @@ final class AnnotationTest extends TestCase
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21'
                     . ' - Template T missing as type',
             ],
+            'noCrashOnMismatchedBracketsInFunctionTemplateAsType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int}
+                     */
+                    function foo() : void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:21'
+                    . ' - Template T has invalid as type - Invalid string array<int',
+            ],
             'returnTypeNewLineIsIgnored' => [
                 'code' => '<?php
                     /**
@@ -3707,6 +6285,18 @@ final class AnnotationTest extends TestCase
                      * @psalm-type Foo = array{a:}
                      */',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'docblockUnionWithoutRightSide' => [
+                'code' => '<?php
+                    /** @return int| */
+                    function f() {}',
+                'error_message' => 'Missing type after | in docblock for f',
+            ],
+            'docblockTrailingNamespaceSeparator' => [
+                'code' => '<?php
+                    /** @return Foo\\ */
+                    function f() {}',
+                'error_message' => 'Invalid type \'Foo\\\' in docblock for f',
             ],
             'mismatchingDocblockParamName' => [
                 'code' => '<?php
@@ -3770,6 +6360,93 @@ final class AnnotationTest extends TestCase
                     foo(...[5]);',
                 'error_message' => 'InvalidScalarArgument',
             ],
+            'variadicListAnnotationWithNamedArguments' => [
+                'code' => '<?php
+                    /** @param list<string> $s */
+                    function strings(string ...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'error_message' => 'MismatchingDocblockParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - Parameter $s has wrong type \'list<string>\', should be \'array<array-key, string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicIntKeysAnnotationWithNamedArguments' => [
+                'code' => '<?php
+                    /** @param array<int, string> $s */
+                    function strings(string ...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'error_message' => 'MismatchingDocblockParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - Parameter $s has wrong type \'array<int, string>\', should be \'array<array-key, string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicShapeAnnotationWithNamedArguments' => [
+                'code' => '<?php
+                    /** @param array{0: int, 1?: string} $s */
+                    function strings(int|string ...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'error_message' => 'MismatchingDocblockParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - Parameter $s has wrong type \'array{0: int, 1?: string}\', should be \'array<array-key, int|string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicListAnnotationReplacingAnother' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string> $s
+                     * @psalm-param list<string> $s
+                     */
+                    function strings(string ...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'error_message' => 'MismatchingDocblockParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:37',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'itemGivenToAVariadicAnnotatedWithAnArrayOrNull' => [
+                'code' => '<?php
+                    final class Type {}
+
+                    /** @param Type[]|null $types */
+                    function nullable(...$types): int {
+                        return count($types);
+                    }
+
+                    echo nullable(new Type);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'variadicAnnotationWithAnArrayOrNullOfANativeTypeWithoutNull' => [
+                'code' => '<?php
+                    /** @param string[]|null $names */
+                    function join_names(string ...$names): string {
+                        return implode(",", $names);
+                    }',
+                'error_message' => 'MismatchingDocblockParamType',
+            ],
+            'variadicListAnnotationWithoutNativeType' => [
+                'code' => '<?php
+                    /** @param list<string> $s */
+                    function strings(...$s): void {
+                        echo implode(",", $s);
+                    }',
+                'error_message' => 'MismatchingDocblockParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32'
+                    . ' - Parameter $s has wrong type \'list<string>\', should be \'array<array-key, string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variadicListAnnotationOfAnInterfaceMethod' => [
+                'code' => '<?php
+                    interface I {
+                        /** @param list<string> $s */
+                        public function strings(string ...$s): void;
+                    }',
+                'error_message' => 'MismatchingDocblockParamType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'spreadOperatorByRefAnnotationBadCall1' => [
                 'code' => '<?php
                     /**
@@ -3818,7 +6495,7 @@ final class AnnotationTest extends TestCase
                      * @param    *   $reference
                      */
                     function f($reference) {}',
-                'error_message' => 'MissingDocblockType',
+                'error_message' => 'Invalid type \'*\' in docblock for f',
             ],
             'canNeverReturnDeclaredType' => [
                 'code' => '<?php
@@ -3942,6 +6619,76 @@ final class AnnotationTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'promotedPropertyDocblockTypeRepeatingItsNativeType' => [
+                'code' => '<?php
+                    final class A
+                    {
+                        public function __construct(
+                            /** @var int */
+                            public int $a,
+                        ) {
+                        }
+                    }
+
+                    function isInt(A $a): bool {
+                        return is_int($a->a);
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'listOfAPromotedNativeArrayPropertyIsFromItsDocblock' => [
+                'code' => '<?php
+                    final class A
+                    {
+                        public function __construct(
+                            /** @var list<int> */
+                            public array $l,
+                        ) {
+                        }
+                    }
+
+                    function requireList(A $a): void {
+                        if (!array_is_list($a->l)) {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'listOfADeclaredNativeArrayPropertyIsFromItsDocblock' => [
+                'code' => '<?php
+                    final class A
+                    {
+                        /** @var list<int> */
+                        public array $l = [];
+                    }
+
+                    function requireList(A $a): void {
+                        if (!array_is_list($a->l)) {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'listOfANativeArrayReturnIsFromItsDocblock' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function getList(): array {
+                        return [1];
+                    }
+
+                    $list = getList();
+                    if (!array_is_list($list)) {
+                        throw new Exception();
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'promotedPropertyDuplicateDoc' => [
                 'code' => '<?php
                     final class UserRole
@@ -4013,7 +6760,7 @@ final class AnnotationTest extends TestCase
                     function f(int $x): void {
                         echo $x;
                     }',
-                'error_message' => 'Invalid @psalm-assert union type: Type is empty',
+                'error_message' => 'Invalid @psalm-assert union type: Invalid type',
             ],
             'assertionWithOnlyANegationInPlaceOfTheType' => [
                 'code' => '<?php
@@ -4082,6 +6829,37 @@ final class AnnotationTest extends TestCase
                         public static function set($key): void {}
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36 - Untemplated key-of param int should be an array',
+            ],
+            'keyOfImportedTypeAliasOfMixedIsInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type ANY=mixed
+                     */
+                    class Foo {}
+
+                    /**
+                     * @psalm-import-type ANY from Foo
+                     */
+                    class Bar {
+                        /** @param key-of<ANY> $key */
+                        public static function set($key): void {}
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36 - Untemplated key-of param mixed should be an array',
+            ],
+            'keyOfTypeAliasOfMixedImportedFromAClassThatImportsItIsInvalid' => [
+                'code' => '<?php
+                    /** @psalm-type ANY=mixed */
+                    class Foo {}
+
+                    /** @psalm-import-type ANY from Foo */
+                    class Importing {}
+
+                    /** @psalm-import-type ANY from Importing */
+                    class Bar {
+                        /** @param key-of<ANY> $key */
+                        public static function set($key): void {}
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - Untemplated key-of param mixed should be an array',
             ],
             'valueOfImportedTypeAliasOfANonArrayIsInvalid' => [
                 'code' => '<?php

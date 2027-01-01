@@ -89,7 +89,7 @@ final class DumpWriter
             : self::write(
                 $path,
                 [
-                    'schema' => 1,
+                    'schema' => 2,
                     'env' => self::env($project_analyzer),
                     'counts' => $counts,
                 ] + $measurements,
@@ -188,6 +188,19 @@ final class DumpWriter
             $measurements['parser']['parses'],
             $measurements['parser']['cache_hits'],
         );
+
+        if ($measurements['caps'] !== []) {
+            $out .= "\n" . 'Caps hit (analyses cut short to bound their cost)' . "\n";
+        }
+
+        foreach ($measurements['caps'] as $cap) {
+            $out .= sprintf(
+                "  %9d  %s%s\n",
+                $cap['count'],
+                $cap['name'],
+                $cap['places'] === [] ? '' : ', most in ' . $cap['places'][0]['path'],
+            );
+        }
 
         $analysis_us = 0;
         foreach ($measurements['files'] as $file) {
@@ -358,6 +371,7 @@ final class DumpWriter
                 ? hash_file('sha256', $config->source_filename)
                 : null,
             'pid' => (int) getmypid(),
+            'start_unix_ns' => Collector::startUnixNs(),
             'restarted' => XdebugHandler::getRestartSettings() !== null,
             'options' => Collector::optionNames(),
         ];

@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call\Method;
 
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Union;
 
 /**
@@ -17,11 +18,24 @@ final class AtomicMethodCallAnalysisResult
 
     public bool $returns_by_ref = false;
 
-    public bool $has_mock = false;
+    /**
+     * Whether a method of a receiver of the call returns by value: the call returns a reference only if none does
+     */
+    public bool $returns_by_value = false;
+
+    /** Whether a receiver is of a class that is missing, which is reported */
+    public bool $has_missing_class = false;
 
     public bool $has_valid_method_call_type = false;
 
     public bool $has_mixed_method_call = false;
+
+    /**
+     * Whether a call that found no method analysed the arguments: they are evaluated once
+     */
+    public bool $arguments_analyzed = false;
+
+    public bool $arguments_analysis_failed = false;
 
     /**
      * @var array<string>
@@ -65,13 +79,6 @@ final class AtomicMethodCallAnalysisResult
      */
     public array $too_many_arguments_method_ids = [];
 
-    public bool $too_few_arguments = false;
-
-    /**
-     * @var list<MethodIdentifier>
-     */
-    public array $too_few_arguments_method_ids = [];
-
     public bool $can_memoize = false;
 
     /**
@@ -79,6 +86,21 @@ final class AtomicMethodCallAnalysisResult
      * whether it comes from a mutation-free method of a class that is not immutable
      */
     public bool $memoized_result_has_mutations = false;
+
+    /**
+     * Whether a method the call may run can return something else each time: no other one makes the call memoizable
+     */
+    public bool $has_unmemoizable_call = false;
+
+    /**
+     * Whether a method the call may run can have an effect
+     */
+    public bool $may_have_effect = false;
+
+    /**
+     * Whether the target of the call being analysed may have an effect: it may until its method is known not to
+     */
+    public bool $target_may_have_effect = true;
 
     /**
      * What was known of the properties the call writes before it, by var id
@@ -102,19 +124,29 @@ final class AtomicMethodCallAnalysisResult
     public array $property_writer_counts = [];
 
     /**
-     * The types of the receiver the purity of the call was analysed for, with their template types
+     * The properties the call writes for a type of the receiver that hides them from the calling code, or that runs the
+     * method of a mixin, and that are to be read again after it, by var id
      *
-     * @var list<array{ClassLikeStorage, array<string, array<string, Union>>}>
+     * @var array<string, true>
+     */
+    public array $properties_to_read_again = [];
+
+    /**
+     * The types of the receiver the purity of the call was analysed for, with their template types
+     * and the generic receiver, if any
+     *
+     * @var list<array{ClassLikeStorage, array<string, array<string, Union>>, ?TGenericObject}>
      */
     public array $analysed_receiver_classes = [];
 
     /**
-     * Sets aside the methods earlier calls found and missed, so that those of the next call can be told apart
+     * Sets aside the methods the earlier targets of the call found and missed, and how they return, so that those of
+     * the next target can be told apart
      *
-     * @return array{array<string, bool>, bool, array<string>, array<string>, array<string>}
+     * @return array{array<string, bool>, bool, array<string>, array<string>, array<string>, bool, bool}
      * @psalm-external-mutation-free
      */
-    public function setAsideFoundMethods(): array
+    public function startTarget(): array
     {
         $aside = [
             $this->existent_method_ids,
@@ -122,6 +154,8 @@ final class AtomicMethodCallAnalysisResult
             $this->non_existent_class_method_ids,
             $this->non_existent_interface_method_ids,
             $this->non_existent_magic_method_ids,
+            $this->returns_by_ref,
+            $this->returns_by_value,
         ];
 
         $this->existent_method_ids = [];
@@ -129,18 +163,20 @@ final class AtomicMethodCallAnalysisResult
         $this->non_existent_class_method_ids = [];
         $this->non_existent_interface_method_ids = [];
         $this->non_existent_magic_method_ids = [];
+        $this->returns_by_ref = false;
+        $this->returns_by_value = false;
+        $this->target_may_have_effect = true;
 
         return $aside;
     }
 
     /**
-     * Adds back what setAsideFoundMethods() set aside, without the methods the last call missed when
-     * $drop_missing_methods is true
+     * Adds back what startTarget() set aside, without the methods the target missed when $drop_missing_methods is true
      *
-     * @param array{array<string, bool>, bool, array<string>, array<string>, array<string>} $aside
+     * @param array{array<string, bool>, bool, array<string>, array<string>, array<string>, bool, bool} $aside
      * @psalm-external-mutation-free
      */
-    public function addBackFoundMethods(array $aside, bool $drop_missing_methods): void
+    public function endTarget(array $aside, bool $drop_missing_methods): void
     {
         [
             $existent_method_ids,
@@ -148,7 +184,15 @@ final class AtomicMethodCallAnalysisResult
             $non_existent_class_method_ids,
             $non_existent_interface_method_ids,
             $non_existent_magic_method_ids,
+            $returns_by_ref,
+            $returns_by_value,
         ] = $aside;
+
+        $this->may_have_effect = $this->may_have_effect || $this->target_may_have_effect;
+
+        // the parts of an intersection are one object, which returns a reference if one of them does
+        $this->returns_by_value = $returns_by_value || ($this->returns_by_value && !$this->returns_by_ref);
+        $this->returns_by_ref = $returns_by_ref || $this->returns_by_ref;
 
         $this->existent_method_ids += $existent_method_ids;
         $this->has_mixed_method_call = $this->has_mixed_method_call || $has_mixed_method_call;

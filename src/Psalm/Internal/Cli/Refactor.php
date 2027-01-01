@@ -6,20 +6,12 @@ namespace Psalm\Internal\Cli;
 
 use AssertionError;
 use Psalm\Exception\RefactorException;
-use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\CliUtils;
-use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
-use Psalm\Internal\Preloader;
-use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
-use Psalm\Internal\Provider\FileProvider;
-use Psalm\Internal\Provider\FileStorageCacheProvider;
-use Psalm\Internal\Provider\ProjectCacheProvider;
-use Psalm\Internal\Provider\Providers;
 use Psalm\IssueBuffer;
 use Psalm\Report;
-use Psalm\Report\ReportOptions;
 
 use function array_key_exists;
 use function array_slice;
@@ -36,7 +28,6 @@ use function microtime;
 use function preg_last_error_msg;
 use function preg_match;
 use function preg_split;
-use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strpos;
@@ -65,18 +56,10 @@ final class Refactor
     private const IDENTIFIER = '[a-zA-Z_\\x80-\\xff][a-zA-Z0-9_\\x80-\\xff]*';
     private const CLASS_NAME = '(?:' . self::IDENTIFIER . '\\\\)*' . self::IDENTIFIER;
 
-    /**
-     * Names PHP reserves for types, which are not keywords but still cannot name a class.
-     */
-    private const RESERVED_CLASS_NAMES = [
-        'bool', 'false', 'float', 'int', 'iterable', 'mixed', 'never', 'null', 'object', 'parent', 'self', 'string',
-        'true', 'void',
-    ];
-
     public const LONG_OPTIONS = [
         'help', 'debug', 'debug-by-line', 'debug-emitted-issues', 'config:', 'root:', 'monochrome',
         'scan-threads:', 'threads:', 'memory-limit:', 'use-ini-defaults', 'move:', 'into:', 'rename:', 'to:',
-        'no-progress', 'no-cache', 'dry-run',
+        'no-progress', 'no-cache', 'dry-run', 'php-version:',
     ];
 
     /** @param array<int,string> $argv */
@@ -113,10 +96,7 @@ final class Refactor
             'root' => 'r',
         ]);
 
-        if (isset($options['c']) && is_array($options['c'])) {
-            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
-            exit(1);
-        }
+        CliUtils::rejectSeveralConfigs($options);
 
         if (array_key_exists('h', $options)) {
             echo <<<HELP
@@ -147,21 +127,25 @@ final class Refactor
                 -r, --root
                     If running Psalm globally you'll need to specify a project root. Defaults to cwd
 
-                --threads=INT|auto
+                --threads=INT|auto|-INT|INT%
                     If greater than one, Psalm will run the scan and analysis on multiple threads,
                     speeding things up.
-                    `auto` (the default) uses the threads setting of the config, or else one thread per CPU core.
+                    `auto` (the default) uses the threads setting of the config, or else one thread per CPU Psalm
+                    may use (within a CPU limit of the container). `-2` is two fewer than those CPUs, `50%` half of
+                    them.
 
-                --scan-threads=INT|auto
+                --scan-threads=INT|auto|-INT|INT%
                     If greater than one, Psalm will run the scan on multiple threads, speeding things up
                     (if specified, takes priority over the --threads flag).
-                    `auto` (the default) uses the scanThreads setting of the config, or else one thread per CPU core.
+                    `auto` (the default) uses the scanThreads setting of the config, or else one thread per CPU
+                    Psalm may use. `-INT` and `INT%` are as for --threads.
 
                 --use-ini-defaults
                     Use PHP-provided ini defaults for memory and error display
 
                 --memory-limit=LIMIT
-                    Use a specific memory limit. Cannot be combined with --use-ini-defaults
+                    Use a specific memory limit for each process. Cannot be combined with --use-ini-defaults.
+                    Without it, the PSALM_MEMORY_LIMIT environment variable sets the limit, else there is none
 
                 --move "[Identifier]" --into "[Class]"
                     Moves the specified item into the class. More than one item can be moved into a class
@@ -171,6 +155,10 @@ final class Refactor
 
                 --no-cache
                     Runs Psalm without using cache
+
+                --php-version=PHP_MAJOR_VERSION.PHP_MINOR_VERSION
+                    The PHP version of the code. Defaults to the phpVersion of the config, else to the
+                    require.php of composer.json
 
                 --dry-run
                     Prints the diff of the changes and doesn't write them. Exits with code 2 if there are any.
@@ -204,13 +192,10 @@ final class Refactor
         // If Xdebug is enabled, restart without it
         CliUtils::createRestarter('PSALTER')->check();
 
-        Preloader::preload();
-
         $path_to_config = CliUtils::getPathToConfig($options);
 
         // `--move=X` is the same as `--move X`.
         $args = [];
-        $expects_destination = false;
 
         foreach (CliUtils::getArguments() as $arg) {
             $separator = strpos($arg, '=');
@@ -219,20 +204,13 @@ final class Refactor
                 $option = substr($arg, 0, $separator);
 
                 if (in_array($option, ['--move', '--into', '--rename', '--to'], true)) {
-                    $value_start = $separator + 1;
-                    if (($option === '--into' || $option === '--to') && substr($arg, $value_start, 1) === '\\') {
-                        ++$value_start;
-                    }
-
                     $args[] = $option;
-                    $args[] = substr($arg, $value_start);
-                    $expects_destination = false;
+                    $args[] = substr($arg, $separator + 1);
                     continue;
                 }
             }
 
-            $args[] = $expects_destination && str_starts_with($arg, '\\') ? substr($arg, 1) : $arg;
-            $expects_destination = $arg === '--into' || $arg === '--to';
+            $args[] = $arg;
         }
 
         $operation = null;
@@ -243,7 +221,17 @@ final class Refactor
         $expects_a_value = static fn(string $operation): string
             => ($operation === 'move_into' ? '--into' : '--to') . ' expects a value' . PHP_EOL;
 
+        $skips_a_value = false;
+
         foreach ($args as $arg) {
+            // the value of an option such as `--threads 4`; one that is an existing path is already left out
+            if ($skips_a_value && !str_starts_with($arg, '-')) {
+                $skips_a_value = false;
+                continue;
+            }
+
+            $skips_a_value = false;
+
             if (($operation === 'move_into' || $operation === 'rename_to') && str_starts_with($arg, '-')) {
                 fwrite(STDERR, $expects_a_value($operation));
                 exit(1);
@@ -282,6 +270,7 @@ final class Refactor
 
             if (str_starts_with($arg, '-')) {
                 $operation = null;
+                $skips_a_value = in_array(substr($arg, 2) . ':', self::LONG_OPTIONS, true);
                 continue;
             }
 
@@ -290,6 +279,8 @@ final class Refactor
                     fwrite(STDERR, 'Expecting a previous argument' . PHP_EOL);
                     exit(1);
                 }
+
+                $arg = self::stripLeadingBackslash($arg);
 
                 if (trim($arg) === '') {
                     fwrite(STDERR, $expects_a_value($operation));
@@ -342,7 +333,7 @@ final class Refactor
             exit(1);
         }
 
-        if (!$to_refactor) {
+        if ($to_refactor === []) {
             fwrite(STDERR, 'No --move or --rename arguments supplied' . PHP_EOL);
             exit(1);
         }
@@ -365,49 +356,12 @@ final class Refactor
             chdir($current_dir);
         }
 
-        $in_ci = CliUtils::runningInCI();
-
-        $threads = Psalm::getThreads($options, $config, false);
-        $scanThreads = Psalm::getThreads($options, $config, true);
-
-        if ($config->cache_directory === null) {
-            $providers = new Providers(
-                new FileProvider(),
-            );
-        } else {
-            $providers = new Providers(
-                new FileProvider(),
-                null,
-                new FileStorageCacheProvider($config, Composer::getLockFile($current_dir)),
-                new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir)),
-                null,
-                new ProjectCacheProvider(),
-            );
-        }
-
-        $progress = CliUtils::getAlterProgress($options, $in_ci);
-
-        if (array_key_exists('debug-emitted-issues', $options)) {
-            $config->debug_emitted_issues = true;
-        }
-
-        $report_options = new ReportOptions();
-        $report_options->use_color = CliUtils::useColor($options, true);
-        $report_options->in_ci = $in_ci;
-
-        $project_analyzer = new ProjectAnalyzer(
+        $project_analyzer = CliUtils::createAlterProjectAnalyzer(
             $config,
-            $providers,
-            $report_options,
-            [],
-            $threads,
-            $scanThreads,
-            $progress,
+            $options,
+            $current_dir,
+            CliUtils::runningInCI(),
         );
-
-        if (array_key_exists('debug-by-line', $options)) {
-            $project_analyzer->debug_lines = true;
-        }
 
         $project_analyzer->refactorCodeAfterCompletion($to_refactor);
 
@@ -446,7 +400,7 @@ final class Refactor
         return count($tokens) !== 2
             || !is_array($tokens[1])
             || $tokens[1][0] !== T_STRING
-            || in_array(strtolower($name), self::RESERVED_CLASS_NAMES, true);
+            || isset(ClassLikeAnalyzer::RESERVED_CLASS_NAMES[strtolower($name)]);
     }
 
     private static function exitOnShapeError(string $source, string $destination): void
@@ -497,10 +451,6 @@ final class Refactor
 
             if (!preg_match($class, $destination)) {
                 return 'Destination for ' . $source . ' must be a class name like Foo\\Bar, got ' . $destination;
-            }
-
-            if (str_contains($source, '\\') && !str_contains($destination, '\\')) {
-                return 'Renaming a namespaced class into the global namespace is not supported';
             }
 
             $destination_segments = explode('\\', $destination);

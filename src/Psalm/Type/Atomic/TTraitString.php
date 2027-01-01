@@ -59,7 +59,7 @@ final class TTraitString extends TString
         array $aliased_classes,
         ?string $this_class,
         int $analysis_php_version_id,
-    ): ?string {
+    ): string {
         return 'string';
     }
 

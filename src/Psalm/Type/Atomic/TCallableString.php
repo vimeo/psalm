@@ -50,15 +50,6 @@ final class TCallableString extends TNonFalsyString
      * @psalm-pure
      */
     #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
-    {
-        return false;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    #[Override]
     public function getAssertionString(): string
     {
         return 'string';

@@ -11,6 +11,7 @@ use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
+use Psalm\Internal\Scanner\TemplateTag;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\TemplateDefaultFiller;
@@ -29,6 +30,7 @@ use function array_key_first;
 use function array_keys;
 use function count;
 use function reset;
+use function str_starts_with;
 use function strtolower;
 
 /**
@@ -274,19 +276,113 @@ final class TemplateDefaults
                 continue;
             }
 
-            // a template the call leaves unbound and without a default is `never` in the return type, so in the default
-            $resolving_result = clone $template_result;
+            $template_result->lower_bounds[$template_name][$defining_id]
+                = [self::createBound($default, $template_result, $template_types, $codebase)];
+        }
+    }
 
-            foreach ($template_types as $name => $other_type_map) {
-                $resolving_result->lower_bounds[$name][array_key_first($other_type_map)]
-                    ??= [new TemplateBound(Type::getNever())];
+    /**
+     * What a template left to its default is bound to: the default with the templates it uses replaced
+     *
+     * @param array<string, array<string, Union>> $template_types the templates of the call
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public static function createBound(
+        Union $default,
+        TemplateResult $template_result,
+        array $template_types,
+        Codebase $codebase,
+    ): TemplateBound {
+        // a template the call leaves unbound and without a default is `never` in the return type, so in the default
+        $resolving_result = clone $template_result;
+
+        foreach ($template_types as $name => $type_map) {
+            foreach ($type_map as $defining_id => $_) {
+                if (str_starts_with($defining_id, 'fn-')) {
+                    $resolving_result->lower_bounds[$name][$defining_id] ??= [new TemplateBound(Type::getNever())];
+                }
+            }
+        }
+
+        $bound = new TemplateBound(self::resolve($default, $resolving_result, $codebase));
+        $bound->from_constraint_fallback = true;
+        $bound->default = $default;
+
+        return $bound;
+    }
+
+    /**
+     * Binds the templates the call left uninferred and without a default to their bound, when the bound uses templates
+     * and the call inferred them all (`TKey of key-of<TArr>` with `TArr` taken from an argument or from the receiver).
+     * The other uninferred templates stay unbound, and are `never` in the return type.
+     *
+     * @psalm-impure
+     */
+    public static function bindUninferredToInferredBounds(
+        TemplateResult $template_result,
+        FunctionLikeStorage $storage,
+        Codebase $codebase,
+    ): void {
+        $pending = [];
+
+        foreach ($storage->template_types ?? [] as $template_name => $type_map) {
+            $defining_id = array_key_first($type_map);
+
+            if (isset($storage->template_defaults[$template_name])
+                || !self::isUninferred($template_result, $template_name, $defining_id)
+            ) {
+                continue;
             }
 
-            $default_bound = new TemplateBound(self::resolve($default, $resolving_result, $codebase));
-            $default_bound->from_constraint_fallback = true;
+            $collector = new TemplateTypeCollector(true, false);
+            $collector->traverseArray($type_map[$defining_id]->getAtomicTypes());
+            $used_templates = [];
 
-            $template_result->lower_bounds[$template_name][$defining_id] = [$default_bound];
+            foreach ($collector->getTemplateTypes() as $used_template) {
+                $used_templates[$used_template->param_name][$used_template->defining_class] = true;
+            }
+
+            if ($used_templates !== []) {
+                $pending[$template_name] = [$defining_id, $type_map[$defining_id], $used_templates];
+            }
         }
+
+        // until no more is bound, as a bound may use a template bound here (`TKey of key-of<TMid>`, `TMid of TArr`)
+        do {
+            $bound_one = false;
+
+            foreach ($pending as $template_name => [$defining_id, $bound, $used_templates]) {
+                foreach ($used_templates as $used_template_name => $used_defining_ids) {
+                    foreach ($used_defining_ids as $used_defining_id => $_) {
+                        if (self::isUninferred($template_result, $used_template_name, $used_defining_id)) {
+                            continue 3;
+                        }
+                    }
+                }
+
+                // expanded, as a bound using this template reads it (`TArr[TKey]` reads the keys of `key-of<TArr>`)
+                $inferred_type = TypeExpander::expandUnion(
+                    $codebase,
+                    TemplateInferredTypeReplacer::replace($bound, $template_result, $codebase),
+                    null,
+                    null,
+                    null,
+                );
+
+                unset($pending[$template_name]);
+
+                // a bound that doesn't resolve (`TArr[TKey]` of an array that isn't a shape) is replaced by mixed
+                if ($inferred_type->isMixed() && !$bound->isMixed()) {
+                    continue;
+                }
+
+                $inferred_bound = new TemplateBound($inferred_type);
+                $inferred_bound->from_constraint_fallback = true;
+
+                $template_result->lower_bounds[$template_name][$defining_id] = [$inferred_bound];
+                $bound_one = true;
+            }
+        } while ($bound_one && $pending !== []);
     }
 
     /**
@@ -309,12 +405,23 @@ final class TemplateDefaults
      * @return list<TTemplateParam>
      * @psalm-pure
      */
-    private static function getUsedTemplates(Union $default): array
+    public static function getUsedTemplates(Union $default): array
     {
         $collector = new TemplateTypeCollector(true);
         $collector->traverseArray($default->getAtomicTypes());
 
         return $collector->getTemplateTypes();
+    }
+
+    /**
+     * Whether a type argument is the bound of its template with the templates of the class in it: what `Repository`
+     * without type arguments is filled with for `T of Comparable<T>`. It is of the bound, whatever T is.
+     *
+     * @psalm-pure
+     */
+    public static function isLeftToBound(Union $type_argument, Union $bound): bool
+    {
+        return $type_argument->getId() === $bound->getId() && $bound->getTemplateTypes() !== [];
     }
 
     /**
@@ -352,6 +459,20 @@ final class TemplateDefaults
             $default = TypeExpander::expandUnion($codebase, $default, $self_class, $self_class, $parent_class);
             $bound = TypeExpander::expandUnion($codebase, $bound, $self_class, $self_class, $parent_class);
 
+            // `T of Comparable<T>` is the bound of the default
+            foreach ($bound->getTemplateTypes() as $bound_template) {
+                if ($bound_template->param_name === $template_name
+                    && isset($template_types[$template_name][$bound_template->defining_class])
+                ) {
+                    $bound = TemplateInferredTypeReplacer::replace(
+                        $bound,
+                        new TemplateResult([], [$template_name => [$bound_template->defining_class => $default]]),
+                        $codebase,
+                    );
+                    break;
+                }
+            }
+
             if (!UnionTypeComparator::isContainedBy($codebase, $default, $bound)) {
                 IssueBuffer::maybeAdd(
                     new InvalidDocblock(
@@ -370,7 +491,7 @@ final class TemplateDefaults
      * dropping the unusable ones: empty, invalid, or using a template of the declaration declared after it (which
      * rules out cycles). Purity templates take no type default, but a default may use them wherever they are declared.
      *
-     * @param array<string, array{type: string, line_number: int}> $entries
+     * @param list<TemplateTag> $templates
      * @param array<string, array<string, Union>> $template_types the templates of the declaration
      * @param array<string, array<string, Union>> $scope_template_types the templates the defaults may use
      * @param array<string, true> $purity_templates
@@ -378,7 +499,7 @@ final class TemplateDefaults
      * @return array{array<string, Union>, array<string, CodeLocation>, list<InvalidDocblock>}
      */
     public static function parseDefaults(
-        array $entries,
+        array $templates,
         array $template_types,
         array $scope_template_types,
         array $purity_templates,
@@ -395,53 +516,41 @@ final class TemplateDefaults
         $issues = [];
         $declared = [];
 
-        foreach ($template_types as $template_name => $type_map) {
-            $entry = $entries[$template_name] ?? null;
+        foreach ($templates as $template) {
+            $template_name = $template->name;
+            $type_map = $template_types[$template_name] ?? null;
+
+            if ($type_map === null) {
+                continue;
+            }
+
             $declared_before = $declared;
             $declared[$template_name] = true;
 
-            if ($entry === null || isset($purity_templates[$template_name])) {
+            if ($template->default === null || isset($purity_templates[$template_name])) {
                 continue;
             }
 
-            $default_location = $location->setCommentLine($entry['line_number']);
+            $default_location = $location->setCommentLine($template->line_number);
+            $default = self::parseTagType(
+                ['default', '='],
+                $template_name,
+                $template->default,
+                $default_location,
+                $owner,
+                $aliases,
+                $scope_template_types,
+                $type_aliases,
+                $self_fqcln,
+                $parent_fqcln,
+                $type_scanner,
+            );
 
-            if ($entry['type'] === '') {
-                $issues[] = new InvalidDocblock(
-                    'Missing default after = for template ' . $template_name . ' in docblock for ' . $owner,
-                    $default_location,
-                );
-
-                continue;
-            }
-
-            try {
-                $default = TypeParser::parseTokens(
-                    TypeTokenizer::getFullyQualifiedTokens(
-                        CommentAnalyzer::sanitizeDocblockType($entry['type']),
-                        $aliases,
-                        $scope_template_types,
-                        $type_aliases,
-                        $self_fqcln,
-                        $parent_fqcln,
-                    ),
-                    null,
-                    $scope_template_types,
-                    $type_aliases,
-                );
-            } catch (TypeParseTreeException $e) {
-                $issues[] = new InvalidDocblock(
-                    'Invalid default of template ' . $template_name . ': ' . $e->getMessage()
-                        . ' in docblock for ' . $owner,
-                    $default_location,
-                );
+            if ($default instanceof InvalidDocblock) {
+                $issues[] = $default;
 
                 continue;
             }
-
-            $default = FromDocblockSetter::markResources($default);
-
-            $type_scanner->traverseArray($default->getAtomicTypes());
 
             foreach (self::getUsedTemplates($default) as $used_template) {
                 if ($used_template->defining_class === array_key_first($type_map)
@@ -467,8 +576,67 @@ final class TemplateDefaults
     }
 
     /**
-     * Whether the arguments of a call or `new` leave a template to its default: no upper bound, and no lower bound but
-     * stand-ins for arguments saying nothing about it ({@see TemplateBound::$from_template_free_argument}).
+     * Parses a type written in a template tag (a default, or a lower bound) and scans the classes it names, or gives
+     * the issue of an empty or invalid one
+     *
+     * @param array{string, string} $what what the type is, and the keyword before it
+     * @param array<string, array<string, Union>> $scope_template_types the templates the type may use
+     * @param array<string, TypeAlias> $type_aliases
+     */
+    public static function parseTagType(
+        array $what,
+        string $template_name,
+        string $type,
+        CodeLocation $location,
+        string $owner,
+        Aliases $aliases,
+        array $scope_template_types,
+        array $type_aliases,
+        ?string $self_fqcln,
+        ?string $parent_fqcln,
+        TypeScanner $type_scanner,
+    ): Union|InvalidDocblock {
+        if ($type === '') {
+            return new InvalidDocblock(
+                'Missing ' . $what[0] . ' after ' . $what[1] . ' for template ' . $template_name . ' in docblock for '
+                    . $owner,
+                $location,
+            );
+        }
+
+        try {
+            $parsed_type = TypeParser::parseTokens(
+                TypeTokenizer::getFullyQualifiedTokens(
+                    CommentAnalyzer::sanitizeDocblockType($type),
+                    $aliases,
+                    $scope_template_types,
+                    $type_aliases,
+                    $self_fqcln,
+                    $parent_fqcln,
+                ),
+                null,
+                $scope_template_types,
+                $type_aliases,
+            );
+        } catch (TypeParseTreeException $e) {
+            return new InvalidDocblock(
+                'Invalid ' . $what[0] . ' of template ' . $template_name . ': ' . $e->getMessage() . ' in docblock for '
+                    . $owner,
+                $location,
+            );
+        }
+
+        $parsed_type = FromDocblockSetter::markResources($parsed_type);
+
+        $type_scanner->traverseArray($parsed_type->getAtomicTypes());
+
+        return $parsed_type;
+    }
+
+    /**
+     * Whether the arguments of a call or `new` leave a template unbound, or to its default: no upper bound, and no
+     * lower bound but stand-ins for arguments saying nothing about it
+     * ({@see TemplateBound::$from_template_free_argument}).
      *
      * @psalm-mutation-free
      */
@@ -514,7 +682,7 @@ final class TemplateDefaults
      */
     public static function getExpectedParamCount(ClassLikeStorage $storage): string
     {
-        $param_count = count($storage->template_types ?? []);
+        $param_count = PurityArguments::countTypeTemplates($storage);
         $required_param_count = $storage->getRequiredTemplateParamCount();
 
         return $required_param_count < $param_count

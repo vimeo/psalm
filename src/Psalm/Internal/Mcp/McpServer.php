@@ -60,15 +60,13 @@ final class McpServer
 
     private const INSTRUCTIONS = <<<'TXT'
     Psalm, the static analyzer of this PHP project. After editing PHP files, call psalm_check with the files you
-    changed and fix what it reports; before you finish, call psalm_check without paths, which runs Psalm on the whole
-    project like CI does. To see the type Psalm infers for a variable or an expression, or what a name refers to and
-    where it is declared, call psalm_inspect. psalm_references lists where a class, function, method, property or
-    constant is used, psalm_symbols finds one by a part of its name, psalm_members lists what a type offers, and
-    psalm_implementations lists what extends a class or overrides a method: use them instead of searching the text.
-    psalm_trace shows the path of each taint issue from its source to its sink. psalm_explain prints the documentation
-    of an issue type, with how to fix it. psalm_fix, psalm_rename and psalm_move show the diff of a change and write
-    nothing: psalm_apply writes it. Paths are relative to the project root. Lines and columns
-    start at 1.
+    changed and fix what it reports; before you finish, call it without paths, which checks the whole project like
+    CI does: your change must not add issues there. INFO issues are bugs too, which the errorLevel of psalm.xml only
+    downgrades: fix those of the files you change, and offer the user to bring the project to errorLevel 1. A
+    @psalm-suppress, a baseline entry or a higher errorLevel hides issues: propose it, and wait for the user's yes.
+    For types, symbols, their uses, members and overrides, use psalm_inspect, psalm_references, psalm_symbols,
+    psalm_members and psalm_implementations instead of searching the text. psalm_trace shows the path of a taint
+    issue, psalm_explain how to fix an issue type.
     TXT;
 
     /**
@@ -457,8 +455,8 @@ final class McpServer
                 'title' => 'Check PHP code with Psalm',
                 'description' => 'Runs Psalm and returns the issues it reports, each with its location, issue type,'
                     . ' message and code snippet. Give the files or directories you changed for a fast check'
-                    . ' (incremental, in memory). Without paths it runs Psalm on the whole project, like CI does,'
-                    . ' which also finds unused code and taint paths between files: do that before you finish.',
+                    . ' (incremental, in memory). Without paths it checks the whole project, like CI does,'
+                    . ' which also finds unused code and taint issues: do that before you finish.',
                 'inputSchema' => [
                     'type' => 'object',
                     'properties' => [
@@ -476,7 +474,9 @@ final class McpServer
                         ],
                         'show_info' => [
                             'type' => 'boolean',
-                            'description' => 'Also report the issues that the config downgrades to info',
+                            'description' => 'Also report the issues that the errorLevel of psalm.xml downgrades to'
+                                . ' INFO, which are bugs to fix too (default true). false shows only what fails the'
+                                . ' run.',
                         ],
                     ],
                 ],
@@ -579,8 +579,8 @@ final class McpServer
                 'name' => 'psalm_trace',
                 'title' => 'Trace taint issues',
                 'description' => 'Runs the taint analysis of the whole project and returns each security issue with'
-                    . ' every step from the source (such as `$_GET`) to the sink. Use it to find where to escape or'
-                    . ' validate the value.',
+                    . ' every step from the source (such as `$_GET`) to the sink, also those in the baseline.'
+                    . ' Use it to find where to escape or validate the value.',
                 'inputSchema' => [
                     'type' => 'object',
                     'properties' => [
@@ -706,8 +706,8 @@ final class McpServer
                     'properties' => [
                         'issue' => [
                             'type' => 'string',
-                            'description' => 'The issue type (`PossiblyNullReference`), its shortcode (`78`) or its'
-                                . ' link (`https://psalm.dev/078`)',
+                            'description' => 'The issue type (`PossiblyNullReference`), its shortcode (`83`) or its'
+                                . ' link (`https://psalm.dev/083`)',
                         ],
                     ],
                     'required' => ['issue'],

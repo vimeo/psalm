@@ -86,14 +86,14 @@ final class ConditionalTaintSinks
         $all_nodes = [];
         if ($args_by_param === null) {
             foreach ($args as $arg) {
-                foreach ($statements_analyzer->node_data->getType($arg->value)?->parent_nodes ?? [] as $parent_node) {
+                foreach ($statements_analyzer->node_data->getType($arg->value)->parent_nodes ?? [] as $parent_node) {
                     $all_nodes[] = $parent_node;
                 }
             }
         }
 
         self::addSinks(
-            $statements_analyzer->getCodebase(),
+            $statements_analyzer->codebase,
             $graph,
             $storage,
             self::getTemplateResult($storage, $args_by_param === null ? null : $types_by_param),
@@ -201,7 +201,7 @@ final class ConditionalTaintSinks
     /**
      * The taints the literal strings of the type name, in both branches of a conditional type left unresolved
      */
-    private static function getTaints(Codebase $codebase, Union $type, ?CodeLocation $location): int
+    public static function getTaints(Codebase $codebase, Union $type, ?CodeLocation $location): int
     {
         $taints = 0;
 

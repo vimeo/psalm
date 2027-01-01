@@ -25,12 +25,14 @@ use Psalm\Type\Union;
 use Symfony\Component\Process\Process;
 
 use function array_map;
+use function dirname;
 use function file_put_contents;
 use function substr_count;
 use function sys_get_temp_dir;
 use function tempnam;
 use function unlink;
 
+use const DIRECTORY_SEPARATOR;
 use const PHP_BINARY;
 use const PHP_VERSION_ID;
 
@@ -106,6 +108,129 @@ final class StubsGeneratorTest extends TestCase
         );
 
         self::assertStringContainsString('function f(string|int|float|bool|null $x)', $stub);
+    }
+
+    public function testTheGeneratedStubKeepsMoreThanThreeLiterals(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param 1|2|3|4 $level */
+                function setLevel(int $level): void {}',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $stub = StubsGenerator::getAll(
+            $codebase,
+            $codebase->classlike_storage_provider,
+            $codebase->file_storage_provider,
+        );
+
+        self::assertStringContainsString('@param 1|2|3|4 $level', $stub);
+    }
+
+    public function testTheGeneratedStubHasNoVarForTheNativeTypeOfAHookedProperty(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Name {
+                    public string|false $value = "" {
+                        /** @psalm-ignore-falsable-return */
+                        get => $this->value;
+                    }
+                }',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $stub = StubsGenerator::getAll(
+            $codebase,
+            $codebase->classlike_storage_provider,
+            $codebase->file_storage_provider,
+        );
+
+        self::assertStringContainsString('public false|string $value', $stub);
+        self::assertStringNotContainsString('@var false|string', $stub);
+    }
+
+    public function testTheGeneratedStubKeepsAClassDeclaredOnItsOwnBesideAnIntersectionOfIt(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker {}
+
+                /**
+                 * @throws Marker
+                 * @throws Marker&\\Throwable
+                 * @psalm-suppress InvalidThrow
+                 */
+                function f(): void {}',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $stub = StubsGenerator::getAll(
+            $codebase,
+            $codebase->classlike_storage_provider,
+            $codebase->file_storage_provider,
+        );
+
+        self::assertSame(2, substr_count($stub, '@throws'));
+        self::assertSame(1, substr_count($stub, '@throws Marker&Throwable'));
+        self::assertSame(1, substr_count($stub, '@throws Marker' . "\n"));
+    }
+
+    public function testTheGeneratedStubLeavesOutTheConstantsOfPsalmsOwnStubs(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+
+        // a bundled stub, and a dependency of Psalm defining a constant as the polyfills do
+        $bundled_stub = dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'fake.phpstub';
+        $psalm_dependency = dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'fake.php';
+        $project_stub = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'project.phpstub';
+
+        $this->file_provider->registerFile($bundled_stub, '<?php
+            const BUNDLED_CONSTANT = 1;');
+        $this->file_provider->registerFile($psalm_dependency, '<?php
+            if (!defined("DEPENDENCY_CONSTANT")) {
+                define("DEPENDENCY_CONSTANT", 2);
+            }');
+        $this->file_provider->registerFile($project_stub, '<?php
+            const PROJECT_STUB_CONSTANT = 3;');
+
+        $codebase->register_stub_files = true;
+        $codebase->scanner->addFileToShallowScan($bundled_stub);
+        $codebase->scanner->addFileToShallowScan($psalm_dependency);
+        $codebase->scanner->addFileToShallowScan($project_stub);
+        $codebase->scanFiles();
+        $codebase->register_stub_files = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace App;
+
+                const LIMIT = 5;',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $stub = StubsGenerator::getAll(
+            $codebase,
+            $codebase->classlike_storage_provider,
+            $codebase->file_storage_provider,
+        );
+
+        self::assertStringNotContainsString('BUNDLED_CONSTANT', $stub);
+        self::assertStringNotContainsString('DEPENDENCY_CONSTANT', $stub);
+        self::assertStringContainsString('const PROJECT_STUB_CONSTANT = 3;', $stub);
+        self::assertStringContainsString('const LIMIT = 5;', $stub);
     }
 
     public function testTheGeneratedStubKeepsTheIntersectionOfAThrows(): void
@@ -234,6 +359,41 @@ final class StubsGeneratorTest extends TestCase
         );
     }
 
+    public function testTheGeneratedStubKeepsTheLowerBoundsOfTemplates(): void
+    {
+        $stub = $this->getStub('<?php
+            final class Cat {}
+            /** @template T of object super Cat */
+            interface C {}
+            /**
+             * @template T super Cat
+             * @param T $v
+             * @return T
+             */
+            function keep(mixed $v): mixed { return $v; }');
+
+        self::assertStringContainsString('@template T as object super Cat', $stub);
+        self::assertStringContainsString('@template T as mixed super Cat', $stub);
+    }
+
+    public function testTheGeneratedStubKeepsTheBoundsOfANamespacedClassAndTheDefaults(): void
+    {
+        $stub = $this->getStub('<?php
+            namespace App;
+            final class Cat {}
+            /** @template T of object super \Exception = \Throwable */
+            interface C {}
+            /**
+             * @template T super Cat = object
+             * @param T $v
+             * @return T
+             */
+            function keep(mixed $v): mixed { return $v; }');
+
+        self::assertStringContainsString('@template T as object super \Exception = \Throwable', $stub);
+        self::assertStringContainsString('@template T as mixed super Cat = object', $stub);
+    }
+
     public function testAnIntIsAnIdentifier(): void
     {
         $type = StubsGenerator::getParserTypeFromPsalmType(Type::getInt());
@@ -336,6 +496,126 @@ final class StubsGeneratorTest extends TestCase
             function f(Dep $dep = new Dep()): void {}');
 
         self::assertStringContainsString('function f(\\Dep $dep = new \\Dep()): void', $stub);
+    }
+
+    public function testADefaultReadFromAConstantOfAnotherClassKeepsTheParameterOptional(): void
+    {
+        $stub = $this->getStub('<?php
+            class A {
+                public function m(int $x = Other::V, int $y = 1 + Other::V): void {}
+            }
+            function f(int $x = Other::V, Suit $s = Holder::SUIT, int ...$rest): void {}
+            class Other { const int V = 3; }
+            class Holder { const Suit SUIT = Suit::Hearts; }
+            enum Suit { case Hearts; }');
+
+        self::assertStringContainsString('function m(int $x = 3, int $y = 4): void', $stub);
+        self::assertStringContainsString('function f(int $x = 3, \\Suit $s = \\Suit::Hearts, int ...$rest): void', $stub);
+    }
+
+    public function testADefaultPsalmCannotInferKeepsTheParameterOptional(): void
+    {
+        $stub = $this->getStub('<?php
+            function f(string $x, string $y = \Missing\K::V): void {}', ['UndefinedClass']);
+
+        self::assertStringContainsString("function f(string \$x, string \$y = 'Psalm could not infer this type'): void", $stub);
+    }
+
+    public function testAConstantWithSeveralPossibleValuesGetsThePlaceholder(): void
+    {
+        $stub = $this->getStub('<?php
+            class A { const X = Other::V; }
+            class Other { const V = PHP_OS_FAMILY === "Windows" ? 1 : 2; }', ['MissingClassConstType']);
+
+        self::assertStringContainsString("const X = 'Psalm could not infer this type';", $stub);
+    }
+
+    public function testConstantsThatReferToEachOtherGetThePlaceholder(): void
+    {
+        $stub = $this->getStub('<?php
+            class A { const X = B::Y; }
+            class B { const Y = A::X; }
+            function f(string $x = A::X): void {}', ['CircularReference', 'MissingClassConstType']);
+
+        self::assertStringContainsString("const X = 'Psalm could not infer this type';", $stub);
+        self::assertStringContainsString("function f(string \$x = 'Psalm could not infer this type'): void", $stub);
+    }
+
+    public function testADefaultBeforeARequiredParameterDoesNotMakeItOptional(): void
+    {
+        $stub = $this->getStub('<?php
+            function f(int $a = 1, int $b): void {}', ['DeprecatedSyntax']);
+
+        self::assertStringContainsString('function f(int $a, int $b): void', $stub);
+    }
+
+    public function testAFunctionThatReturnsByReferenceKeepsIt(): void
+    {
+        $stub = $this->getStub('<?php
+            class A {
+                /** @var list<int> */
+                private array $list = [];
+                /** @return list<int> */
+                public function &byRef(): array { return $this->list; }
+                public function byValue(): int { return 1; }
+            }
+            /** @return list<int> */
+            function &refFunction(): array { static $a = []; return $a; }', ['MixedReturnStatement', 'MixedReturnTypeCoercion']);
+
+        self::assertStringContainsString('public function &byRef(): array', $stub);
+        self::assertStringContainsString('public function byValue(): int', $stub);
+        self::assertStringContainsString('function &refFunction(): array', $stub);
+    }
+
+    public function testTheVisibilityOfMembersIsKept(): void
+    {
+        $stub = $this->getStub('<?php
+            class A {
+                public const int C1 = 1;
+                protected const int C2 = 2;
+                private const int C3 = 3;
+                public int $p1 = 1;
+                protected int $p2 = 2;
+                private int $p3 = 3;
+                public function m1(): void {}
+                protected function m2(): void {}
+                private function m3(): void {}
+                function m4(): void {}
+            }', ['UnusedClass']);
+
+        self::assertStringContainsString('public const int C1', $stub);
+        self::assertStringContainsString('protected const int C2', $stub);
+        self::assertStringContainsString('private const int C3', $stub);
+        self::assertStringContainsString('public int $p1', $stub);
+        self::assertStringContainsString('protected int $p2', $stub);
+        self::assertStringContainsString('private int $p3', $stub);
+        self::assertStringContainsString('public function m1()', $stub);
+        self::assertStringContainsString('protected function m2()', $stub);
+        self::assertStringContainsString('private function m3()', $stub);
+        self::assertStringContainsString('public function m4()', $stub);
+    }
+
+    public function testAnAnonymousClassIsLeftOut(): void
+    {
+        $stub = $this->getStub('<?php
+            interface I {}
+            function f(): I { return new class implements I {}; }');
+
+        self::assertStringContainsString('interface I', $stub);
+        self::assertStringContainsString('function f(): \\I', $stub);
+        self::assertStringNotContainsString('class ', $stub);
+    }
+
+    public function testAClassAFunctionAndAConstantOfTheSameNameAreAllKept(): void
+    {
+        $stub = $this->getStub('<?php
+            class Same {}
+            function Same(): void {}
+            const Same = 1;');
+
+        self::assertStringContainsString('class Same', $stub);
+        self::assertStringContainsString('function Same(): void', $stub);
+        self::assertStringContainsString('const Same = 1;', $stub);
     }
 
     public function testModifiersAndTypedConstantsAreKept(): void
