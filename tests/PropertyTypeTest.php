@@ -8603,6 +8603,21 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'unsetOfADynamicPropertyOfAnImmutableObjectWithAMagicUnset' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    #[AllowDynamicProperties]
+                    final class Point {
+                        public function __unset(string $name): void {}
+                    }
+
+                    function f(Point $point): void {
+                        unset($point->x);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'privatePropertyOfAParentIsADynamicPropertyOfTheChildThatAllowsThem' => [
                 'code' => '<?php
                     class Node {

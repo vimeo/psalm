@@ -1272,13 +1272,12 @@ final class InstancePropertyAssignmentAnalyzer
 
         $can_set_readonly_property = true;
         if ($appearing_property_class) {
-            $can_set_readonly_property = $context->self
-                && $context->calling_method_id
-                && ($appearing_property_class === $context->self
-                    || $codebase->classExtends($context->self, $appearing_property_class))
-                && (self::isInitializer($context->calling_method_id)
-                    || $property_storage->allow_private_mutation
-                    || $property_var_pure_compatible);
+            $can_set_readonly_property = self::canWriteReadonlyProperties(
+                $codebase,
+                $context,
+                $appearing_property_class,
+                $property_storage->allow_private_mutation || $property_var_pure_compatible,
+            );
 
             if (!$can_set_readonly_property
                 && $property_storage->readonly
@@ -1336,24 +1335,18 @@ final class InstancePropertyAssignmentAnalyzer
         Context $context,
     ): void {
         $codebase = $statements_analyzer->codebase;
+        $var_type = $statements_analyzer->node_data->getType($stmt->var);
 
         if (!$class_storage->isMutationFree()
             || !PropertyAccessAnalyzer::allowsUndeclaredProperty($codebase, $property_id)
+            || self::canWriteReadonlyProperties(
+                $codebase,
+                $context,
+                $class_storage->name,
+                $var_type !== null && $var_type->reference_free && $var_type->allow_mutations,
+            )
         ) {
             return;
-        }
-
-        if ($context->self !== null
-            && ($context->self === $class_storage->name
-                || $codebase->classExtends($context->self, $class_storage->name))
-        ) {
-            $var_type = $statements_analyzer->node_data->getType($stmt->var);
-
-            if (self::isInitializer($context->calling_method_id ?? '')
-                || ($var_type !== null && $var_type->reference_free && $var_type->allow_mutations)
-            ) {
-                return;
-            }
         }
 
         IssueBuffer::maybeAdd(
@@ -1366,17 +1359,27 @@ final class InstancePropertyAssignmentAnalyzer
     }
 
     /**
-     * Whether the method builds its object, so it may write the readonly properties of it
+     * Whether the code is in the class or a child of it, in a method that builds its object unless any method may write
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
-    private static function isInitializer(string $method_id): bool
-    {
-        return str_ends_with($method_id, '::__construct')
-            || str_ends_with($method_id, '::unserialize')
-            || str_ends_with($method_id, '::__unserialize')
-            || str_ends_with($method_id, '::__wakeup')
-            || str_ends_with($method_id, '::__clone');
+    private static function canWriteReadonlyProperties(
+        Codebase $codebase,
+        Context $context,
+        string $class_name,
+        bool $allowed_in_any_method,
+    ): bool {
+        $method_id = $context->calling_method_id;
+
+        return $context->self
+            && $method_id
+            && ($class_name === $context->self || $codebase->classExtends($context->self, $class_name))
+            && ($allowed_in_any_method
+                || str_ends_with($method_id, '::__construct')
+                || str_ends_with($method_id, '::unserialize')
+                || str_ends_with($method_id, '::__unserialize')
+                || str_ends_with($method_id, '::__wakeup')
+                || str_ends_with($method_id, '::__clone'));
     }
 
     /**
