@@ -541,6 +541,63 @@ final class CallableTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'templatedVariadicFirstClassCallableBindsItsTemplateFromEveryParamItTakes' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T ...$xs
+                     * @return list<T>
+                     */
+                    function collect(...$xs): array { return array_values($xs); }
+
+                    /**
+                     * @template T
+                     * @param T ...$xs
+                     * @return list<T>
+                     */
+                    function tail(int $n, ...$xs): array { return array_values($xs); }
+
+                    /** @param Closure(int, string): list<int|string> $f */
+                    function takeCollect(Closure $f): void {}
+
+                    /** @param Closure(int, int, string): list<int|string> $f */
+                    function takeTail(Closure $f): void {}
+
+                    /** @param callable(int, string): list<int|string> $f */
+                    function takeCallable(callable $f): void {}
+
+                    takeCollect(collect(...));
+                    takeTail(tail(...));
+                    takeCallable(collect(...));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'templateOfAFirstClassCallableBindsFromTheVariadicParamOfTheExpectedClosure' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @param T $a
+                     * @param U $b
+                     * @return array{T, U}
+                     */
+                    function pair($a, $b): array { return [$a, $b]; }
+
+                    /**
+                     * @template R
+                     * @param Closure(string...): R $f
+                     * @return R
+                     */
+                    function apply(Closure $f) { return $f("a", "b"); }
+
+                    $r = apply(pair(...));',
+                'assertions' => [
+                    '$r===' => 'list{string, string}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'classNamedClosureOfANamespaceAndAnImportedClassNamedLikeATemplate' => [
                 'code' => '<?php
                     namespace NS;
@@ -1123,6 +1180,23 @@ final class CallableTemplateTest extends TestCase
                     /** @param callable(int): string $f */
                     function takeIntToString(callable $f): void {}
                     takeIntToString(identity(...));',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'templatedVariadicFirstClassCallableFitsNoInstanceItBreaks' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T ...$xs
+                     * @return list<T>
+                     */
+                    function collect(...$xs): array { return array_values($xs); }
+
+                    /** @param Closure(int, string): list<int> $f */
+                    function takeInts(Closure $f): void {}
+
+                    takeInts(collect(...));',
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
