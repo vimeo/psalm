@@ -503,10 +503,7 @@ return [
     'date_create' => Capabilities::TIME,
     'date_create_immutable' => Capabilities::TIME,
     'intlcal_get_now' => Capabilities::TIME,
-    // a new calendar is set to the current time, and a new formatter has one
-    'datefmt_create' => Capabilities::TIME,
-    'intlcal_create_instance' => Capabilities::TIME,
-    // given a date instead, it uses the default timezone
+    // a new calendar is set to the current time, or to a date in the default timezone
     'intlgregcal_create_instance' => Capabilities::TIME | Capabilities::READ_GLOBALS,
     'uniqid' => Capabilities::IO,
     'lcg_value' => Capabilities::IO,
@@ -1084,10 +1081,10 @@ return [
     'datefmt_format' => Capabilities::WRITE_PROPS | Capabilities::TIME,
     'datefmt_localtime' => Capabilities::WRITE_PROPS | Capabilities::WRITE_REFS | Capabilities::TIME,
     'datefmt_parse' => Capabilities::WRITE_PROPS | Capabilities::WRITE_REFS | Capabilities::TIME,
-    'datefmt_set_calendar' => Capabilities::WRITE_PROPS,
+    'datefmt_set_calendar' => Capabilities::WRITE_PROPS | Capabilities::TIME,
     'datefmt_set_lenient' => Capabilities::WRITE_PROPS,
     'datefmt_set_pattern' => Capabilities::WRITE_PROPS,
-    'datefmt_set_timezone' => Capabilities::WRITE_PROPS,
+    'datefmt_set_timezone' => Capabilities::WRITE_PROPS | Capabilities::READ_GLOBALS,
     'intlcal_add' => Capabilities::WRITE_PROPS,
     'intlcal_clear' => Capabilities::WRITE_PROPS,
     'intlcal_field_difference' => Capabilities::WRITE_PROPS,

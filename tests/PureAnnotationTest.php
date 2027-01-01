@@ -386,11 +386,12 @@ final class PureAnnotationTest extends TestCase
                     function calendar(IntlCalendar $calendar): void {
                         $calendar->setTime(1.0);
                         $calendar->setTimeZone("UTC");
+                        $calendar->setTimeZone(null);
                     }
 
                     /** @psalm-capabilities write-props|read-globals */
-                    function defaultTimeZone(IntlCalendar $calendar): void {
-                        $calendar->setTimeZone(null);
+                    function defaultTimeZone(IntlDateFormatter $formatter): void {
+                        $formatter->setTimeZone(null);
                     }
 
                     /** @psalm-capabilities write-props */
@@ -423,6 +424,11 @@ final class PureAnnotationTest extends TestCase
                         return IntlDateFormatter::create("en", timezone: "UTC");
                     }
 
+                    /** @psalm-capabilities time */
+                    function formatterOfACalendar(IntlCalendar $calendar): IntlDateFormatter {
+                        return new IntlDateFormatter("en", calendar: $calendar);
+                    }
+
                     /** @psalm-pure */
                     function number(): ?NumberFormatter {
                         return NumberFormatter::create("en", NumberFormatter::DECIMAL);
@@ -439,6 +445,21 @@ final class PureAnnotationTest extends TestCase
                     /** @psalm-capabilities read-globals */
                     function defaults(): array {
                         return [locale_get_default(), intltz_create_default()];
+                    }
+
+                    /** @psalm-pure */
+                    function pureFunctions(DateTime $date): array {
+                        return [
+                            numfmt_create("en", NumberFormatter::DECIMAL),
+                            collator_create("fr"),
+                            intlcal_from_date_time($date, "en"),
+                            datefmt_format_object($date, "yyyy", "en"),
+                        ];
+                    }
+
+                    /** @psalm-capabilities time */
+                    function functionsReadingTheClock(): array {
+                        return [datefmt_create("en", timezone: "UTC"), intlcal_create_instance("UTC", "en")];
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],

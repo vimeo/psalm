@@ -186,14 +186,14 @@ class IntlDateFormatter
     /**
      * @psalm-capabilities time
      * @psalm-capabilities ($locale is null|'' ? read-globals : pure)
-     * @psalm-capabilities ($timezone is null ? read-globals : pure)
+     * @psalm-capabilities ($calendar is IntlCalendar ? pure : ($timezone is null ? read-globals : pure))
      */
     public function __construct(string|null $locale, int $dateType = 0, int $timeType = 0, DateTimeZone|IntlTimeZone|string|null $timezone = null, IntlCalendar|int|null $calendar = null, string|null $pattern = null) {}
 
     /**
      * @psalm-capabilities time
      * @psalm-capabilities ($locale is null|'' ? read-globals : pure)
-     * @psalm-capabilities ($timezone is null ? read-globals : pure)
+     * @psalm-capabilities ($calendar is IntlCalendar ? pure : ($timezone is null ? read-globals : pure))
      */
     public static function create(string|null $locale, int $dateType = 0, int $timeType = 0, DateTimeZone|IntlTimeZone|string|null $timezone = null, IntlCalendar|int|null $calendar = null, string|null $pattern = null): IntlDateFormatter|null {}
 
@@ -638,8 +638,9 @@ class IntlCalendar
     public function setTime(float $timestamp) {}
 
     /**
+     * Does nothing given null
+     *
      * @psalm-capabilities read-props|write-this-props
-     * @psalm-capabilities ($timezone is null ? read-globals : pure)
      */
     public function setTimeZone(IntlTimeZone|DateTimeZone|string|null $timezone) {}
 
@@ -804,3 +805,35 @@ final class IntlListFormatter
     /** @psalm-capabilities read-props */
     public function getErrorMessage(): string {}
 }
+
+/** @psalm-capabilities ($locale is '' ? read-globals : pure) */
+function numfmt_create(string $locale, int $style, ?string $pattern = null): ?NumberFormatter {}
+
+/** @psalm-capabilities ($locale is '' ? read-globals : pure) */
+function collator_create(string $locale): ?Collator {}
+
+/**
+ * @psalm-capabilities time
+ * @psalm-capabilities ($locale is null|'' ? read-globals : pure)
+ * @psalm-capabilities ($calendar is IntlCalendar ? pure : ($timezone is null ? read-globals : pure))
+ */
+function datefmt_create(?string $locale, int $dateType = 0, int $timeType = 0, DateTimeZone|IntlTimeZone|string|null $timezone = null, IntlCalendar|int|null $calendar = null, ?string $pattern = null): ?IntlDateFormatter {}
+
+/**
+ * @psalm-capabilities ($format is null|string ? pure : time)
+ * @psalm-capabilities ($locale is null ? read-globals : pure)
+ */
+function datefmt_format_object(object $datetime, mixed $format = null, ?string $locale = null): string|false {}
+
+/**
+ * @psalm-capabilities time
+ * @psalm-capabilities ($timezone is null ? read-globals : pure)
+ * @psalm-capabilities ($locale is null ? read-globals : pure)
+ */
+function intlcal_create_instance(DateTimeZone|IntlTimeZone|string|null $timezone = null, ?string $locale = null): ?IntlCalendar {}
+
+/**
+ * @psalm-capabilities ($datetime is string ? read-globals|time : pure)
+ * @psalm-capabilities ($locale is null ? read-globals : pure)
+ */
+function intlcal_from_date_time(DateTime|string $datetime, ?string $locale = null): ?IntlCalendar {}
