@@ -769,47 +769,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         if ($is_first_class_callable) {
-            $type_provider = $statements_analyzer->getNodeTypeProvider();
-            $closure_types = [];
+            $input_type = $statements_analyzer->node_data->getType($function_name);
+            [$closure_types, $parent_nodes] = $input_type === null
+                ? [[], []]
+                : ClosureAnalyzer::getClosuresOfCallable($statements_analyzer, $context, $real_stmt, $input_type, true)
+                    ?? [[], []];
 
-            if ($input_type = $type_provider->getType($function_name)) {
-                foreach ($input_type->getAtomicTypes() as $atomic_type) {
-                    // a closure keeps the function or method it was made from
-                    if ($atomic_type instanceof TClosure) {
-                        $closure_types[] = $atomic_type;
-
-                        continue;
-                    }
-
-                    $candidate_callable = CallableTypeComparator::getCallableFromAtomic(
-                        $codebase,
-                        $atomic_type,
-                        null,
-                        $statements_analyzer,
-                        $context,
-                    );
-
-                    if ($candidate_callable) {
-                        $closure_types[] = new TClosure(
-                            $candidate_callable->params,
-                            $candidate_callable->return_type,
-                            $candidate_callable->purity,
-                            templates: $candidate_callable->templates,
-                        );
-                    }
-                }
-            }
-
-            if ($closure_types !== []) {
-                $stmt_type = TypeCombiner::combine($closure_types, $codebase);
-            } else {
-                $stmt_type = Type::getClosure();
-            }
-
-            // the closure calls the value it is made from, as that value itself
-            if ($input_type !== null && $input_type->parent_nodes !== []) {
-                $stmt_type = $stmt_type->setParentNodes($input_type->parent_nodes);
-            }
+            $stmt_type = ($closure_types !== [] ? TypeCombiner::combine($closure_types, $codebase) : Type::getClosure())
+                ->setParentNodes($parent_nodes);
 
             $statements_analyzer->node_data->setType($real_stmt, $stmt_type);
 

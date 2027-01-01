@@ -12,16 +12,15 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\CallableTemplates;
-use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\MethodReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic\TClosure;
-use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
+
+use function array_map;
 
 /**
  * The return types of `Closure::fromCallable()`, `Closure::bind()` and `bindTo()`: the closure
@@ -53,57 +52,28 @@ final class ClosureReturnTypeProvider implements MethodReturnTypeProviderInterfa
         $type_provider = $source->getNodeTypeProvider();
 
         if ($method_name_lowercase === 'fromcallable') {
+            $input_type = isset($call_args[0]) ? $type_provider->getType($call_args[0]->value) : null;
+            $closures = $input_type === null ? null : ClosureAnalyzer::getClosuresOfCallable(
+                $source,
+                $event->getContext(),
+                $event->getStmt(),
+                $input_type,
+                false,
+            );
+
+            if ($closures === null || $closures[0] === []) {
+                return Type::getClosure();
+            }
+
             $codebase = $source->getCodebase();
-            $context = $event->getContext();
-            $closure_types = [];
-            $parent_nodes = [];
 
-            if (isset($call_args[0])
-                && ($input_type = $type_provider->getType($call_args[0]->value))
-            ) {
-                foreach ($input_type->getAtomicTypes() as $atomic_type) {
-                    // the closure holds the object, whose `$this` its call takes
-                    // (see FunctionCallReturnTypeFetcher::taintCallableReceiver())
-                    $parent_nodes += match (true) {
-                        $atomic_type instanceof TNamedObject => $input_type->parent_nodes,
-                        $atomic_type instanceof TKeyedArray => $atomic_type->properties[0]->parent_nodes ?? [],
-                        default => [],
-                    };
-
-                    if ($atomic_type instanceof TClosure) {
-                        $closure_types[] = $atomic_type;
-
-                        continue;
-                    }
-
-                    $candidate_callable = CallableTypeComparator::getCallableFromAtomic(
-                        $codebase,
-                        $atomic_type,
-                        null,
-                        $source,
-                        $context,
-                        true,
-                    );
-
-                    if ($candidate_callable) {
-                        $closure_types[] = self::bindMethodTemplates($codebase, new TClosure(
-                            $candidate_callable->params,
-                            $candidate_callable->return_type,
-                            $candidate_callable->purity,
-                            callable_id: $candidate_callable->callable_id,
-                            templates: $candidate_callable->templates,
-                        ));
-                    } else {
-                        return Type::getClosure();
-                    }
-                }
-            }
-
-            if ($closure_types !== []) {
-                return TypeCombiner::combine($closure_types, $codebase)->setParentNodes($parent_nodes);
-            }
-
-            return Type::getClosure();
+            return TypeCombiner::combine(
+                array_map(
+                    static fn(TClosure $closure): TClosure => self::bindMethodTemplates($codebase, $closure),
+                    $closures[0],
+                ),
+                $codebase,
+            )->setParentNodes($closures[1]);
         }
 
         if ($method_name_lowercase === 'getcurrent') {

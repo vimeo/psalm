@@ -506,6 +506,50 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * The client chooses the callable `$callback(...)` is made of, not the closure: only its creation is a sink
+     */
+    public function testACallOfANullableClosureMadeFromAChosenCallableIsNoCallableSink(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Response {
+                    private ?Closure $callback = null;
+
+                    public function setCallback(callable $callback): void {
+                        $this->callback = $callback(...);
+                    }
+
+                    public function send(): void {
+                        /** @psalm-suppress PossiblyNullFunctionCall */
+                        ($this->callback)();
+                    }
+                }
+
+                $r = new Response();
+                $r->setCallback((string) $_GET["f"]);
+                $r->send();',
+        );
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [[6, 'TaintedCallable']],
+            array_values(array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => !in_array($issue->type, self::IGNORE, true),
+                ),
+            )),
+        );
+    }
+
+    /**
      * A reference assignment used as an expression must retain the taint of the returned value.
      */
     public function testReturnedReferenceAssignmentExpressionPreservesTaint(): void
@@ -12120,6 +12164,33 @@ final class TaintTest extends TestCase
                     }
 
                     show(fn(string $_s): string => "literal");',
+                'php_version' => '8.1',
+            ],
+            'dontTaintATaintSpecializedObjectAsTheReceiverOfAFirstClassCallableOfAnArrayCallable' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    final class Loader {
+                        public function __construct(private string $p) {}
+                        public function name(): string { return "safe"; }
+                    }
+
+                    $o = new Loader((string) $_GET["x"]);
+                    $m = [$o, "name"];
+                    $h = $m(...);
+                    echo $h();',
+                'php_version' => '8.1',
+            ],
+            'dontTaintATaintSpecializedInvokableObjectAsAFirstClassCallable' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    final class Loader {
+                        public function __construct(private string $p) {}
+                        public function __invoke(): string { return "safe"; }
+                    }
+
+                    $o = new Loader((string) $_GET["x"]);
+                    $h = $o(...);
+                    echo $h();',
                 'php_version' => '8.1',
             ],
             'arrayMapOfAFirstClassCallableOfABuiltinEscapes' => [
@@ -28260,6 +28331,17 @@ final class TaintTest extends TestCase
                     show(fn(string $s): string => $s . (string) $_GET["a"]);',
                 'error_message' => 'TaintedHtml',
                 'php_version' => '8.1',
+            ],
+            'returnOfACallableParamThroughClosureFromCallable' => [
+                'code' => '<?php
+                    /** @param callable(string): string $e */
+                    function show(callable $e): void {
+                        $h = Closure::fromCallable($e);
+                        echo $h("x");
+                    }
+
+                    show(fn(string $s): string => $s . (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
             ],
             'argumentOfAFirstClassCallableMadeFromACallableParam' => [
                 'code' => '<?php
