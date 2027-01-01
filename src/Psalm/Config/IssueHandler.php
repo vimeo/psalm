@@ -68,6 +68,16 @@ final class IssueHandler
         return $this->custom_levels;
     }
 
+    /**
+     * Whether it suppresses the issue everywhere, without levels for some files, classes, ...
+     *
+     * @psalm-mutation-free
+     */
+    public function suppressesEverywhere(): bool
+    {
+        return $this->error_level === Config::REPORT_SUPPRESS && $this->custom_levels === [];
+    }
+
     public function setCustomLevels(array $customLevels, string $base_dir): void
     {
         /** @var array $customLevel */

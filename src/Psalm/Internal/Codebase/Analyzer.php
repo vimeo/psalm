@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Crash\CrashContext;
 use Psalm\Internal\Deadline;
@@ -27,6 +28,7 @@ use Psalm\Internal\FileManipulation\ClassDocblockManipulator;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\FileManipulation\UnifiedDiffRenderer;
 use Psalm\Internal\Fork\AnalyzerTask;
 use Psalm\Internal\Fork\InitAnalyzerTask;
@@ -40,6 +42,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
+use Psalm\Internal\Provider\ReturnTypeProvider\ArrayMapReturnTypeProvider;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\IssueBuffer;
@@ -112,6 +115,7 @@ use const PHP_INT_MAX;
  *      used_suppressions: array<string, array<int, bool>>,
  *      function_docblock_manipulators: array<string, array<int, FunctionDocblockManipulator>>,
  *      property_docblock_manipulators: array<string, array<int, PropertyDocblockManipulator>>,
+ *      property_writes: array<array-key, array<string, array<string, true>>>,
  *      mutable_classes: array<string, CapabilitySet>,
  *      used_traits: array<lowercase-string, true>,
  *      issue_handlers: array{type: string, index: int, count: int}[],
@@ -685,6 +689,7 @@ final class Analyzer
 
         FunctionDocblockManipulator::addManipulators($pool_data['function_docblock_manipulators']);
         PropertyDocblockManipulator::addManipulators($pool_data['property_docblock_manipulators']);
+        PropertyWrites::add($pool_data['property_writes']);
 
         foreach ($pool_data['analyzed_methods'] as $file_path => $method_ids) {
             $this->analyzed_methods[$file_path] = $method_ids + ($this->analyzed_methods[$file_path] ?? []);
@@ -2010,6 +2015,8 @@ final class Analyzer
         unset($file_analyzer);
         CoalesceAnalyzer::clearOperands();
         NullsafeAnalyzer::clearReceivers();
+        ArrayMapReturnTypeProvider::clearArrays();
+        ExpressionIdentifier::clearMethodNames();
 
         // the statements and contents of the file are only needed again by the few analyses of other files that look
         // into it, and by the issues raised later in the file, which fetch them again. A diff run compares the next

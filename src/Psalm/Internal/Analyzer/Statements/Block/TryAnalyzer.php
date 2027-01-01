@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -978,6 +979,7 @@ final class TryAnalyzer
 
             if ($codebase->classOrInterfaceExists($fq_catch_class, null, $context)
                 && !TypeExpander::isOrExtends($codebase, $fq_catch_class, 'Throwable')
+                && !$codebase->classlikes->hasUnknownParent($fq_catch_class)
             ) {
                 IssueBuffer::maybeAdd(
                     new InvalidCatch(
@@ -1228,7 +1230,16 @@ final class TryAnalyzer
         $finally_assigned_var_ids = $finally_context->assigned_var_ids
             + $finally_context->possibly_assigned_var_ids;
 
-        if ($finally_assigned_var_ids !== []) {
+        // the finally does not know, and so does not mark as changed, a property only narrowed in the try: a call that
+        // may write it leaves another mark, unless it is static
+        if ($finally_assigned_var_ids !== []
+            || array_any(
+                $context->vars_in_scope,
+                static fn(Union $_, string $var_id): bool => isset($finally_context->parent_remove_vars[$var_id])
+                    || (!isset($finally_scope->vars_in_scope[$var_id])
+                        && ($finally_context->parent_remove_vars !== [] || str_contains($var_id, '::'))),
+            )
+        ) {
             self::analyzeFinallyAgain($statements_analyzer, $finally, $post_try_context);
         }
 
@@ -1297,7 +1308,14 @@ final class TryAnalyzer
             ? null
             : array_intersect_key($finally_context->vars_in_scope, $finally_context->assigned_var_ids);
 
-        foreach ($finally_assigned_var_ids as $var_id => $_) {
+        // a property a call in the finally may have written holds what the finally narrows it to after the call
+        $finally_changed_var_ids = array_diff_assoc(
+            $post_try_context->parent_remove_vars,
+            $context->parent_remove_vars,
+        );
+
+        foreach ($finally_assigned_var_ids
+            + array_intersect_key($finally_changed_var_ids, $post_try_context->vars_in_scope) as $var_id => $_) {
             $type_after_finally = $post_try_context->vars_in_scope[$var_id]
                 ?? $finally_context->vars_in_scope[$var_id]
                 ?? null;
@@ -1312,11 +1330,22 @@ final class TryAnalyzer
         $context->possibly_assigned_var_ids += $finally_context->possibly_assigned_var_ids;
 
         // what the finally forgot by assigning its object, array or key isn't known after the try
-        foreach ($context->getItemsForgottenIn(
-            $post_try_context,
-            $context->parent_remove_vars,
-        ) as $forgotten_var_id) {
+        $forgotten_var_ids = $context->getItemsForgottenIn($post_try_context, $context->parent_remove_vars);
+
+        // static properties, superglobals and remembered calls too
+        foreach ($finally_changed_var_ids as $var_id => $_) {
+            if (isset($context->vars_in_scope[$var_id], $post_try_context->vars_possibly_in_scope[$var_id])
+                && !isset($post_try_context->vars_in_scope[$var_id])
+                && (!ExpressionIdentifier::isPlainVarId($var_id) || VariableFetchAnalyzer::isSuperGlobal($var_id))
+            ) {
+                $forgotten_var_ids[] = $var_id;
+            }
+        }
+
+        foreach ($forgotten_var_ids as $forgotten_var_id) {
             $context->remove($forgotten_var_id, false);
+            // forgotten, not unset: the scopes around the try forget it too
+            $context->vars_possibly_in_scope[$forgotten_var_id] = true;
         }
 
         return $finally_context->has_returned;
@@ -1332,10 +1361,13 @@ final class TryAnalyzer
     ): void {
         $statements_analyzer->node_data->startTrial();
         $edits_before = IssueBuffer::startDiscardedRecording();
+        $taint_flow_graph = $statements_analyzer->codebase->taint_flow_graph;
+        $outer_paths = $taint_flow_graph?->startOtherState();
 
         try {
             $statements_analyzer->analyze($finally->stmts, $context);
         } finally {
+            $taint_flow_graph?->endAnalysis($outer_paths);
             IssueBuffer::stopDiscardedRecording($edits_before);
             $statements_analyzer->node_data->rollbackTrial();
         }
@@ -1477,7 +1509,7 @@ final class TryAnalyzer
         }
 
         foreach ($try_end_context->arrays_before_item_writes as $item_var_id => $item_write) {
-            [$array_before, $array_type_id, $array_var_id] = $item_write;
+            [$array_before, $array_type_id, $array_var_id, , $key_added] = $item_write;
 
             $array_before_try = IfElseAnalyzer::getArrayHeldAsItem(
                 $old_context->vars_in_scope,
@@ -1514,6 +1546,7 @@ final class TryAnalyzer
                 $catch_context->vars_in_scope[$array_var_id]->getId(),
                 $array_var_id,
                 $catch_context->parent_remove_vars,
+                $key_added,
             ];
         }
     }
@@ -1802,14 +1835,14 @@ final class TryAnalyzer
     }
 
     /**
-     * A function call, or a method call without arguments, whose result the analysis remembers
+     * A function or method call whose result the analysis remembers
      *
      * @psalm-pure
      */
     private static function isRememberedCallId(string $var_id): bool
     {
         return ExpressionIdentifier::isFunctionCallId($var_id)
-            || (str_contains($var_id, '->') && str_ends_with($var_id, '()'));
+            || (str_contains($var_id, '->') && str_ends_with($var_id, ')'));
     }
 
     /**

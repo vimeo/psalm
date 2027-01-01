@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm;
 
+use Closure;
 use Psalm\CodeLocation\Raw;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
@@ -190,6 +191,13 @@ final class IssueBuffer
     private static ?string $issue_group = null;
 
     /**
+     * Gives what is said after the message of the issues being added, see setIssueNote()
+     *
+     * @var ?Closure(): string
+     */
+    private static ?Closure $issue_note = null;
+
+    /**
      * The issue reported for each group, by issue type, group and message
      *
      * @var array<string, IssueData>
@@ -226,6 +234,9 @@ final class IssueBuffer
     {
         ++self::$accepted_issue_count;
         $e->group_key ??= self::$issue_group;
+        if ($e->note === null && self::$issue_note !== null) {
+            $e->note = (self::$issue_note)();
+        }
 
         if (self::$accepted_issue_files !== null) {
             self::$accepted_issue_files[$e->getFilePath()] = true;
@@ -540,7 +551,8 @@ final class IssueBuffer
                 $issue_type
                     . ' - ' . $e->getShortLocationWithPrevious()
                     . ':' . $e->code_location->getColumn()
-                    . ' - ' . $message,
+                    . ' - ' . $message
+                    . ($e->note === null ? '' : ' (' . $e->note . ')'),
             );
         }
 
@@ -679,6 +691,23 @@ final class IssueBuffer
     }
 
     /**
+     * Has the issues added until the next call say where what they are about comes from, such as the type a library
+     * declares, after their message. The note is only made for an issue that is added.
+     *
+     * @internal
+     * @param ?Closure(): string $note
+     * @return ?Closure(): string the note before, to restore
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function setIssueNote(?Closure $note): ?Closure
+    {
+        $previous_note = self::$issue_note;
+        self::$issue_note = $note;
+
+        return $previous_note;
+    }
+
+    /**
      * @internal
      * @psalm-capabilities read-globals
      */
@@ -776,7 +805,7 @@ final class IssueBuffer
      *
      * @param bool $enclosing_levels whether to also remove the issue from what the enclosing recording levels hold,
      *                               up to the one of a trial analysis
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-refs|read-globals|write-globals
      */
     public static function remove(
         string $file_path,
@@ -968,6 +997,18 @@ final class IssueBuffer
                 self::$unused_suppressions[$file] += $offsets;
             }
         }
+    }
+
+    /**
+     * Forgets the suppressions used since getUsedSuppressions() returned these
+     *
+     * @internal
+     * @param array<string, array<int, bool>> $used_suppressions
+     * @psalm-capabilities write-globals
+     */
+    public static function restoreUsedSuppressions(array $used_suppressions): void
+    {
+        self::$used_suppressions = $used_suppressions;
     }
 
     /**
@@ -1711,7 +1752,8 @@ final class IssueBuffer
 
         if ($use_color) {
             // top and bottom sides of the color block
-            $paddingTop = $paddingBottom = str_repeat(' ', $blockSize);
+            $paddingTop = str_repeat(' ', $blockSize);
+            $paddingBottom = $paddingTop;
 
             // background color, 42 = green
             $background = "42";

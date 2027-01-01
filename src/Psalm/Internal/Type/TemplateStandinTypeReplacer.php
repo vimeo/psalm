@@ -36,6 +36,7 @@ use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIndexedAccess;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -55,6 +56,7 @@ use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeVariable;
+use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\MutableUnion;
 use Psalm\Type\Union;
 
@@ -1404,7 +1406,29 @@ final class TemplateStandinTypeReplacer
                     $codebase,
                 );
             } elseif (isset($template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class])) {
-                $template_type = $template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class];
+                // no argument binds the template: it is its bound, of what the templates there are bound to. A bound
+                // naming the template (`T of array{b: value-of<T>}`), or one naming it back, leaves it as it is there
+                $template_types = $template_result->template_types;
+                unset($template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class]);
+
+                try {
+                    $template_type = self::replace(
+                        $template_types[$atomic_type->param_name][$atomic_type->defining_class],
+                        $template_result,
+                        $codebase,
+                        $statements_analyzer,
+                        null,
+                        $input_arg_offset,
+                        $calling_class,
+                        $calling_function,
+                        true,
+                        false,
+                        null,
+                        $depth + 1,
+                    );
+                } finally {
+                    $template_result->template_types = $template_types;
+                }
             }
 
             if ($template_type) {
@@ -1458,14 +1482,15 @@ final class TemplateStandinTypeReplacer
                 ?? null;
 
             $argument_type = $lower_bounds !== null ? self::getReadTypeFromBounds($lower_bounds, $codebase) : null;
+            // a template no argument has bound yet is its bound
+            $type = $argument_type ?? $declared_bound;
 
             // an argument that is not known to be of a class (mixed, a template) leaves the classes of the bound, or
             // what properties-of gives for it where the bound has none
             return self::getPropertiesOfClasses($atomic_type, $argument_type)
                 ?? self::getPropertiesOfClasses($atomic_type, $declared_bound)
-                ?? (($argument_type
-                    ? TemplateInferredTypeReplacer::getPropertiesOfTypes($atomic_type, $argument_type)
-                    : []) ?: [$atomic_type]);
+                ?? (($type ? TemplateInferredTypeReplacer::getPropertiesOfTypes($atomic_type, $type) : [])
+                    ?: [$atomic_type]);
         }
 
         if ($atomic_type instanceof TIntersection) {
@@ -1490,6 +1515,19 @@ final class TemplateStandinTypeReplacer
             }
 
             return [$atomic_type->setTypes($intersected_types)];
+        }
+
+        if ($atomic_type instanceof TKeyOf || $atomic_type instanceof TValueOf) {
+            return [self::replaceKeyOrValueOf(
+                $atomic_type,
+                $template_result,
+                $codebase,
+                $statements_analyzer,
+                $calling_class,
+                $calling_function,
+                $replace,
+                $depth,
+            )];
         }
 
         if (Type::isIntersectionType($atomic_type)
@@ -1529,6 +1567,38 @@ final class TemplateStandinTypeReplacer
             $was_single,
             $had_template,
         );
+    }
+
+    /**
+     * `key-of<properties-of<T>>` of what T is: the templates in the type are read, never inferred from a key or value
+     * given for them
+     */
+    private static function replaceKeyOrValueOf(
+        TKeyOf|TValueOf $atomic_type,
+        TemplateResult $template_result,
+        Codebase $codebase,
+        ?StatementsAnalyzer $statements_analyzer,
+        ?string $calling_class,
+        ?string $calling_function,
+        bool $replace,
+        int $depth,
+    ): TKeyOf|TValueOf {
+        $type = self::replace(
+            $atomic_type->type,
+            $template_result,
+            $codebase,
+            $statements_analyzer,
+            null,
+            null,
+            $calling_class,
+            $calling_function,
+            $replace,
+            false,
+            null,
+            $depth + 1,
+        );
+
+        return TemplateKeyOrValueOf::withType($atomic_type, $type);
     }
 
     /**
@@ -2844,7 +2914,11 @@ final class TemplateStandinTypeReplacer
                 }
 
                 $generic_param->possibly_undefined = false;
-                $generic_param = $generic_param->setFromDocblock()->freeze();
+                // setFromDocblock() forgets that only a docblock says there is no value
+                $is_never_from_docblock = $generic_param->isNever() && $generic_param->kind_from_docblock;
+                $generic_param = $generic_param->setFromDocblock();
+                $generic_param->kind_from_docblock = $is_never_from_docblock;
+                $generic_param = $generic_param->freeze();
 
                 // read back by the template name, and also under `T&Foo`, where the upper bound is compared
                 $lower_bound_keys = [$atomic_type->param_name];
@@ -2871,31 +2945,8 @@ final class TemplateStandinTypeReplacer
                 }
             }
 
-            // a type variable standing in for the template itself keeps
-            // recording bounds, but one nested inside the replacement is
-            // structural: it resolves to its construction-site inference,
-            // unless a call returned it (`Coll<Coll<`_0>>`): it can be widened
-            $resolved_atomic_types = [];
-
-            foreach ($atomic_types as $candidate_atomic_type) {
-                if ($candidate_atomic_type instanceof TTypeVariable
-                    || isset(LeafTypes::LEAF_CLASSES[$candidate_atomic_type::class])
-                ) {
-                    $resolved_atomic_types[] = $candidate_atomic_type;
-                    continue;
-                }
-
-                $candidate_union = new Union([$candidate_atomic_type]);
-                $candidate_resolver = new TypeVariableResolver($codebase, from_call: false);
-                $candidate_resolver->traverse($candidate_union);
-
-                foreach ($candidate_union->getAtomicTypes() as $resolved_atomic_type) {
-                    $resolved_atomic_types[] = $resolved_atomic_type;
-                }
-            }
-
-            $atomic_types = $resolved_atomic_types;
-
+            // a type variable nested in the replacement stays open: it is not resolved to the
+            // bounds recorded so far, so a later widening (`$g->set("b")`) still reaches it
             foreach ($atomic_types as &$t) {
                 if ($t instanceof TNamedObject
                     || $t instanceof TTemplateParam
@@ -4463,7 +4514,7 @@ final class TemplateStandinTypeReplacer
      * @return list<Union>
      * @psalm-pure
      */
-    private static function getOwnTemplateParams(array $template_types): array
+    public static function getOwnTemplateParams(array $template_types): array
     {
         $params = [];
 

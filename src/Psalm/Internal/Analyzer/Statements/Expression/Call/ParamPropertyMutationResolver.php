@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IncludedBodies;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ImpureFunctionsList;
@@ -70,7 +71,7 @@ final class ParamPropertyMutationResolver
             return self::getOwnParamPropertyMutations($statements_analyzer->codebase, $storage);
         }
 
-        $file_key = $statements_analyzer->getRootFilePath() . "\0" . $statements_analyzer->getFilePath();
+        $file_key = IncludedBodies::getMemoKey($statements_analyzer);
 
         if (self::$resolved === null || self::$resolved_file !== $file_key) {
             /** @var WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> */

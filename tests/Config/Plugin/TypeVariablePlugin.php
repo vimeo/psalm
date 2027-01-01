@@ -10,7 +10,6 @@ use Psalm\Plugin\RegistrationInterface;
 use Psalm\Tests\Config\Plugin\Hook\TypeVariableReceiverProvider;
 use SimpleXMLElement;
 
-/** @psalm-suppress UnusedClass */
 final class TypeVariablePlugin implements PluginEntryPointInterface
 {
     #[Override]

@@ -54,14 +54,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -90,14 +90,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -108,14 +108,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -126,14 +126,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -1223,13 +1223,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'data' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'data' => 'string',
         'length=' => 'int|null',
       ),
@@ -1238,13 +1238,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'data' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'data' => 'string',
         'length=' => 'int|null',
       ),

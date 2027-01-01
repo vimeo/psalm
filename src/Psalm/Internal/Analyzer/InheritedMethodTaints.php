@@ -150,13 +150,17 @@ final class InheritedMethodTaints
         $method_id_lc = strtolower((string) $declaring_method_id);
         $old_method_suffix = DataFlowNode::$method_suffixes[$method_id_lc] ?? null;
 
-        DataFlowNode::$body_suffix = DataFlowNode::$location_suffix = $suffix;
+        DataFlowNode::$body_suffix = $suffix;
+        DataFlowNode::$location_suffix = $suffix;
         DataFlowNode::$method_suffixes[$method_id_lc] = $suffix;
         $edits_before = IssueBuffer::startDiscardedRecording();
+        $code_use_graph = $file_analyzer->getCodebase()->code_use_graph;
+        $code_use_graph->enterReplayedCode();
 
         try {
             $class_analyzer->analyzeMethodForInheritingClass($declaring_method_id->method_name, $context);
         } finally {
+            $code_use_graph->leaveReplayedCode();
             IssueBuffer::stopDiscardedRecording($edits_before);
             DataFlowNode::$body_suffix = $old_body_suffix;
             DataFlowNode::$location_suffix = $old_location_suffix;

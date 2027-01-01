@@ -80,6 +80,7 @@ final class AtomicPropertyFetchAnalyzer
 {
     /**
      * @param array<string> $invalid_fetch_types $invalid_fetch_types
+     * @param non-falsy-string|null $var_id
      * @psalm-suppress ComplexMethod Unavoidably complex method.
      */
     public static function analyze(
@@ -285,7 +286,6 @@ final class AtomicPropertyFetchAnalyzer
                     $codebase,
                     $stmt,
                     $context,
-                    $config,
                     $class_storage,
                     $prop_name,
                     $lhs_type_part,
@@ -554,7 +554,6 @@ final class AtomicPropertyFetchAnalyzer
                 $codebase,
                 $stmt,
                 $context,
-                $config,
                 $class_storage,
                 $prop_name,
                 $lhs_type_part,
@@ -689,7 +688,7 @@ final class AtomicPropertyFetchAnalyzer
                 ) {
                     $class_property_type = (Type::intersectUnionTypes(
                         $class_property_type,
-                        $intersection_type->properties[$prop_name],
+                        self::getShapePropertyReadType($intersection_type->properties[$prop_name]),
                         $codebase,
                     ) ?? $class_property_type)->setParentNodes($class_property_type->parent_nodes);
                 }
@@ -757,15 +756,7 @@ final class AtomicPropertyFetchAnalyzer
         TObjectWithProperties $shape,
         string $prop_name,
     ): Union {
-        $property_type = $shape->properties[$prop_name];
-
-        // an optional property reads as its type or null, the flag must not leak into the read value
-        if ($property_type->possibly_undefined) {
-            $property_type = $property_type->getBuilder()
-                ->addType(new TNull())
-                ->freeze()
-                ->setPossiblyUndefined(false);
-        }
+        $property_type = self::getShapePropertyReadType($shape->properties[$prop_name]);
 
         $stmt_type = Type::combineUnionTypes(
             TypeExpander::expandUnion(
@@ -787,6 +778,24 @@ final class AtomicPropertyFetchAnalyzer
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
         return $stmt_type;
+    }
+
+    /**
+     * What a property of an object shape reads as: an optional one reads as its type or null, the flag must not leak
+     * into the read value
+     *
+     * @psalm-pure
+     */
+    private static function getShapePropertyReadType(Union $property_type): Union
+    {
+        if (!$property_type->possibly_undefined) {
+            return $property_type;
+        }
+
+        return $property_type->getBuilder()
+            ->addType(new TNull())
+            ->freeze()
+            ->setPossiblyUndefined(false);
     }
 
     public static function checkWriteOnlyVirtualPropertyRead(
@@ -889,7 +898,6 @@ final class AtomicPropertyFetchAnalyzer
                     $declaring_property_class,
                     $property_id,
                     $in_assignment,
-                    through_magic_getter: true,
                 );
 
                 $has_valid_fetch_type = true;
@@ -1038,7 +1046,7 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
-     * Whether a magic property is set is up to the object (__isset()), not to the type __get() returns
+     * Whether a magic property is set is up to the object (__isset(), or the items of an ArrayObject), not to its type
      *
      * @psalm-mutation-free
      */
@@ -1645,6 +1653,9 @@ final class AtomicPropertyFetchAnalyzer
                 && !MethodCallPurityAnalyzer::isFromGlobalState($statements_analyzer, $stmt->var));
     }
 
+    /**
+     * @param non-falsy-string|null $var_id
+     */
     private static function handleUndefinedProperty(
         Context $context,
         StatementsAnalyzer $statements_analyzer,
@@ -1930,8 +1941,7 @@ final class AtomicPropertyFetchAnalyzer
 
             if (isset($pseudo_property_types['$' . $prop_name])
                 && (isset($class_storage->declaring_method_ids[$is_write ? '__set' : '__get'])
-                    || $codebase->config->use_phpdoc_property_without_magic_or_parent
-                    || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase))
+                    || PropertyAccessAnalyzer::hasPseudoPropertiesWithoutMagicMethod($codebase, $class_storage))
             ) {
                 return $type;
             }
@@ -1999,7 +2009,6 @@ final class AtomicPropertyFetchAnalyzer
         ?string $declaring_property_class,
         string $property_id,
         bool $in_assignment,
-        bool $through_magic_getter = false,
     ): void {
         $stmt_type = self::getPseudoPropertyReadType(
             $codebase,
@@ -2021,18 +2030,17 @@ final class AtomicPropertyFetchAnalyzer
 
         $combined_type = Type::combineUnionTypes($stmt_type, $statements_analyzer->node_data->getType($stmt));
 
-        $statements_analyzer->node_data->setType(
-            $stmt,
-            $through_magic_getter ? self::keepIssetOfMagicPropertyOpen($context, $combined_type) : $combined_type,
-        );
+        $statements_analyzer->node_data->setType($stmt, self::keepIssetOfMagicPropertyOpen($context, $combined_type));
     }
 
+    /**
+     * @param non-falsy-string|null $var_id
+     */
     private static function handleNonExistentProperty(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         PhpParser\Node\Expr\PropertyFetch $stmt,
         Context $context,
-        Config $config,
         ClassLikeStorage $class_storage,
         string $prop_name,
         TNamedObject $lhs_type_part,
@@ -2045,10 +2053,19 @@ final class AtomicPropertyFetchAnalyzer
         bool &$has_valid_fetch_type,
         bool &$missing_in_isset,
     ): void {
-        if (($config->use_phpdoc_property_without_magic_or_parent
-            || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase))
-            && isset($class_storage->pseudo_property_get_types['$' . $prop_name])
+        if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])
+            && PropertyAccessAnalyzer::hasPseudoPropertiesWithoutMagicMethod($codebase, $class_storage)
         ) {
+            self::signalFetchMutation(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $stmt_var_id,
+                $class_storage->pseudo_property_get_types['$' . $prop_name],
+                $class_storage,
+                false,
+            );
+
             self::addPseudoPropertyType(
                 $statements_analyzer,
                 $codebase,
@@ -2292,10 +2309,15 @@ final class AtomicPropertyFetchAnalyzer
             $class_storage->final,
         );
 
+        // an object without type arguments has the bounds of its own class's templates, in terms of which it extends
+        // the declaring class
         if (!$lhs_type_part instanceof TGenericObject
             && count($template_types = $declaring_class_storage->getClassTemplateTypes()) !== 0
         ) {
-            $lhs_type_part = new TGenericObject($lhs_type_part->value, $template_types);
+            $lhs_type_part = new TGenericObject(
+                $lhs_type_part->value,
+                $class_storage->getClassTemplateTypes() ?: $template_types,
+            );
         }
 
         if ($lhs_type_part instanceof TGenericObject) {

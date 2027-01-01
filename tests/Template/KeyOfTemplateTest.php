@@ -301,6 +301,36 @@ final class KeyOfTemplateTest extends TestCase
                         return $t[$k];
                     }',
             ],
+            'keyOfATemplateNoArgumentBindsIsAKeyOfItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template A of array<string, mixed>
+                     * @template P of A
+                     * @param A $arr
+                     * @param key-of<P> $key
+                     */
+                    function pick(array $arr, string $key): void {}
+
+                    pick(["x" => 1], "x");',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'valueOfATemplateNoArgumentBindsWhoseBoundNamesItIsKeptInTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{a: int, b: value-of<T>}
+                     * @param value-of<T> $v
+                     */
+                    function selfBound(mixed $v): void {
+                        echo gettype($v);
+                    }
+
+                    selfBound(1);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assertionOfKeyOfAnArrayTemplateWithSeveralKeyTypesNarrowsTheirUnion' => [
                 'code' => '<?php
                     /** @template T of array<int|string, mixed> */
@@ -531,6 +561,82 @@ final class KeyOfTemplateTest extends TestCase
                     function toListOfKeys(array $array): array {
                         return array_keys($array);
                     }',
+            ],
+            'overrideOfAParamThatIsAKeyOfATemplateTheClassBinds' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    abstract class Repo {
+                        /** @param key-of<T> $property */
+                        public function by(string $property): void { echo $property; }
+                    }
+
+                    /** @extends Repo<array{name: string, age: int}> */
+                    final class UserRepo extends Repo {
+                        public function by(string $property): void { echo $property; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'overrideOfAParamThatIsAKeyOfATemplateBoundThroughAnotherClass' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    interface Repo {
+                        /** @param key-of<T> $property */
+                        public function by(string $property): void;
+                    }
+
+                    /**
+                     * @template U of array<string, int>
+                     * @implements Repo<U>
+                     */
+                    abstract class IntRepo implements Repo {
+                        /** @param key-of<U> $property */
+                        public function by(string $property): void { echo $property; }
+                    }
+
+                    /** @extends IntRepo<array{age: int}> */
+                    final class AgeRepo extends IntRepo {
+                        public function by(string $property): void { echo $property; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'implementationOfATraitMethodWithAKeyOfATemplateTheUseBinds' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    trait Getter {
+                        /** @param key-of<T> $key */
+                        abstract public function get(string $key): void;
+                    }
+
+                    final class UserGetter {
+                        /** @use Getter<array{name: string}> */
+                        use Getter;
+
+                        public function get(string $key): void { echo $key; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inheritedConstructorSetsAPropertyToAKeyOfATemplateTheClassBinds' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    abstract class Sort {
+                        /** @var key-of<T> */
+                        public string $column;
+
+                        /** @param key-of<T> $column */
+                        public function __construct(string $column) { $this->column = $column; }
+                    }
+
+                    /** @extends Sort<array{name: string, age: int}> */
+                    final class UserSort extends Sort {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'offsetOfAKeyOfATemplateBoundedByAShape' => [
                 'code' => '<?php
@@ -1257,6 +1363,39 @@ final class KeyOfTemplateTest extends TestCase
                 ',
                 'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32',
             ],
+            'overrideOfAParamThatIsAKeyOfATemplateTakesFewerKeys' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    abstract class Repo {
+                        /** @param key-of<T> $property */
+                        public function by(string $property): void { echo $property; }
+                    }
+
+                    /** @extends Repo<array{name: string, age: int}> */
+                    final class UserRepo extends Repo {
+                        /** @param "name" $property */
+                        public function by(string $property): void { echo $property; }
+                    }',
+                'error_message' => "Argument 1 of UserRepo::by has the more specific type ''name'', expecting ''age'|'name'' as defined by Repo::by",
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overrideReturnsNoKeyOfTheTemplateTheClassBinds' => [
+                'code' => '<?php
+                    /** @template T of array<string, mixed> */
+                    abstract class Repo {
+                        /** @return key-of<T> */
+                        abstract public function column(): string;
+                    }
+
+                    /** @extends Repo<array{name: string, age: int}> */
+                    final class UserRepo extends Repo {
+                        public function column(): string { return "id"; }
+                    }',
+                'error_message' => "InvalidReturnStatement - src" . DIRECTORY_SEPARATOR . "somefile.php:10:67",
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'argumentOfAMethodAtAKeyOfATemplateBoundedByAStaticClassConstantIsOneOfTheKeysOfThatOfTheCalledClass' => [
                 'code' => '<?php
                     abstract class Services {
@@ -1514,6 +1653,38 @@ final class KeyOfTemplateTest extends TestCase
                     }
                 ',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'keyOfATemplateNoArgumentBindsWhoseBoundNamesItIsKeptInTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<key-of<T>, int>
+                     * @param key-of<T> $k
+                     */
+                    function selfKeyBound(mixed $k): void {
+                        echo gettype($k);
+                    }
+
+                    selfKeyBound("a");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'valueOfTemplatesNoArgumentBindsWhoseBoundsNameEachOtherAreKeptInTheBounds' => [
+                'code' => '<?php
+                    /**
+                     * @template A of array<string, value-of<B>>
+                     * @template B of array<string, value-of<A>>
+                     * @param value-of<A> $a
+                     * @param value-of<B> $b
+                     */
+                    function mutualBounds(mixed $a, mixed $b): void {
+                        echo gettype($a), gettype($b);
+                    }
+
+                    mutualBounds(1, 2);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:34',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'keyOfUnresolvedTemplateParamIsStillChecked' => [
                 'code' => '<?php

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
@@ -261,11 +262,131 @@ final class ReferenceTest extends TestCase
                     '$arr===' => 'array<string, int>',
                 ],
             ],
+            'itemOfAMissingVariableGivenByReferenceCreatesTheArray' => [
+                'code' => '<?php
+                    function set(?string &$e): void {
+                        $e = "x";
+                    }
+
+                    function passed(): array {
+                        set($errors["a"]["b"]);
+
+                        return $errors;
+                    }
+
+                    function matched(string $s): array {
+                        preg_match("/a/", $s, $m["first"]);
+
+                        return $m;
+                    }
+
+                    function bound(): array {
+                        $r = &$z["k"];
+                        $r = 5;
+
+                        return $z;
+                    }
+
+                    function types(): void {
+                        set($item["k"]);
+                        /** @psalm-check-type-exact $item = array{k: null|string} */;
+                        set($appended[]);
+                        /** @psalm-check-type-exact $appended = list{null|string} */;
+                        $r = &$referenced["k"];
+                        /** @psalm-check-type-exact $referenced = array{k: null} */;
+                    }',
+            ],
+            'itemOfAPartlyDefinedVariableGivenByReferenceCreatesTheArray' => [
+                'code' => '<?php
+                    function set(?string &$e): void {
+                        $e = "x";
+                    }
+
+                    function branch(bool $c): array {
+                        if ($c) {
+                            $m = ["z" => 1];
+                        }
+                        set($m["x"]);
+                        /** @psalm-check-type-exact $m = array{x: null|string, z?: 1} */;
+
+                        return $m;
+                    }
+
+                    function bound(bool $c): array {
+                        if ($c) {
+                            $m = [];
+                        }
+                        $r = &$m["x"];
+                        $r = 1;
+
+                        return $m;
+                    }
+
+                    /** @param list<int> $list */
+                    function loop(array $list): void {
+                        foreach ($list as $_) {
+                            set($errors["a"]["b"]);
+                        }
+                    }
+
+                    function caught(): array {
+                        try {
+                            $m = [random_int(0, 1)];
+                        } catch (Exception $_) {
+                        }
+                        set($m["x"]);
+
+                        return $m;
+                    }',
+            ],
+            'itemUnderAVariableKeyOfAPartlyDefinedVariableBoundByReferenceCreatesTheArray' => [
+                'code' => '<?php
+                    function branch(string $k, bool $c): array {
+                        if ($c) {
+                            $m = ["z" => 1];
+                        }
+                        $r = &$m[$k]["x"];
+                        /** @psalm-check-type-exact $m = array{z?: 1} */;
+                        $r = 1;
+
+                        return $m;
+                    }
+
+                    function maybeNull(string $k, bool $c, stdClass $o): void {
+                        if ($c) {
+                            $m = null;
+                        }
+                        $o->item = &$m[$k];
+                        /** @psalm-check-type-exact $m = non-empty-array<array-key, mixed> */;
+                    }
+
+                    function maybeMixed(string $k, bool $c, mixed $value): void {
+                        if ($c) {
+                            $m = $value;
+                        }
+                        $r = &$m[$k];
+                        /** @psalm-check-type-exact $m = mixed */;
+                        $r = 1;
+                    }
+
+                    function caught(int $k): array {
+                        try {
+                            $m = [random_int(0, 1)];
+                        } catch (Exception $_) {
+                        }
+                        $r = &$m[$k];
+                        $r = 1;
+
+                        return $m;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidArrayAccess', 'InvalidArrayOffset', 'MixedArrayAccess', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'arrayCreatedByAnItemPassedByReferenceInAnIfIsReadInACoalesce' => [
                 'code' => '<?php
                     function f(string $s): string {
                         if (rand(0, 1)) {
-                            /** @psalm-suppress UndefinedVariable, MixedArrayAccess */
                             preg_match("/(.*)/", $s, $out["m"]);
                         }
                         return $out["m"][1] ?? "";
@@ -1381,6 +1502,174 @@ final class ReferenceTest extends TestCase
                     echo f();',
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
+            ],
+            'globalMayBeWrittenByTheHandlersOfAnXmlParser' => [
+                'code' => '<?php
+                    function parse(XMLParser $parser, string $data): string {
+                        global $result;
+                        $result = ["errors" => 0];
+                        xml_parse($parser, $data, true);
+
+                        return $result["errors"] > 0 ? "error" : (string) $result["value"];
+                    }
+
+                    function parseIntoStruct(XMLParser $parser, string $data): string {
+                        global $result;
+                        $result = ["errors" => 0];
+                        \XML_Parse_Into_Struct($parser, $data, $values);
+
+                        return $result["errors"] > 0 ? "error" : (string) $result["value"];
+                    }
+
+                    function parseOrFail(XMLParser $parser, string $data): string {
+                        global $result;
+                        $result = ["errors" => 0];
+                        if (!xml_parse($parser, $data, true)) {
+                            throw new RuntimeException("Bad XML");
+                        }
+
+                        return $result["errors"] > 0 ? "error" : (string) $result["value"];
+                    }
+
+                    function parseChunks(XMLParser $parser): void {
+                        global $errors;
+                        $errors = 0;
+                        foreach (["<a>", "</a>"] as $chunk) {
+                            if ($errors > 0) {
+                                echo "error";
+                            }
+                            xml_parse($parser, $chunk);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedOperand'],
+                'php_version' => '8.0',
+            ],
+            'globalOfTheFileScopeMayBeWrittenByTheHandlersOfAnXmlParser' => [
+                'code' => '<?php
+                    function startElement(XMLParser $parser, string $name, array $attributes): void {
+                        global $errors;
+                        $errors = 1;
+                    }
+
+                    $errors = 0;
+                    define("_errors", 5);
+                    $parser = xml_parser_create();
+                    xml_set_element_handler($parser, "startElement", null);
+                    xml_parse($parser, "<a/>", true);
+                    $constant = _errors;
+                    /** @psalm-check-type-exact $constant = 5 */;
+                    if ($errors > 0) {
+                        echo "error";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidArgument', 'NullArgument'],
+                'php_version' => '8.0',
+            ],
+            'globalMayBeWrittenWhenAFunctionRunsTheHandlersOfAnXmlParser' => [
+                'code' => '<?php
+                    function run(XMLParser $parser): void {
+                        xml_parse($parser, "<a/>", true);
+                    }
+
+                    function runLater(XMLParser $parser): void {
+                        run($parser);
+                    }
+
+                    function parse(XMLParser $parser): string {
+                        global $errors;
+                        $errors = 0;
+                        run($parser);
+
+                        return $errors > 0 ? "error" : "";
+                    }
+
+                    function parseLater(): string {
+                        global $errors, $parser;
+                        $errors = 0;
+                        $parser = xml_parser_create();
+                        runLater($parser);
+                        echo xml_get_error_code($parser);
+
+                        return $errors > 0 ? "error" : "";
+                    }
+
+                    $errors = 0;
+                    run(xml_parser_create());
+                    if ($errors > 0) {
+                        echo "error";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'globalMayBeWrittenWhenAMethodRunsTheHandlersOfAnXmlParser' => [
+                'code' => '<?php
+                    final class Runner {
+                        public function __construct(XMLParser $parser) {
+                            xml_parse($parser, "<a>");
+                        }
+
+                        public function run(XMLParser $parser): void {
+                            xml_parse($parser, "</a>", true);
+                        }
+
+                        public static function runStatically(XMLParser $parser): void {
+                            xml_parse($parser, "<a/>", true);
+                        }
+                    }
+
+                    function parse(XMLParser $parser): void {
+                        global $errors;
+                        $errors = 0;
+                        $runner = new Runner($parser);
+                        if ($errors > 0) {
+                            echo "error";
+                        }
+                        $errors = 0;
+                        $runner->run($parser);
+                        if ($errors > 0) {
+                            echo "error";
+                        }
+                        $errors = 0;
+                        Runner::runStatically($parser);
+                        if ($errors > 0) {
+                            echo "error";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'globalOfTheFileScopeMayBeWrittenWhileAFiberIsSuspended' => [
+                'code' => '<?php
+                    function f(): void {
+                        global $count;
+                        $count = 1;
+                    }
+
+                    $count = 0;
+                    Fiber::suspend();
+                    if ($count > 0) {
+                        echo "changed";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'globalsGivenToAnXmlParserAreNotWrittenByItsHandlers' => [
+                'code' => '<?php
+                    function parse(string $data): int {
+                        global $parser, $values, $index;
+                        $parser = xml_parser_create();
+                        xml_parse_into_struct($parser, $data, $values, $index);
+                        echo xml_get_error_code($parser);
+
+                        return count($values) + count($index);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'itemOfAGlobalMayHoldAnotherValueWhenTheFunctionIsCalled' => [
                 'code' => '<?php
@@ -3832,6 +4121,119 @@ final class ReferenceTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidPropertyAssignmentValue'],
             ],
+            'itemOfAReferenceToAPropertyIsForgottenByACallWritingTheProperty' => [
+                'code' => '<?php
+                    final class T {
+                        /** @var array<string, list<int>> */
+                        public array $own = [];
+
+                        public function read(): void {
+                            $this->own["ifd"][] = 1;
+                        }
+
+                        public function sameMethod(): void {
+                            $own = &$this->own;
+                            $own["ifd"] = [];
+                            $this->read();
+
+                            if ($own["ifd"]) {
+                                echo "filled";
+                            }
+                        }
+
+                        public function possibleCall(bool $b): void {
+                            $own = &$this->own;
+                            $own["ifd"] = [];
+
+                            if ($b) {
+                                $this->read();
+                            }
+
+                            if ($own["ifd"]) {
+                                echo "filled";
+                            }
+                        }
+                    }
+
+                    $t = new T();
+                    $own = &$t->own;
+                    $own["ifd"] = [];
+                    $t->read();
+
+                    if ($own["ifd"]) {
+                        echo "filled";
+                    }',
+            ],
+            'itemOfAReferenceToAStaticPropertyIsForgottenByACallWritingTheProperty' => [
+                'code' => '<?php
+                    final class T {
+                        /** @var array<string, list<int>> */
+                        public static array $own = [];
+
+                        public static function read(): void {
+                            self::$own["ifd"][] = 1;
+                        }
+
+                        public static function run(): void {
+                            $own = &self::$own;
+                            $own["ifd"] = [];
+                            self::read();
+
+                            if ($own["ifd"]) {
+                                echo "filled";
+                            }
+                        }
+                    }',
+            ],
+            'itemOfAReferenceToAPropertyStaysBoundToAnotherVariableAfterACall' => [
+                'code' => '<?php
+                    final class T {
+                        /** @var array<string, list<int>> */
+                        public array $own = [];
+
+                        public function read(): void {
+                            $this->own["ifd"][] = 1;
+                        }
+
+                        /** @return list<int> */
+                        public function variableBoundToTheItem(): array {
+                            $own = &$this->own;
+                            $own["ifd"] = [1];
+                            $ifd = &$own["ifd"];
+                            $this->read();
+
+                            return $ifd;
+                        }
+
+                        public function itemBoundToTheVariable(): void {
+                            $own = &$this->own;
+                            $bound = [];
+                            $own["x"] = &$bound;
+                            $this->read();
+                            $own["x"] = [2];
+                            /** @psalm-check-type-exact $bound = list{2} */;
+                        }
+                    }',
+            ],
+            'walkOfAPropertyByReferenceWithCallsWritingIt' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?Node $next = null;
+
+                        public function cut(): void {
+                            $this->next = null;
+                        }
+
+                        public function walk(): void {
+                            $node = &$this->next;
+
+                            while ($node !== null) {
+                                $node = &$node->next;
+                                $this->cut();
+                            }
+                        }
+                    }',
+            ],
             'referenceToOffsetOfNullPropertyMakesItAnArray' => [
                 'code' => '<?php
                     final class C {
@@ -4646,6 +5048,58 @@ final class ReferenceTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'itemOfAMissingVariableGivenByValueIsUndefined' => [
+                'code' => '<?php
+                    function show(?string $e): void {
+                        echo (string) $e;
+                    }
+
+                    function f(): void {
+                        show($errors["a"]);
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30',
+            ],
+            'missingGlobalVariableOfAnItemGivenByReferenceMayBeDefinedByAnotherFile' => [
+                'code' => '<?php
+                    $user = &$config["user"];
+                    if ($user !== null) {
+                        echo "logged in";
+                    }',
+                'error_message' => 'UndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:30',
+            ],
+            'missingGlobalVariableOfAnItemGivenByReferenceInALoopMayBeDefinedByAnotherFile' => [
+                'code' => '<?php
+                    function set(?string &$e): void {
+                        $e = "x";
+                    }
+
+                    foreach ([1, 2] as $_) {
+                        set($config["user"]);
+                    }',
+                'error_message' => 'PossiblyUndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
+            ],
+            'missingVariableInTheKeyOfAnItemGivenByReferenceIsUndefined' => [
+                'code' => '<?php
+                    function set(?string &$e): void {
+                        $e = "x";
+                    }
+
+                    function f(): void {
+                        set($errors[$key]);
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37',
+            ],
+            'missingObjectOfAPropertyItemGivenByReferenceIsUndefined' => [
+                'code' => '<?php
+                    function set(?string &$e): void {
+                        $e = "x";
+                    }
+
+                    function f(): void {
+                        set($o->errors["a"]);
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
+            ],
             'itemOfAnObjectWithAPseudoOffsetSetPassedByReference' => [
                 'code' => '<?php
                     /** @method void offsetSet(int $key, list<int> $value) */
@@ -4664,6 +5118,47 @@ final class ReferenceTest extends TestCase
                         sort($b[0]);
                     }',
                 'error_message' => 'InvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:30 - Cannot access array value on non-array variable $b of type Box',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'globalIsNotWrittenByAnXmlFunctionThatParsesNothing' => [
+                'code' => '<?php
+                    function parse(XMLParser $parser): string {
+                        global $result;
+                        $result = ["errors" => 0];
+                        xml_get_error_code($parser);
+
+                        return $result["errors"] > 0 ? "error" : "";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'variableThatNoFunctionBindsIsNotWrittenByTheHandlersOfAnXmlParser' => [
+                'code' => '<?php
+                    function startElement(XMLParser $parser, string $name, array $attributes): void {
+                        global $depth;
+                        $depth = 1;
+                    }
+
+                    $errors = 0;
+                    xml_parse(xml_parser_create(), "<a/>", true);
+                    if ($errors > 0) {
+                        echo "error";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'localIsNotWrittenByTheHandlersOfAnXmlParser' => [
+                'code' => '<?php
+                    function parse(XMLParser $parser, string $data): string {
+                        $result = ["errors" => 0];
+                        xml_parse($parser, $data, true);
+
+                        return $result["errors"] > 0 ? "error" : "";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -4958,6 +5453,28 @@ final class ReferenceTest extends TestCase
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
             ],
+            'itemOfAReferenceToAPropertyIsKeptByACallThatDoesNotWriteTheProperty' => [
+                'code' => '<?php
+                    final class T {
+                        /** @var array<string, list<int>> */
+                        public array $own = [];
+
+                        public function count(): int {
+                            return count($this->own);
+                        }
+
+                        public function run(): void {
+                            $own = &$this->own;
+                            $own["ifd"] = [];
+                            echo $this->count();
+
+                            if ($own["ifd"]) {
+                                echo "filled";
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
             'staticPropertyItemPassedByReferenceIsCheckedAgainstThePropertyType' => [
                 'code' => '<?php
                     final class Box {
@@ -5019,12 +5536,11 @@ final class ReferenceTest extends TestCase
                 'code' => '<?php
                     function f(string $s): void {
                         if (rand(0, 1)) {
-                            /** @psalm-suppress UndefinedVariable, MixedArrayAccess */
                             preg_match("/(.*)/", $s, $out["m"]);
                         }
                         echo $out["m"][1];
                     }',
-                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:6',
             ],
             'itemOfAnArrayObjectAssignedIsChecked' => [
                 'code' => '<?php
@@ -5569,6 +6085,42 @@ final class ReferenceTest extends TestCase
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
+    }
+
+    public function testItemOfAReferenceToAPropertyIsForgottenByAnyCallWhenAssignmentsAreNotRemembered(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            <<<'PHP'
+                <?php
+                final class T {
+                    /** @var array<string, list<int>> */
+                    public array $own = [];
+
+                    public static ?T $last = null;
+                }
+
+                function fillLast(): void {
+                    if (T::$last) {
+                        T::$last->own["ifd"][] = 1;
+                    }
+                }
+
+                function run(T $t): void {
+                    $own = &$t->own;
+                    $own["ifd"] = [];
+                    fillLast();
+
+                    if ($own["ifd"]) {
+                        echo "filled";
+                    }
+                }
+                PHP,
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
     }
 
     public function testIssueInTheKeyOfAnArrayItemPassedByReferenceIsReportedOnce(): void

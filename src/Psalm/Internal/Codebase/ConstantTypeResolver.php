@@ -305,7 +305,7 @@ final class ConstantTypeResolver
 
         if ($c instanceof ClassConstant) {
             if (strtolower($c->name) === 'class') {
-                return new Union([new TLiteralClassString($c->fqcln)]);
+                return new Union([new TLiteralClassString($c->fqcln, true)]);
             }
 
             return $classlikes->getClassConstantType(

@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\IncludedBodies;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
@@ -17,6 +18,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpureGlobalVariable;
@@ -32,8 +34,11 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Union;
 use WeakMap;
 
+use function array_intersect_key;
+use function array_map;
 use function array_pop;
 use function explode;
+use function in_array;
 use function is_string;
 use function substr;
 
@@ -42,6 +47,15 @@ use function substr;
  */
 final class GlobalAnalyzer
 {
+    /**
+     * The builtin functions that run handlers registered by an earlier call, as those of xml_set_element_handler(),
+     * which the call does not name: they may write any global
+     */
+    public const FUNCTIONS_RUNNING_HANDLERS = [
+        'xml_parse' => true,
+        'xml_parse_into_struct' => true,
+    ];
+
     /**
      * Of the file being analyzed ($globals_written_by_file): a function called by name resolves to the declaration
      * that file sees
@@ -107,13 +121,6 @@ final class GlobalAnalyzer
             );
         }
 
-        // the scope around a closure may be that of a function, where only the variables bound by `global` are globals
-        $types_bound_around = [];
-        if ($global_context !== null && !$global_context->is_global) {
-            $types_bound_around = $global_context->bound_globals;
-            $global_context = null;
-        }
-
         // binding a global reads global state; writing through it is charged at the write
         $statements_analyzer->signalMutation(
             Capabilities::READ_GLOBALS,
@@ -161,17 +168,17 @@ final class GlobalAnalyzer
                 ?? self::getDeclaredType($statements_analyzer, $context, $function_storage, $var_id);
 
             // at file scope, the variable already is the global
-            $scope_context = $context->is_global ? $context : $global_context;
-            $held_type = $declared_type ?? $types_bound_around[$var_id] ?? null;
-
-            if ($held_type === null) {
-                $held_type = self::getTypeHeldInFileScope($codebase, $scope_context, $var_id);
-
-                // the function may be called after another value is assigned
-                if (!$context->is_global) {
-                    $held_type = self::getTypeWritableByCalls($codebase, $var_id, $held_type);
-                }
-            }
+            $held_type = $declared_type ?? ($context->is_global
+                ? self::getTypeHeldInFileScope($codebase, $context, $var_id)
+                : IncludedBodies::ask(
+                    'global ' . $var_id,
+                    $global_context,
+                    static fn(?Context $includer): Union => self::getTypeFoundByFunctions(
+                        $codebase,
+                        $includer,
+                        $var_id,
+                    ),
+                ));
 
             if (!$context->is_global) {
                 AssignmentAnalyzer::releaseVariable(
@@ -231,9 +238,15 @@ final class GlobalAnalyzer
                 $context->branch_point,
             );
 
-            if ($global_context !== null && $global_context->hasVariable($var_id)) {
-                $global_context->referenced_globals[$var_id] = true;
-            }
+            IncludedBodies::ask(
+                'reference to global ' . $var_id,
+                $global_context,
+                static function (?Context $includer) use ($var_id): void {
+                    if ($includer !== null && $includer->is_global && $includer->hasVariable($var_id)) {
+                        $includer->referenced_globals[$var_id] = true;
+                    }
+                },
+            );
         }
     }
 
@@ -278,6 +291,31 @@ final class GlobalAnalyzer
         return $type->possibly_undefined || $type->possibly_undefined_from_try
             ? AssignmentAnalyzer::createAsNull($type, $var_id)
             : $type;
+    }
+
+    /**
+     * What a function finds in a global without a declared type, in the scope around it: it may be called after another
+     * value is assigned
+     */
+    private static function getTypeFoundByFunctions(Codebase $codebase, ?Context $scope_context, string $var_id): Union
+    {
+        // the scope around a closure may be that of a function, where only the variables bound by `global` are globals
+        if ($scope_context !== null && !$scope_context->is_global) {
+            $bound_type = $scope_context->bound_globals[$var_id] ?? null;
+
+            if ($bound_type !== null) {
+                return $bound_type->setProperties(['parent_nodes' => []]);
+            }
+
+            $scope_context = null;
+        }
+
+        // what is assigned to the global flows through its own node
+        return self::getTypeWritableByCalls(
+            $codebase,
+            $var_id,
+            self::getTypeHeldInFileScope($codebase, $scope_context, $var_id),
+        )->setProperties(['parent_nodes' => []]);
     }
 
     /**
@@ -406,19 +444,27 @@ final class GlobalAnalyzer
      * the type this scope declares for the global (inline @var, @global, <globals> config), which is the contract
      * for what is written. Only the variables bound by `global`, or those of the file scope, are read: a
      * by-reference parameter or a local that shares the name of the global keeps its type.
+     *
+     * @param array<PhpParser\Node\Arg> $args
      */
     public static function readGlobalsWrittenBy(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         FunctionLikeStorage $storage,
+        array $args,
     ): void {
         if (!$context->is_global && !$context->bound_globals) {
             return;
         }
 
         $analysis_php_version_id = $statements_analyzer->codebase->analysis_php_version_id;
+        $global_variables = self::getGlobalsWrittenBy($statements_analyzer, $storage);
 
-        foreach (self::getGlobalsWrittenBy($statements_analyzer, $storage) as $var_id => $_) {
+        if (array_intersect_key($global_variables, self::FUNCTIONS_RUNNING_HANDLERS) !== []) {
+            self::forgetGlobals($statements_analyzer, $context, $args);
+        }
+
+        foreach ($global_variables as $var_id => $_) {
             if ((!$context->is_global && !isset($context->bound_globals[$var_id]))
                 || !ExpressionIdentifier::isPlainVarId($var_id)
                 || VariableFetchAnalyzer::isSuperGlobal($var_id)
@@ -435,15 +481,48 @@ final class GlobalAnalyzer
     }
 
     /**
-     * While a generator or a fiber is suspended, the rest of the program runs and may write the globals bound in this
-     * scope: they hold what they held or the type this scope declares for them again.
+     * What the globals of this scope hold once code that is not known has run, as the rest of the program does
+     * while a generator or a fiber is suspended: what they held or the type this scope declares for them. At file
+     * scope, only the variables that something binds with `global` or names in `$GLOBALS` may have changed. The
+     * variables given as $args, to read or to write them, are taken as not written by that code.
+     *
+     * @param array<PhpParser\Node\Arg> $args
      */
-    public static function forgetGlobalsWhileSuspended(
+    public static function forgetGlobals(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
+        array $args = [],
     ): void {
-        foreach ($context->bound_globals as $var_id => $declared_type) {
-            if (isset($context->vars_in_scope[$var_id])) {
+        $given_var_ids = array_map(
+            static fn(PhpParser\Node\Arg $arg): ?string => ExpressionIdentifier::getVarId($arg->value, null),
+            $args,
+        );
+
+        $declared_types = $context->bound_globals;
+
+        if ($context->is_global) {
+            $global_names = [];
+
+            foreach (FileStorageProvider::getAll() as $file_storage) {
+                $global_names += $file_storage->global_variables;
+            }
+
+            foreach ($context->vars_in_scope as $var_id => $_) {
+                if (isset($global_names[substr($var_id, 1)])
+                    // constants are in scope too
+                    && ExpressionIdentifier::isPlainVarId($var_id)
+                    && !VariableFetchAnalyzer::isSuperGlobal($var_id)
+                ) {
+                    $declared_types[$var_id] ??= VariableFetchAnalyzer::getGlobalType(
+                        $var_id,
+                        $statements_analyzer->codebase->analysis_php_version_id,
+                    );
+                }
+            }
+        }
+
+        foreach ($declared_types as $var_id => $declared_type) {
+            if (isset($context->vars_in_scope[$var_id]) && !in_array($var_id, $given_var_ids, true)) {
                 self::forgetBoundGlobal($statements_analyzer, $context, $var_id, $declared_type);
             }
         }
@@ -480,7 +559,8 @@ final class GlobalAnalyzer
 
     /**
      * The globals the body of the function-like of $storage, or of those it calls by name, binds or writes
-     * through $GLOBALS (see FunctionLikeStorage::$global_variables), by variable id
+     * through $GLOBALS (see FunctionLikeStorage::$global_variables), by variable id, and the functions of
+     * FUNCTIONS_RUNNING_HANDLERS that they call, by name: these may write any global
      *
      * @return array<string, bool>
      */
@@ -492,7 +572,7 @@ final class GlobalAnalyzer
             return $storage->global_variables;
         }
 
-        $file_key = $statements_analyzer->getRootFilePath() . "\0" . $statements_analyzer->getFilePath();
+        $file_key = IncludedBodies::getMemoKey($statements_analyzer);
 
         if (self::$globals_written_by === null || self::$globals_written_by_file !== $file_key) {
             /** @var WeakMap<FunctionLikeStorage, array<string, bool>> */
@@ -506,10 +586,11 @@ final class GlobalAnalyzer
             return $memoized;
         }
 
-        $global_variables = $storage->global_variables;
+        $global_variables = [];
 
-        foreach (self::getFunctionLikesCalledBy($statements_analyzer, $storage) as $callee_storage) {
-            $global_variables += $callee_storage->global_variables;
+        foreach ([$storage, ...self::getFunctionLikesCalledBy($statements_analyzer, $storage)] as $writing_storage) {
+            $global_variables += $writing_storage->global_variables
+                + array_intersect_key(self::FUNCTIONS_RUNNING_HANDLERS, $writing_storage->called_function_like_ids);
         }
 
         self::$globals_written_by[$storage] = $global_variables;
@@ -530,7 +611,7 @@ final class GlobalAnalyzer
             return [];
         }
 
-        $file_key = $statements_analyzer->getRootFilePath() . "\0" . $statements_analyzer->getFilePath();
+        $file_key = IncludedBodies::getMemoKey($statements_analyzer);
 
         if (self::$function_likes_called_by === null || self::$function_likes_file !== $file_key) {
             /** @var WeakMap<FunctionLikeStorage, array<lowercase-string, FunctionLikeStorage>> */
