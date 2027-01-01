@@ -6813,6 +6813,27 @@ final class ArrayAssignmentTest extends TestCase
                     $optional = [];
                     $optional["x"][$i] = "z";
 
+                    /** @var list<string> $list */
+                    $list = [];
+                    $list[0][$i] = "z";
+
+                    /** @var non-empty-list<string> $first */
+                    $first = [""];
+                    $first[0][$i] = "z";
+
+                    /** @var list<array{x: string}> $rows */
+                    $rows = [];
+                    $rows[0]["x"][$i] = "z";
+
+                    /** @var array{x: int|string} $union */
+                    $union = ["x" => ""];
+                    /** @psalm-suppress PossiblyInvalidArrayAssignment */
+                    $union["x"][$i] = "z";
+
+                    /** @var array{x: string|null} $nullable */
+                    $nullable = ["x" => null];
+                    $nullable["x"][$i] = "z";
+
                     /** @var array<string, string> $map */
                     $map = [];
                     /** @var string $key */
@@ -6822,6 +6843,11 @@ final class ArrayAssignmentTest extends TestCase
                     '$row===' => 'array{x: non-empty-string}',
                     '$nested===' => 'array{row: array{x: non-empty-lowercase-string}}',
                     '$optional===' => 'array{x: non-empty-array<int, \'z\'>|string}',
+                    '$list===' => 'list{non-empty-array<int, \'z\'>|string, ...<string>}',
+                    '$first===' => 'list{non-empty-string, ...<string>}',
+                    '$rows===' => 'list{array{x: non-empty-array<int, \'z\'>|string}, ...<array{x: string}>}',
+                    '$union===' => 'array{x: int|string}',
+                    '$nullable===' => 'array{x: non-empty-array<int, \'z\'>|string}',
                     '$map===' => 'non-empty-array<string, non-empty-array<int, \'z\'>|string>',
                 ],
             ],

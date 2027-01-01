@@ -1598,15 +1598,14 @@ final class ArrayAssignmentAnalyzer
         bool $is_nested_write,
         bool $is_string_offset_write,
     ): Union {
-        if ($root_type->isString()) {
-            return self::writeCharacterAtAnUnknownOffset($root_type, $current_type);
-        }
-
-        if (self::writesIntoAString(
+        $string_type = self::writeCharacterAtAnUnknownOffset(
             $root_type,
+            $current_type,
             $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null,
-        )) {
-            return $root_type;
+        );
+
+        if ($string_type !== null) {
+            return $string_type;
         }
 
         return self::writeUnderAComputedKey(
@@ -1625,17 +1624,21 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
-     * The strings a character is written into at an offset that isn't known
+     * The type after a write at an unknown offset, or null if the write can create an array
      *
      * @psalm-pure
      */
-    private static function writeCharacterAtAnUnknownOffset(Union $strings, Union $value): Union
+    private static function writeCharacterAtAnUnknownOffset(Union $type, Union $value, ?Union $key_type): ?Union
     {
-        return $strings->setTypes(array_map(
+        if (!$type->isString()) {
+            return self::writesIntoAString($type, $key_type) ? $type : null;
+        }
+
+        return $type->setTypes(array_map(
             static fn(Atomic $string): Atomic => $string instanceof TString
                 ? self::writeCharacterIntoString($string, $value)
                 : $string,
-            $strings->getAtomicTypes(),
+            $type->getAtomicTypes(),
         ));
     }
 
@@ -3634,11 +3637,23 @@ final class ArrayAssignmentAnalyzer
         // as one of an array that exists, as the key may come from it (`foreach ($a['k'] ?? [] as $i =>`)
         $items_may_be_missing = [];
         $item_above_may_be_missing = false;
-        $known_path = true;
+        $can_write_character = $is_string_offset_write;
         for ($i = count($child_stmts) - 1; $i >= 0; $i--) {
-            $known_key = self::isKeyWrittenInTheCode($child_stmts[$i]->dim)
-                && count(self::getDimKeyValues($statements_analyzer, $child_stmts[$i]->dim)) === 1;
-            $known_path = $known_path && $known_key;
+            $key_values = self::isKeyWrittenInTheCode($child_stmts[$i]->dim)
+                ? self::getDimKeyValues($statements_analyzer, $child_stmts[$i]->dim)
+                : [];
+            $known_key = count($key_values) === 1;
+
+            if ($can_write_character) {
+                // A list fetch can return the item type even when the list has no such item.
+                $parent_type = $statements_analyzer->node_data->getType($child_stmts[$i]->var);
+                $parent = $parent_type?->isSingleAtomic() ? $parent_type->getSingleAtomic() : null;
+                $can_write_character = $known_key
+                    && $parent instanceof TKeyedArray
+                    && !($parent->properties[$key_values[0]->value]->possibly_undefined ?? true);
+            }
+
+
             $item_above_may_be_missing = $known_key
                 && ($item_above_may_be_missing
                     || ($statements_analyzer->node_data->getType($child_stmts[$i])->possibly_undefined ?? false));
@@ -3671,7 +3686,7 @@ final class ArrayAssignmentAnalyzer
                 $root_var_id !== null && $current_dim ? $root_var_id . implode('', $var_id_additions) : null,
                 $root_var_id . implode('', array_slice($var_id_additions, 0, -1)),
                 $items_may_be_missing[$i],
-                !$is_nested && $is_string_offset_write && $known_path && !$items_may_be_missing[$i],
+                !$is_nested && $can_write_character && !$items_may_be_missing[$i],
             );
 
             // the same write, for the item of one key when the array is written under one of several keys
@@ -3861,8 +3876,13 @@ final class ArrayAssignmentAnalyzer
             );
         }
 
-        if ($can_write_character && $child_stmt_type->isString()) {
-            return self::writeCharacterAtAnUnknownOffset($child_stmt_type, $current_type);
+        $written_key_type = $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null;
+
+        if ($can_write_character) {
+            $string_type = self::writeCharacterAtAnUnknownOffset($child_stmt_type, $current_type, $written_key_type);
+            if ($string_type !== null) {
+                return $string_type;
+            }
         }
 
         $array_before_item_writes = self::getArrayBeforeItemWrites($context, $item_var_id, $child_stmt_type);
@@ -3883,8 +3903,6 @@ final class ArrayAssignmentAnalyzer
             $array_var_id,
             $offset_existed,
         );
-
-        $written_key_type = $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null;
 
         if ($written_key_type) {
             $written_key_type = $written_key_type->hasMixed()
