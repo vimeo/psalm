@@ -212,7 +212,8 @@ final class TypeChecker extends TypeVisitor
         if (!$type instanceof Atomic) {
             foreach ($type->getAtomicTypes() as $atomic_type) {
                 if ($atomic_type instanceof TNamedObject
-                    && ConstFetchAnalyzer::getDocblockConstant($this->source->getCodebase(), $atomic_type) !== null
+                    && (ConstFetchAnalyzer::getDocblockConstant($this->source->getCodebase(), $atomic_type) !== null
+                        || TypeExpander::getScalarOfDocblockName($this->source->getCodebase(), $atomic_type) !== null)
                 ) {
                     $this->constants[spl_object_id($atomic_type)] = true;
                 }
@@ -542,6 +543,7 @@ final class TypeChecker extends TypeVisitor
     private function checkTypeAliasParams(TTypeAlias $atomic): void
     {
         $codebase = $this->source->getCodebase();
+        $atomic = TypeExpander::getDeclaredAlias($codebase, $atomic);
         $declaring_class = $codebase->classlikes->getUnAliasedName($atomic->declaring_fq_classlike_name);
 
         if (!$codebase->classlike_storage_provider->has($declaring_class)) {
@@ -551,7 +553,8 @@ final class TypeChecker extends TypeVisitor
         $declaring_storage = $codebase->classlike_storage_provider->get($declaring_class);
         $type_alias = $declaring_storage->type_aliases[$atomic->alias_name] ?? null;
 
-        if ($type_alias === null) {
+        // still an import: classes import it from each other, which is reported on the import
+        if ($type_alias === null || $type_alias->import !== null) {
             return;
         }
 
@@ -890,7 +893,12 @@ final class TypeChecker extends TypeVisitor
             return;
         }
 
-        $expanded_type = TypeExpander::expandUnion($this->source->getCodebase(), $atomic->type, null, null, null);
+        $codebase = $this->source->getCodebase();
+        $expanded_type = TypeExpander::expandUnion($codebase, $atomic->type, null, null, null);
+
+        if (TypeExpander::isOfUnknownAlias($codebase, $atomic->type->getAtomicTypes(), $expanded_type)) {
+            return;
+        }
 
         if ($atomic instanceof TKeyOf
             ? TKeyOf::isViableTemplateType($expanded_type)

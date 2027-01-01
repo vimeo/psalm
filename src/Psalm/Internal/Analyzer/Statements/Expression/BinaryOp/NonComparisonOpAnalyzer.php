@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\BinaryOp;
 use PhpParser;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\IntMask;
 use Psalm\Type;
@@ -123,7 +124,10 @@ final class NonComparisonOpAnalyzer
             }
 
             // such as an array added to another one
-            if ($stmt_left_type->isFromTypeVariable() || $stmt_right_type->isFromTypeVariable()) {
+            if (($stmt_left_type->isFromTypeVariable() || $stmt_right_type->isFromTypeVariable())
+                && !CastAnalyzer::cantExist($stmt_left_type)
+                && !CastAnalyzer::cantExist($stmt_right_type)
+            ) {
                 $result_type = $result_type->setFromTypeVariable(true, false);
             }
 

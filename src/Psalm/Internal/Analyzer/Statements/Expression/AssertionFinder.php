@@ -215,7 +215,7 @@ final class AssertionFinder
     private const COUNT_FUNCTIONS = ['count', 'sizeof'];
     private const STRING_LENGTH_FUNCTIONS = ['strlen', 'mb_strlen'];
 
-    /** The functions whose result tells whether an extension or a native symbol is available */
+    /** The functions whose result tells whether an extension, a native symbol or a PHP version is available */
     private const GUARD_FUNCTIONS = [
         'function_exists',
         'class_exists',
@@ -224,6 +224,7 @@ final class AssertionFinder
         'method_exists',
         'defined',
         'extension_loaded',
+        'version_compare',
     ];
 
     /**
@@ -991,13 +992,20 @@ final class AssertionFinder
             return [];
         }
 
+        $default = $default_type->getSingleAtomic();
         $literal = $value_type->getSingleAtomic();
+        $is_default = self::areSameLiteral($coalesce->right, $default, $value_expr, $literal, $source);
+
+        if ($is_default === null) {
+            return [];
+        }
+
         $value = $literal instanceof Atomic\TTrue || $literal instanceof Atomic\TFalse
             ? new IsType($literal)
             : new IsIdentical($literal);
         $not_value = $value->getNegation();
 
-        if ($default_type->getId() === $value_type->getId()) {
+        if ($is_default) {
             // after `$a ?? ($a = D)`, `$a` is set on both branches, and may be `D` whatever its type was
             if (FormulaGenerator::isChangedByAnyAssigned(
                 $var_id,
@@ -1039,6 +1047,67 @@ final class AssertionFinder
             || $atomic instanceof Atomic\TLiteralInt
             || $atomic instanceof Atomic\TTrue
             || $atomic instanceof Atomic\TFalse;
+    }
+
+    /**
+     * `AliasOfA::class` has the type of `A::class`: which name of the class a variable or a constant holds is not known
+     *
+     * @return ?bool null when it depends on that name
+     * @psalm-capabilities read-props
+     */
+    private static function areSameLiteral(
+        PhpParser\Node\Expr $a_expr,
+        Atomic $a,
+        PhpParser\Node\Expr $b_expr,
+        Atomic $b,
+        StatementsAnalyzer $source,
+    ): ?bool {
+        if (!$a instanceof TLiteralString || !$b instanceof TLiteralString) {
+            return $a->getId() === $b->getId();
+        }
+
+        $a_string = self::getRuntimeString($a_expr, $a, $source);
+        $b_string = self::getRuntimeString($b_expr, $b, $source);
+
+        if ($a_string !== null && $b_string !== null) {
+            return $a_string === $b_string;
+        }
+
+        $a_string ??= $a->value;
+        $b_string ??= $b->value;
+
+        if ($a_string === $b_string && $a instanceof TLiteralClassString && $b instanceof TLiteralClassString) {
+            return true;
+        }
+
+        $classlikes = $source->getCodebase()->classlikes;
+
+        return $classlikes->getUnAliasedName($a_string) === $classlikes->getUnAliasedName($b_string) ? null : false;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function getRuntimeString(
+        PhpParser\Node\Expr $expr,
+        TLiteralString $literal,
+        StatementsAnalyzer $source,
+    ): ?string {
+        if (!$literal instanceof TLiteralClassString) {
+            return $literal->value;
+        }
+
+        if (!$expr instanceof PhpParser\Node\Expr\ClassConstFetch
+            || !$expr->class instanceof PhpParser\Node\Name
+            || !$expr->name instanceof PhpParser\Node\Identifier
+            || strtolower($expr->name->name) !== 'class'
+        ) {
+            return null;
+        }
+
+        return in_array(strtolower($expr->class->toString()), ['self', 'static', 'parent'], true)
+            ? $literal->value
+            : ClassLikeAnalyzer::getFQCLNFromNameObject($expr->class, $source->getAliases());
     }
 
     /**
@@ -1406,8 +1475,8 @@ final class AssertionFinder
             if ($first_var_name) {
                 $if_types[$first_var_name] = [[new IsType(new TCallableString())]];
             }
-        } elseif ($function_id === 'extension_loaded') {
-            // see getCheckedExtensions()
+        } elseif (in_array($function_id, ['extension_loaded', 'version_compare'], true)) {
+            // see getGuardAssertions()
         } elseif ($function_id === 'method_exists'
             && isset($args[1])
             && $args[1]->value instanceof PhpParser\Node\Scalar\String_
@@ -1548,7 +1617,7 @@ final class AssertionFinder
     }
 
     /**
-     * The assertions on the pseudo-variables of a check that a native symbol or an extension is available
+     * The assertions on the pseudo-variables of a check of a native symbol, an extension or a PHP version
      *
      * @param array<int, PhpParser\Node\Arg> $args
      * @return array<string, non-empty-list<non-empty-list<Assertion>>>
@@ -1562,6 +1631,10 @@ final class AssertionFinder
     ): array {
         if (!in_array($function_id, self::GUARD_FUNCTIONS, true)) {
             return [];
+        }
+
+        if ($function_id === 'version_compare') {
+            return self::getPhpVersionAssertions($args, $source);
         }
 
         $if_types = [];
@@ -2288,6 +2361,12 @@ final class AssertionFinder
 
             $expanded = TypeExpander::expandAtomic($codebase, $rule_type, null, null, null);
 
+            // see CallAnalyzer::getRulesAtCall()
+            if (TypeExpander::isOfUnknownAlias($codebase, [$rule_type], new Union($expanded))) {
+                $rules[] = new Any();
+                continue;
+            }
+
             if (count($expanded) === 1) {
                 $rules[] = $rule->setAtomicType($expanded[0]);
             } elseif ($rule instanceof IsType) {
@@ -2608,6 +2687,67 @@ final class AssertionFinder
         }
 
         return null;
+    }
+
+    /**
+     * What a check of the running PHP version says of PHP_VERSION_ID: `version_compare(PHP_VERSION, '8.2.0', '>=')` is
+     * `PHP_VERSION_ID >= 80200`
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @return array<string, non-empty-list<non-empty-list<Assertion>>>
+     */
+    private static function getPhpVersionAssertions(array $args, FileSource $source): array
+    {
+        $version = ($args[0] ?? null)?->value;
+        $other_version = ($args[1] ?? null)?->value;
+        $operator = ($args[2] ?? null)?->value;
+
+        if (!$other_version instanceof PhpParser\Node\Scalar\String_
+            || !$operator instanceof PhpParser\Node\Scalar\String_
+            // a development version comes before the release, and has its PHP_VERSION_ID
+            || !preg_match('/^(\d)(?:\.(\d{1,2}))?(?:\.(\d{1,2}))?(-dev)?$/D', $other_version->value, $matches)
+        ) {
+            return [];
+        }
+
+        $is_running_version = $version instanceof PhpParser\Node\Expr\ConstFetch
+            ? self::isPhpVersionConstant($version, $source)
+            : $version instanceof PhpParser\Node\Expr\FuncCall
+                && $version->args === []
+                && self::getCalledFunctionId($version, $source) === 'phpversion';
+
+        if (!$is_running_version) {
+            return [];
+        }
+
+        $version_id = (int) $matches[1] * 1_00_00 + (int) ($matches[2] ?? 0) * 1_00 + (int) ($matches[3] ?? 0);
+        // `8.2.0` is greater than `8.2` and `8.2.0-dev`
+        $is_below_release = ($matches[3] ?? '') === '' || isset($matches[4]);
+
+        $assertion = match ($operator->value) {
+            '>=', 'ge' => new IsGreaterThanOrEqualTo($version_id),
+            '<', 'lt' => new IsLessThan($version_id),
+            '>', 'gt' => $is_below_release
+                ? new IsGreaterThanOrEqualTo($version_id)
+                : new IsGreaterThan($version_id),
+            '<=', 'le' => $is_below_release ? new IsLessThan($version_id) : new IsLessThanOrEqualTo($version_id),
+            default => null,
+        };
+
+        return $assertion !== null ? [Context::PHP_VERSION_ID_VAR_ID => [[$assertion]]] : [];
+    }
+
+    /**
+     * Whether the constant is PHP_VERSION of PHP, not one of that name the namespace declares or imports
+     */
+    private static function isPhpVersionConstant(PhpParser\Node\Expr\ConstFetch $expr, FileSource $source): bool
+    {
+        [$name, $global_name] = ConstFetchAnalyzer::resolveName($expr->name, $source->getAliases());
+
+        return $name === 'PHP_VERSION'
+            || ($global_name === 'PHP_VERSION'
+                && $source instanceof StatementsAnalyzer
+                && ConstFetchAnalyzer::getConstType($source, $name, null) === null);
     }
 
     /**
@@ -3200,6 +3340,7 @@ final class AssertionFinder
     }
 
     /**
+     * @param non-falsy-string|null $first_var_name
      * @return array<string, non-empty-list<non-empty-list<Assertion>>>
      */
     private static function handleIsTypeCheck(
@@ -5425,15 +5566,15 @@ final class AssertionFinder
             return [];
         }
 
+        $flags = 0;
         if ($flags_arg !== null) {
             $flags_type = $source->node_data->getType($flags_arg->value);
 
-            if ($flags_type === null
-                || !$flags_type->isSingleIntLiteral()
-                || $flags_type->getSingleIntLiteral()->value !== 0
-            ) {
+            if ($flags_type === null || !$flags_type->isSingleIntLiteral()) {
                 return [];
             }
+
+            $flags = $flags_type->getSingleIntLiteral()->value;
         }
 
         $matches_var_id = ExpressionIdentifier::getExtendedVarId($matches_arg->value, $this_class_name, $source);
@@ -5442,7 +5583,7 @@ final class AssertionFinder
             return [];
         }
 
-        $matches = PatternGroups::getMatches($pattern);
+        $matches = PatternGroups::getMatches($pattern, $flags);
 
         return $matches === null
             ? []
@@ -5567,6 +5708,27 @@ final class AssertionFinder
         }
 
         return null;
+    }
+
+    /**
+     * Whether the comparison is `preg_match(...) !== 1` or `1 !== preg_match(...)`, which holds where it didn't match
+     */
+    public static function isPatternMismatchComparison(BinaryOp $conditional, FileSource $source): bool
+    {
+        if (!$conditional instanceof BinaryOp\NotIdentical) {
+            return false;
+        }
+
+        foreach (self::getComparedOperands($conditional) as [$call, , $int]) {
+            if ($int instanceof PhpParser\Node\Scalar\Int_
+                && $int->value === 1
+                && self::isFunctionCallToOneOf(self::withoutErrorSuppress($call), $source, ['preg_match'], 2)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

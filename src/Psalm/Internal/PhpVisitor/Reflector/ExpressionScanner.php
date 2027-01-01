@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
+use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\PhpVisitor\FuncGetArgsVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -577,6 +578,7 @@ final class ExpressionScanner
             foreach (self::getFunctionIds($node->name, $aliases) as $function_id) {
                 if (!InternalCallMapHandler::inCallMap($function_id)
                     || ParamPropertyMutationResolver::isBuiltinWritingItsArguments($function_id)
+                    || isset(GlobalAnalyzer::FUNCTIONS_RUNNING_HANDLERS[$function_id])
                 ) {
                     $function_ids[] = $function_id;
                 }
@@ -1157,10 +1159,14 @@ final class ExpressionScanner
         foreach (self::getIncludablePathExprs($stmt->expr) as $path_expr) {
             $path_to_file = IncludeAnalyzer::getIncludedFilePath($path_expr, null, $file_storage->file_path, $config);
 
-            if ($path_to_file === null
-                || $file_storage->file_path === $path_to_file
-                || !$codebase->fileExists($path_to_file)
-            ) {
+            if ($path_to_file === null || $file_storage->file_path === $path_to_file) {
+                continue;
+            }
+
+            if (!$codebase->fileExists($path_to_file)) {
+                // the include has to be found once the file is there
+                $codebase->scanner->doNotCacheCurrentFile();
+
                 continue;
             }
 

@@ -94,6 +94,9 @@ class FileScanner implements FileSource
 
         $traverser->traverse($stmts);
 
+        // a file scanned with the stubs is scanned even if its storage comes from the cache, with its constants
+        $file_storage->declared_constants = [];
+
         // the scan skips the bodies of the function-likes of the files it doesn't analyze, and the code of the
         // conditions it decides are false
         self::scanConstStatements($file_storage, $stmts);

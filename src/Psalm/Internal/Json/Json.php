@@ -104,7 +104,7 @@ final class Json
         if (is_string($data)) {
             return preg_replace_callback(
                 self::INVALID_UTF_REGEXP,
-                static fn(array $matches): string => '<Invalid UTF-8: 0x' . bin2hex($matches[0] ?? '') . '>',
+                static fn(array $matches): string => '<Invalid UTF-8: 0x' . bin2hex($matches[0]) . '>',
                 $data,
             );
         }

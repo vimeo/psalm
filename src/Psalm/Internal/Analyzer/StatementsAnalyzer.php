@@ -51,6 +51,8 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
+use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
+use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\TypeVariableResolvingNodeTypeProvider;
 use Psalm\Internal\Scanner\DocblockParser;
@@ -112,6 +114,7 @@ use function spl_object_id;
 use function str_starts_with;
 use function strlen;
 use function strrpos;
+use function strspn;
 use function strtolower;
 use function substr;
 use function trim;
@@ -124,6 +127,11 @@ use const STDERR;
  */
 final class StatementsAnalyzer extends SourceAnalyzer
 {
+    private const PSALM_TAINTERS_FUNCTION_IDS = [
+        ...HtmlFunctionTainter::FUNCTION_IDS,
+        ...JsonFunctionTainter::FUNCTION_IDS,
+    ];
+
     private readonly FileAnalyzer $file_analyzer;
 
     public readonly Codebase $codebase;
@@ -163,6 +171,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
      * @var array<string, true>
      */
     public array $byref_uses = [];
+
+    /** Where the statement being analysed starts in the file */
+    public int $statement_start = 0;
 
     private ?ParsedDocblock $parsed_docblock = null;
 
@@ -356,14 +367,16 @@ final class StatementsAnalyzer extends SourceAnalyzer
             && $root_scope
             && $this->codebase->config->trackTaintsInPath($this->getFilePath())
         ) {
-            $this->data_flow_graph = $this->taint_flow_graph = $this->codebase->taint_flow_graph;
+            $this->data_flow_graph = $this->codebase->taint_flow_graph;
+            $this->taint_flow_graph = $this->codebase->taint_flow_graph;
         }
         if ($this->codebase->find_unused_variables) {
-            $this->data_flow_graph = $this->variable_use_graph = (
+            $this->data_flow_graph = (
                 $source instanceof FileAnalyzer || $source instanceof NamespaceAnalyzer
                     ? $this->file_analyzer->includer_variable_use_graph
                     : null
             ) ?? new VariableUseGraph($this->taint_flow_graph);
+            $this->variable_use_graph = $this->data_flow_graph;
         }
         if ($this->taint_flow_graph && $this->variable_use_graph) {
             $this->data_flow_graph = new CombinedFlowGraph($this->variable_use_graph, $this->taint_flow_graph);
@@ -438,7 +451,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $event_dispatcher = $this->codebase->config->eventDispatcher;
 
         if (!$this->taint_flow_graph
-            || (!$expr instanceof PhpParser\Node\Expr\FuncCall && !$event_dispatcher->plugins_change_taints)
+            || (!$event_dispatcher->plugins_change_taints && !$this->isCallKnownToPsalmTainters($expr))
         ) {
             return [0, 0];
         }
@@ -446,6 +459,17 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $event = new AddRemoveTaintsEvent($expr, $context, $this, $this->codebase);
 
         return [$event_dispatcher->dispatchAddTaints($event), $event_dispatcher->dispatchRemoveTaints($event)];
+    }
+
+    private function isCallKnownToPsalmTainters(PhpParser\Node\ArrayItem|PhpParser\Node\Expr $expr): bool
+    {
+        return $expr instanceof PhpParser\Node\Expr\FuncCall
+            && $expr->name instanceof PhpParser\Node\Name
+            && $this->codebase->functions->getCalledFunctionAmong(
+                $expr->name,
+                $this,
+                self::PSALM_TAINTERS_FUNCTION_IDS,
+            ) !== null;
     }
 
     /**
@@ -1533,7 +1557,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return false;
         }
 
-        if ($this->getProjectAnalyzer()->debug_lines) {
+        if ($this->file_analyzer->project_analyzer->debug_lines) {
             fwrite(STDERR, $this->getFilePath() . ':' . $stmt->getLine() . "\n");
         }
 
@@ -1616,7 +1640,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $analysis_result = null;
 
         if (!$is_unevaluated) {
+            $enclosing_statement_start = $this->statement_start;
+            $this->statement_start = (int) $stmt->getAttribute('startFilePos');
             $analysis_result = $this->analyzeStatementOfItsKind($stmt, $context, $global_context);
+            $this->statement_start = $enclosing_statement_start;
         } elseif ($this->codebase->reportsUselessCode()) {
             IssueBuffer::maybeAdd(
                 new UnevaluatedCode(
@@ -2343,8 +2370,15 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public function addVariableInitialization(string $var_id, int $branch_point): void
     {
         $file_contents = $this->codebase->getFileContents($this->getFilePath());
+        // the text before `<?=` is not PHP code
+        if (substr($file_contents, $branch_point, 3) === '<?=') {
+            return;
+        }
+
         $newline_pos = (int)strrpos($file_contents, "\n", $branch_point - strlen($file_contents)) + 1;
-        $indentation = substr($file_contents, $newline_pos, $branch_point - $newline_pos);
+        // the statement may follow other code on its line
+        $indentation_length = strspn($file_contents, " \t", $newline_pos, $branch_point - $newline_pos);
+        $indentation = substr($file_contents, $newline_pos, $indentation_length);
 
         FileManipulationBuffer::add($this->getFilePath(), [
             new FileManipulation($branch_point, $branch_point, $var_id . ' = null;' . "\n" . $indentation),

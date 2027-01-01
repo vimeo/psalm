@@ -3973,7 +3973,7 @@ final class SwitchTypeTest extends TestCase
                                 echo substr($type, $pos + 1, -1);
                                 break;
                             case false !== $pos = strrpos($type, "["):
-                                /** @psalm-check-type-exact $pos = int */
+                                /** @psalm-check-type-exact $pos = int<0, max> */
                                 echo substr($type, 0, $pos);
                                 break;
                         }
@@ -4593,6 +4593,26 @@ final class SwitchTypeTest extends TestCase
                             case -2:
                             case 1:
                                 /** @psalm-check-type-exact $i = -2|1|5 */
+                                echo 1;
+                        }
+                    }',
+            ],
+            'groupOfACoalescedValueHoldingItsDefaultWrittenAsAClassString' => [
+                'code' => '<?php
+                    function classStringLabel(?string $s): void {
+                        switch ($s ?? "stdClass") {
+                            case stdClass::class:
+                            case "other":
+                                /** @psalm-check-type-exact $s = "other"|stdClass::class|null */
+                                echo 1;
+                        }
+                    }
+
+                    function classStringDefault(?string $s): void {
+                        switch ($s ?? stdClass::class) {
+                            case ArrayObject::class:
+                            case "other":
+                                /** @psalm-check-type-exact $s = "other"|ArrayObject::class */
                                 echo 1;
                         }
                     }',

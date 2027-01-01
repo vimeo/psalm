@@ -51,6 +51,50 @@ final class WorkerManipulationTest extends DeferredAnalyzerTestCase
             }', $codebase->getFileContents(self::$src_dir_path . 'somefile.php'));
     }
 
+    public function testNoPropertyTypeIsAddedForAWriteFoundByAnotherWorker(): void
+    {
+        $this->project_analyzer = $this->createProjectAnalyzer();
+        $this->addFile(self::$src_dir_path . 'class.php', '<?php
+            final class A {
+                public $u = 1;
+            }');
+        $this->addFile(self::$src_dir_path . 'write.php', '<?php
+            function write(A $a): void {
+                $a->u = "none";
+            }');
+
+        $data = [];
+
+        foreach (['write.php', 'class.php'] as $file_name) {
+            RuntimeCaches::clearAll();
+            $this->project_analyzer = $this->createProjectAnalyzer();
+            $codebase = $this->project_analyzer->getCodebase();
+            $codebase->addFilesToAnalyze([
+                self::$src_dir_path . 'class.php' => self::$src_dir_path . 'class.php',
+            ]);
+            $this->analyzeFile(self::$src_dir_path . $file_name, new Context());
+            $data[] = ShutdownAnalyzerTask::collect($codebase);
+        }
+
+        RuntimeCaches::clearAll();
+        $this->project_analyzer = $this->createProjectAnalyzer();
+        $codebase = $this->project_analyzer->getCodebase();
+
+        foreach ($data as $worker_data) {
+            $codebase->analyzer->mergeWorkerData($codebase, $worker_data);
+        }
+
+        $codebase->analyzer->updateFile(self::$src_dir_path . 'class.php', false);
+
+        $this->assertSame('<?php
+            final class A {
+                /**
+                 * @var int
+                 */
+                public $u = 1;
+            }', $codebase->getFileContents(self::$src_dir_path . 'class.php'));
+    }
+
     public function testFixesOfTheSameFileByTwoWorkersAreAdded(): void
     {
         $this->project_analyzer = $this->createProjectAnalyzer();

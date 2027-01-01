@@ -8,6 +8,8 @@ use Override;
 use Psalm\Config;
 use Psalm\Tests\TestConfig;
 
+use function array_replace;
+
 final class LooseEqualityComparisonManipulationTest extends FileManipulationTestCase
 {
     /**
@@ -26,6 +28,8 @@ final class LooseEqualityComparisonManipulationTest extends FileManipulationTest
             'other_files' => [],
             'configure' => $configure,
         ];
+        $fix_trusting_docblocks = array_replace($fix, ['safe_types' => false]);
+        $fix_by_default = array_replace($fix, ['safe_types' => null]);
 
         return [
             'floatThatMayBeAnIntADocblockAccepts' => [
@@ -336,6 +340,212 @@ final class LooseEqualityComparisonManipulationTest extends FileManipulationTest
                         if ((int) $counts["d"] === 0) {}
                     }',
                 'php_version' => '8.0',
+                ...$fix_trusting_docblocks,
+            ],
+            'safeTypesKeepAPropertyTypedByADocblock' => [
+                'input' => '<?php
+                    final class User {
+                        /** @var int */
+                        public $verified = 0;
+                        public function isVerified(): bool {
+                            return $this->verified == 1;
+                        }
+                    }',
+                'output' => '<?php
+                    final class User {
+                        /** @var int */
+                        public $verified = 0;
+                        public function isVerified(): bool {
+                            return $this->verified == 1;
+                        }
+                    }',
+                'php_version' => '8.0',
+                ...$fix,
+            ],
+            'withoutSafeTypesReplaceAPropertyTypedByADocblock' => [
+                'input' => '<?php
+                    final class User {
+                        /** @var int */
+                        public $verified = 0;
+                        public function isVerified(): bool {
+                            return $this->verified == 1;
+                        }
+                    }',
+                'output' => '<?php
+                    final class User {
+                        /** @var int */
+                        public $verified = 0;
+                        public function isVerified(): bool {
+                            return $this->verified === 1;
+                        }
+                    }',
+                'php_version' => '8.0',
+                ...$fix_trusting_docblocks,
+            ],
+            'byDefaultKeepAPropertyTypedByADocblock' => [
+                'input' => '<?php
+                    final class User {
+                        /** @var int */
+                        public $verified = 0;
+                        public function isVerified(): bool {
+                            return $this->verified == 1;
+                        }
+                    }',
+                'output' => '<?php
+                    final class User {
+                        /** @var int */
+                        public $verified = 0;
+                        public function isVerified(): bool {
+                            return $this->verified == 1;
+                        }
+                    }',
+                'php_version' => '8.0',
+                ...$fix_by_default,
+            ],
+            'safeTypesKeepTypesFromDocblocks' => [
+                'input' => '<?php
+                    /**
+                     * @property int $magic
+                     * @method int magicMethod()
+                     */
+                    final class A {
+                        /** @var int */
+                        public $property = 0;
+                        /** @var int */
+                        public static $static = 0;
+                        public function __get(string $name): mixed { return $name; }
+                        public function __call(string $name, array $args): mixed { return $name; }
+                        /** @return int */
+                        public function method() { return $this->property; }
+                    }
+                    /**
+                     * @param int $int
+                     * @param int|string $union
+                     * @param "a"|"b" $literal
+                     * @param array{id: int} $row
+                     * @param list<int> $ids
+                     */
+                    function f(A $a, $int, $union, string $literal, string $string, array $row, array $ids, int $native): void {
+                        if ($a->property == 1) {}
+                        if (A::$static == 1) {}
+                        if ($a->magic == 1) {}
+                        if ($a->magicMethod() == 1) {}
+                        if ($a->method() == 1) {}
+                        if ($int == 1) {}
+                        if (1 != $int) {}
+                        if ($native <> $int) {}
+                        if ($literal == $string) {}
+                        if ($row["id"] == 1) {}
+                        foreach ($ids as $id) {
+                            if ($id == 1) {}
+                        }
+                        $assigned = $int;
+                        if ($assigned == 1) {}
+                        if (max($int, 1) == 1) {}
+                        if (!is_string($union) && $union == 1) {}
+                        if ($int > 0 && $int == 1) {}
+                        if ($int && $int == 1) {}
+                        /** @var int $annotated */
+                        $annotated = json_decode("1");
+                        if ($annotated == 1) {}
+                    }',
+                'output' => '<?php
+                    /**
+                     * @property int $magic
+                     * @method int magicMethod()
+                     */
+                    final class A {
+                        /** @var int */
+                        public $property = 0;
+                        /** @var int */
+                        public static $static = 0;
+                        public function __get(string $name): mixed { return $name; }
+                        public function __call(string $name, array $args): mixed { return $name; }
+                        /** @return int */
+                        public function method() { return $this->property; }
+                    }
+                    /**
+                     * @param int $int
+                     * @param int|string $union
+                     * @param "a"|"b" $literal
+                     * @param array{id: int} $row
+                     * @param list<int> $ids
+                     */
+                    function f(A $a, $int, $union, string $literal, string $string, array $row, array $ids, int $native): void {
+                        if ($a->property == 1) {}
+                        if (A::$static == 1) {}
+                        if ($a->magic == 1) {}
+                        if ($a->magicMethod() == 1) {}
+                        if ($a->method() == 1) {}
+                        if ($int == 1) {}
+                        if (1 != $int) {}
+                        if ($native <> $int) {}
+                        if ($literal == $string) {}
+                        if ($row["id"] == 1) {}
+                        foreach ($ids as $id) {
+                            if ($id == 1) {}
+                        }
+                        $assigned = $int;
+                        if ($assigned == 1) {}
+                        if (max($int, 1) == 1) {}
+                        if (!is_string($union) && $union == 1) {}
+                        if ($int > 0 && $int == 1) {}
+                        if ($int && $int == 1) {}
+                        /** @var int $annotated */
+                        $annotated = json_decode("1");
+                        if ($annotated == 1) {}
+                    }',
+                'php_version' => '8.0',
+                ...$fix,
+            ],
+            'safeTypesReplaceTypesPhpGuarantees' => [
+                'input' => '<?php
+                    /**
+                     * @param int $int
+                     * @param string $string
+                     * @param "a"|"b" $literal
+                     * @param array<string, int> $counts
+                     */
+                    function f($int, $string, $literal, array $counts, mixed $mixed, int $native, string $text): void {
+                        if ($native == 1) {}
+                        if (count($counts) == 1) {}
+                        if (is_int($int) && $int == 1) {}
+                        if (is_int($mixed) && $mixed == 1) {}
+                        if ($mixed === 1 && $mixed == 1) {}
+                        if ((int) $int == 1) {}
+                        if ((int) $counts["a"] == 1) {}
+                        if ((bool) $int == true) {}
+                        if ((string) $string == "abc") {}
+                        if ((string) $literal == $text) {}
+                        if ($text . $string == "abc") {}
+                        if ($int % 2 == 1) {}
+                        $int = 5;
+                        if ($int == 5) {}
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param int $int
+                     * @param string $string
+                     * @param "a"|"b" $literal
+                     * @param array<string, int> $counts
+                     */
+                    function f($int, $string, $literal, array $counts, mixed $mixed, int $native, string $text): void {
+                        if ($native === 1) {}
+                        if (count($counts) === 1) {}
+                        if (is_int($int) && $int === 1) {}
+                        if (is_int($mixed) && $mixed === 1) {}
+                        if ($mixed === 1 && $mixed === 1) {}
+                        if ((int) $int === 1) {}
+                        if ((int) $counts["a"] === 1) {}
+                        if ((bool) $int === true) {}
+                        if ((string) $string === "abc") {}
+                        if ((string) $literal == $text) {}
+                        if ($text . $string === "abc") {}
+                        if ($int % 2 === 1) {}
+                        $int = 5;
+                        if ($int === 5) {}
+                    }',
+                'php_version' => '8.0',
                 ...$fix,
             ],
             'keepWhatLooseEqualityNarrowedTo' => [
@@ -464,6 +674,74 @@ final class LooseEqualityComparisonManipulationTest extends FileManipulationTest
                     final class B {
                         use T;
                         public string $v = "";
+                    }
+                    final class A {
+                        use T;
+                        public int $v = 0;
+                    }',
+                'php_version' => '8.0',
+                ...$fix,
+            ],
+            'safeTypesKeepATraitPropertyADocblockTypesInTheLastClass' => [
+                'input' => '<?php
+                    trait T {
+                        public function isOne(): bool {
+                            return $this->v == 1;
+                        }
+                    }
+                    final class A {
+                        use T;
+                        public int $v = 0;
+                    }
+                    final class B {
+                        use T;
+                        /** @var int */
+                        public $v = 0;
+                    }',
+                'output' => '<?php
+                    trait T {
+                        public function isOne(): bool {
+                            return $this->v == 1;
+                        }
+                    }
+                    final class A {
+                        use T;
+                        public int $v = 0;
+                    }
+                    final class B {
+                        use T;
+                        /** @var int */
+                        public $v = 0;
+                    }',
+                'php_version' => '8.0',
+                ...$fix,
+            ],
+            'safeTypesKeepATraitPropertyADocblockTypesInTheFirstClass' => [
+                'input' => '<?php
+                    trait T {
+                        public function isOne(): bool {
+                            return $this->v == 1;
+                        }
+                    }
+                    final class B {
+                        use T;
+                        /** @var int */
+                        public $v = 0;
+                    }
+                    final class A {
+                        use T;
+                        public int $v = 0;
+                    }',
+                'output' => '<?php
+                    trait T {
+                        public function isOne(): bool {
+                            return $this->v == 1;
+                        }
+                    }
+                    final class B {
+                        use T;
+                        /** @var int */
+                        public $v = 0;
                     }
                     final class A {
                         use T;

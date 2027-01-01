@@ -342,7 +342,7 @@ final class TypeExpander
                     return [new TMixed()];
                 }
 
-                $alias = self::getClassTypeAlias($codebase, $part, null);
+                $alias = self::getClassTypeAlias($codebase, $part);
                 $parts = [...$parts, ...($alias->replacement_atomic_types ?? [])];
             }
         }
@@ -377,7 +377,8 @@ final class TypeExpander
         foreach ($type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TTypeAlias && self::isRecursiveAlias($codebase, $atomic)) {
                 $is_recursive = true;
-                // the same alias whatever the case or the class_alias() its class is named with
+                // the same alias whatever the class it is imported from, or the case or the class_alias() of its class
+                $atomic = self::getDeclaredAlias($codebase, $atomic);
                 $class = $codebase->classlikes->getUnAliasedName($atomic->declaring_fq_classlike_name);
                 $parts[] = new TTypeAlias(
                     $codebase->classlikes->getStorageFor($class)->name ?? $class,
@@ -529,7 +530,7 @@ final class TypeExpander
             }
 
             $type_alias = $return_type_part instanceof TTypeAlias
-                ? self::getClassTypeAlias($this->codebase, $return_type_part, $this->self_class)
+                ? self::getClassTypeAlias($this->codebase, $return_type_part)
                 : null;
             $is_int_mask = $return_type_part instanceof TIntMask
                 || $return_type_part instanceof TIntMaskOf
@@ -740,14 +741,77 @@ final class TypeExpander
      *
      * @psalm-mutation-free
      */
-    private static function getClassTypeAlias(
-        Codebase $codebase,
-        TTypeAlias $atomic,
-        ?string $self_class,
-    ): ?ClassTypeAlias {
-        $class_storage = self::getStorageOfAlias($codebase, $atomic, $self_class);
+    public static function getClassTypeAlias(Codebase $codebase, TTypeAlias $atomic): ?ClassTypeAlias
+    {
+        $atomic = self::getDeclaredAlias($codebase, $atomic);
+        $class_storage = self::getStorageOfAlias($codebase, $atomic);
 
         return $class_storage?->type_aliases[$atomic->alias_name] ?? null;
+    }
+
+    /**
+     * Whether the types expand to `mixed` because of an alias that no class declares, which is reported where it is
+     * imported, unlike for an alias of `mixed`
+     *
+     * @param non-empty-array<Atomic> $types
+     * @psalm-mutation-free
+     */
+    public static function isOfUnknownAlias(Codebase $codebase, array $types, Union $expanded_type): bool
+    {
+        if (!$expanded_type->hasMixed()) {
+            return false;
+        }
+
+        $to_visit = TypeAliasCollector::collect($types);
+        $visited = [];
+
+        while (($alias = array_pop($to_visit)) !== null) {
+            $id = $alias->declaring_fq_classlike_name . '::' . $alias->alias_name;
+
+            if (isset($visited[$id])) {
+                continue;
+            }
+
+            $visited[$id] = true;
+            $type_alias = self::getClassTypeAlias($codebase, $alias);
+
+            // still an import: classes import it from each other
+            if ($type_alias === null
+                || $type_alias->import !== null
+                || $type_alias->replacement_atomic_types === []
+            ) {
+                return true;
+            }
+
+            $to_visit = [...$to_visit, ...TypeAliasCollector::collect($type_alias->replacement_atomic_types)];
+        }
+
+        return false;
+    }
+
+    /**
+     * The alias in the class that declares it, with the same type arguments, for one named in a class that imports it
+     *
+     * @psalm-mutation-free
+     */
+    public static function getDeclaredAlias(Codebase $codebase, TTypeAlias $alias): TTypeAlias
+    {
+        $visited = [];
+
+        // classes that import the alias from each other are reported on the import
+        while (!isset($visited[$alias->getId()])) {
+            $visited[$alias->getId()] = true;
+            $storage = self::getStorageOfAlias($codebase, $alias);
+            $import = $storage?->type_aliases[$alias->alias_name]->import ?? null;
+
+            if ($import === null) {
+                break;
+            }
+
+            $alias = new TTypeAlias($import->declaring_fq_classlike_name, $import->alias_name, $alias->type_params);
+        }
+
+        return $alias;
     }
 
     /**
@@ -755,16 +819,9 @@ final class TypeExpander
      *
      * @psalm-mutation-free
      */
-    private static function getStorageOfAlias(
-        Codebase $codebase,
-        TTypeAlias $atomic,
-        ?string $self_class,
-    ): ?ClassLikeStorage {
-        $declaring_fq_classlike_name = $codebase->classlikes->getUnAliasedName(
-            $atomic->declaring_fq_classlike_name === 'self' && $self_class !== null
-                ? $self_class
-                : $atomic->declaring_fq_classlike_name,
-        );
+    private static function getStorageOfAlias(Codebase $codebase, TTypeAlias $atomic): ?ClassLikeStorage
+    {
+        $declaring_fq_classlike_name = $codebase->classlikes->getUnAliasedName($atomic->declaring_fq_classlike_name);
 
         return $codebase->classlikes->doesClassLikeExist(strtolower($declaring_fq_classlike_name))
             ? $codebase->classlikes->getStorageFor($declaring_fq_classlike_name)
@@ -949,6 +1006,14 @@ final class TypeExpander
         // its id follows bounds that keep growing, so the types holding it are rebuilt to drop their cached ids
         if ($return_type instanceof TTypeVariable) {
             return [new TTypeVariable($return_type->name, $return_type->bounds, $return_type->from_docblock)];
+        }
+
+        if ($return_type instanceof TNamedObject) {
+            $scalar = self::getScalarOfDocblockName($this->codebase, $return_type);
+
+            if ($scalar !== null) {
+                return [$scalar];
+            }
         }
 
         if ($this->evaluate_class_constants && $return_type instanceof TNamedObject) {
@@ -1476,6 +1541,24 @@ final class TypeExpander
         }
 
         return [$return_type];
+    }
+
+    /**
+     * The scalar a name like `Boolean` written in a docblock is, if no class has the name
+     */
+    public static function getScalarOfDocblockName(Codebase $codebase, TNamedObject $type): ?Atomic
+    {
+        if ($type->scalar === null
+            || $type::class !== TNamedObject::class
+            || $type->is_static
+            || $type->extra_types
+            || $codebase->classOrInterfaceOrEnumExists($type->value)
+            || ConstFetchAnalyzer::getDocblockConstant($codebase, $type) !== null
+        ) {
+            return null;
+        }
+
+        return Atomic::create($type->scalar, from_docblock: $type->from_docblock);
     }
 
     /**
@@ -2389,18 +2472,21 @@ final class TypeExpander
     }
 
     /**
-     * The types of a class type alias, or the alias while it is not known
+     * The types of a class type alias: `mixed` for one that no class declares, which is reported where it is imported
      *
      * @return non-empty-list<Atomic>
      */
     private function expandTypeAlias(TTypeAlias $return_type): array
     {
-        $class_storage = $this->evaluate_class_constants
-            ? self::getStorageOfAlias($this->codebase, $return_type, $this->self_class)
-            : null;
+        if (!$this->evaluate_class_constants) {
+            return [$return_type];
+        }
+
+        $return_type = self::getDeclaredAlias($this->codebase, $return_type);
+        $class_storage = self::getStorageOfAlias($this->codebase, $return_type);
 
         if ($class_storage === null) {
-            return [$return_type];
+            return [new TMixed(false, $return_type->from_docblock)];
         }
 
         $type_alias_name = $return_type->alias_name;
@@ -2416,7 +2502,7 @@ final class TypeExpander
             );
 
         if ($replacement_atomic_types === []) {
-            return [$return_type];
+            return [new TMixed(false, $return_type->from_docblock)];
         }
 
         $type_alias_id = $class_storage->name . '::' . $type_alias_name;
@@ -2769,7 +2855,9 @@ final class TypeExpander
         }
 
         if ($return_type instanceof TKeyOf) {
-            $new_return_types = TKeyOf::getArrayKeyType($type);
+            $new_return_types = self::isOfUnknownAlias($this->codebase, $return_type->type->getAtomicTypes(), $type)
+                ? Type::getMixed()
+                : TKeyOf::getArrayKeyType($type);
         } else {
             $new_return_types = TValueOf::getValueType($type, $this->codebase);
         }
