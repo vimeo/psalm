@@ -9,6 +9,16 @@ return array (
       'array' => 'array<array-key, mixed>',
       'callback' => 'callable[impure]',
     ),
+    'grapheme_str_split' => 
+    array (
+      0 => 'false|list<non-empty-string>',
+      'string' => 'string',
+      'length=' => 'int',
+    ),
+    'reflectionproperty::gethooks' => 
+    array (
+      0 => 'array{get?: ReflectionMethod, set?: ReflectionMethod}',
+    ),
     'sodium_crypto_aead_aes256gcm_keygen' => 
     array (
       0 => 'non-empty-string',
@@ -20,13 +30,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'domain' => 'string',
         'codeset' => 'null|string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'domain' => 'string',
         'codeset=' => 'null|string',
       ),
@@ -35,13 +45,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'domain' => 'string',
         'directory' => 'null|string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'domain' => 'string',
         'directory=' => 'null|string',
       ),
@@ -121,12 +131,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'dba' => 'resource',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'dba' => 'Dba\\Connection',
       ),
     ),
@@ -151,12 +161,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'dba' => 'resource',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'dba' => 'Dba\\Connection',
       ),
     ),
@@ -164,7 +174,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
         'handler=' => 'null|string',
@@ -200,7 +210,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
         'handler=' => 'null|string',
@@ -377,19 +387,6 @@ return array (
         '&w idna_info=' => 'array<array-key, mixed>',
       ),
     ),
-    'imagick::getregistry' => 
-    array (
-      'old' => 
-      array (
-        0 => 'string',
-        'key' => 'string',
-      ),
-      'new' => 
-      array (
-        0 => 'false|string',
-        'key' => 'string',
-      ),
-    ),
     'imagick::similarityimage' => 
     array (
       'old' => 
@@ -430,17 +427,6 @@ return array (
         '&w similarity=' => 'float',
         'threshold=' => 'float',
         'metric=' => 'int',
-      ),
-    ),
-    'imagickdraw::getclippath' => 
-    array (
-      'old' => 
-      array (
-        0 => 'string',
-      ),
-      'new' => 
-      array (
-        0 => 'false|string',
       ),
     ),
     'intlcalendar::clear' => 
@@ -727,12 +713,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'statement' => 'resource',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'statement' => 'Odbc\\Result',
       ),
     ),
@@ -755,7 +741,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'odbc' => 'resource',
         'query' => 'string',
       ),
@@ -796,7 +782,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'odbc' => 'resource',
         'query' => 'string',
       ),
@@ -841,14 +827,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'statement' => 'resource',
         '&w array' => 'array<array-key, mixed>',
         'row=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'statement' => 'Odbc\\Result',
         '&w array' => 'array<array-key, mixed>',
         'row=' => 'int|null',
@@ -933,13 +919,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'statement' => 'resource',
         'field' => 'int',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'statement' => 'Odbc\\Result',
         'field' => 'int',
       ),
@@ -1016,7 +1002,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'odbc' => 'resource',
         'data_type=' => 'int',
       ),
@@ -1629,14 +1615,14 @@ return array (
         0 => 'float',
         'num' => 'float|int',
         'precision=' => 'int',
-        'mode=' => 'int<0, max>',
+        'mode=' => 'int<1, 4>',
       ),
       'new' => 
       array (
         0 => 'float',
         'num' => 'float|int',
         'precision=' => 'int',
-        'mode=' => 'RoundingMode|int<0, max>',
+        'mode=' => 'RoundingMode|int<1, 4>',
       ),
     ),
     'splfixedarray::setsize' => 

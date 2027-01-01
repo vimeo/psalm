@@ -14,7 +14,6 @@ use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\Tests\TestCase;
 
-use function get_class;
 use function sort;
 
 final class FunctionLikeAnalyzerTest extends TestCase
@@ -44,7 +43,7 @@ final class FunctionLikeAnalyzerTest extends TestCase
         };
 
         $hook::$nodes = [];
-        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_expression_checks[] = get_class($hook);
+        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_expression_checks[] = $hook::class;
 
         $file_path = self::$src_dir_path . 'somefile.php';
 

@@ -9,12 +9,10 @@ use Psalm\SourceControl\Git\GitInfo;
 use Psalm\SourceControl\Git\RemoteInfo;
 use RuntimeException;
 
-use function array_keys;
-use function array_unique;
+use function array_values;
 use function count;
-use function explode;
-use function range;
-use function str_contains;
+use function preg_match;
+use function preg_replace;
 use function str_starts_with;
 use function substr;
 use function trim;
@@ -25,12 +23,12 @@ use function trim;
  * @author Kitamura Satoshi <with.no.parachute@gmail.com>
  * @internal
  */
-final class GitInfoCollector
+final readonly class GitInfoCollector
 {
     /**
      * Git command.
      */
-    private readonly SystemCommandExecutor $executor;
+    private SystemCommandExecutor $executor;
 
     /**
      * Constructor.
@@ -83,7 +81,7 @@ final class GitInfoCollector
     {
         $commitResult = $this->executor->execute('git log -1 --pretty=format:%H%n%aN%n%ae%n%cN%n%ce%n%s%n%at');
 
-        if (count($commitResult) !== 7 || array_keys($commitResult) !== range(0, 6)) {
+        if (count($commitResult) !== 7) {
             throw new RuntimeException();
         }
 
@@ -100,7 +98,7 @@ final class GitInfoCollector
     }
 
     /**
-     * Collect remotes info.
+     * Collect remotes info, without the credentials of their URLs, as they are sent to Shepherd.
      *
      * @throws RuntimeException
      * @return list<RemoteInfo>
@@ -113,32 +111,25 @@ final class GitInfoCollector
             throw new RuntimeException();
         }
 
-        // parse command result
-        $results = [];
-
-        foreach ($remotesResult as $result) {
-            if (str_contains($result, ' ')) {
-                [$remote] = explode(' ', $result, 2);
-
-                $results[] = $remote;
-            }
-        }
-
-        // filter
-        $results = array_unique($results);
-
-        // create Remote instances
         $remotes = [];
 
-        foreach ($results as $result) {
-            if (str_contains($result, "\t")) {
-                [$name, $url] = explode("\t", $result, 2);
-
-                $remote = new RemoteInfo();
-                $remotes[] = $remote->setName(trim($name))->setUrl(trim($url));
+        foreach ($remotesResult as $line) {
+            // "origin<TAB>https://github.com/vimeo/psalm.git (fetch)"
+            if (preg_match('#^([^\t]+)\t(.+) \((?:fetch|push)\)#', $line, $matches) !== 1) {
+                continue;
             }
+
+            // the user of an ssh URL is no secret, unlike the one of "https://<token>@github.com/"
+            $url = (string) preg_replace(
+                ['#^(ssh://[^/:@]*):[^/]*@#i', '#^(?!ssh://)([\w+.:-]+://)[^/]*@#i'],
+                ['$1@', '$1'],
+                $matches[2],
+            );
+
+            // a remote is listed once to fetch and once to push
+            $remotes[$matches[1] . ' ' . $url] ??= (new RemoteInfo())->setName($matches[1])->setUrl($url);
         }
 
-        return $remotes;
+        return array_values($remotes);
     }
 }

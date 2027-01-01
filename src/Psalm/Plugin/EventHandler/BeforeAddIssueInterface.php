@@ -18,9 +18,9 @@ interface BeforeAddIssueInterface
      * the handler registered earlier may prevent subsequent handlers from running by
      * returning a boolean value.
      *
-     * @return null|bool $event How and whether to continue:
+     * @return null|bool How and whether to continue:
      *  + `null` continues with next event handler
-     *  + `true` stops event handling & keeps issue
+     *  + `true` stops event handling & keeps issue, unless `@psalm-suppress` or the config suppresses it
      *  + `false` stops event handling & ignores issue
      */
     public static function beforeAddIssue(BeforeAddIssueEvent $event): ?bool;

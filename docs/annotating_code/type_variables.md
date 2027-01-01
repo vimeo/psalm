@@ -1,7 +1,7 @@
 # Type Variables
 
 A type variable is a placeholder type — rendered internally as `` `_0 ``, `` `_1 ``, … —
-that stands in for a class template parameter whose concrete type is not yet known. The
+that stands in for a template parameter whose concrete type is not yet known. The
 idea comes from the Hack typechecker's local inference: in Hack you can write
 `new Vector<_>()` and let the checker solve for the type argument from how the object is
 *used*. PHP has no constructor type arguments at all, so under this model **every**
@@ -27,6 +27,69 @@ upper bound; arithmetic adds an `int|float` upper bound; concatenation and `echo
 `array-key`; scalar assertions like `is_int($v)` add lower bounds. The comparator treats
 a type variable as compatible with anything during these checks — the verdict is
 deferred.
+
+A call does the same for a method or function template in an invariant type argument of
+the object it returns, if the arguments only give values for it:
+
+```php
+<?php
+
+/** @template T */
+final class Collection {
+    /** @param list<T> $items */
+    public function __construct(private array $items) {}
+    /** @param T $item */
+    public function add(mixed $item): void {
+        $this->items[] = $item;
+    }
+    /**
+     * @template R
+     * @param callable(T): R $callback
+     * @return Collection<R>
+     */
+    public function map(callable $callback): Collection {
+        return new Collection(array_map($callback, $this->items));
+    }
+}
+
+/**
+ * @param Collection<int> $ids
+ * @return Collection<string>
+ */
+function urls(Collection $ids): Collection {
+    return $ids->map(fn(int $id): string => '/posts/' . $id); // no issue
+}
+
+/**
+ * @param Collection<int> $ids
+ * @return Collection<int>
+ */
+function wrong(Collection $ids): Collection {
+    return $ids->map(fn(int $id): string => '/posts/' . $id); // InvalidReturnStatement
+}
+
+/**
+ * @param Collection<int> $ids
+ * @return Collection<string>
+ */
+function wrongLater(Collection $ids): Collection {
+    $urls = $ids->map(fn(int $id): string => '/posts/' . $id);
+    $urls->add(5); // IncompatibleTypeParameters: Type 5 should be a subtype of string
+    return $urls;
+}
+
+/** @param Collection<int> $ids */
+function widened(Collection $ids): void {
+    $ids->map(fn(int $id): string => '/posts/' . $id)->add(5); // no issue
+}
+```
+
+If what the call returned doesn't fit the type required of it, Psalm reports it there, as for any other value. The
+end of the function only checks what later uses add.
+
+An invariant argument (`@param Collection<R>`) or a `class-string<R>` pins the template instead, and so does a return
+type that only names it inside another type (`Collection<list<R>>`) or is
+a `static<R>`.
 
 When the surrounding function-like (or the file's global scope) finishes analysis, all
 accumulated bounds for each variable are reconciled with each other; any lower bound
@@ -99,10 +162,75 @@ The practical differences:
 
 ## What stays the same
 
-- Templates with a `mixed` constraint and templates with no public mutation channel
-  (named only in the constructor) are never turned into type variables — there is
-  nothing to check, and nothing later could constrain them — so plain `@template T`
-  classes behave exactly as before.
+- A template with no public mutation channel (named only in the constructor) is not turned into a type variable if
+  the constructor arguments give it a type: nothing later could constrain it, so the object keeps the type argument
+  it was constructed with. A new object of such a class, or one a generic call returns, still fits a wider type
+  argument:
+
+  ```php
+  <?php
+
+  /** @template T */
+  final class Setting {
+      /** @param T $value */
+      public function __construct(private readonly mixed $value) {}
+  }
+
+  /**
+   * @template R
+   * @param R $value
+   * @return Setting<R>
+   */
+  function setting(mixed $value): Setting {
+      return new Setting($value);
+  }
+
+  /** @param Setting<string> $setting */
+  function save(Setting $setting): void {}
+
+  /**
+   * @param non-empty-string $locale
+   * @param Setting<non-empty-string> $setting
+   */
+  function saveAll(string $locale, Setting $setting): void {
+      save(new Setting($locale)); // no issue
+      save(setting($locale)); // no issue
+      save(new Setting(5)); // InvalidArgument
+      save($setting); // InvalidArgument: the declared type argument is invariant
+  }
+  ```
+
+  If the arguments give it nothing, the object fits any one type argument:
+
+  ```php
+  <?php
+
+  /** @template T */
+  final class Coll {
+      /** @param list<T> $items */
+      public function __construct(private readonly array $items = []) {}
+
+      /** @return list<T> */
+      public function all(): array {
+          return $this->items;
+      }
+  }
+
+  /** @param Coll<int> $ids */
+  function saveIds(Coll $ids): void {}
+
+  /** @param Coll<string> $names */
+  function saveNames(Coll $names): void {}
+
+  function saveNothing(): void {
+      saveIds(new Coll()); // no issue
+      saveNames(new Coll()); // no issue
+
+      $coll = new Coll();
+      saveIds($coll);
+      saveNames($coll); // IncompatibleTypeParameters: Type int should be a subtype of string
+  }
+  ```
 - `SplObjectStorage` keeps its `never` special case for unbound templates.
 - A type variable renders through its bounds, so inferred types still display as
   `Box<1>` or `Foo<A>` rather than `` `_0 ``.

@@ -14,8 +14,8 @@ use Psalm\Tests\PureAnnotationTest;
 use Psalm\Tests\PureCallableTest;
 
 use function preg_quote;
+use function str_contains;
 use function str_replace;
-use function strpos;
 use function strtoupper;
 use function substr;
 
@@ -49,20 +49,16 @@ trait InvalidCodeAnalysisTestTrait
         ?string $php_version = null,
     ): void {
         $test_name = $this->getTestName();
-        if (strpos($test_name, 'PHP80-') !== false) {
-            if ($php_version === null) {
-                $php_version = '8.0';
-            }
-        } elseif (strpos($test_name, 'SKIPPED-') !== false) {
+        if (str_contains($test_name, 'PHP80-')) {
+            $php_version ??= '8.0';
+        } elseif (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
-        if ($php_version === null) {
-            $php_version = '7.4';
-        }
+        $php_version ??= '7.4';
 
         // sanity check - do we have a PHP tag?
-        if (strpos($code, '<?php') === false) {
+        if (!str_contains($code, '<?php')) {
             $this->fail('Test case must have a <?php tag');
         }
 

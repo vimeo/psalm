@@ -82,7 +82,6 @@ class ReflectionClass implements Reflector {
 
     /**
      * @psalm-capabilities read-props
-     * @throws ReflectionException
      */
     public function hasProperty(string $name): bool {}
 
@@ -109,7 +108,6 @@ class ReflectionClass implements Reflector {
      * @return mixed
      *
      * @psalm-capabilities read-props
-     * @throws ReflectionException
      */
     public function getConstant(string $name) {}
 
@@ -117,7 +115,6 @@ class ReflectionClass implements Reflector {
      * @return ReflectionClassConstant|false
      *
      * @psalm-capabilities read-props
-     * @throws ReflectionException
      */
     public function getReflectionConstant(string $name) {}
 
@@ -445,6 +442,13 @@ class ReflectionFunction extends ReflectionFunctionAbstract
     public function __construct(callable $function) {}
 
     /**
+     * @param mixed ...$args
+     *
+     * @return mixed
+     */
+    public function invoke(...$args) {}
+
+    /**
      * @return non-empty-string
      *
      * @psalm-capabilities read-props
@@ -591,6 +595,13 @@ class ReflectionMethod extends ReflectionFunctionAbstract
 
     /** @psalm-capabilities read-props */
     public function getPrototype(): ReflectionMethod {}
+
+    /**
+     * @param mixed ...$args
+     *
+     * @return mixed
+     */
+    public function invoke(?object $object, ...$args) {}
 }
 
 /** @psalm-immutable */

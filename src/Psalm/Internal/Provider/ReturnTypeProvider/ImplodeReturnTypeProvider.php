@@ -5,18 +5,18 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use PhpParser;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic;
-use Psalm\Type\Atomic\TFloat;
-use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
-use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNonspecificLiteralInt;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
@@ -24,6 +24,7 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
+use function array_any;
 use function count;
 use function implode;
 
@@ -51,7 +52,7 @@ final class ImplodeReturnTypeProvider implements FunctionReturnTypeProviderInter
     {
         $statements_source = $event->getStatementsSource();
         $call_args = $event->getCallArgs();
-        if (!$statements_source instanceof StatementsAnalyzer || count($call_args) !== 2) {
+        if (!$statements_source instanceof StatementsAnalyzer || count($call_args) < 1 || count($call_args) > 2) {
             return null;
         }
 
@@ -61,14 +62,17 @@ final class ImplodeReturnTypeProvider implements FunctionReturnTypeProviderInter
             }
         }
 
-        $separator_type = $statements_source->node_data->getType($call_args[0]->value);
-        $array_type = $statements_source->node_data->getType($call_args[1]->value);
+        $array_arg = $call_args[count($call_args) - 1];
+        $separator_type = count($call_args) === 2
+            ? $statements_source->node_data->getType($call_args[0]->value)
+            : Type::getString('');
+        $array_type = $statements_source->node_data->getType($array_arg->value);
         if ($separator_type === null || $array_type === null) {
             return null;
         }
 
         $separator_is_literal = true;
-        $separator_is_non_empty = true;
+        $separator_is_non_empty = CastAnalyzer::isNeverCastToEmptyString($separator_type);
         $separator_is_non_falsy = true;
         foreach ($separator_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TString) {
@@ -76,7 +80,6 @@ final class ImplodeReturnTypeProvider implements FunctionReturnTypeProviderInter
             }
 
             $separator_is_literal = $separator_is_literal && self::isLiteral($atomic_type);
-            $separator_is_non_empty = $separator_is_non_empty && self::isNonEmptyAsString($atomic_type);
             $separator_is_non_falsy = $separator_is_non_falsy && self::isNonFalsyAsString($atomic_type);
         }
 
@@ -93,7 +96,8 @@ final class ImplodeReturnTypeProvider implements FunctionReturnTypeProviderInter
             foreach ($atomic_type->properties as $property) {
                 if (!$property->possibly_undefined) {
                     $piece_count++;
-                    $has_non_empty_piece = $has_non_empty_piece || self::allNonEmptyAsString($property);
+                    $has_non_empty_piece = $has_non_empty_piece
+                        || CastAnalyzer::isNeverCastToEmptyString($property);
                     $has_non_falsy_piece = $has_non_falsy_piece || self::allNonFalsyAsString($property);
                 }
 
@@ -112,13 +116,20 @@ final class ImplodeReturnTypeProvider implements FunctionReturnTypeProviderInter
         }
 
         if ($separator_is_literal && $pieces_are_literal) {
-            // a non-falsy result of known literals is that literal: a literal string is not a non-falsy one otherwise
-            $joined = $is_non_falsy ? self::joinLiterals($separator_type, $array_type) : null;
+            // a non-falsy result of known literals is that literal
+            $written_in_place = $array_arg->value instanceof PhpParser\Node\Expr\Array_
+                && !array_any(
+                    $array_arg->value->items,
+                    static fn(PhpParser\Node\ArrayItem $item): bool => $item->unpack,
+                );
+            $joined = $is_non_falsy ? self::joinLiterals($separator_type, $array_type, $written_in_place) : null;
+
+            if ($joined !== null) {
+                return new Union([Type::getAtomicStringFromLiteral($joined)]);
+            }
 
             return new Union([
-                $joined !== null
-                    ? Type::getAtomicStringFromLiteral($joined)
-                    : new TNonEmptyNonspecificLiteralString(),
+                $is_non_falsy ? new TNonFalsyNonspecificLiteralString() : new TNonEmptyNonspecificLiteralString(),
             ]);
         }
 
@@ -126,25 +137,11 @@ final class ImplodeReturnTypeProvider implements FunctionReturnTypeProviderInter
     }
 
     /**
-     * @psalm-pure
-     */
-    private static function allNonEmptyAsString(Union $type): bool
-    {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if (!self::isNonEmptyAsString($atomic_type)) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /**
      * The value of the call when the separator and every piece are known literals
      *
      * @psalm-pure
      */
-    private static function joinLiterals(Union $separator_type, Union $array_type): ?string
+    private static function joinLiterals(Union $separator_type, Union $array_type, bool $written_in_place): ?string
     {
         if (!$separator_type->isSingleStringLiteral() || !$array_type->isSingleAtomic()) {
             return null;
@@ -152,7 +149,12 @@ final class ImplodeReturnTypeProvider implements FunctionReturnTypeProviderInter
 
         $array_atomic_type = $array_type->getSingleAtomic();
 
-        if (!$array_atomic_type instanceof TKeyedArray || $array_atomic_type->fallback_params !== null) {
+        // only the keys of a list tell the order of the pieces: a shape keeps no order (`ksort()`, merged branches),
+        // unless the array is written in the call
+        if (!$array_atomic_type instanceof TKeyedArray
+            || (!$array_atomic_type->is_list && !$written_in_place)
+            || $array_atomic_type->fallback_params !== null
+        ) {
             return null;
         }
 
@@ -199,22 +201,9 @@ final class ImplodeReturnTypeProvider implements FunctionReturnTypeProviderInter
         return $type instanceof TLiteralString
             ? $type->value !== '' && $type->value !== '0'
             : $type instanceof TNonFalsyString
+                || $type instanceof TNonFalsyNonspecificLiteralString
                 || $type instanceof TTrue
                 || ($type instanceof TLiteralInt && $type->value !== 0);
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function isNonEmptyAsString(Atomic $type): bool
-    {
-        return $type instanceof TLiteralString
-            ? $type->value !== ''
-            : $type instanceof TNonEmptyString
-                || $type instanceof TNonEmptyNonspecificLiteralString
-                || $type instanceof TInt
-                || $type instanceof TFloat
-                || $type instanceof TTrue;
     }
 
     /**
