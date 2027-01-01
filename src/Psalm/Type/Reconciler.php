@@ -2861,6 +2861,7 @@ class Reconciler
                     $lookup_key = $lookup_keys[0];
 
                     $array_may_be_unset = $existing_keys[$base_key]->possibly_undefined
+                        || $existing_keys[$base_key]->possibly_undefined_from_try
                         || $existing_keys[$base_key]->possibly_missing_offset;
 
                     $atomic_types = AtomicParts::splitIterablesAndCallables(

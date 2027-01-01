@@ -473,6 +473,7 @@ final class ArrayFetchAnalyzer
                 $dim_type = $stmt->dim ? $statements_analyzer->node_data->getType($stmt->dim) : null;
                 $key_is_declared = !$stmt_type->possibly_undefined
                     && !$stmt_var_type->possibly_undefined
+                    && !$stmt_var_type->possibly_undefined_from_try
                     && $dim_type !== null
                     && $stmt_var_type->isSingleAtomic()
                     && ($var_atomic = $stmt_var_type->getSingleAtomic()) instanceof TKeyedArray
