@@ -10903,6 +10903,40 @@ final class TaintTest extends TestCase
                         echo $proxy->name;
                     }',
             ],
+            'escapedValueReturnedByTheGetterOfAnAnnotatedProperty' => [
+                'code' => '<?php
+                    /** @property string $name */
+                    final class Proxy {
+                        public function __get(string $name): string {
+                            return htmlspecialchars((string) $_GET[$name], ENT_QUOTES);
+                        }
+                    }
+
+                    function show(Proxy $proxy): void {
+                        echo $proxy->name;
+                        echo $proxy->name;
+                    }',
+            ],
+            'propertyItsMixinDocumentsIsReadThroughTheGetterOfTheClassNotTheOneOfTheMixin' => [
+                'code' => '<?php
+                    /** @property string $id */
+                    class M {
+                        public function __get(string $n): string {
+                            return (string) $_GET[$n];
+                        }
+                    }
+
+                    /** @mixin M */
+                    final class Proxy {
+                        public function __get(string $n): string {
+                            return "safe";
+                        }
+                    }
+
+                    function show(Proxy $p): void {
+                        echo $p->id;
+                    }',
+            ],
             'propertyOfTheClassIsReadDirectlyNotThroughTheGetterItsMixinDocuments' => [
                 'code' => '<?php
                     final class Data {
@@ -24600,6 +24634,52 @@ final class TaintTest extends TestCase
                     }
 
                     echo (new Request())->__get("name");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicGetterOfAnAnnotatedPropertyReturnsItsTaintToTheRead' => [
+                'code' => '<?php
+                    /** @property string $id */
+                    final class Own {
+                        public function __get(string $name): string {
+                            return (string) $_GET[$name];
+                        }
+                    }
+
+                    function show(Own $p): void {
+                        echo $p->id;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicGetterOfAnAnnotatedPropertyReturnsItsTaintToAnotherReadOfIt' => [
+                'code' => '<?php
+                    /** @property string $id */
+                    final class Own {
+                        public function __get(string $name): string {
+                            return (string) $_GET[$name];
+                        }
+                    }
+
+                    function show(Own $p): void {
+                        if (strlen($p->id) > 3) {
+                            echo $p->id;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicGetterOfAParentReturnsItsTaintToAPropertyTheChildAnnotates' => [
+                'code' => '<?php
+                    class Base {
+                        public function __get(string $name): string {
+                            return (string) $_GET[$name];
+                        }
+                    }
+
+                    /** @property-read string $id */
+                    final class Child extends Base {}
+
+                    function show(Child $p): void {
+                        echo $p->id;
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'taintSourceOnMagicGetterReadBehindIsset' => [
@@ -40128,6 +40208,64 @@ final class TaintTest extends TestCase
 
                         die((string) $_GET["file"]);
                     }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'traitMethodOfACliOnlyClassAndOfAnotherOne' => [
+                'code' => '<?php
+                    trait Output {
+                        public function show(): void {
+                            print_r($_GET);
+                        }
+                    }
+
+                    final class Page {
+                        use Output;
+                    }
+
+                    /** @psalm-cli-only */
+                    final class Command {
+                        use Output;
+                    }
+
+                    (new Page())->show();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'traitMethodOfAClassWithCliOnlyInstancesAndOfAnotherOne' => [
+                'code' => '<?php
+                    trait Output {
+                        public function show(): void {
+                            print_r($_GET);
+                        }
+                    }
+
+                    final class Page {
+                        use Output;
+                    }
+
+                    /** @psalm-cli-only-instances */
+                    final class Command {
+                        use Output;
+
+                        public function __construct() {
+                            if (PHP_SAPI !== "cli") {
+                                throw new LogicException("Run it from the command line");
+                            }
+                        }
+
+                        public function __wakeup(): void {
+                            if (PHP_SAPI !== "cli") {
+                                throw new LogicException("Run it from the command line");
+                            }
+                        }
+
+                        public function __unserialize(array $data): void {
+                            if (PHP_SAPI !== "cli") {
+                                throw new LogicException("Run it from the command line");
+                            }
+                        }
+                    }
+
+                    (new Page())->show();',
                 'error_message' => 'TaintedHtml',
             ],
             'creatingAFirstClassCallableDoesNotProveCliOnlyInvocation' => [

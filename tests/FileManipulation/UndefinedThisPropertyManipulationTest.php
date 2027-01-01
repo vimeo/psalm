@@ -244,6 +244,80 @@ final class UndefinedThisPropertyManipulationTest extends FileManipulationTestCa
                 'issues_to_fix' => ['UndefinedThisPropertyAssignment'],
                 'safe_types' => true,
             ],
+            'dontDeclareThePropertyOfATraitConstructorOfAClassWithAnUninitializedProperty' => [
+                'input' => '<?php
+                    trait Setup
+                    {
+                        public function __construct()
+                        {
+                            $this->title = "a";
+                        }
+                    }
+
+                    final class Child
+                    {
+                        use Setup;
+
+                        public int $size;
+                    }',
+                'output' => '<?php
+                    trait Setup
+                    {
+                        public function __construct()
+                        {
+                            $this->title = "a";
+                        }
+                    }
+
+                    final class Child
+                    {
+                        use Setup;
+
+                        public int $size;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['UndefinedThisPropertyAssignment'],
+                'safe_types' => true,
+            ],
+            'dontDeclareThePropertyReadByAClosureOfTheConstructorOfANestedTrait' => [
+                'input' => '<?php
+                    trait Inner
+                    {
+                        public function __construct()
+                        {
+                            (fn() => $this->title)();
+                        }
+                    }
+
+                    trait Outer { use Inner; }
+
+                    final class Child
+                    {
+                        use Outer;
+
+                        public int $size;
+                    }',
+                'output' => '<?php
+                    trait Inner
+                    {
+                        public function __construct()
+                        {
+                            (fn() => $this->title)();
+                        }
+                    }
+
+                    trait Outer { use Inner; }
+
+                    final class Child
+                    {
+                        use Outer;
+
+                        public int $size;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['UndefinedThisPropertyFetch'],
+                'safe_types' => true,
+            ],
             'dontDeclareThePropertyOfAReadonlyClass' => [
                 'input' => '<?php
                     final readonly class A {
