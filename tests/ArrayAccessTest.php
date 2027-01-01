@@ -1973,6 +1973,8 @@ final class ArrayAccessTest extends TestCase
                     . 'scalar offset $key, expecting array-key',
                 '11 PossiblyInvalidArrayOffset: Cannot create offset of type K:fn-ofatemplate as scalar, expecting '
                     . 'array-key',
+                '19 PossiblyInvalidArrayOffset: Cannot access value on variable $items using a scalar offset $key, '
+                    . 'expecting array-key',
                 '28 InvalidArrayOffset: Cannot access value on variable $a using a empty-scalar offset $key, '
                     . 'expecting array-key',
                 '39 PossiblyInvalidArrayOffset: Cannot access value on variable $items using a value-of<T:fn-valueof '
