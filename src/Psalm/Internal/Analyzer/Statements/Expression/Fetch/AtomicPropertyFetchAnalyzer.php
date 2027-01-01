@@ -2206,6 +2206,18 @@ final class AtomicPropertyFetchAnalyzer
 
         if (PropertyAccessAnalyzer::allowsUndeclaredProperty($codebase, $property_id)) {
             $has_valid_fetch_type = true;
+
+            if (!$context->inside_isset && !$context->collect_initializations) {
+                self::signalFetchMutation(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $stmt_var_id,
+                    null,
+                    $class_storage,
+                    false,
+                );
+            }
         }
     }
 

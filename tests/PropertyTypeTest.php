@@ -8554,6 +8554,41 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'magicMethodsCalledForAnUndeclaredPropertyOfAnObjectThatAllowsDynamicProperties' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    final class Row {
+                        public function __get(string $name): mixed {
+                            return $name;
+                        }
+
+                        public function __set(string $name, mixed $value): void {
+                            $this->$name = $value;
+                        }
+                    }
+
+                    function f(Row $row): string {
+                        $row->__set("id", 1);
+
+                        return (string) $row->__get("id");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'constructorOfAnImmutableObjectWritesADynamicProperty' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    #[AllowDynamicProperties]
+                    final class Point {
+                        public function __construct() {
+                            $this->x = 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'privatePropertyOfAParentIsADynamicPropertyOfTheChildThatAllowsThem' => [
                 'code' => '<?php
                     class Node {

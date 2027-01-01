@@ -1276,11 +1276,7 @@ final class InstancePropertyAssignmentAnalyzer
                 && $context->calling_method_id
                 && ($appearing_property_class === $context->self
                     || $codebase->classExtends($context->self, $appearing_property_class))
-                && (str_ends_with($context->calling_method_id, '::__construct')
-                    || str_ends_with($context->calling_method_id, '::unserialize')
-                    || str_ends_with($context->calling_method_id, '::__unserialize')
-                    || str_ends_with($context->calling_method_id, '::__wakeup')
-                    || str_ends_with($context->calling_method_id, '::__clone')
+                && (self::isInitializer($context->calling_method_id)
                     || $property_storage->allow_private_mutation
                     || $property_var_pure_compatible);
 
@@ -1326,6 +1322,20 @@ final class InstancePropertyAssignmentAnalyzer
         }
 
         return $can_set_readonly_property;
+    }
+
+    /**
+     * Whether the method builds its object, so it may write the readonly properties of it
+     *
+     * @psalm-pure
+     */
+    private static function isInitializer(string $method_id): bool
+    {
+        return str_ends_with($method_id, '::__construct')
+            || str_ends_with($method_id, '::unserialize')
+            || str_ends_with($method_id, '::__unserialize')
+            || str_ends_with($method_id, '::__wakeup')
+            || str_ends_with($method_id, '::__clone');
     }
 
     /**
@@ -2526,14 +2536,31 @@ final class InstancePropertyAssignmentAnalyzer
                 return null;
             }
 
+            $on_this = $stmt->var instanceof PhpParser\Node\Expr\Variable && $stmt->var->name === 'this';
+
             PropertyAccessAnalyzer::reportUndefinedProperty(
                 $statements_analyzer,
                 $stmt,
                 $property_id,
                 true,
-                $stmt->var instanceof PhpParser\Node\Expr\Variable && $stmt->var->name === 'this',
+                $on_this,
                 $has_magic_setter,
             );
+
+            // __set() is checked as a call
+            if (!$has_magic_setter
+                && $class_storage->isMutationFree()
+                && !($on_this && self::isInitializer($context->calling_method_id ?? ''))
+                && PropertyAccessAnalyzer::allowsUndeclaredProperty($codebase, $property_id)
+            ) {
+                IssueBuffer::maybeAdd(
+                    new InaccessibleProperty(
+                        $property_id . ' is a property of an immutable object',
+                        new CodeLocation($statements_analyzer, $stmt),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
 
             // under several possible names, the value is checked against the properties declared among them
             if (!$has_magic_setter || $var_id === null) {

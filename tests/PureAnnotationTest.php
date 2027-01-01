@@ -2083,6 +2083,34 @@ final class PureAnnotationTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
+            'fetchOfADynamicPropertyIsNotPure' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    final class Bag {}
+
+                    /** @psalm-pure */
+                    function f(Bag $bag): string {
+                        return (string) $bag->name;
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'unsetOfADynamicPropertyIsNotPure' => [
+                'code' => '<?php
+                    #[AllowDynamicProperties]
+                    final class Bag {}
+
+                    /** @psalm-pure */
+                    function f(Bag $bag): int {
+                        unset($bag->name);
+
+                        return 1;
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
             'propertySetIsNotMutationFree' => [
                 'code' => '<?php
                     class A {
