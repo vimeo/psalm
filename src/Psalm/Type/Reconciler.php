@@ -2958,6 +2958,7 @@ class Reconciler
                             // an object without a known offset may not take the key at all
                             if ($dom_offset_type === null
                                 && !$existing_key_type_part->hasArrayAccessInterface($codebase)
+                                && !$existing_key_type_part->hasUnknownClassLike($codebase)
                             ) {
                                 $has_object_array_access = true;
 
