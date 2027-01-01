@@ -6,16 +6,19 @@ namespace Psalm;
 
 use LogicException;
 use PhpParser;
+use PhpParser\Comment\Doc;
 use Psalm\CodeLocation\DocblockTypeLocation;
 use Psalm\CodeLocation\ParseErrorLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\LocatedCode;
 use Psalm\Storage\ImmutableNonCloneableTrait;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use ReflectionClass;
 use UnexpectedValueException;
 
+use function count;
 use function max;
 use function mb_strcut;
 use function min;
@@ -49,8 +52,6 @@ class CodeLocation
 
     public int $raw_line_number;
 
-    private int $end_line_number = -1;
-
     public int $raw_file_start;
 
     public int $raw_file_end;
@@ -63,18 +64,6 @@ class CodeLocation
 
     protected int $preview_start;
 
-    private int $preview_end = -1;
-
-    private int $selection_start = -1;
-
-    private int $selection_end = -1;
-
-    private int $column_from = -1;
-
-    private int $column_to = -1;
-
-    private string $snippet = '';
-
     private ?string $text = null;
 
     public ?int $docblock_start = null;
@@ -83,9 +72,12 @@ class CodeLocation
 
     private ?int $regex_type = null;
 
-    private bool $have_recalculated = false;
-
     public ?CodeLocation $previous_location = null;
+
+    /**
+     * Null until something of it is asked for, which few locations are
+     */
+    private ?LocatedCode $located_code = null;
 
     public const VAR_TYPE = 0;
     public const FUNCTION_RETURN_TYPE = 1;
@@ -115,10 +107,11 @@ class CodeLocation
         ?string $selected_text = null,
         ?int $comment_line = null,
     ) {
-        /** @psalm-suppress ImpureMethodCall Actually mutation-free just not marked */
-        $this->file_start = (int)$stmt->getAttribute('startFilePos');
-        /** @psalm-suppress ImpureMethodCall Actually mutation-free just not marked */
-        $this->file_end = (int)$stmt->getAttribute('endFilePos');
+        // read once: the node's getters each look the attributes up again, for every location made
+        $attributes = $stmt->getAttributes();
+
+        $this->file_start = $attributes['startFilePos'] ?? 0;
+        $this->file_end = $attributes['endFilePos'] ?? 0;
         $this->raw_file_start = $this->file_start;
         $this->raw_file_end = $this->file_end;
         $this->file_path = $file_source->getFilePath();
@@ -128,15 +121,18 @@ class CodeLocation
         $this->previous_location = $previous_location;
         $this->text = $selected_text;
 
-        /** @psalm-suppress ImpureMethodCall Actually mutation-free just not marked */
-        $doc_comment = $stmt->getDocComment();
-
-        $this->docblock_start = $doc_comment ? $doc_comment->getStartFilePos() : null;
+        // the last doc comment, as PhpParser\Node::getDocComment() finds it
+        $comments = $attributes['comments'] ?? [];
+        for ($i = count($comments) - 1; $i >= 0; $i--) {
+            if ($comments[$i] instanceof Doc) {
+                $this->docblock_start = $comments[$i]->getStartFilePos();
+                break;
+            }
+        }
 
         $this->preview_start = $this->docblock_start ?: $this->file_start;
 
-        /** @psalm-suppress ImpureMethodCall Actually mutation-free just not marked */
-        $this->raw_line_number = $stmt->getStartLine();
+        $this->raw_line_number = $attributes['startLine'] ?? -1;
 
         $this->docblock_line_number = $comment_line;
     }
@@ -144,8 +140,8 @@ class CodeLocation
     /**
      * What this location holds besides its file, raw offsets and raw line number: its class, if not this one, and
      * the values of its properties that differ from those of a location made of them alone (see
-     * fromCompactState()), whatever it computed already included. Null if it has a previous location, or is of a
-     * class that may hold more.
+     * fromCompactState()), but not what it computed from the contents of its file, which it can compute again. Null
+     * if it has a previous location, or is of a class that may hold more.
      *
      * @internal
      * @return array<string, scalar|null>|null
@@ -159,26 +155,32 @@ class CodeLocation
 
         $state = static::class === self::class ? [] : ['class' => static::class];
 
-        // get_object_vars() would leave this location a property table, which it keeps (php/php-src#10126)
-        /** @var array<string, scalar|null> $properties the previous location, the only object, is null */
-        $properties = (array) $this;
-
-        foreach ($properties as $key => $value) {
-            $name = $key[0] === "\0" ? substr($key, (int) strpos($key, "\0", 1) + 1) : $key;
-
-            $default = match ($name) {
-                'file_path', 'file_name', 'raw_line_number', 'raw_file_start', 'raw_file_end' => $value,
-                'file_start', 'preview_start' => $this->raw_file_start,
-                'file_end' => $this->raw_file_end,
-                'single_line', 'have_recalculated' => false,
-                'snippet' => '',
-                'end_line_number', 'preview_end', 'selection_start', 'selection_end', 'column_from', 'column_to' => -1,
-                default => null,
-            };
-
-            if ($value !== $default) {
-                $state[$name] = $value;
-            }
+        // In the order of the declarations, leaving out the file, the raw offsets and line number, the previous
+        // location and the located code. Reading the properties one by one leaves this location no property table
+        // (php/php-src#10126).
+        if ($this->file_start !== $this->raw_file_start) {
+            $state['file_start'] = $this->file_start;
+        }
+        if ($this->file_end !== $this->raw_file_end) {
+            $state['file_end'] = $this->file_end;
+        }
+        if ($this->single_line) {
+            $state['single_line'] = true;
+        }
+        if ($this->preview_start !== $this->raw_file_start) {
+            $state['preview_start'] = $this->preview_start;
+        }
+        if ($this->text !== null) {
+            $state['text'] = $this->text;
+        }
+        if ($this->docblock_start !== null) {
+            $state['docblock_start'] = $this->docblock_start;
+        }
+        if ($this->docblock_line_number !== null) {
+            $state['docblock_line_number'] = $this->docblock_line_number;
+        }
+        if ($this->regex_type !== null) {
+            $state['regex_type'] = $this->regex_type;
         }
 
         return $state;
@@ -202,7 +204,19 @@ class CodeLocation
         int $raw_file_end,
         array $state,
     ): self {
-        /** @var class-string<CodeLocation> $class */
+        /**
+         * @var array{
+         *     class?: class-string<CodeLocation>,
+         *     file_start?: int,
+         *     file_end?: int,
+         *     single_line?: bool,
+         *     preview_start?: int,
+         *     text?: string,
+         *     docblock_start?: int,
+         *     docblock_line_number?: int,
+         *     regex_type?: int,
+         * } $state
+         */
         $class = $state['class'] ?? self::class;
         unset($state['class']);
 
@@ -218,7 +232,7 @@ class CodeLocation
         $location->preview_start = $raw_file_start;
 
         foreach ($state as $name => $value) {
-            $location->$name = $value;
+            $location->{$name} = $value;
         }
 
         return $location;
@@ -234,187 +248,193 @@ class CodeLocation
         }
         $cloned = clone $this;
         $cloned->docblock_line_number = $line;
+        $cloned->located_code = null;
         return $cloned;
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
-     * @psalm-suppress InaccessibleProperty Mainly used for caching
+     * @psalm-mutation-free
+     * @psalm-suppress InaccessibleProperty, ImpurePropertyAssignment Used for caching
      */
-    private function calculateRealLocation(): void
+    private function getLocatedCode(): LocatedCode
     {
-        if ($this->have_recalculated) {
-            return;
-        }
+        return $this->located_code ??= $this->locateCode();
+    }
 
-        $this->have_recalculated = true;
-
-        $this->selection_start = $this->file_start;
-        $this->selection_end = $this->file_end + 1;
-
-        $project_analyzer = ProjectAnalyzer::getInstance();
-
-        $codebase = $project_analyzer->getCodebase();
-
-        $file_contents = $codebase->getFileContents($this->file_path);
-
+    /**
+     * @psalm-mutation-free
+     * @psalm-suppress ImpureMethodCall The contents of the file are read once
+     */
+    private function locateCode(): LocatedCode
+    {
+        $file_contents = ProjectAnalyzer::getInstance()->getCodebase()->getFileContents($this->file_path);
         $file_length = strlen($file_contents);
 
-        $search_limit = $this->single_line ? $this->selection_start : $this->selection_end;
+        $selection_start = $this->file_start;
+        $selection_end = $this->file_end + 1;
 
-        if ($search_limit <= $file_length) {
-            $preview_end = strpos(
-                $file_contents,
-                "\n",
-                $search_limit,
-            );
-        } else {
-            $preview_end = false;
-        }
-
-        // if the string didn't contain a newline
-        if ($preview_end === false) {
-            $preview_end = $this->selection_end;
-        }
-
-        $this->preview_end = $preview_end;
+        $search_start = $this->single_line ? $selection_start : $selection_end;
+        $newline_pos = $search_start <= $file_length ? strpos($file_contents, "\n", $search_start) : false;
+        $snippet_end = $newline_pos === false ? $selection_end : $newline_pos;
 
         if ($this->docblock_line_number) {
-            // Counted back from the node's line: the doc comment need not be the node's (a closure's is on its
-            // statement, and a class location is its name)
-            $newline_pos = $this->file_start > 0
-                ? strrpos($file_contents, "\n", $this->file_start - 1 - $file_length)
-                : false;
-            $line_start = $newline_pos === false ? 0 : $newline_pos + 1;
-
-            for ($line = $this->raw_line_number; $line > $this->docblock_line_number && $line_start > 0; --$line) {
-                $newline_pos = $line_start > 1
-                    ? strrpos($file_contents, "\n", $line_start - 2 - $file_length)
-                    : false;
-                $line_start = $newline_pos === false ? 0 : $newline_pos + 1;
-            }
-
-            $line_end = strpos($file_contents, "\n", $line_start);
-            $key_line = substr(
-                $file_contents,
-                $line_start,
-                min($line_end === false ? $file_length : $line_end, $this->file_start) - $line_start,
-            );
-
-            // On a line holding code too, the tag is in the last doc comment before the node, up to its end
-            $comment_start = (int) strrpos($key_line, '/**');
-
-            // The selection starts at the content, past the indentation and the comment's `/**` or `*`
-            preg_match('@\G\s*(?:/\*\*|\*(?!/))?\s*@', $key_line, $matches, 0, $comment_start);
-            $indentation = $comment_start + strlen($matches[0] ?? '');
-
-            $comment_end = strpos($key_line, '*/', $indentation);
-            $content = $comment_end === false
-                ? rtrim(substr($key_line, $indentation))
-                // Without the extra stars of a `**/` end, but keeping a `STATUS_*` wildcard
-                : (string) preg_replace(
-                    '@\s+\*+$@',
-                    '',
-                    rtrim(substr($key_line, $indentation, $comment_end - $indentation)),
-                );
-
-            if ($content === '') {
-                // A line without content (a `/**` or `*/` alone): select the line itself
-                $indentation = strspn($key_line, " \t");
-                $content = rtrim(substr($key_line, $indentation));
-            }
-
-            $this->selection_start = $line_start + $indentation;
-            $this->selection_end = $this->selection_start + strlen($content);
+            [$selection_start, $selection_end] = $this->selectCommentLine($file_contents, $this->docblock_line_number);
         }
 
         if ($this->regex_type !== null) {
-            $regex = match ($this->regex_type) {
+            [$selection_start, $selection_end] = $this->selectMatch(
+                $file_contents,
+                $selection_start,
+                $selection_end,
+                $this->regex_type,
+            );
+        }
+
+        $snippet_start = self::getLineStart($file_contents, min($this->preview_start, $selection_start));
+
+        $selection_start = max($snippet_start, $selection_start);
+        $selection_end = min($snippet_end, $selection_end);
+
+        if ($snippet_end - $selection_end > 200) {
+            $snippet_end = (int) strrpos($file_contents, "\n", $selection_end + 200 - $file_length);
+
+            // if the line is over 200 characters long
+            if ($snippet_end < $selection_end) {
+                $snippet_end = $selection_end + 50;
+            }
+        }
+
+        $snippet = self::cutAtCharBoundary($file_contents, $snippet_start, $snippet_end - $snippet_start);
+        // text is within snippet. It's 50% faster to cut it from the snippet than from the full text
+        $selected_text = mb_strcut(
+            $snippet,
+            $selection_start - $snippet_start,
+            $selection_end - $selection_start,
+        );
+
+        $column_from = $selection_start - self::getLineStart($file_contents, $selection_start) + 1;
+        $newlines = substr_count($selected_text, "\n");
+
+        return new LocatedCode(
+            $selection_start,
+            $selection_end,
+            $snippet_start,
+            $snippet_end,
+            $snippet,
+            $selected_text,
+            $column_from,
+            $newlines > 0
+                ? $selection_end - self::getLineStart($file_contents, $selection_end - 1) + 1
+                : $column_from + strlen($selected_text),
+            $this->getLineNumber() + $newlines,
+        );
+    }
+
+    /**
+     * The bounds of the content of a line of the comment above this location
+     *
+     * @return array{int, int}
+     * @psalm-mutation-free
+     */
+    private function selectCommentLine(string $file_contents, int $comment_line): array
+    {
+        // Counted back from the node's line: the doc comment need not be the node's (a closure's is on its
+        // statement, and a class location is its name)
+        $line_start = self::getLineStart($file_contents, $this->file_start - 1);
+
+        for ($line = $this->raw_line_number; $line > $comment_line && $line_start > 0; --$line) {
+            $line_start = self::getLineStart($file_contents, $line_start - 2);
+        }
+
+        $line_end = strpos($file_contents, "\n", $line_start);
+        $key_line = substr(
+            $file_contents,
+            $line_start,
+            min($line_end === false ? strlen($file_contents) : $line_end, $this->file_start) - $line_start,
+        );
+
+        // On a line holding code too, the tag is in the last doc comment before the node, up to its end
+        $comment_start = (int) strrpos($key_line, '/**');
+
+        // The selection starts at the content, past the indentation and the comment's `/**` or `*`
+        preg_match('@\G\s*(?:/\*\*|\*(?!/))?\s*@', $key_line, $matches, 0, $comment_start);
+        $indentation = $comment_start + strlen($matches[0] ?? '');
+
+        $comment_end = strpos($key_line, '*/', $indentation);
+        $content = $comment_end === false
+            ? rtrim(substr($key_line, $indentation))
+            // Without the extra stars of a `**/` end, but keeping a `STATUS_*` wildcard
+            : (string) preg_replace(
+                '@\s+\*+$@',
+                '',
+                rtrim(substr($key_line, $indentation, $comment_end - $indentation)),
+            );
+
+        if ($content === '') {
+            // A line without content (a `/**` or `*/` alone): select the line itself
+            $indentation = strspn($key_line, " \t");
+            $content = rtrim(substr($key_line, $indentation));
+        }
+
+        $selection_start = $line_start + $indentation;
+
+        return [$selection_start, $selection_start + strlen($content)];
+    }
+
+    /**
+     * The bounds, within the given ones, of the selected text this location was given, or else of what its regex
+     * type looks for. The given bounds if it isn't there.
+     *
+     * @return array{int, int}
+     * @psalm-mutation-free
+     */
+    private function selectMatch(string $file_contents, int $start, int $end, int $regex_type): array
+    {
+        $regex = $this->text
+            ? '/(' . str_replace(',', ',[ ]*', preg_quote($this->text, '/')) . ')/'
+            : match ($regex_type) {
                 self::VAR_TYPE => '/@(?:psalm-)?var[ \t]+' . CommentAnalyzer::TYPE_REGEX . '/',
                 self::FUNCTION_RETURN_TYPE => '/\\:\s+(\\??\s*[A-Za-z0-9_\\\\\[\]]+)/',
                 self::FUNCTION_PARAM_TYPE => '/^(\\??\s*[A-Za-z0-9_\\\\\[\]]+)\s/',
                 self::FUNCTION_PHPDOC_RETURN_TYPE => '/@(?:psalm-)?return[ \t]+' . CommentAnalyzer::TYPE_REGEX . '/',
-                self::FUNCTION_PHPDOC_METHOD => '/@(?:psalm-)?method[ \t]+(.*)/',
+                self::FUNCTION_PHPDOC_METHOD => '/@(?:psalm-)?method[ \t]+([^\r\n]*)/',
                 self::FUNCTION_PHPDOC_PARAM_TYPE => '/@(?:psalm-)?param[ \t]+' . CommentAnalyzer::TYPE_REGEX . '/',
                 self::FUNCTION_PARAM_VAR => '/(\$[^ ]*)/',
                 self::CATCH_VAR => '/(\$[^ ^\)]*)/',
-                default => throw new UnexpectedValueException('Unrecognised regex type ' . $this->regex_type),
+                default => throw new UnexpectedValueException('Unrecognised regex type ' . $regex_type),
             };
 
-            $preview_snippet = self::cutAtCharBoundary(
-                $file_contents,
-                $this->selection_start,
-                $this->selection_end - $this->selection_start,
+        if (!preg_match(
+            $regex,
+            self::cutAtCharBoundary($file_contents, $start, $end - $start),
+            $matches,
+            PREG_OFFSET_CAPTURE,
+        )) {
+            return [$start, $end];
+        }
+
+        if (!isset($matches[1]) || $matches[1][1] === -1) {
+            throw new LogicException(
+                "Failed to match anything to 1st capturing group, "
+                . "or regex doesn't contain 1st capturing group, regex type " . $regex_type,
             );
-
-            if ($this->text) {
-                $regex = '/(' . str_replace(',', ',[ ]*', preg_quote($this->text, '/')) . ')/';
-            }
-
-            if (preg_match($regex, $preview_snippet, $matches, PREG_OFFSET_CAPTURE)) {
-                if (!isset($matches[1]) || $matches[1][1] === -1) {
-                    throw new LogicException(
-                        "Failed to match anything to 1st capturing group, "
-                        . "or regex doesn't contain 1st capturing group, regex type " . $this->regex_type,
-                    );
-                }
-                $this->selection_start = $this->selection_start + $matches[1][1];
-                $this->selection_end = $this->selection_start + strlen($matches[1][0]);
-            }
         }
 
-        // reset preview start to beginning of line
-        $preview_newline_pos = strrpos(
-            $file_contents,
-            "\n",
-            min($this->preview_start, $this->selection_start) - strlen($file_contents),
-        );
-        $this->preview_start = $preview_newline_pos === false ? 0 : $preview_newline_pos + 1;
+        $match_start = $start + $matches[1][1];
 
-        $this->selection_start = max($this->preview_start, $this->selection_start);
-        $this->selection_end = min($this->preview_end, $this->selection_end);
+        return [$match_start, $match_start + strlen($matches[1][0])];
+    }
 
-        if ($this->preview_end - $this->selection_end > 200) {
-            $this->preview_end = (int)strrpos(
-                $file_contents,
-                "\n",
-                $this->selection_end + 200 - strlen($file_contents),
-            );
+    /**
+     * The offset after the last newline at or before $offset
+     *
+     * @psalm-pure
+     */
+    private static function getLineStart(string $file_contents, int $offset): int
+    {
+        $newline_pos = $offset < 0 ? false : strrpos($file_contents, "\n", $offset - strlen($file_contents));
 
-            // if the line is over 200 characters long
-            if ($this->preview_end < $this->selection_end) {
-                $this->preview_end = $this->selection_end + 50;
-            }
-        }
-
-        $this->snippet = self::cutAtCharBoundary(
-            $file_contents,
-            $this->preview_start,
-            $this->preview_end - $this->preview_start,
-        );
-        // text is within snippet. It's 50% faster to cut it from the snippet than from the full text
-        $selection_length = $this->selection_end - $this->selection_start;
-        $this->text = mb_strcut($this->snippet, $this->selection_start - $this->preview_start, $selection_length);
-
-        // column is 1-based, relative to the start of the selection's line
-        if ($file_contents !== '') {
-            $selection_newline_pos = strrpos($file_contents, "\n", $this->selection_start - strlen($file_contents));
-            $selection_line_start = $selection_newline_pos === false ? 0 : $selection_newline_pos + 1;
-            $this->column_from = $this->selection_start - $selection_line_start + 1;
-        } else {
-            $this->column_from = $this->selection_start + 1;
-        }
-
-        $newlines = substr_count($this->text, "\n");
-
-        if ($newlines) {
-            $last_newline_pos = strrpos($file_contents, "\n", $this->selection_end - strlen($file_contents) - 1);
-            $this->column_to = $this->selection_end - (int)$last_newline_pos;
-        } else {
-            $this->column_to = $this->column_from + strlen($this->text);
-        }
-
-        $this->end_line_number = $this->getLineNumber() + $newlines;
+        return $newline_pos === false ? 0 : $newline_pos + 1;
     }
 
     /**
@@ -454,81 +474,64 @@ class CodeLocation
 
     /**
      * @psalm-mutation-free
-     * @psalm-suppress ImpureMethodCall lazily computes and caches the location
      */
     public function getEndLineNumber(): int
     {
-        $this->calculateRealLocation();
-
-        return $this->end_line_number;
+        return $this->getLocatedCode()->end_line_number;
     }
 
     /**
      * @psalm-mutation-free
-     * @psalm-suppress ImpureMethodCall lazily computes and caches the location
      */
     public function getSnippet(): string
     {
-        $this->calculateRealLocation();
-
-        return $this->snippet;
+        return $this->getLocatedCode()->snippet;
     }
 
     /**
      * @psalm-mutation-free
-     * @psalm-suppress ImpureMethodCall lazily computes and caches the location
      */
     public function getSelectedText(): string
     {
-        $this->calculateRealLocation();
-
-        return (string)$this->text;
+        return $this->getLocatedCode()->selected_text;
     }
 
     /**
      * @psalm-mutation-free
-     * @psalm-suppress ImpureMethodCall lazily computes and caches the location
      */
     public function getColumn(): int
     {
-        $this->calculateRealLocation();
-
-        return $this->column_from;
+        return $this->getLocatedCode()->column_from;
     }
 
     /**
      * @psalm-mutation-free
-     * @psalm-suppress ImpureMethodCall lazily computes and caches the location
      */
     public function getEndColumn(): int
     {
-        $this->calculateRealLocation();
-
-        return $this->column_to;
+        return $this->getLocatedCode()->column_to;
     }
 
     /**
      * @return array{0: int, 1: int}
      * @psalm-mutation-free
-     * @psalm-suppress ImpureMethodCall lazily computes and caches the location
      */
     public function getSelectionBounds(): array
     {
-        $this->calculateRealLocation();
+        $located_code = $this->getLocatedCode();
 
-        return [$this->selection_start, $this->selection_end];
+        return [$located_code->selection_start, $located_code->selection_end];
     }
 
     /**
      * @return array{0: int, 1: int}
      * @psalm-mutation-free
-     * @psalm-suppress ImpureMethodCall lazily computes and caches the location
      */
     public function getSnippetBounds(): array
     {
-        $this->calculateRealLocation();
+        $located_code = $this->getLocatedCode();
 
-        return [$this->preview_start, $this->preview_end];
+        return [$located_code->snippet_start, $located_code->snippet_end];
     }
 
     /**

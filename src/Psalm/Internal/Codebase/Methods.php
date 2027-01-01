@@ -10,12 +10,13 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
-use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\SourceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\MethodCapabilitiesProvider;
@@ -27,8 +28,8 @@ use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
-use Psalm\Internal\TypeVisitor\MethodTemplateReplacer;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
@@ -36,26 +37,38 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
-use Psalm\Type\Atomic\TCallable;
-use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TEnumCase;
+use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateIndexedAccess;
+use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
-use function array_pop;
+use function array_map;
+use function array_values;
 use function assert;
 use function count;
 use function explode;
-use function in_array;
+use function filter_var;
+use function is_numeric;
 use function reset;
 use function strtolower;
+
+use const FILTER_VALIDATE_INT;
 
 /**
  * @internal
@@ -91,7 +104,7 @@ final class Methods
      *
      * If you pass true in $is_used argument the method return is considered used
      *
-     * @param lowercase-string|null $calling_method_id
+     * @param lowercase-string&non-falsy-string|null $calling_method_id
      */
     public function methodExists(
         Codebase $codebase,
@@ -120,9 +133,7 @@ final class Methods
             }
         }
 
-        $old_method_id = null;
-
-        $fq_class_name = strtolower($this->classlikes->getUnAliasedName($fq_class_name));
+        $fq_class_name = $this->classlikes->getUnAliasedNameLc($fq_class_name);
 
         try {
             $class_storage = $this->classlike_storage_provider->get($fq_class_name);
@@ -130,17 +141,13 @@ final class Methods
             return false;
         }
 
-        if ($class_storage->is_enum) {
-            if ($method_name === 'cases') {
-                return true;
-            }
-
-            if ($class_storage->enum_type
-                && in_array($method_name, ['from', 'tryFrom'], true)
-            ) {
-                return true;
-            }
+        $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
+        if ($declaring_method_id === null && $with_pseudo) {
+            $declaring_method_id = $class_storage->declaring_pseudo_method_ids[$method_name] ?? null;
         }
+
+        // the references below are edges of the code use graph
+        $record_edges = $codebase->code_use_graph->recordsEdges();
 
         $source_file_path = $source ? $source->getFilePath() : $source_file_path;
 
@@ -151,17 +158,19 @@ final class Methods
         }
 
         $calling_context = null;
-        if ($calling_method_id !== null || $calling_class_name !== null) {
+        if ($record_edges && ($calling_method_id !== null || $calling_class_name !== null)) {
             $calling_context = new Context($calling_class_name);
             $calling_context->calling_method_id = $calling_method_id;
         }
 
-        $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
-        if ($declaring_method_id === null && $with_pseudo) {
-            $declaring_method_id = $class_storage->declaring_pseudo_method_ids[$method_name] ?? null;
-        }
         if ($declaring_method_id !== null) {
-            if ($calling_method_id === strtolower((string) $declaring_method_id)) {
+            if (!$record_edges) {
+                return true;
+            }
+
+            $declaring_method_id_lc = strtolower((string) $declaring_method_id);
+
+            if ($calling_method_id === $declaring_method_id_lc) {
                 return true;
             }
 
@@ -176,22 +185,45 @@ final class Methods
                 );
             }
 
+            $referenced_method_ids = [];
+
             if ((string) $method_id !== (string) $declaring_method_id
                 && $class_storage->user_defined
-                && isset($class_storage->potential_declaring_method_ids[$method_name])
+                && isset($class_storage->inherited_method_sources[$method_name])
             ) {
-                foreach ($class_storage->potential_declaring_method_ids[$method_name] as $potential_id => $_) {
-                    $codebase->addReferenceToFunctionLike(
-                        strtolower($potential_id),
-                        $code_location,
-                        $calling_context,
-                        $is_used,
-                        $source_file_path,
-                    );
+                $inheriting_storage = $class_storage;
+                $visited_classes = [];
+
+                // Every level looks up the called name: a trait alias renames the method only for the class using it.
+                while (isset($inheriting_storage->inherited_method_sources[$method_name])) {
+                    [$source_fq_class_name, $source_method_name]
+                        = explode('::', $inheriting_storage->inherited_method_sources[$method_name])
+                        + [1 => $method_name];
+                    $inheriting_fq_class_name = strtolower($inheriting_storage->name);
+                    $visited_classes[$inheriting_fq_class_name] = true;
+
+                    $referenced_method_ids[$inheriting_fq_class_name . '::' . $source_method_name] = true;
+                    $referenced_method_ids[$source_fq_class_name . '::' . $source_method_name] = true;
+
+                    if (isset($visited_classes[$source_fq_class_name])) {
+                        break;
+                    }
+
+                    try {
+                        $inheriting_storage = $this->classlike_storage_provider->get($source_fq_class_name);
+                    } catch (InvalidArgumentException) {
+                        // a deleted file broke the chain: the called method is still the declaring one
+                        $referenced_method_ids[$declaring_method_id_lc] = true;
+                        break;
+                    }
                 }
             } else {
+                $referenced_method_ids[$declaring_method_id_lc] = true;
+            }
+
+            foreach ($referenced_method_ids as $referenced_method_id => $_) {
                 $codebase->addReferenceToFunctionLike(
-                    strtolower((string) $declaring_method_id),
+                    $referenced_method_id,
                     $code_location,
                     $calling_context,
                     $is_used,
@@ -241,18 +273,13 @@ final class Methods
             return true;
         }
 
-        // support checking oldstyle constructors
-        if ($method_name === '__construct') {
-            $method_name_parts = explode('\\', $fq_class_name);
-            $old_constructor_name = array_pop($method_name_parts);
-            $old_method_id = $fq_class_name . '::' . $old_constructor_name;
+        if (self::isInCallMap($this->classlike_storage_provider, $method_id)) {
+            return true;
         }
 
-        if (!$class_storage->user_defined
-            && (InternalCallMapHandler::inCallMap((string) $method_id)
-                || ($old_method_id && InternalCallMapHandler::inCallMap($old_method_id)))
-        ) {
-            return true;
+        // a method that doesn't exist is none of the targets a graph recording only some edges records
+        if (!$codebase->code_use_graph->record_edges) {
+            return false;
         }
 
         foreach ($class_storage->parent_classes + $class_storage->used_traits as $potential_future_declaring_fqcln) {
@@ -274,6 +301,59 @@ final class Methods
         );
 
         return false;
+    }
+
+    /**
+     * A call takes the param types of the `@method` whose return type it takes (see getMethodReturnType()); the
+     * method itself still runs, so the rest of each param stays its own
+     *
+     * @param list<FunctionLikeParameter> $params
+     * @return list<FunctionLikeParameter>
+     * @psalm-capabilities read-props
+     */
+    public function withPseudoMethodParamTypes(MethodIdentifier $method_id, array $params): array
+    {
+        $class_storage = $this->classlike_storage_provider->get(
+            $this->classlikes->getUnAliasedName($method_id->fq_class_name),
+        );
+
+        $pseudo_method = $class_storage->pseudo_methods[$method_id->method_name] ?? null;
+
+        if (!$pseudo_method || !$this->pseudoMethodWinsOverMethod($method_id, false)) {
+            return $params;
+        }
+
+        $declaring_class = $this->getDeclaringMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name;
+        $declaring_storage = $this->classlike_storage_provider->get($declaring_class);
+        $pseudo_class = self::getPseudoMethodDeclaringClass($class_storage, $method_id->method_name, false);
+
+        // the tag refines a method its class inherits or takes from a trait, not one declared next to it or, as an
+        // interface gets the tags of its parents, below it
+        if ($pseudo_class !== null
+            && ($pseudo_class === strtolower($declaring_class)
+                || isset($declaring_storage->parent_interfaces[$pseudo_class]))
+        ) {
+            return $params;
+        }
+
+        foreach ($params as $offset => $param) {
+            $pseudo_type = $pseudo_method->params[$offset]->type ?? null;
+
+            if ($pseudo_type === null) {
+                continue;
+            }
+
+            // the call binds the templates of the method that runs, not those of the class declaring the tag
+            foreach ($pseudo_type->getTemplateTypes() as $template) {
+                if (strtolower($template->defining_class) !== strtolower($declaring_class)) {
+                    continue 2;
+                }
+            }
+
+            $params[$offset] = $param->setType($pseudo_type);
+        }
+
+        return $params;
     }
 
     /**
@@ -310,7 +390,7 @@ final class Methods
         $callmap_id = $declaring_method_id ?? $method_id;
 
         // functions
-        if (InternalCallMapHandler::inCallMap((string) $callmap_id)) {
+        if (self::isInCallMap($this->classlike_storage_provider, $callmap_id)) {
             $class_storage = $this->classlike_storage_provider->get($callmap_id->fq_class_name);
 
             $declaring_method_name = $declaring_method_id->method_name ?? $method_name;
@@ -351,7 +431,6 @@ final class Methods
                     $function_callables,
                     $args,
                     $source->getNodeTypeProvider(),
-                    (string) $callmap_id,
                 );
 
                 assert($matching_callable->params !== null);
@@ -361,463 +440,12 @@ final class Methods
         }
 
         if ($declaring_method_id) {
-            $storage = $this->getStorage($declaring_method_id, true);
+            $storage = $this->getTraitMethodInClass($method_id) ?? $this->getStorage($declaring_method_id, true);
 
-            $params = $storage->params;
-
-            // a trait method appears in the class using it, which holds the docblock it inherits
-            $appearing_method_id = $this->classlike_storage_provider->get($declaring_method_id->fq_class_name)->is_trait
-                ? $this->getAppearingMethodId($method_id)
-                : $this->getAppearingMethodId($declaring_method_id);
-
-            if (!$appearing_method_id) {
-                return $params;
-            }
-
-            $appearing_fq_class_name = $appearing_method_id->fq_class_name;
-            $appearing_method_name = $appearing_method_id->method_name;
-
-            $class_storage = $this->classlike_storage_provider->get($appearing_fq_class_name);
-
-            if (!isset($class_storage->overridden_method_ids[$appearing_method_name])) {
-                return $params;
-            }
-
-            // a docblock documenting only some of the parameters leaves the other ones to the overridden methods, the
-            // nearest one that documents each of them
-            $overridden_method_ids = $this->getOverriddenMethodsDocumentingParams(
-                $class_storage,
-                $appearing_method_name,
-            );
-
-            // the method that documents the whole signature of the others, as the Populator chose it
-            $documenting_method_id = !$storage->has_docblock_param_types
-                ? $class_storage->documenting_method_ids[$appearing_method_name] ?? null
-                : null;
-
-            /** @var array<string, MethodIdentifier> $inherited_from */
-            $inherited_from = [];
-
-            foreach ($params as $i => $param) {
-                if ($param->has_docblock_type) {
-                    continue;
-                }
-
-                [$documenting_params, $is_from_documenting_method] = $this->getDocumentingParams(
-                    $i,
-                    $documenting_method_id,
-                    $overridden_method_ids,
-                );
-
-                $inherited_type = null;
-                $type_location = null;
-
-                foreach ($documenting_params as [$method_id, $overridden_param]) {
-                    $type = $overridden_param->type;
-                    assert($type !== null);
-
-                    if ($source) {
-                        $type = self::localizeType(
-                            $source->getCodebase(),
-                            $type,
-                            $appearing_fq_class_name,
-                            $this->classlike_storage_provider->get($method_id->fq_class_name)->name,
-                        );
-                    }
-
-                    // unrelated ancestors that disagree give no type
-                    if ($inherited_type !== null && $inherited_type->getId() !== $type->getId()) {
-                        $inherited_type = null;
-                        break;
-                    }
-
-                    $inherited_type = $type;
-                    $type_location = $overridden_param->type_location;
-                }
-
-                if ($inherited_type === null) {
-                    continue;
-                }
-
-                if ($param->signature_type && $param->signature_type->isNullable()) {
-                    $inherited_type = $inherited_type->getBuilder()->addType(new TNull)->freeze();
-                }
-
-                $codebase = $source ? $source->getCodebase() : ProjectAnalyzer::getInstance()->getCodebase();
-
-                $signature_type = $param->signature_type
-                    ? $this->expandSignatureType($codebase, $param->signature_type, $appearing_fq_class_name)
-                    : null;
-
-                // the docblock of an overridden method only documents what its own native type accepts: what the
-                // native type of the override accepts beyond what any of them documents keeps its native type
-                if ($signature_type) {
-                    // the documenting method's types are compared with the other methods documenting the parameter
-                    $covering_params = $documenting_params;
-
-                    if ($is_from_documenting_method) {
-                        foreach ($overridden_method_ids as $method_id) {
-                            $overridden_param = $this->getStorage($method_id)->params[$i] ?? null;
-
-                            if ($overridden_param !== null
-                                && $overridden_param->type
-                                && $overridden_param->has_docblock_type
-                            ) {
-                                $covering_params[$method_id->fq_class_name] ??= [$method_id, $overridden_param];
-                            }
-                        }
-                    }
-
-                    $overridden_signature_types = [];
-
-                    foreach ($covering_params as [$method_id, $overridden_param]) {
-                        if ($overridden_param->signature_type === null) {
-                            $overridden_signature_types = [];
-                            break;
-                        }
-
-                        $overridden_signature_types[] = $this->expandSignatureType(
-                            $codebase,
-                            $overridden_param->signature_type,
-                            $method_id->fq_class_name,
-                        );
-                    }
-
-                    $widened_types = [];
-
-                    if ($overridden_signature_types) {
-                        foreach ($signature_type->getAtomicTypes() as $atomic_type) {
-                            foreach ($overridden_signature_types as $overridden_signature_type) {
-                                if (UnionTypeComparator::isContainedBy(
-                                    $codebase,
-                                    new Union([$atomic_type]),
-                                    $overridden_signature_type,
-                                )) {
-                                    continue 2;
-                                }
-                            }
-
-                            $widened_types[] = $atomic_type;
-                        }
-                    }
-
-                    if ($widened_types) {
-                        $inherited_type = Type::combineUnionTypes(
-                            $inherited_type,
-                            new Union($widened_types),
-                            $codebase,
-                            false,
-                            false,
-                        );
-                    }
-                }
-
-                // a type the native type of the override doesn't contain is not the type of the override's parameter
-                // (the documenting method's types are applied as they always were)
-                if (!$is_from_documenting_method
-                    && $signature_type
-                    && !$inherited_type->hasTemplate()
-                    && !UnionTypeComparator::isContainedBy($codebase, $inherited_type, $signature_type)
-                ) {
-                    continue;
-                }
-
-                // the template a conditional return type of this method makes of the parameter stays, bounded by
-                // the inherited type
-                $param_atomic = $param->type?->isSingleAtomic() ? $param->type->getSingleAtomic() : null;
-                if ($param_atomic instanceof TTemplateParam
-                    && isset($storage->template_types[$param_atomic->param_name][$param_atomic->defining_class])
-                ) {
-                    $inherited_type = new Union([$param_atomic->replaceAs($inherited_type)]);
-                }
-
-                $params[$i] = clone $param;
-                $params[$i]->type = $inherited_type;
-                $params[$i]->type_location = $type_location;
-                $params[$i]->has_docblock_type = true;
-
-                if (!$is_from_documenting_method) {
-                    foreach ($documenting_params as [$documenting_param_method_id]) {
-                        $inherited_from[(string) $documenting_param_method_id] = $documenting_param_method_id;
-                    }
-                }
-            }
-
-            if ($inherited_from === []) {
-                return $params;
-            }
-
-            $codebase = $source ? $source->getCodebase() : ProjectAnalyzer::getInstance()->getCodebase();
-            $params = $this->replaceRedeclaredTemplates(
-                $codebase,
-                $params,
-                $storage,
-                $inherited_from,
-                $appearing_fq_class_name,
-            );
-            $this->setInheritedOutTypes($codebase, $params, $storage, $class_storage, $appearing_method_name);
-
-            return $params;
+            return $storage->params;
         }
 
         throw new UnexpectedValueException('Cannot get method params for ' . $method_id);
-    }
-
-    /**
-     * The parameters a parameter inherits its type from, by the class declaring them, and whether it is the one of the
-     * documenting method
-     *
-     * @param list<MethodIdentifier> $overridden_method_ids
-     * @return array{array<string, array{MethodIdentifier, FunctionLikeParameter}>, bool}
-     * @psalm-capabilities read-props
-     */
-    private function getDocumentingParams(
-        int $i,
-        ?MethodIdentifier $documenting_method_id,
-        array $overridden_method_ids,
-    ): array {
-        $documenting_params = [];
-
-        // the documenting method if it documents the parameter, else every overridden method that does
-        $candidate_lists = $documenting_method_id
-            ? [[$documenting_method_id], $overridden_method_ids]
-            : [$overridden_method_ids];
-
-        $is_from_documenting_method = false;
-
-        foreach ($candidate_lists as $candidate_ids) {
-            $is_from_documenting_method = $documenting_method_id && $candidate_ids === [$documenting_method_id];
-
-            foreach ($candidate_ids as $method_id) {
-                $overridden_param = $this->getStorage($method_id)->params[$i] ?? null;
-
-                if ($overridden_param !== null
-                    && $overridden_param->type
-                    && $overridden_param->has_docblock_type
-                ) {
-                    $documenting_params[$method_id->fq_class_name] = [$method_id, $overridden_param];
-                }
-            }
-
-            if ($documenting_params) {
-                break;
-            }
-        }
-
-        // an ancestor of another method documenting the parameter is overridden by that one's docblock
-        foreach ($documenting_params as $fq_class_name => $_) {
-            foreach ($documenting_params as $other_fq_class_name => $_) {
-                if ($other_fq_class_name !== $fq_class_name
-                    && $this->isAncestorOf($fq_class_name, $other_fq_class_name)
-                ) {
-                    unset($documenting_params[$fq_class_name]);
-                    break;
-                }
-            }
-        }
-
-        return [$documenting_params, $is_from_documenting_method];
-    }
-
-    /**
-     * A template the override declares with the name of one of the overridden method is that one in the parameter types
-     * it inherits, as if it repeated them, unless it declares it for something else: with a bound that isn't related to
-     * the one of the overridden method, or with a parameter whose type isn't the one it has in the overridden method
-     *
-     * @param list<FunctionLikeParameter> $params
-     * @param non-empty-array<string, MethodIdentifier> $inherited_from
-     * @return list<FunctionLikeParameter>
-     */
-    private function replaceRedeclaredTemplates(
-        Codebase $codebase,
-        array $params,
-        MethodStorage $storage,
-        array $inherited_from,
-        string $appearing_fq_class_name,
-    ): array {
-        if ($storage->template_types === null || count($inherited_from) > 1) {
-            return $params;
-        }
-
-        $overridden_method_id = reset($inherited_from);
-        $overridden_storage = $this->getStorage($overridden_method_id);
-        $overridden_class_name = $this->classlike_storage_provider->get($overridden_method_id->fq_class_name)->name;
-        $templates = [];
-
-        foreach ($overridden_storage->template_types ?? [] as $template_name => $overridden_bounds) {
-            $bounds = $storage->template_types[$template_name] ?? [];
-
-            foreach ($bounds as $defining_class => $bound) {
-                foreach ($overridden_bounds as $overridden_defining_class => $overridden_bound) {
-                    $overridden_bound = self::localizeType(
-                        $codebase,
-                        $overridden_bound,
-                        $appearing_fq_class_name,
-                        $overridden_class_name,
-                    );
-                    (new MethodTemplateReplacer($templates))->traverse($overridden_bound);
-
-                    if (UnionTypeComparator::isContainedBy($codebase, $overridden_bound, $bound)) {
-                        $templates[$template_name][$overridden_defining_class] = [$defining_class, null];
-                    } elseif (UnionTypeComparator::isContainedBy($codebase, $bound, $overridden_bound)) {
-                        $templates[$template_name][$overridden_defining_class] = [$defining_class, $bound];
-                    }
-                }
-            }
-        }
-
-        if ($templates === []) {
-            return $params;
-        }
-
-        $replacer = new MethodTemplateReplacer($templates);
-
-        foreach ($storage->params as $i => $param) {
-            $overridden_type = $overridden_storage->params[$i]->type ?? null;
-
-            if (!$param->has_docblock_type || $param->type === null) {
-                continue;
-            }
-
-            if ($overridden_type !== null) {
-                $overridden_type = self::localizeType(
-                    $codebase,
-                    $overridden_type,
-                    $appearing_fq_class_name,
-                    $overridden_class_name,
-                );
-                $replacer->traverse($overridden_type);
-            }
-
-            if ($overridden_type?->getId() !== $param->type->getId()) {
-                foreach ($param->type->getTemplateTypes() as $template_type) {
-                    foreach ($templates[$template_type->param_name] ?? [] as [$defining_class]) {
-                        if ($defining_class === $template_type->defining_class) {
-                            return $params;
-                        }
-                    }
-                }
-            }
-        }
-
-        foreach ($params as $i => $param) {
-            if ($param->type === null || $param === ($storage->params[$i] ?? null)) {
-                continue;
-            }
-
-            $type = $param->type;
-            $replacer->traverse($type);
-            $param->type = $type;
-        }
-
-        return $params;
-    }
-
-    /**
-     * What a by-reference parameter of an inherited type holds after the call: nothing says it is of the type of the
-     * argument that binds a template of the method (which may be a literal), so it is of the template's bound
-     *
-     * @param list<FunctionLikeParameter> $params
-     */
-    private function setInheritedOutTypes(
-        Codebase $codebase,
-        array $params,
-        MethodStorage $storage,
-        ClassLikeStorage $class_storage,
-        string $method_name,
-    ): void {
-        foreach ($params as $i => $param) {
-            if (!$param->by_ref
-                || $param->out_type !== null
-                || $param->type === null
-                || $param === $storage->params[$i]
-                || $param->type->getTemplateTypes() === []
-            ) {
-                continue;
-            }
-
-            [$template_types] = $this->getInheritedTemplates($codebase, $class_storage, $method_name, $storage);
-
-            foreach ($storage->template_types ?? [] as $template_name => $bounds) {
-                $template_types[$template_name] = ($template_types[$template_name] ?? []) + $bounds;
-            }
-
-            $out_type = $param->type;
-
-            // a bound may name another template of the method
-            foreach ($template_types as $_) {
-                $out_type = TemplateInferredTypeReplacer::replace(
-                    $out_type,
-                    new TemplateResult($template_types, $template_types),
-                    $codebase,
-                );
-            }
-
-            $param->out_type = $out_type;
-        }
-    }
-
-    /**
-     * The templates of the overridden methods that the parameter types a method inherits from them may name, and their
-     * defaults
-     *
-     * @return array{array<string, non-empty-array<string, Union>>, array<string, Union>}
-     */
-    public function getInheritedTemplates(
-        Codebase $codebase,
-        ClassLikeStorage $class_storage,
-        string $method_name,
-        MethodStorage $storage,
-    ): array {
-        $template_types = [];
-        $template_defaults = [];
-
-        foreach ($this->getOverriddenMethodsDocumentingParams($class_storage, $method_name) as $overridden_method_id) {
-            $overridden_storage = $this->getStorage($overridden_method_id);
-
-            foreach ($storage->params as $i => $param) {
-                if ($param->has_docblock_type || !($overridden_storage->params[$i]->has_docblock_type ?? false)) {
-                    continue;
-                }
-
-                $overridden_class_name
-                    = $this->classlike_storage_provider->get($overridden_method_id->fq_class_name)->name;
-
-                foreach ($overridden_storage->template_types ?? [] as $template_name => $bounds) {
-                    foreach ($bounds as $defining_class => $bound) {
-                        $template_types[$template_name][$defining_class] ??= self::localizeType(
-                            $codebase,
-                            $bound,
-                            $class_storage->name,
-                            $overridden_class_name,
-                        );
-                    }
-                }
-
-                $template_defaults += $overridden_storage->template_defaults;
-
-                break;
-            }
-        }
-
-        return [$template_types, $template_defaults];
-    }
-
-    /**
-     * A native type with its `self` and `parent` resolved in the class that declares it
-     */
-    private function expandSignatureType(Codebase $codebase, Union $type, string $fq_class_name): Union
-    {
-        $class_storage = $this->classlike_storage_provider->get($fq_class_name);
-
-        return TypeExpander::expandUnion(
-            $codebase,
-            $type,
-            $class_storage->name,
-            $class_storage->name,
-            $class_storage->parent_class,
-            false,
-        );
     }
 
     public static function localizeType(
@@ -836,6 +464,7 @@ final class Methods
         (new TypeLocalizer(
             $extends,
             $base_fq_class_name,
+            $codebase,
         ))->traverse($type);
 
         return $type;
@@ -843,8 +472,8 @@ final class Methods
 
     /**
      * @param array<string, array<string, Union>> $extends
-     * @return list<Atomic>
-     * @psalm-pure
+     * @return non-empty-list<Atomic>
+     * @psalm-external-mutation-free
      */
     public static function getExtendedTemplatedTypes(
         TTemplateParam $atomic_type,
@@ -854,22 +483,82 @@ final class Methods
 
         if (isset($extends[$atomic_type->defining_class][$atomic_type->param_name])) {
             $extended_param = $extends[$atomic_type->defining_class][$atomic_type->param_name];
+            // classes that extend each other bind their templates to one another
+            unset($extends[$atomic_type->defining_class][$atomic_type->param_name]);
 
             foreach ($extended_param->getAtomicTypes() as $extended_atomic_type) {
-                if ($extended_atomic_type instanceof TTemplateParam) {
-                    $extra_added_types = [...$extra_added_types, ...self::getExtendedTemplatedTypes(
-                        $extended_atomic_type,
-                        $extends,
-                    )];
-                } else {
-                    $extra_added_types[] = $extended_atomic_type;
-                }
+                $extra_added_types = [
+                    ...$extra_added_types,
+                    ...$extended_atomic_type instanceof TTemplateParam
+                        ? self::getExtendedTemplatedTypes($extended_atomic_type, $extends)
+                        : [$extended_atomic_type],
+                ];
+            }
+
+            if ($atomic_type->extra_types !== []) {
+                $replacement = TypeCombiner::combine($extra_added_types);
+
+                $extra_added_types = array_map(
+                    static fn(Atomic $type): Atomic
+                        => self::intersectWithMembersOf($atomic_type, $type, $replacement, $extends),
+                    $extra_added_types,
+                );
             }
         } else {
             $extra_added_types[] = $atomic_type;
         }
 
         return $extra_added_types;
+    }
+
+    /**
+     * $type, one of the types of the $replacement of $template, with what the template is intersected with: `A&M<A>`
+     * for `U&M<U>`, with U as A
+     *
+     * @param array<string, array<string, Union>> $extends
+     * @psalm-external-mutation-free
+     */
+    public static function intersectWithMembersOf(
+        TTemplateParam $template,
+        Atomic $type,
+        Union $replacement,
+        array $extends,
+    ): Atomic {
+        if ($template->extra_types === [] || !Type::isIntersectionType($type)) {
+            return $type;
+        }
+
+        $members = [];
+
+        foreach ($template->extra_types as $member) {
+            if ($member instanceof TTemplateParam) {
+                $member_types = self::getExtendedTemplatedTypes($member, $extends);
+
+                if (count($member_types) !== 1 || !Type::isIntersectionType($member_types[0])) {
+                    continue;
+                }
+
+                $member = $member_types[0];
+            } else {
+                $bindings = [$template->param_name => [$template->defining_class => $replacement]];
+
+                foreach ((new Union([$member]))->getTemplateTypes() as $nested) {
+                    $bindings[$nested->param_name][$nested->defining_class]
+                        ??= TypeCombiner::combine(self::getExtendedTemplatedTypes(
+                            new TTemplateParam($nested->param_name, $nested->as, $nested->defining_class),
+                            $extends,
+                        ));
+                }
+
+                $member = $member->replaceTemplateTypesWithArgTypes(new TemplateResult([], $bindings), null);
+            }
+
+            $members[$member->getKey()] = $member;
+        }
+
+        unset($members[$type->getKey(false)]);
+
+        return $type->setIntersectionTypes([...$members, ...$type->extra_types]);
     }
 
     /**
@@ -980,10 +669,10 @@ final class Methods
         $appearing_method_id = $this->getAppearingMethodId($method_id);
 
         if (!$appearing_method_id) {
-            $class_storage = $this->classlike_storage_provider->get($original_fq_class_name);
-
-            if ($class_storage->abstract && isset($class_storage->overridden_method_ids[$original_method_name])) {
-                $appearing_method_id = reset($class_storage->overridden_method_ids[$original_method_name]);
+            if ($original_class_storage->abstract
+                && isset($original_class_storage->overridden_method_ids[$original_method_name])
+            ) {
+                $appearing_method_id = reset($original_class_storage->overridden_method_ids[$original_method_name]);
                 assert($appearing_method_id !== false);
             } else {
                 return null;
@@ -997,110 +686,38 @@ final class Methods
 
         if ($appearing_fq_class_name === 'UnitEnum'
             && $original_class_storage->is_enum
+            && $original_method_name === 'cases'
         ) {
-            if ($original_method_name === 'cases') {
-                if ($original_class_storage->enum_cases === []) {
-                    return Type::getEmptyArray();
-                }
-                $types = [];
-
-                foreach ($original_class_storage->enum_cases as $case_name => $_) {
-                    $types[] = new Union([new TEnumCase($original_fq_class_name, $case_name)]);
-                }
-
-                $list = TKeyedArray::make($types, null, null, true);
-                return new Union([$list]);
-            }
+            return self::getTypeOfEnumCases($codebase, $original_class_storage);
         }
 
         if ($appearing_fq_class_name === 'BackedEnum'
             && $original_class_storage->is_enum
             && $original_class_storage->enum_type
+            && ($original_method_name === 'from' || $original_method_name === 'tryfrom')
+            && $source_analyzer
+            && isset($args[0])
+            && !$args[0]->unpack
+            && ($first_arg_type = $source_analyzer->getNodeTypeProvider()->getType($args[0]->value))
         ) {
-            if (($original_method_name === 'from'
-                || $original_method_name === 'tryfrom'
-                ) && $source_analyzer
-                && isset($args[0])
-                && ($first_arg_type = $source_analyzer->getNodeTypeProvider()->getType($args[0]->value))
-            ) {
-                $arg_atomic_types = [];
-                foreach ($first_arg_type->getAtomicTypes() as $arg_atomic_type) {
-                    if ($arg_atomic_type instanceof TTemplateValueOf) {
-                        $arg_atomic_type = new TValueOf($arg_atomic_type->as);
-                    }
+            $types = $this->getEnumCasesOfValue(
+                $codebase,
+                $original_class_storage,
+                $first_arg_type,
+                DeclareAnalyzer::declaresStrictTypes($codebase, $source_analyzer->getFilePath()),
+            );
 
-                    $arg_atomic_types[] = $arg_atomic_type;
-                }
-                $first_arg_type = TypeExpander::expandUnion(
-                    $codebase,
-                    new Union($arg_atomic_types),
-                    null,
-                    null,
-                    null,
-                );
-                $types = [];
-                foreach ($original_class_storage->enum_cases as $case_name => $case_storage) {
-                    $case_value = $case_storage->getValue($this->classlikes);
-
-                    if (UnionTypeComparator::isContainedBy(
-                        $codebase,
-                        // XXX: why TString? Perhaps it should be string|int?
-                        new Union([$case_value ?? new TString()]),
-                        $first_arg_type,
-                    )) {
-                        $types[] = new TEnumCase($original_fq_class_name, $case_name);
-                    }
-                }
-                if ($types) {
-                    if ($original_method_name === 'tryfrom') {
-                        $types[] = new TNull();
-                    }
-                    return new Union($types);
-                }
-                return $original_method_name === 'tryfrom' ? Type::getNull() : Type::getNever();
+            if ($original_method_name === 'tryfrom') {
+                $types[] = new TNull();
             }
+
+            return $types !== [] ? new Union($types) : Type::getNever();
         }
 
         if (!$appearing_fq_class_storage->user_defined
             && !$appearing_fq_class_storage->stubbed
             && InternalCallMapHandler::inCallMap((string) $appearing_method_id)
         ) {
-            if ((string) $appearing_method_id === 'Closure::fromcallable'
-                && isset($args[0])
-                && $source_analyzer
-                && ($first_arg_type = $source_analyzer->getNodeTypeProvider()->getType($args[0]->value))
-                && $first_arg_type->isSingleAtomic()
-            ) {
-                foreach ($first_arg_type->getAtomicTypes() as $atomic_type) {
-                    if ($atomic_type instanceof TCallable
-                        || $atomic_type instanceof TClosure
-                    ) {
-                        $callable_type = $atomic_type;
-
-                        return new Union([new TClosure(
-                            $callable_type->params,
-                            $callable_type->return_type,
-                        )]);
-                    }
-
-                    if ($atomic_type instanceof TNamedObject
-                        && $this->methodExists(
-                            $codebase,
-                            new MethodIdentifier($atomic_type->value, '__invoke'),
-                        )
-                    ) {
-                        $invokable_storage = $this->getStorage(
-                            new MethodIdentifier($atomic_type->value, '__invoke'),
-                        );
-
-                        return new Union([new TClosure(
-                            $invokable_storage->params,
-                            $invokable_storage->return_type,
-                        )]);
-                    }
-                }
-            }
-
             $callmap_callables = InternalCallMapHandler::getCallablesFromCallMap((string) $appearing_method_id);
 
             if (!$callmap_callables || $callmap_callables[0]->return_type === null) {
@@ -1118,7 +735,7 @@ final class Methods
             return $return_type_candidate;
         }
 
-        $class_storage = $this->classlike_storage_provider->get($appearing_fq_class_name);
+        $class_storage = $appearing_fq_class_storage;
 
         $storage = $this->getStorage($declaring_method_id);
 
@@ -1140,14 +757,16 @@ final class Methods
             }
 
             $overridden_storage = $this->getStorage($overridden_method_id);
+            $overridden_return_type = $storage->inherited_return_types[(string) $overridden_method_id]
+                ?? $overridden_storage->return_type;
 
             // a method that only documents its params says nothing more of the return type than its signature, which
             // the signature of the overriding method already fits
-            if ($overridden_storage->return_type
+            if ($overridden_return_type
                 && ($overridden_storage->has_docblock_return_type || !$candidate_type)
             ) {
                 // a docblock `@return null` stands for void, a native `null` return type is a type of its own
-                if ($overridden_storage->return_type->isNull()
+                if ($overridden_return_type->isNull()
                     && !$overridden_storage->signature_return_type?->isNull()
                 ) {
                     return Type::getVoid();
@@ -1156,10 +775,10 @@ final class Methods
                 if (!$candidate_type || !$source_analyzer) {
                     $self_class = $overridden_method_id->fq_class_name;
 
-                    return $overridden_storage->return_type;
+                    return $overridden_return_type;
                 }
 
-                if ($candidate_type->getId() === $overridden_storage->return_type->getId()) {
+                if ($candidate_type->getId() === $overridden_return_type->getId()) {
                     $self_class = $appearing_fq_class_storage->name;
 
                     return $candidate_type;
@@ -1170,7 +789,7 @@ final class Methods
 
                 $overridden_storage_return_type = TypeExpander::expandUnion(
                     $codebase,
-                    $overridden_storage->return_type,
+                    $overridden_return_type,
                     $overridden_method_id->fq_class_name,
                     $appearing_fq_class_name,
                     $overridden_class_storage->parent_class,
@@ -1252,7 +871,16 @@ final class Methods
                     if ($attempted_intersection) {
                         $self_class = $overridden_method_id->fq_class_name;
 
-                        return $attempted_intersection;
+                        // `static` in it is left for the call to bind, to its receiver
+                        return $attempted_intersection->setTypes(array_map(
+                            static fn(Atomic $atomic): Atomic => $atomic instanceof TNamedObject
+                                ? self::unbindStatic($atomic->setIntersectionTypes(array_map(
+                                    self::unbindStatic(...),
+                                    $atomic->extra_types,
+                                )))
+                                : $atomic,
+                            $attempted_intersection->getAtomicTypes(),
+                        ));
                     }
 
                     $self_class = $appearing_fq_class_storage->name;
@@ -1268,7 +896,16 @@ final class Methods
 
                 $self_class = $overridden_method_id->fq_class_name;
 
-                return $overridden_storage_return_type;
+                // `static` in it is left for the call to bind, to its receiver
+                return TypeExpander::expandUnion(
+                    $codebase,
+                    $overridden_return_type,
+                    $overridden_method_id->fq_class_name,
+                    null,
+                    $overridden_class_storage->parent_class,
+                    true,
+                    false,
+                );
             }
         }
 
@@ -1302,7 +939,8 @@ final class Methods
                 $overridden_class_storage =
                     $this->classlike_storage_provider->get($fq_overridden_class);
 
-                $overridden_return_type = $overridden_storage->return_type;
+                $overridden_return_type = $storage->inherited_return_types[(string) $overridden_method_id]
+                    ?? $overridden_storage->return_type;
 
                 $self_class = $overridden_class_storage->name;
 
@@ -1369,6 +1007,185 @@ final class Methods
     }
 
     /**
+     * What cases() returns
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getTypeOfEnumCases(Codebase $codebase, ClassLikeStorage $enum_storage): Union
+    {
+        if ($enum_storage->enum_cases === []) {
+            return Type::getEmptyArray();
+        }
+
+        // like an array literal, a list instead of a shape past maxShapedArraySize
+        if (count($enum_storage->enum_cases) > $codebase->config->max_shaped_array_size) {
+            Perf\Collector::cap('shaped_array.size');
+
+            return Type::getNonEmptyList(new Union([new TNamedObject($enum_storage->name)]));
+        }
+
+        $types = [];
+
+        foreach ($enum_storage->enum_cases as $case_name => $_) {
+            $types[] = new Union([new TEnumCase($enum_storage->name, $case_name)]);
+        }
+
+        return new Union([TKeyedArray::make($types, null, null, true)]);
+    }
+
+    /**
+     * The cases from() and tryFrom() can return for a value of the type
+     *
+     * @return list<Atomic>
+     */
+    private function getEnumCasesOfValue(
+        Codebase $codebase,
+        ClassLikeStorage $enum_storage,
+        Union $value_type,
+        bool $strict_types,
+    ): array {
+        $value_type = TypeExpander::expandUnion(
+            $codebase,
+            new Union(self::getAtomicTypesWithoutTemplates($value_type)),
+            null,
+            null,
+            null,
+        );
+
+        if (!$strict_types) {
+            $value_type = new Union(array_map(
+                static fn(Atomic $type): Atomic => self::coerceToEnumValue($type, $enum_storage->enum_type === 'int'),
+                array_values($value_type->getAtomicTypes()),
+            ));
+        }
+
+        // two cases never have the same value: a case whose value isn't known is not the one of a literal
+        // that another case has
+        $case_values = [];
+        $literal_case_values = [];
+        foreach ($enum_storage->enum_cases as $case_name => $case_storage) {
+            $case_value = $case_storage->getValueType($this->classlikes);
+            $case_values[$case_name] = $case_value;
+
+            if ($case_value instanceof TLiteralInt || $case_value instanceof TLiteralString) {
+                $literal_case_values[$case_value->value] = true;
+            }
+        }
+
+        $is_a_literal_case_value = true;
+        foreach ($value_type->getAtomicTypes() as $atomic_type) {
+            if (!($atomic_type instanceof TLiteralInt || $atomic_type instanceof TLiteralString)
+                || !isset($literal_case_values[$atomic_type->value])
+            ) {
+                $is_a_literal_case_value = false;
+                break;
+            }
+        }
+
+        $types = [];
+
+        foreach ($case_values as $case_name => $case_value) {
+            $case_value_type = new Union([$case_value instanceof TMixed ? new TString() : $case_value]);
+
+            $is_case_value_literal = $case_value instanceof TLiteralInt
+                || $case_value instanceof TLiteralString
+                || $case_value instanceof TMixed;
+
+            // a value whose content isn't known is kept when the argument can be it
+            if ($is_case_value_literal
+                ? UnionTypeComparator::isContainedBy($codebase, $case_value_type, $value_type)
+                : !$is_a_literal_case_value
+                    && UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $value_type, $case_value_type)
+            ) {
+                $types[] = new TEnumCase($enum_storage->name, $case_name);
+            }
+        }
+
+        // several cases that are every case are the enum itself, which each use of the result then analyses
+        // once, not once per case
+        return count($types) > 1 && count($types) === count($enum_storage->enum_cases)
+            ? [new TNamedObject($enum_storage->name)]
+            : $types;
+    }
+
+    /**
+     * @return non-empty-list<Atomic>
+     * @psalm-pure
+     */
+    private static function getAtomicTypesWithoutTemplates(Union $type): array
+    {
+        $atomic_types = [];
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateIndexedAccess) {
+                $atomic_type = $atomic_type->getValueOf() ?? $atomic_type;
+            }
+
+            if ($atomic_type instanceof TTemplateParam) {
+                $atomic_types = [...$atomic_types, ...self::getAtomicTypesWithoutTemplates($atomic_type->as)];
+            } elseif ($atomic_type instanceof TTemplateKeyOf) {
+                $atomic_types[] = new TKeyOf($atomic_type->as);
+            } elseif ($atomic_type instanceof TTemplateValueOf) {
+                $atomic_types[] = new TValueOf($atomic_type->as);
+            } else {
+                $atomic_types[] = $atomic_type;
+            }
+        }
+
+        return $atomic_types;
+    }
+
+    /**
+     * What from() and tryFrom() look for when strict_types is off: PHP converts the argument to the type of the enum
+     */
+    private static function coerceToEnumValue(Atomic $type, bool $is_int_enum): Atomic
+    {
+        if ($is_int_enum) {
+            if ($type instanceof TNull) {
+                return new TLiteralInt(0);
+            }
+
+            if ($type instanceof TLiteralString) {
+                $int = filter_var($type->value, FILTER_VALIDATE_INT);
+
+                if ($int !== false) {
+                    return new TLiteralInt($int);
+                }
+
+                // `1.0` is converted too, a string that isn't numeric throws
+                return is_numeric($type->value) ? new TInt() : $type;
+            }
+
+            return $type instanceof TString || $type instanceof TFloat || $type instanceof TBool
+                ? new TInt()
+                : $type;
+        }
+
+        return match (true) {
+            $type instanceof TNull => Type::getAtomicStringFromLiteral(''),
+            $type instanceof TLiteralInt => Type::getAtomicStringFromLiteral((string) $type->value),
+            $type instanceof TInt => new TNumericString(),
+            $type instanceof TFloat, $type instanceof TBool, $type instanceof TNamedObject => new TString(),
+            default => $type,
+        };
+    }
+
+    /**
+     * Whether the call map describes the method: a class of the project named like a builtin one (of an extension not
+     * loaded) declares its own methods
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public static function isInCallMap(
+        ClassLikeStorageProvider $classlike_storage_provider,
+        MethodIdentifier $method_id,
+    ): bool {
+        return InternalCallMapHandler::inCallMap((string) $method_id)
+            && !($classlike_storage_provider->has($method_id->fq_class_name)
+                && $classlike_storage_provider->get($method_id->fq_class_name)->user_defined);
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function getMethodReturnsByRef(MethodIdentifier $method_id): bool
@@ -1379,9 +1196,7 @@ final class Methods
             return false;
         }
 
-        $fq_class_storage = $this->classlike_storage_provider->get($method_id->fq_class_name);
-
-        if (!$fq_class_storage->user_defined && InternalCallMapHandler::inCallMap((string) $method_id)) {
+        if (self::isInCallMap($this->classlike_storage_provider, $method_id)) {
             return false;
         }
 
@@ -1389,12 +1204,16 @@ final class Methods
     }
 
     /**
+     * @param-out ?MethodStorage $location_storage the storage of the method whose return type is at the location
+     *                                              returned, or at the one set in $defined_location
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function getMethodReturnTypeLocation(
         MethodIdentifier $method_id,
         ?CodeLocation &$defined_location = null,
+        ?MethodStorage &$location_storage = null,
     ): ?CodeLocation {
+        $location_storage = null;
         $method_id = $this->getDeclaringMethodId($method_id);
 
         if ($method_id === null) {
@@ -1417,9 +1236,12 @@ final class Methods
 
                 if ($overridden_storage->return_type_location && !$overridden_storage->stubbed) {
                     $defined_location = $overridden_storage->return_type_location;
+                    $location_storage = $overridden_storage;
                     break;
                 }
             }
+        } else {
+            $location_storage = $storage;
         }
 
         return $storage->return_type_location;
@@ -1461,14 +1283,56 @@ final class Methods
         );
     }
 
+    /**
+     * A recursive call is no reference to the method, but its result is used when it goes anywhere other than
+     * into the method's own return value.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    public function addUseOfRecursiveCallResult(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        Context $context,
+        ?CodeLocation $code_location,
+        string $file_path,
+    ): void {
+        // in a return, a call, a condition or an isset() only computes the return value
+        if ($context->calling_method_id === null
+            || !($context->inside_assignment
+                || $context->inside_throw
+                || (!$context->inside_return
+                    && ($context->inside_call
+                        || $context->inside_general_use
+                        || $context->inside_conditional
+                        || $context->inside_isset)))
+        ) {
+            return;
+        }
+
+        $declaring_method_id = $this->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id === null
+            || $context->calling_method_id !== strtolower((string) $declaring_method_id)
+        ) {
+            return;
+        }
+
+        $codebase->addReferenceToFunctionLike(
+            $context->calling_method_id,
+            $code_location,
+            $context,
+            true,
+            $file_path,
+        );
+    }
+
     /** @psalm-mutation-free */
     public function getDeclaringMethodId(
         MethodIdentifier $method_id,
         bool $with_pseudo = false,
     ): ?MethodIdentifier {
-        $fq_class_name = $this->classlikes->getUnAliasedName($method_id->fq_class_name);
-
-        $class_storage = $this->classlike_storage_provider->get($fq_class_name);
+        $class_storage = $this->classlikes->getStorageFor($method_id->fq_class_name)
+            ?? throw new InvalidArgumentException('Could not get class storage for ' . $method_id->fq_class_name);
 
         $method_name = $method_id->method_name;
 
@@ -1490,6 +1354,70 @@ final class Methods
     }
 
     /**
+     * Whether `$method_name` is private to the class the code is in and `$class_name` is a subclass of it: PHP runs
+     * that method on an object of the subclass, even if the subclass has a method of the same name
+     *
+     * @psalm-mutation-free
+     */
+    public function isPrivateMethodOfScope(string $class_name, string $method_name, ?string $scope_class): bool
+    {
+        if ($scope_class === null
+            || $class_name === $scope_class
+            || !$this->classlike_storage_provider->has($class_name)
+            || !isset($this->classlike_storage_provider->get($class_name)->parent_classes[strtolower($scope_class)])
+        ) {
+            return false;
+        }
+
+        $method_name_lc = strtolower($method_name);
+        $scope_storage = $this->classlike_storage_provider->get($scope_class);
+        $appearing_method_id = $scope_storage->appearing_method_ids[$method_name_lc] ?? null;
+        $declaring_method_id = $scope_storage->declaring_method_ids[$method_name_lc] ?? null;
+
+        if ($appearing_method_id === null
+            || $declaring_method_id === null
+            || strtolower($appearing_method_id->fq_class_name) !== strtolower($scope_class)
+        ) {
+            return false;
+        }
+
+        $visibility = $scope_storage->trait_visibility_map[$method_name_lc]
+            ?? $this->classlike_storage_provider->get($declaring_method_id->fq_class_name)
+                ->methods[$declaring_method_id->method_name]->visibility
+            ?? null;
+
+        return $visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
+    }
+
+    /**
+     * The method a call from `$scope_class` runs: one private to that class wins over the method of a subclass, but
+     * for a static call only if the subclass does not declare the method
+     *
+     * @param lowercase-string $method_name_lc
+     * @psalm-mutation-free
+     */
+    public function getCalledMethodId(
+        string $class_name,
+        string $method_name_lc,
+        ?string $scope_class,
+        bool $is_static_call,
+    ): MethodIdentifier {
+        $method_id = new MethodIdentifier($class_name, $method_name_lc);
+
+        if ($scope_class === null || !$this->isPrivateMethodOfScope($class_name, $method_name_lc, $scope_class)) {
+            return $method_id;
+        }
+
+        if ($is_static_call
+            && strtolower($this->getAppearingMethodId($method_id)->fq_class_name ?? '') !== strtolower($scope_class)
+        ) {
+            return $method_id;
+        }
+
+        return new MethodIdentifier($scope_class, $method_name_lc);
+    }
+
+    /**
      * Get the class this method appears in (vs is declared in, which could give a trait
      *
      * @psalm-mutation-free
@@ -1497,13 +1425,35 @@ final class Methods
     public function getAppearingMethodId(
         MethodIdentifier $method_id,
     ): ?MethodIdentifier {
-        $fq_class_name = $this->classlikes->getUnAliasedName($method_id->fq_class_name);
-
-        $class_storage = $this->classlike_storage_provider->get($fq_class_name);
+        $class_storage = $this->classlikes->getStorageFor($method_id->fq_class_name)
+            ?? throw new InvalidArgumentException('Could not get class storage for ' . $method_id->fq_class_name);
 
         $method_name = $method_id->method_name;
 
         return $class_storage->appearing_method_ids[$method_name] ?? null;
+    }
+
+    /**
+     * The class `parent` names in the signature of a method: in a trait, the parent of the class using it
+     *
+     * @psalm-mutation-free
+     */
+    public function getParentClassInSignature(MethodIdentifier $method_id): ?string
+    {
+        $declaring_method_id = $this->getDeclaringMethodId($method_id) ?? $method_id;
+        $class_storage = $this->classlike_storage_provider->get(
+            $this->classlikes->getUnAliasedName($declaring_method_id->fq_class_name),
+        );
+
+        if ($class_storage->is_trait) {
+            $appearing_method_id = $this->getAppearingMethodId($method_id);
+
+            if ($appearing_method_id !== null) {
+                $class_storage = $this->classlike_storage_provider->get($appearing_method_id->fq_class_name);
+            }
+        }
+
+        return $class_storage->parent_class;
     }
 
     /**
@@ -1516,6 +1466,38 @@ final class Methods
         $method_name = $method_id->method_name;
 
         return $class_storage->overridden_method_ids[$method_name] ?? [];
+    }
+
+    /**
+     * The name $method_id calls its method by, cased as its class declares it, or as the trait alias naming it does
+     *
+     * @psalm-mutation-free
+     */
+    public function getCasedMethodName(MethodIdentifier $method_id): string
+    {
+        $declaring_method_id = $this->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id !== null) {
+            $cased_name = (string) $this->getStorage($declaring_method_id)->cased_name;
+
+            if (strtolower($cased_name) === $method_id->method_name) {
+                return $cased_name;
+            }
+        }
+
+        $appearing_method_id = $this->getAppearingMethodId($method_id);
+
+        if ($appearing_method_id !== null) {
+            $appearing_class_storage = $this->classlike_storage_provider->get($appearing_method_id->fq_class_name);
+
+            foreach ($appearing_class_storage->trait_alias_map_cased as $alias => $_) {
+                if (strtolower($alias) === $method_id->method_name) {
+                    return $alias;
+                }
+            }
+        }
+
+        return $method_id->method_name;
     }
 
     /**
@@ -1604,11 +1586,9 @@ final class Methods
     /** @psalm-mutation-free */
     public function getStorage(MethodIdentifier $method_id, bool $with_pseudo = false): MethodStorage
     {
-        try {
-            $class_storage = $this->classlike_storage_provider->get($method_id->fq_class_name);
-        } catch (InvalidArgumentException $e) {
-            throw new UnexpectedValueException($e->getMessage());
-        }
+        /** @psalm-suppress ImpureStaticProperty Used only for caching */
+        $class_storage = ClassLikeStorageProvider::$storage[strtolower($method_id->fq_class_name)]
+            ?? throw new UnexpectedValueException('Could not get class storage for ' . $method_id->fq_class_name);
 
         $method_name = $method_id->method_name;
         $method_storage = $class_storage->methods[$method_name] ?? null;
@@ -1628,41 +1608,34 @@ final class Methods
     }
 
     /**
-     * The overridden methods whose docblock documents parameters, the nearest first
+     * The copy of a trait method that a class using the trait has, when it takes parameter types from the methods it
+     * overrides in the class (see MethodSignatureInheritor)
      *
-     * @return list<MethodIdentifier>
      * @psalm-mutation-free
      */
-    private function getOverriddenMethodsDocumentingParams(
-        ClassLikeStorage $class_storage,
-        string $method_name,
-    ): array {
-        $method_ids = [];
+    public function getTraitMethodInClass(MethodIdentifier $method_id): ?MethodStorage
+    {
+        $appearing_method_id = $this->getAppearingMethodId($method_id);
 
-        foreach ($class_storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
-            if ($this->hasStorage($overridden_method_id)
-                && $this->getStorage($overridden_method_id)->has_docblock_param_types
-            ) {
-                $method_ids[] = $overridden_method_id;
-            }
+        if ($appearing_method_id === null) {
+            return null;
         }
 
-        return $method_ids;
+        return $this->classlike_storage_provider->get($appearing_method_id->fq_class_name)
+            ->inheriting_trait_methods[$appearing_method_id->method_name] ?? null;
     }
 
     /**
-     * Whether the first class or interface is a parent or an interface of the second
-     *
-     * @psalm-mutation-free
+     * @template T of Atomic
+     * @param T $type
+     * @return T
+     * @psalm-pure
      */
-    private function isAncestorOf(string $ancestor_fq_class_name, string $fq_class_name): bool
+    private static function unbindStatic(Atomic $type): Atomic
     {
-        $ancestor_fq_class_name_lc = strtolower($ancestor_fq_class_name);
-        $class_storage = $this->classlike_storage_provider->get($fq_class_name);
-
-        return isset($class_storage->parent_classes[$ancestor_fq_class_name_lc])
-            || isset($class_storage->parent_interfaces[$ancestor_fq_class_name_lc])
-            || isset($class_storage->class_implements[$ancestor_fq_class_name_lc]);
+        return $type instanceof TNamedObject && $type->is_static
+            ? $type->setIsStatic(true, false)
+            : $type;
     }
 
     /**
@@ -1676,12 +1649,6 @@ final class Methods
             return false;
         }
 
-        $method_name = $method_id->method_name;
-
-        if (!isset($class_storage->methods[$method_name])) {
-            return false;
-        }
-
-        return true;
+        return isset($class_storage->methods[$method_id->method_name]);
     }
 }

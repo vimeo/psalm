@@ -12,11 +12,6 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\InvalidArgument;
 use Psalm\IssueBuffer;
-use Psalm\Type;
-use Psalm\Type\Atomic\TBool;
-use Psalm\Type\Atomic\TFalse;
-use Psalm\Type\Atomic\TTrue;
-use Psalm\Type\Union;
 
 /**
  * @internal
@@ -30,13 +25,14 @@ final class EmptyAnalyzer
     ): void {
         IssetAnalyzer::analyzeIssetVar($statements_analyzer, $stmt->expr, $context);
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (isset($codebase->config->forbidden_functions['empty'])) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
-                    'You have forbidden the use of empty',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    $codebase->config->forbidden_function_messages['empty']
+                        ?? 'You have forbidden the use of empty',
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -50,33 +46,24 @@ final class EmptyAnalyzer
                 && !$expr_type->from_docblock
                 // empty() is how a possibly undefined variable or offset is tested
                 && !$expr_type->possibly_undefined
+                && !$expr_type->possibly_undefined_from_try
             ) {
                 IssueBuffer::maybeAdd(
                     new InvalidArgument(
                         'Calling empty on a boolean value is almost certainly unintended',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt->expr),
+                        new CodeLocation($statements_analyzer, $stmt->expr),
                         'empty',
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
             }
 
-            if ($expr_type->isAlwaysTruthy() && $expr_type->possibly_undefined === false) {
-                $stmt_type = new TFalse($expr_type->from_docblock);
-            } elseif ($expr_type->isAlwaysFalsy()) {
-                $stmt_type = new TTrue($expr_type->from_docblock);
-            } else {
-                ExpressionAnalyzer::checkRiskyTruthyFalsyComparison($expr_type, $statements_analyzer, $stmt);
-                $stmt_type = new TBool();
-            }
-
-            $stmt_type = new Union([$stmt_type], [
-                'parent_nodes' => $expr_type->parent_nodes,
-            ]);
-        } else {
-            $stmt_type = Type::getBool();
+            ExpressionAnalyzer::checkRiskyTruthyFalsyComparison($expr_type, $statements_analyzer, $stmt, $context);
         }
 
-        $statements_analyzer->node_data->setType($stmt, $stmt_type);
+        $statements_analyzer->node_data->setType(
+            $stmt,
+            CastAnalyzer::getBoolCastType($expr_type, true)->setParentNodes($expr_type->parent_nodes ?? []),
+        );
     }
 }

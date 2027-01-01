@@ -7,6 +7,7 @@ namespace Psalm\Internal\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
+use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNonEmptyArray;
@@ -77,6 +78,35 @@ final class ArrayType
         return null;
     }
 
+    /**
+     * @psalm-mutation-free
+     */
+    public static function isNonEmpty(Atomic $type): bool
+    {
+        return $type instanceof TNonEmptyArray || ($type instanceof TKeyedArray && $type->isNonEmpty());
+    }
+
+    /**
+     * The array part of a type whose other parts can never be arrays, as false in the result of file()
+     *
+     * @return TArray|TKeyedArray|TClassStringMap|null
+     * @psalm-pure
+     */
+    public static function getOnlyArray(Union $type): ?Atomic
+    {
+        if (!$type->hasArray()) {
+            return null;
+        }
+
+        foreach ($type->getAtomicTypes() as $key => $atomic) {
+            if ($key !== 'array' && !AtomicKind::isNeverArray($atomic)) {
+                return null;
+            }
+        }
+
+        return $type->getArray();
+    }
+
     // Reconciliation widens unsupported keys; containment must intersect with array-key instead.
     /**
      * @psalm-capabilities read-props
@@ -111,7 +141,7 @@ final class ArrayType
         }
 
         if ($refined) {
-            return $key_type->getBuilder()->setTypes($types)->freeze();
+            return $key_type->setTypes($types);
         }
 
         return null;

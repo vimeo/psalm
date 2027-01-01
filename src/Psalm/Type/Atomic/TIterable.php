@@ -16,8 +16,6 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
-use function count;
-
 /**
  * denotes the `iterable` type(which can also result from an `is_iterable` check).
  *
@@ -52,7 +50,7 @@ final class TIterable extends Atomic
     public Union $purity;
 
     /**
-     * @param array{Union, Union}|array<never, never> $type_params
+     * @param list{0?: Union, 1?: Union} $type_params
      * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $extra_types
      */
     public function __construct(
@@ -73,9 +71,20 @@ final class TIterable extends Atomic
     }
 
     /**
-     * @return static
+     * An `iterable` written without its key and value types
+     *
+     * @internal
+     * @psalm-pure
      */
-    public function setPurity(Union $purity): self
+    public static function withoutTypeParams(): self
+    {
+        $iterable = new self();
+        $iterable->type_params = [Type::getMixed(), new Union([TMixed::omitted(false)])];
+
+        return $iterable;
+    }
+
+    public function setPurity(Union $purity): static
     {
         if ($this->purity === $purity) {
             return $this;
@@ -109,13 +118,12 @@ final class TIterable extends Atomic
         return true;
     }
 
+    /**
+     * @psalm-pure
+     */
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        if ($include_extra && $this->extra_types) {
-            // do nothing
-        }
-
         return 'iterable';
     }
 
@@ -131,17 +139,7 @@ final class TIterable extends Atomic
     #[Override]
     public function getId(bool $exact = true): string
     {
-        [$type_params, $purity_args] = $this->getTypeParamsAndPurityArgs();
-
-        $extra_types = $this->getIntersectionTypesId($exact);
-
-        return $this->value
-            . self::formatTypeParams(
-                $type_params,
-                $purity_args,
-                static fn(Union $type_param): string => $type_param->getId($exact),
-            )
-            . $extra_types;
+        return $this->value . $this->getTypeParamsId($exact) . $this->getIntersectionTypesId($exact);
     }
 
     /**
@@ -175,10 +173,6 @@ final class TIterable extends Atomic
             return false;
         }
 
-        if (count($this->type_params) !== count($other_type->type_params)) {
-            return false;
-        }
-
         foreach ($this->type_params as $i => $type_param) {
             if (!$type_param->equals($other_type->type_params[$i], $ensure_source_equality, false)) {
                 return false;
@@ -198,11 +192,8 @@ final class TIterable extends Atomic
         return ['type_params', 'extra_types', 'purity'];
     }
 
-    /**
-     * @return static
-     */
     #[Override]
-    public function replaceTemplateTypesWithArgTypes(TemplateResult $template_result, ?Codebase $codebase): self
+    public function replaceTemplateTypesWithArgTypes(TemplateResult $template_result, ?Codebase $codebase): static
     {
         $type_params = $this->replaceTypeParamsTemplateTypesWithArgTypes(
             $template_result,
@@ -217,7 +208,7 @@ final class TIterable extends Atomic
             $template_result,
             $codebase,
         );
-        return new static(
+        return new self(
             $type_params ?? $this->type_params,
             $intersection ?? $this->extra_types,
             false,
@@ -225,9 +216,6 @@ final class TIterable extends Atomic
         );
     }
 
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithStandins(
         TemplateResult $template_result,
@@ -240,7 +228,7 @@ final class TIterable extends Atomic
         bool $replace = true,
         bool $add_lower_bound = false,
         int $depth = 0,
-    ): self {
+    ): static {
         $types = $this->replaceTypeParamsTemplateTypesWithStandins(
             $template_result,
             $codebase,
@@ -283,7 +271,7 @@ final class TIterable extends Atomic
         if (!$types && !$intersection && $purity === $this->purity) {
             return $this;
         }
-        return new static(
+        return new self(
             $types ?? $this->type_params,
             $intersection ?? $this->extra_types,
             false,

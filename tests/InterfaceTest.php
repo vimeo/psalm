@@ -20,6 +20,81 @@ final class InterfaceTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testPropertyBreakingTheContractOfAParentClassAndItsInterfaceIsReportedOnce(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface I {
+                    public int $v { get; set; }
+                }
+
+                interface J extends I {
+                    public int $v { get; set; }
+                }
+
+                abstract class AbstractParent implements I {
+                    abstract public int $v { get; set; }
+                }
+
+                class StoredParent implements I {
+                    public int $v = 1;
+                }
+
+                class ReadonlyParent implements I {
+                    public function __construct(public public(set) readonly int $v) {}
+                }
+
+                final class A extends AbstractParent {
+                    public private(set) int $v = 1;
+                }
+
+                final class B extends StoredParent {
+                    protected int $v = 1;
+                }
+
+                final class C extends StoredParent {
+                    public private(set) int $v = 1;
+                }
+
+                final class D extends StoredParent {
+                    public function __construct(public readonly int $v) {}
+                }
+
+                final class E extends ReadonlyParent {
+                    public function __construct(public readonly int $v) {}
+                }
+
+                final class F implements J {
+                    public private(set) int $v = 1;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'OverriddenPropertyAccess') {
+                $messages[] = $issue->message;
+            }
+        }
+
+        $this->assertSame([
+            'Property ReadonlyParent::$v does not implement the set hook of I::$v',
+            'Property A::$v has a more restrictive set visibility (private(set)) than AbstractParent::$v (public(set))',
+            'Property B::$v has different access level than StoredParent::$v',
+            'Property C::$v has a more restrictive set visibility (private(set)) than StoredParent::$v (public(set))',
+            'Property D::$v cannot redeclare the non-readonly property StoredParent::$v as readonly',
+            'Property E::$v is readonly, so implicitly protected(set), a more restrictive set visibility than '
+                . 'ReadonlyParent::$v (public(set))',
+            'Property F::$v has a more restrictive set visibility (private(set)) than J::$v (public(set))',
+        ], $messages);
+    }
+
     public function testHookedInterfacePropertyProvider(): void
     {
         $this->project_analyzer->getCodebase()->properties->property_type_provider->registerClosure(
@@ -513,6 +588,26 @@ final class InterfaceTest extends TestCase
                         return 0;
                     }',
             ],
+            'propertyOfAnIntersectedInterfaceReadByALiteralName' => [
+                'code' => '<?php
+                    interface I {}
+
+                    /** @param I&object{foo: int} $x */
+                    function shape(object $x): int {
+                        return $x->{"foo"};
+                    }
+
+                    class WithoutFoo {}
+
+                    class WithFoo {
+                        public int $foo = 0;
+                    }
+
+                    /** @param I&WithoutFoo&WithFoo $x */
+                    function declaringClass(object $x): int {
+                        return $x->{"foo"};
+                    }',
+            ],
             'propertyDeclaredByAnInterfaceWinsOverItsMixinWhenRemembered' => [
                 'code' => '<?php
                     final class Data {
@@ -893,6 +988,22 @@ final class InterfaceTest extends TestCase
                     }
 
                     foo(new C);',
+            ],
+            'filesystemIteratorKeepsItsKeysAndValuesInAnotherIterator' => [
+                'code' => '<?php
+                    $files = new RegexIterator(new FilesystemIterator("a", FilesystemIterator::KEY_AS_FILENAME), "/b/");
+                    $glob = new IteratorIterator(new GlobIterator("a/*"));
+                    $directory = new IteratorIterator(new DirectoryIterator("a"));
+
+                    foreach ($files as $name => $file) {}
+                    foreach ($glob as $path => $match) {}
+                    foreach ($directory as $position => $entry) {}
+                    /** @psalm-check-type-exact $name? = string */
+                    /** @psalm-check-type-exact $file? = SplFileInfo */
+                    /** @psalm-check-type-exact $path? = string */
+                    /** @psalm-check-type-exact $match? = SplFileInfo */
+                    /** @psalm-check-type-exact $position? = int */
+                    /** @psalm-check-type-exact $entry? = DirectoryIterator */',
             ],
             'extendIteratorIterator' => [
                 'code' => '<?php
@@ -1648,6 +1759,579 @@ final class InterfaceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'interfacePropertyWithBothHooksImplementedByAStoredProperty' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    final class Plain implements I {
+                        public int $v = 1;
+                    }
+
+                    final class OnlyAGetHook implements I {
+                        public int $v = 1 {
+                            get => $this->v + 1;
+                        }
+                    }
+
+                    final class OnlyASetHook implements I {
+                        public int $v = 1 {
+                            set => $value + 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyWithGetHookImplementedWithARestrictedSetVisibility' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; }
+                    }
+
+                    final class ProtectedSet implements I {
+                        public protected(set) int $v = 1;
+                    }
+
+                    final class PrivateSet implements I {
+                        public private(set) int $v = 1;
+                    }
+
+                    final class ReadonlyProperty implements I {
+                        public function __construct(public readonly int $v) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyInheritedFromAnAbstractClassWithoutItsSetHook' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    abstract class P implements I {
+                        public int $v {
+                            get => 1;
+                        }
+                    }
+
+                    final class X extends P {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyReadInAnAbstractClassThatDoesNotDeclareIt' => [
+                'code' => '<?php
+                    interface HasId {
+                        public int $id { get; }
+                    }
+
+                    abstract class Model implements HasId {
+                        public function getId(): int {
+                            return $this->id;
+                        }
+                    }
+
+                    final class User extends Model {
+                        public int $id = 1;
+                    }
+
+                    function getModelId(Model $model): int {
+                        return $model->id;
+                    }
+
+                    echo (new User())->getId();',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyWrittenInAnAbstractClassThatDoesNotDeclareIt' => [
+                'code' => '<?php
+                    interface HasId {
+                        public int $id { get; set; }
+                    }
+
+                    abstract class Model implements HasId {
+                        public function reset(): int {
+                            $this->id = 2;
+
+                            return $this->id;
+                        }
+                    }
+
+                    function setModelId(Model $model): int {
+                        $model->id = 3;
+
+                        return $model->id;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyOfAnAbstractClassGivenByAParentInterfaceOrAnAbstractParent' => [
+                'code' => '<?php
+                    interface I {
+                        public int $x { get; }
+                    }
+
+                    interface J extends I {}
+
+                    abstract class ThroughInterface implements J {
+                        public function g(): int {
+                            return $this->x;
+                        }
+                    }
+
+                    abstract class P implements I {}
+
+                    abstract class ThroughParent extends P {
+                        public function g(): int {
+                            return $this->x;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyOfAnAbstractClassIsTheOneOfTheMostDerivedInterface' => [
+                'code' => '<?php
+                    interface I {
+                        public int|string $x { get; }
+                    }
+
+                    interface J extends I {
+                        public int $x { get; }
+                    }
+
+                    abstract class Both implements I, J {
+                        public function g(): int {
+                            return $this->x;
+                        }
+                    }
+
+                    abstract class P implements I {}
+
+                    abstract class Child extends P implements J {
+                        public function g(): int {
+                            return $this->x;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'genericInterfacePropertyOfAnAbstractClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Box {
+                        /** @var T */
+                        public mixed $value { get; }
+                    }
+
+                    /** @implements Box<int> */
+                    abstract class IntBox implements Box {
+                        public function g(): int {
+                            return $this->value;
+                        }
+                    }
+
+                    /**
+                     * @template U
+                     * @implements Box<list<U>>
+                     */
+                    abstract class ListBox implements Box {
+                        /** @return list<U> */
+                        public function g(): array {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param ListBox<string> $box */
+                    function first(ListBox $box): ?string {
+                        return $box->value[0] ?? null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyOfTheClassATraitOrAParentWinsOverTheOneOfTheInterface' => [
+                'code' => '<?php
+                    interface I {
+                        public int|string $x { get; }
+                    }
+
+                    trait T {
+                        public int $x = 1;
+                    }
+
+                    abstract class Declared implements I {
+                        public int $x = 1;
+
+                        public function g(): int {
+                            return $this->x;
+                        }
+                    }
+
+                    abstract class FromTrait implements I {
+                        use T;
+
+                        public function g(): int {
+                            return $this->x;
+                        }
+                    }
+
+                    abstract class P {
+                        public int $x = 1;
+                    }
+
+                    abstract class FromParent extends P implements I {
+                        public function g(): int {
+                            return $this->x;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyWinsOverThePrivateOneOfTheParentOfAnAbstractClass' => [
+                'code' => '<?php
+                    interface I {
+                        public int $x { get; }
+                    }
+
+                    abstract class P {
+                        private string $x = "";
+
+                        public function p(): string {
+                            return $this->x;
+                        }
+                    }
+
+                    abstract class M extends P implements I {
+                        public function g(): int {
+                            return $this->x;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyOfAnAbstractClassImplementedWithARestrictedSetVisibility' => [
+                'code' => '<?php
+                    interface I {
+                        public int $x { get; }
+                    }
+
+                    abstract class M implements I {
+                        public function g(): int {
+                            return $this->x;
+                        }
+                    }
+
+                    final class PrivateSet extends M {
+                        public private(set) int $x = 1;
+                    }
+
+                    final class ReadonlyProperty extends M {
+                        public function __construct(public readonly int $x) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyOfAnAbstractClassIntersectedWithAnInterface' => [
+                'code' => '<?php
+                    interface I {
+                        public int|string $x { get; }
+                    }
+
+                    interface J extends I {
+                        public int $x { get; set; }
+                    }
+
+                    abstract class M implements I {}
+
+                    function read(M $m): int {
+                        return $m instanceof J ? $m->x : 0;
+                    }
+
+                    function write(M&J $m): void {
+                        $m->x = 1;
+                    }
+
+                    function writeInterfaceFirst(J&M $m): int {
+                        $m->x = 1;
+
+                        return $m->x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'setOnlyInterfacePropertyOfAnAbstractClassReadAfterAWriteThroughAnotherInterface' => [
+                'code' => '<?php
+                    interface WriteOnly {
+                        public int $x { set; }
+                    }
+
+                    interface Both {
+                        public int $x { get; set; }
+                    }
+
+                    abstract class M implements WriteOnly {}
+
+                    function f(M&Both $m): int {
+                        $m->x = 1;
+
+                        return $m->x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyOfAnAbstractClassWithTheHooksOfTwoInterfaces' => [
+                'code' => '<?php
+                    interface Readable {
+                        public int $x { get; }
+                    }
+
+                    interface Writable {
+                        public int $x { set; }
+                    }
+
+                    abstract class ReadableFirst implements Readable, Writable {
+                        public function reset(): int {
+                            $this->x = 1;
+
+                            return $this->x;
+                        }
+                    }
+
+                    abstract class WritableFirst implements Writable, Readable {
+                        public function reset(): int {
+                            $this->x = 1;
+
+                            return $this->x;
+                        }
+                    }
+
+                    abstract class P implements Writable {}
+
+                    abstract class Child extends P implements Readable {}
+
+                    function read(Child $c): int {
+                        return $c->x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyOfAnAbstractClassReadAsTheInterfaceWithTheGetHookGivesIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Readable {
+                        /** @var T */
+                        public mixed $x { get; }
+                    }
+
+                    /** @template T */
+                    interface Writable {
+                        /** @var T */
+                        public mixed $x { set; }
+                    }
+
+                    /**
+                     * @implements Writable<int>
+                     * @implements Readable<int|string>
+                     */
+                    abstract class M implements Writable, Readable {
+                        public function write(): int|string {
+                            $this->x = 1;
+
+                            return $this->x;
+                        }
+                    }
+
+                    /** @var M $m */
+                    $x = $m->x;',
+                'assertions' => ['$x===' => 'int|string'],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyOfAnAbstractClassAssignedThroughItsSetHook' => [
+                'code' => '<?php
+                    interface Both {
+                        public float $x { get; set; }
+                    }
+
+                    abstract class M implements Both {}
+
+                    /** @var M $m */
+                    $assigned = $m->x = 1;',
+                'assertions' => ['$assigned===' => '1'],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyOfAnAbstractClassAssignedThroughTheSetHookOfAnotherInterface' => [
+                'code' => '<?php
+                    interface Readable {
+                        public float $x { get; }
+                    }
+
+                    interface Writable {
+                        public float $x { set; }
+                    }
+
+                    abstract class M implements Readable, Writable {}
+
+                    /** @var M $m */
+                    $assigned = $m->x = 1;',
+                'assertions' => ['$assigned===' => '1'],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyOfAnAbstractClassReadWithTheGetHookOfTheExtendedInterface' => [
+                'code' => '<?php
+                    interface Readable {
+                        public int|string $x { get; }
+                    }
+
+                    interface Both extends Readable {
+                        public int $x { set; }
+                    }
+
+                    interface OtherReadable {
+                        public int|string $x { get; }
+                    }
+
+                    interface Writable {
+                        public int|string $x { set; }
+                    }
+
+                    abstract class M implements Both {}
+
+                    abstract class ChildFirst implements Both, Readable {}
+
+                    abstract class BeforeAnother implements Both, OtherReadable {}
+
+                    abstract class AfterAnother implements Writable, Both {}
+
+                    function f(M $m): int {
+                        return $m->x;
+                    }
+
+                    function g(ChildFirst $m): int {
+                        return $m->x;
+                    }
+
+                    function h(BeforeAnother $m): int {
+                        return $m->x;
+                    }
+
+                    function i(AfterAnother $m): int {
+                        return $m->x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'getOnlyInterfacePropertyOfAnAbstractClassUnsetWithASetHookOfAnotherInterface' => [
+                'code' => '<?php
+                    interface Readable {
+                        public int $x { get; }
+                    }
+
+                    interface Writable {
+                        public int $x { set; }
+                    }
+
+                    abstract class M implements Readable, Writable {
+                        public function clear(): void {
+                            unset($this->x);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyOfAnAbstractClassIntersectedWithAClass' => [
+                'code' => '<?php
+                    interface I {
+                        public int|string $x { get; }
+                    }
+
+                    abstract class M implements I {}
+
+                    class C {
+                        public int $x = 1;
+                    }
+
+                    interface K {}
+
+                    function read(K&M&C $o): int {
+                        $o->x = 2;
+
+                        return $o->x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyOfAConcreteClassHasTheDocblockTypeOfTheInterfaceOfItsAbstractParent' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface HasItems {
+                        /** @var list<T> */
+                        public array $items { get; }
+                    }
+
+                    /** @implements HasItems<int> */
+                    abstract class P implements HasItems {}
+
+                    final class A extends P {
+                        public array $items = [1];
+                    }
+
+                    $items = (new A())->items;',
+                'assertions' => ['$items===' => 'list<int>'],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyImplementedWithAHookOfTheParentClass' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    abstract class P implements I {
+                        public int $v {
+                            get => 1;
+                        }
+                    }
+
+                    final class A extends P {
+                        public int $v {
+                            set {
+                                echo $value;
+                            }
+                        }
+                    }
+
+                    class Stored {
+                        public int $v = 1;
+                    }
+
+                    final class B extends Stored implements I {
+                        public int $v {
+                            get => 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'interfacePropertyWithGetHookAfterInstanceofNarrowing' => [
                 'code' => '<?php
                     interface FieldInterface {}
@@ -1936,6 +2620,38 @@ final class InterfaceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'interfaceHookWinsOverPseudoPropertyOfClassInIntersection' => [
+                'code' => '<?php
+                    /** @property-read string $v */
+                    abstract class Magic {
+                        public function __get(string $name): mixed {
+                            return "";
+                        }
+                    }
+
+                    interface L {
+                        public int $v { get; }
+                    }
+
+                    /** @return Magic&L */
+                    function classFirst(): Magic&L {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return L&Magic */
+                    function interfaceFirst(): L&Magic {
+                        throw new RuntimeException();
+                    }
+
+                    $v = classFirst()->v;
+                    $w = interfaceFirst()->v;',
+                'assertions' => [
+                    '$v===' => 'int',
+                    '$w===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'interfacePropertyWithObjectShapePropertyKeepsShapeType' => [
                 'code' => '<?php
                     class C {}
@@ -2088,6 +2804,18 @@ final class InterfaceTest extends TestCase
                 'error_message' => 'NoInterfaceProperties',
                 'error_levels' => [],
                 'php_version' => '8.4',
+            ],
+            'propertyFetchOnAnIntersectionWithAMissingClass' => [
+                'code' => '<?php
+                    interface Manager {}
+
+                    /** @psalm-suppress UndefinedClass */
+                    function f(Manager $m): void {
+                        if ($m instanceof MissingEm) {
+                            echo $m->prop;
+                        }
+                    }',
+                'error_message' => 'NoInterfaceProperties',
             ],
             'hookedInvalidDirectWrite' => [
                 'code' => '<?php
@@ -2768,6 +3496,370 @@ final class InterfaceTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'interfacePropertyImplementedWithoutItsSetHook' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    final class A implements I {
+                        public int $v {
+                            get => 1;
+                        }
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - Property A::$v does not implement the set hook of I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyImplementedWithoutItsGetHook' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    final class A implements I {
+                        public int $v {
+                            set {
+                                echo $value;
+                            }
+                        }
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - Property A::$v does not implement the get hook of I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyWithSetHookImplementedAsReadonly' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    final class A implements I {
+                        public function __construct(public readonly int $v) {}
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:73 - Property A::$v is readonly',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyWithSetHookImplementedAsPublicSetReadonly' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    final class A implements I {
+                        public function __construct(public public(set) readonly int $v) {}
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:85 - Property A::$v does not implement the set hook of I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyWithSetHookImplementedAsPublicSetReadonlyInImmutableClass' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    /** @psalm-immutable */
+                    final class A implements I {
+                        public function __construct(public public(set) readonly int $v) {}
+                    }',
+                'error_message' => 'Property A::$v does not implement the set hook of I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyWithSetHookInheritedAsPublicSetReadonlyFromTaintSpecializedClass' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    /** @psalm-taint-specialize */
+                    class P {
+                        public function __construct(public public(set) readonly int $v) {}
+                    }
+
+                    /** @psalm-taint-specialize */
+                    final class A extends P implements I {}',
+                'error_message' => 'Property A::$v does not implement the set hook of I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyWithSetHookImplementedWithPrivateSet' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    final class A implements I {
+                        public private(set) int $v = 1;
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:49 - Property A::$v has a more restrictive set visibility (private(set)) than I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyImplementedAsPrivate' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; }
+                    }
+
+                    final class A implements I {
+                        private int $v = 1;
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37 - Property A::$v has different access level than I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyImplementedByATraitWithoutItsSetHook' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    trait T {
+                        public int $v {
+                            get => 1;
+                        }
+                    }
+
+                    final class A implements I {
+                        use T;
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - Property A::$v does not implement the set hook of I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyImplementedByAParentClassWithoutItsSetHook' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    class P {
+                        public int $v {
+                            get => 1;
+                        }
+                    }
+
+                    final class A extends P implements I {}',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:33 - Property A::$v does not implement the set hook of I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'propertyOfAParentInterfaceImplementedWithoutItsSetHook' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    interface J extends I {}
+
+                    abstract class P implements J {}
+
+                    final class A extends P {
+                        public int $v {
+                            get => 1;
+                        }
+                    }',
+                'error_message' => 'OverriddenPropertyAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36 - Property A::$v does not implement the set hook of I::$v',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyWithoutASetHookWrittenInAnAbstractClass' => [
+                'code' => '<?php
+                    interface I {
+                        public int $x { get; }
+                    }
+
+                    abstract class M implements I {
+                        public function g(): void {
+                            $this->x = 2;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - Cannot modify read-only virtual property M::$x',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyWithoutAGetHookReadInAnAbstractClass' => [
+                'code' => '<?php
+                    interface I {
+                        public int $x { set; }
+                    }
+
+                    abstract class M implements I {
+                        public function g(): int {
+                            return $this->x;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36 - Cannot read write-only property M::$x',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyWithoutAGetHookReadOnAnAbstractClass' => [
+                'code' => '<?php
+                    interface I {
+                        public int $x { set; }
+                    }
+
+                    abstract class M implements I {}
+
+                    function f(M $m): int {
+                        return $m->x;
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32 - Cannot read write-only property M::$x',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyOfAnAbstractClassAssignedAnInvalidValue' => [
+                'code' => '<?php
+                    interface I {
+                        public int $x { get; set; }
+                    }
+
+                    abstract class M implements I {
+                        public function g(): void {
+                            $this->x = "a";
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:40',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyOfAnAbstractClassReadAsTheInterfaceWithoutTheGetHookGivesIt' => [
+                'code' => '<?php
+                    interface Readable {
+                        public int|string $x { get; }
+                    }
+
+                    interface Writable {
+                        public int $x { set; }
+                    }
+
+                    abstract class M implements Writable, Readable {
+                        public function g(): int {
+                            return $this->x;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyOfAnAbstractClassAssignedWhatTheInterfaceWithTheSetHookRefuses' => [
+                'code' => '<?php
+                    interface Readable {
+                        public int|string $x { get; }
+                    }
+
+                    interface Writable {
+                        public int $x { set; }
+                    }
+
+                    abstract class M implements Readable, Writable {
+                        public function g(): void {
+                            $this->x = "a";
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyOfAnAbstractClassAssignedWhatTheFirstInterfaceWithTheSetHookRefuses' => [
+                'code' => '<?php
+                    interface Readable {
+                        public int|string $x { get; }
+                    }
+
+                    interface Writable {
+                        public int $x { set; }
+                    }
+
+                    abstract class M implements Writable, Readable {
+                        public function g(): void {
+                            $this->x = "a";
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'genericInterfacePropertyOfAnAbstractClassAssignedWhatTheInterfaceWithTheSetHookRefuses' => [
+                'code' => '<?php
+                    interface Readable {
+                        public mixed $x { get; }
+                    }
+
+                    /** @template T */
+                    interface Writable {
+                        /** @var T */
+                        public mixed $x { set; }
+                    }
+
+                    /** @implements Writable<int> */
+                    abstract class M implements Readable, Writable {
+                        public function valid(): void {
+                            $this->x = 1;
+                        }
+
+                        public function invalid(): void {
+                            $this->x = "a";
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:40',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyNotDeclaredByAConcreteClass' => [
+                'code' => '<?php
+                    interface I {
+                        public int $x { get; }
+                    }
+
+                    final class A implements I {
+                        public function g(): int {
+                            return $this->x;
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:36 - Instance property A::$x is not defined',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyNotDeclaredByAConcreteChildOfAnAbstractClass' => [
+                'code' => '<?php
+                    interface I {
+                        public int $x { get; }
+                    }
+
+                    abstract class M implements I {}
+
+                    final class A extends M {
+                        public function g(): int {
+                            return $this->x;
+                        }
+                    }',
+                'error_message' => 'UndefinedThisPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - Instance property A::$x is not defined',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyOfAnAbstractParentConflictsWithTheOneOfATrait' => [
+                'code' => '<?php
+                    interface I {
+                        public int|string $x { get; }
+                    }
+
+                    trait T {
+                        public int $x = 1;
+                    }
+
+                    abstract class M implements I {}
+
+                    final class A extends M {
+                        use T;
+                    }',
+                'error_message' => 'DuplicateProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:33 - I and T define the same property ($x) in the composition of A',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'privateInterfacePropertyWithHooks' => [
                 'code' => '<?php
                     interface A {
@@ -3086,6 +4178,14 @@ final class InterfaceTest extends TestCase
                     class A implements Container {}',
                 'error_message' => 'DeprecatedInterface',
             ],
+            'deprecatedInterfaceWithExtends' => [
+                'code' => '<?php
+                    /** @deprecated */
+                    interface Container {}
+
+                    interface Child extends Container {}',
+                'error_message' => 'DeprecatedInterface - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:45 - Container is marked deprecated',
+            ],
             'inheritMultipleInterfacesWithConflictingDocblocks' => [
                 'code' => '<?php
                     interface I1 {
@@ -3134,6 +4234,14 @@ final class InterfaceTest extends TestCase
                         public function withoutAnyReturnType();
                     }',
                 'error_message' => 'MissingReturnType',
+            ],
+            'missingReturnTypeWithInvalidReturnTypeSuppressed' => [
+                'code' => '<?php
+                    interface foo {
+                        public function withoutAnyReturnType();
+                    }',
+                'error_message' => 'MissingReturnType',
+                'error_levels' => ['InvalidReturnType'],
             ],
             'missingParamType' => [
                 'code' => '<?php

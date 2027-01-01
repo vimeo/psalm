@@ -7,7 +7,8 @@ namespace Psalm\Storage;
 use Override;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\DocblockTypeLocation;
-use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
+use Psalm\Internal\Type\TemplateResult;
 use Psalm\Issue\CodeIssue;
 use Psalm\Type\Union;
 use Stringable;
@@ -143,11 +144,29 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public array $template_defaults = [];
 
     /**
+     * Whether `$template_types` was inferred for a closure from a generic callable expectation.
+     *
+     * @internal
+     */
+    public bool $template_types_inferred = false;
+
+    /**
      * Where each template default is, for the issues about it.
      *
      * @var array<string, CodeLocation>
      */
     public array $template_default_locations = [];
+
+    /**
+     * The lower bound of each template that has one (`@template T super Cat`), as declared: what a call infers for the
+     * template includes it, and a value of it fits the template in the function-like. The analysis reads the lower
+     * bounds expanded, from the codebase's index of them.
+     *
+     * @see TypeTemplateLowerBounds
+     * @see TemplateResult::$lower_bounds for the types a call infers for templates, unrelated
+     * @var array<string, Union>
+     */
+    public array $type_template_lower_bounds = [];
 
     /**
      * @var array<int, Possibilities>
@@ -189,6 +208,29 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public array $throw_intersections = [];
 
     /**
+     * The templates declared as thrown (`@throws E`), by the class of their bound each stands for in $throws (only
+     * those not also declared on their own): a call throws what it binds them to
+     *
+     * @var array<string, non-empty-list<array{string, string}>> the template's name and defining entity
+     */
+    public array $throw_templates = [];
+
+    /**
+     * Like $throw_templates, of the method this one implements or overrides without a docblock of its own: a call
+     * binds them, and the body is checked against what they are bound to by the class
+     *
+     * @var array<string, non-empty-list<array{string, string}>>
+     */
+    public array $inherited_throw_templates = [];
+
+    /**
+     * The thrown classes that are also declared on their own (`@throws A` beside `@throws A&B`)
+     *
+     * @var array<string, true>
+     */
+    public array $throws_alone = [];
+
+    /**
      * What the function declares as `@throws`, one entry per thrown type: a class alone, or the classes of an
      * intersection (`A&B`)
      *
@@ -199,11 +241,15 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     {
         $groups = [];
 
-        foreach ($this->throws ?: [] as $exception_name => $_) {
+        foreach ($this->throws as $exception_name => $_) {
             if (!isset($this->throw_intersections[$exception_name])) {
                 $groups[] = [$exception_name];
 
                 continue;
+            }
+
+            if (isset($this->throws_alone[$exception_name])) {
+                $groups[$exception_name] = [$exception_name];
             }
 
             foreach ($this->throw_intersections[$exception_name] as $other_members) {
@@ -221,6 +267,12 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
 
     public bool $has_yield = false;
 
+    /** Whether the body hands objects to other code, with Fiber::suspend() or through a generator or a fiber */
+    public bool $hands_over_objects = false;
+
+    /** Whether what it hands over may be `$this`, or held by it */
+    public bool $hands_over_this = false;
+
     public ?string $return_type_description = null;
 
     /**
@@ -231,6 +283,29 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public bool $has_undertyped_native_parameters = false;
 
     public bool $is_static = false;
+
+    /**
+     * The properties of the objects its parameters (and, of a closure, its captured variables) hold that the body
+     * writes, by variable name: true when it assigns the property itself, false when it only writes items or
+     * properties of what it holds. Of a method, `this` has those that the closures it passes to a call write.
+     *
+     * @var array<string, array<string, bool>>
+     */
+    public array $param_property_mutations = [];
+
+    /**
+     * The calls the body passes its parameters to, which may write their properties: the parameter name (`this` for
+     * `$this` passed by a method or a closure), the id of the function-like called (as in $called_function_like_ids,
+     * `$param::method` for a method of a parameter, or `$this->property::method` for a method of a property of `$this`)
+     * and the offset or name of the argument the parameter is, null when
+     * the method is called on the parameter itself. When the argument is a property of the parameter, which the call
+     * writes if it takes it by reference: the path of the property (`a`, or `a->b` for one of the object `a` holds),
+     * and false if only an item of it is passed. The name of the parameter is `::` for a static property, and that of
+     * the property is the one static_property_mutations records for it.
+     *
+     * @var list<array{string, lowercase-string, int|string|null, array{string, bool}|null}>
+     */
+    public array $param_calls = [];
 
     /**
      * The capabilities (side effects) this function-like may use: a bitmask of
@@ -301,6 +376,12 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public bool $specialize_call = false;
 
     /**
+     * Whether the function-like returns an object nothing else holds (`@psalm-return-fresh`): its callers may
+     * mutate it as freely as an object they create with `new`. Each return statement is checked.
+     */
+    public bool $returns_fresh = false;
+
+    /**
      * Whether the function-like only runs from the command line (`@psalm-cli-only`): what it prints goes to a
      * terminal, not to an HTML response
      */
@@ -315,6 +396,12 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public int $taint_source_types = 0;
 
     /**
+     * `@psalm-taint-source none`: a method that isn't a source of the taints the methods it implements or overrides are
+     * sources of, and neither are the methods overriding it that have no `@psalm-taint-source` of their own
+     */
+    public bool $no_taint_source = false;
+
+    /**
      * The taints of the sources under keys of what the function-like returns, the keys outermost first:
      * `@psalm-taint-source input return['key']`
      *
@@ -322,7 +409,16 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      */
     public array $taint_source_keys = [];
 
+    /**
+     * The taints added to what the function-like returns: those `@psalm-taint-unescape` adds back to what flows into
+     * it, and {@see self::$returned_taints}
+     */
     public int $added_taints = 0;
+
+    /**
+     * The taints AddTaints handlers add to the expressions the function-like returns: its calls are a source of them
+     */
+    public int $returned_taints = 0;
 
     public int $removed_taints = 0;
 
@@ -338,6 +434,14 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      * @var list<array{param: int, type: Union}>
      */
     public array $conditional_taint_sinks = [];
+
+    /**
+     * `@psalm-taint-source (<conditional>)`: the conditional types of the taints of what the function-like returns,
+     * which each call resolves with its arguments
+     *
+     * @var list<Union>
+     */
+    public array $conditional_taint_sources = [];
 
     /**
      * @var array<int, string>
@@ -420,7 +524,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      * ... (see DatabaseTaints), with parameters as offsets
      *
      * @var list<array{
-     *     0: 'query'|'prepare'|'execute'|'bind'|'insert'|'update'|'select'|'fetch',
+     *     0: 'query'|'prepare'|'execute'|'bind'|'insert'|'update'|'select'|'fetch'|'bind_result',
      *     sql?: int,
      *     params?: int,
      *     statement?: int,
@@ -489,6 +593,12 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      */
     public array $taint_named_property_reads = [];
 
+    /**
+     * Whether the property writes above set the copy of the object a method is called on that it returns, not the
+     * object: `@psalm-flow ($value) -> return->$name`. The call returns what its body does, with what its flows say.
+     */
+    public bool $taint_property_writes_into_return = false;
+
     /** How the arguments can be passed */
     public ?NamedArguments $named_arguments = null;
 
@@ -498,7 +608,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public array $attributes = [];
 
     /**
-     * @var list<array{fqn: string, params: array<int>, return: bool}>|null
+     * @var list<array{fqn: non-empty-string, params: array<int>, return: bool}>|null
      */
     public ?array $proxy_calls = [];
 
@@ -551,6 +661,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
             }
             $overload_param->assert_untainted = $overload_param->assert_untainted || $real_param->assert_untainted;
             $overload_param->by_ref = $real_param->by_ref;
+            $overload_param->may_keep_reference = $real_param->may_keep_reference;
             $overload_param->out_type ??= $real_param->by_ref ? $real_param->out_type : null;
             $overload_param->closure_this_type ??= $real_param->closure_this_type;
 
@@ -643,19 +754,8 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
             ),
         ) . "\n" : '';
         $return_type = $this->return_type ?: 'mixed';
-        $symbol_text = "function {$this->cased_name}({$params}): {$return_type}";
 
-        if (!$this instanceof MethodStorage) {
-            return $symbol_text;
-        }
-
-        $visibility_text = match ($this->visibility) {
-            ClassLikeAnalyzer::VISIBILITY_PRIVATE => 'private',
-            ClassLikeAnalyzer::VISIBILITY_PROTECTED => 'protected',
-            default => 'public',
-        };
-
-        return $visibility_text . ' ' . $symbol_text;
+        return $this->withVisibility("function {$this->cased_name}({$params}): {$return_type}");
     }
 
     /**
@@ -671,17 +771,32 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
             ),
         ) .  ') : ' . ($this->return_type ?: 'mixed');
 
-        if (!$this instanceof MethodStorage) {
-            return $symbol_text;
+        return $this->withVisibility($symbol_text);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function withVisibility(string $symbol_text): string
+    {
+        return $this instanceof MethodStorage
+            ? PropertyStorage::getVisibilityText($this->visibility) . ' ' . $symbol_text
+            : $symbol_text;
+    }
+
+    /**
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function getParamOffset(string $param_name): ?int
+    {
+        foreach ($this->params as $offset => $param) {
+            if ($param->name === $param_name) {
+                return $offset;
+            }
         }
 
-        $visibility_text = match ($this->visibility) {
-            ClassLikeAnalyzer::VISIBILITY_PRIVATE => 'private',
-            ClassLikeAnalyzer::VISIBILITY_PROTECTED => 'protected',
-            default => 'public',
-        };
-
-        return $visibility_text . ' ' . $symbol_text;
+        return null;
     }
 
     /**

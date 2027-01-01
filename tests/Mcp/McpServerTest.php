@@ -15,11 +15,13 @@ use Psalm\Internal\Mcp\Tools;
 use Psalm\Internal\VersionUtils;
 
 use function Amp\delay;
+use function array_column;
 use function count;
 use function define;
 use function defined;
 use function json_decode;
 use function json_encode;
+use function preg_match_all;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -155,10 +157,27 @@ final class McpServerTest extends TestCase
             $this->assertSame('object', self::at($tool, 'inputSchema', 'type'), $name);
             $this->assertNotEmpty(self::at($tool, 'inputSchema', 'properties'), $name);
             $this->assertNotEmpty(self::string($tool, 'description'), $name);
-            $this->assertTrue(self::at($tool, 'annotations', 'readOnlyHint'), $name);
+            $this->assertSame(
+                $name !== 'psalm_apply',
+                self::at($tool, 'annotations', 'readOnlyHint'),
+                $name,
+            );
         }
 
-        $this->assertSame(['psalm_check', 'psalm_inspect', 'psalm_references', 'psalm_explain'], $names);
+        $this->assertSame([
+            'psalm_check',
+            'psalm_inspect',
+            'psalm_references',
+            'psalm_symbols',
+            'psalm_members',
+            'psalm_implementations',
+            'psalm_trace',
+            'psalm_fix',
+            'psalm_rename',
+            'psalm_move',
+            'psalm_apply',
+            'psalm_explain',
+        ], $names);
     }
 
     public function testTheToolsThatNeedTheProjectSayWhyItIsUnavailable(): void
@@ -230,6 +249,18 @@ final class McpServerTest extends TestCase
     public function testExplainPrintsTheDocumentationOfAnIssue(string $issue): void
     {
         $this->assertStringStartsWith('# PossiblyNullArgument', McpServer::explain($issue));
+    }
+
+    public function testTheExamplesOfTheExplainToolNameTheSameIssue(): void
+    {
+        $tools = array_column(McpServer::getToolDefinitions(), null, 'name');
+        $description = self::string($tools, 'psalm_explain', 'inputSchema', 'properties', 'issue', 'description');
+        preg_match_all('/`([^`]+)`/', $description, $matches);
+
+        $this->assertCount(3, $matches[1]);
+        foreach ($matches[1] as $example) {
+            $this->assertStringStartsWith('# PossiblyNullReference', McpServer::explain($example));
+        }
     }
 
     public function testExplainRejectsWhatIsNotAnIssueType(): void

@@ -102,24 +102,11 @@ final class TClassStringMap extends Atomic
      * @psalm-pure
      */
     #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
-    {
-        return false;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    #[Override]
     public function getKey(bool $include_extra = true): string
     {
         return 'array';
     }
 
-    /**
-     * @psalm-suppress InaccessibleProperty We're only acting on cloned instances
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithStandins(
         TemplateResult $template_result,
@@ -132,7 +119,7 @@ final class TClassStringMap extends Atomic
         bool $replace = true,
         bool $add_lower_bound = false,
         int $depth = 0,
-    ): self {
+    ): static {
         $cloned = null;
 
         foreach ([Type::getString(), $this->value_param] as $offset => $type_param) {
@@ -180,14 +167,11 @@ final class TClassStringMap extends Atomic
         return $cloned ?? $this;
     }
 
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithArgTypes(
         TemplateResult $template_result,
         ?Codebase $codebase,
-    ): self {
+    ): static {
         $value_param = TemplateInferredTypeReplacer::replace(
             $this->value_param,
             $template_result,
@@ -196,7 +180,7 @@ final class TClassStringMap extends Atomic
         if ($value_param === $this->value_param) {
             return $this;
         }
-        return new static(
+        return new self(
             $this->param_name,
             $this->as_type,
             $value_param,
@@ -219,11 +203,7 @@ final class TClassStringMap extends Atomic
             return false;
         }
 
-        if (!$this->value_param->equals($other_type->value_param, $ensure_source_equality, false)) {
-            return false;
-        }
-
-        return true;
+        return $this->value_param->equals($other_type->value_param, $ensure_source_equality, false);
     }
 
     /**

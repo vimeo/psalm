@@ -20,12 +20,17 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function array_all;
+use function array_any;
 use function array_keys;
 use function dirname;
 use function in_array;
+use function strstr;
 use function strtolower;
+use function substr;
 
 /**
  * The builtin objects keep data given to their methods, and give it back through their methods: what flows into and
@@ -44,6 +49,9 @@ final class NativeClassTaintAnalyzer
 {
     /** @var ?array<lowercase-string, ObjectFlow> */
     private static ?array $object_flow_map = null;
+
+    /** @var ?array<string, true> the names of the methods of the map */
+    private static ?array $object_flow_methods = null;
 
     /**
      * @param list<PhpParser\Node\Arg> $args
@@ -64,7 +72,7 @@ final class NativeClassTaintAnalyzer
 
         OutputStreamTaintAnalyzer::taintMethodWrite($statements_analyzer, $stmt, (string) $method_id, $args);
 
-        $flow = self::getObjectFlow($statements_analyzer->getCodebase(), $method_id);
+        $flow = self::getObjectFlow($statements_analyzer->codebase, $method_id);
 
         if ($flow === null) {
             return $return_type;
@@ -119,6 +127,104 @@ final class NativeClassTaintAnalyzer
     }
 
     /**
+     * The builtin classes whose properties give back, and put, what their objects keep
+     */
+    private const CLASSES_WITH_PROPERTIES = [
+        'dom\\htmlcollection',
+        'dom\\namednodemap',
+        'dom\\node',
+        'dom\\nodelist',
+        'dom\\tokenlist',
+        'dom\\xpath',
+        'domnamednodemap',
+        'domnamespacenode',
+        'domnode',
+        'domnodelist',
+        'domxpath',
+        'xmlreader',
+    ];
+
+    /**
+     * Gives what a property of a builtin object reads the taints of what the object keeps
+     */
+    public static function taintPropertyFetch(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        ClassLikeStorage $class_storage,
+        Union $type,
+    ): Union {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+        $object_nodes = $statements_analyzer->node_data->getType($stmt->var)->parent_nodes ?? [];
+
+        if ($graph === null || $object_nodes === [] || !self::hasProperties($class_storage)) {
+            return $type;
+        }
+
+        $fetch_node = DataFlowNode::getForAssignment(
+            $class_storage->name . ' property',
+            new CodeLocation($statements_analyzer, $stmt),
+        );
+        $graph->addNode($fetch_node);
+
+        foreach ($object_nodes as $object_node) {
+            $graph->addPath(
+                $object_node,
+                $fetch_node,
+                '=',
+                0,
+                0,
+                0,
+                TaintShadows::ALL,
+            );
+        }
+
+        return $type->addParentNodes([$fetch_node->id => $fetch_node]);
+    }
+
+    /**
+     * Puts what a property of a builtin object is set to in the object
+     */
+    public static function taintPropertyAssignment(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        ClassLikeStorage $class_storage,
+        Union $value_type,
+        Context $context,
+    ): void {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph === null || !self::hasProperties($class_storage)) {
+            return;
+        }
+
+        self::taintObject(
+            $statements_analyzer,
+            $graph,
+            $stmt,
+            $context,
+            [$value_type],
+            ['='],
+            null,
+            TaintShadows::ALL,
+        );
+    }
+
+    /**
+     * Whether what the properties of the class' objects hold flows through each object (see taintPropertyFetch() and
+     * taintPropertyAssignment()) instead of through one node shared by all the objects of the class
+     *
+     * @psalm-mutation-free
+     */
+    public static function hasProperties(ClassLikeStorage $class_storage): bool
+    {
+        return in_array(strtolower($class_storage->name), self::CLASSES_WITH_PROPERTIES, true)
+            || array_any(
+                self::CLASSES_WITH_PROPERTIES,
+                static fn(string $class_name): bool => isset($class_storage->parent_classes[$class_name]),
+            );
+    }
+
+    /**
      * The path along which what the object the method is called on keeps flows into what the method returns, from
      * the entry of dictionaries/InternalTaintObjectFlowMap.php for the method (see getObjectFlow()): null if the
      * method gives back none of it. When the method takes the key of the element it returns, a literal key among
@@ -135,17 +241,45 @@ final class NativeClassTaintAnalyzer
     }
 
     /**
-     * The entry of dictionaries/InternalTaintObjectFlowMap.php for the method, or for the method of the closest parent
-     * class having one
+     * Whether a class of dictionaries/InternalTaintObjectFlowMap.php has an entry for its method of this name
      *
-     * @return ?ObjectFlow
+     * @param lowercase-string $method_name
      */
-    private static function getObjectFlow(Codebase $codebase, MethodIdentifier $method_id): ?array
+    public static function isObjectFlowMethod(string $method_name): bool
+    {
+        if (self::$object_flow_methods === null) {
+            self::$object_flow_methods = [];
+
+            foreach (self::getObjectFlowMap() as $method_id => $_) {
+                self::$object_flow_methods[substr((string) strstr($method_id, '::'), 2)] = true;
+            }
+        }
+
+        return isset(self::$object_flow_methods[$method_name]);
+    }
+
+    /**
+     * @return array<lowercase-string, ObjectFlow>
+     */
+    private static function getObjectFlowMap(): array
     {
         if (self::$object_flow_map === null) {
             /** @var array<lowercase-string, ObjectFlow> */
             self::$object_flow_map = require(dirname(__DIR__, 8) . '/dictionaries/InternalTaintObjectFlowMap.php');
         }
+
+        return self::$object_flow_map;
+    }
+
+    /**
+     * The entry of dictionaries/InternalTaintObjectFlowMap.php for the method, or for the method of the closest parent
+     * class having one, unless the override called uses nothing of what that class keeps
+     *
+     * @return ?ObjectFlow
+     */
+    private static function getObjectFlow(Codebase $codebase, MethodIdentifier $method_id): ?array
+    {
+        $object_flow_map = self::getObjectFlowMap();
 
         $class_storage_provider = $codebase->classlike_storage_provider;
 
@@ -159,12 +293,72 @@ final class NativeClassTaintAnalyzer
         }
 
         foreach ($class_names as $class_name) {
-            if (isset(self::$object_flow_map[$class_name . '::' . $method_id->method_name])) {
-                return self::$object_flow_map[$class_name . '::' . $method_id->method_name];
+            $flow = $object_flow_map[$class_name . '::' . $method_id->method_name] ?? null;
+
+            if ($flow !== null) {
+                return self::ignoresBuiltinParent($codebase, $method_id) ? null : $flow;
             }
         }
 
         return null;
+    }
+
+    /**
+     * Whether the method is an override whose body, which is analyzed, never uses what the builtin class it extends
+     * keeps: of the object, it only uses properties without hooks that user classes declare
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function ignoresBuiltinParent(Codebase $codebase, MethodIdentifier $method_id): bool
+    {
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id === null || !$codebase->methods->hasStorage($declaring_method_id)) {
+            return false;
+        }
+
+        $method_storage = $codebase->methods->getStorage($declaring_method_id);
+
+        // the object may be one of a subclass whose override uses it
+        if ($method_storage->only_this_properties_used === null
+            || $method_storage->overridden_downstream
+            || $method_storage->location === null
+            || !$codebase->analyzer->canReportIssues($method_storage->location->file_path)
+        ) {
+            return false;
+        }
+
+        // a SimpleXMLElement reads its XML under the names of declared properties too
+        if ($method_storage->only_this_properties_used !== []
+            && isset($codebase->classlike_storage_provider->get($method_id->fq_class_name)
+                ->parent_classes['simplexmlelement'])
+        ) {
+            return false;
+        }
+
+        // the class whose private properties the body uses
+        $body_class = ($codebase->methods->getAppearingMethodId($method_id) ?? $declaring_method_id)->fq_class_name;
+        $class_storage = $codebase->classlike_storage_provider->get($body_class);
+
+        return array_all(
+            $method_storage->only_this_properties_used,
+            static function (string $property_name) use ($codebase, $class_storage): bool {
+                $declaring_class = $class_storage->declaring_property_ids[$property_name] ?? null;
+
+                if ($declaring_class === null) {
+                    return false;
+                }
+
+                $declaring_storage = $codebase->classlike_storage_provider->get($declaring_class);
+                $property_storage = $declaring_storage->properties[$property_name] ?? null;
+
+                return $declaring_storage->user_defined
+                    && !$declaring_storage->stubbed
+                    && $property_storage !== null
+                    && $property_storage->hook_get === null
+                    && $property_storage->hook_set === null;
+            },
+        );
     }
 
     /**
@@ -204,7 +398,7 @@ final class NativeClassTaintAnalyzer
     private static function taintObject(
         StatementsAnalyzer $statements_analyzer,
         DataFlowGraph $graph,
-        PhpParser\Node\Expr\MethodCall $stmt,
+        PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\PropertyFetch $stmt,
         Context $context,
         array $arg_types,
         array $inputs,
@@ -225,7 +419,7 @@ final class NativeClassTaintAnalyzer
                 $path_type = self::addLiteralKey($path_type, $arg_types, $key_offset);
             }
 
-            foreach (($arg_types[$offset] ?? null)?->parent_nodes ?? [] as $parent_node) {
+            foreach (($arg_types[$offset] ?? null)->parent_nodes ?? [] as $parent_node) {
                 $graph->addPath($parent_node, $object_node, $path_type, 0, 0, 0, $restored_taints);
                 $has_input = true;
             }
@@ -252,19 +446,62 @@ final class NativeClassTaintAnalyzer
             $graph->addPath($parent_node, $object_node, '=');
         }
 
+        self::assignObject($statements_analyzer, $graph, $stmt->var, $object_id, $context, $object_node);
+    }
+
+    /**
+     * Makes the variable or the property holding the object keep what flows into $object_node (a statement that
+     * prepares another query). A variable forgets what the object kept, but the node of a property holds all that is
+     * put in it.
+     */
+    public static function replaceObject(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $object_expr,
+        Context $context,
+        DataFlowNode $object_node,
+    ): void {
+        $graph = $statements_analyzer->getDataFlowGraphWithSuppressed();
+
+        if (!$graph) {
+            return;
+        }
+
+        // no taint goes through: it tells the variable use graph that the call uses the variable
+        foreach ($statements_analyzer->node_data->getType($object_expr)->parent_nodes ?? [] as $parent_node) {
+            $graph->addPath($parent_node, $object_node, '=', 0, TaintKind::ALL);
+        }
+
+        self::assignObject(
+            $statements_analyzer,
+            $graph,
+            $object_expr,
+            ExpressionIdentifier::getExtendedVarId($object_expr, null, $statements_analyzer),
+            $context,
+            $object_node,
+        );
+    }
+
+    private static function assignObject(
+        StatementsAnalyzer $statements_analyzer,
+        DataFlowGraph $graph,
+        PhpParser\Node\Expr $object_expr,
+        ?string $object_id,
+        Context $context,
+        DataFlowNode $object_node,
+    ): void {
         if ($object_id !== null && isset($context->vars_in_scope[$object_id])) {
             $context->vars_in_scope[$object_id] = $context->vars_in_scope[$object_id]->setParentNodes(
                 [$object_node->id => $object_node],
             );
         }
 
-        $property_ids = self::getPropertyIds($statements_analyzer, $stmt->var, $context);
+        $property_ids = self::getPropertyIds($statements_analyzer, $object_expr, $context);
 
         foreach ($property_ids as $property_id => $class_storage) {
             InstancePropertyAssignmentAnalyzer::taintUnspecializedProperty(
                 $statements_analyzer,
                 $graph,
-                $stmt->var,
+                $object_expr,
                 $property_id,
                 $class_storage,
                 Type::getMixed()->setParentNodes([$object_node->id => $object_node]),
@@ -284,7 +521,7 @@ final class NativeClassTaintAnalyzer
         PhpParser\Node\Expr $object_expr,
         Context $context,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$object_expr instanceof PhpParser\Node\Expr\PropertyFetch
             && !$object_expr instanceof PhpParser\Node\Expr\StaticPropertyFetch

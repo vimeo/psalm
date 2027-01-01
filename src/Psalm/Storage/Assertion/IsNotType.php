@@ -16,7 +16,10 @@ use Psalm\Type\Atomic;
 final class IsNotType extends Assertion
 {
     use UnserializeMemoryUsageSuppressionTrait;
-    public function __construct(public readonly Atomic $type)
+    /**
+     * @param ?string $comparand see {@see IsType}: not being of a type that is not known says nothing
+     */
+    public function __construct(public readonly Atomic $type, public readonly ?string $comparand = null)
     {
     }
 
@@ -30,36 +33,39 @@ final class IsNotType extends Assertion
     }
 
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): IsType
     {
-        return new IsType($this->type);
+        return new IsType($this->type, $this->comparand);
     }
 
     public function __toString(): string
     {
-        return '!' . IsType::getTypeKey($this->type);
+        return '!' . IsType::getTypeKey($this->type) . ($this->comparand === null ? '' : '@' . $this->comparand);
     }
 
     #[Override]
-    public function getAtomicType(): ?Atomic
+    public function hasEquality(): bool
+    {
+        return $this->comparand !== null;
+    }
+
+    #[Override]
+    public function getAtomicType(): Atomic
     {
         return $this->type;
     }
 
-    /**
-     * @return static
-     * @psalm-pure
-     */
     #[Override]
-    public function setAtomicType(Atomic $type): self
+    public function setAtomicType(Atomic $type): static
     {
-        return new static($type);
+        return new self($type, $this->comparand);
     }
 
     #[Override]
     public function isNegationOf(Assertion $assertion): bool
     {
         return $assertion instanceof IsType
-            && IsType::getTypeKey($this->type) === IsType::getTypeKey($assertion->type);
+            && IsType::getTypeKey($this->type) === IsType::getTypeKey($assertion->type)
+            && $this->comparand === $assertion->comparand;
     }
 }

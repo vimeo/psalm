@@ -14,9 +14,11 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
@@ -28,6 +30,8 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_any;
+use function array_key_last;
 use function in_array;
 
 /**
@@ -58,6 +62,8 @@ final class CallPurityResolver
      *
      * With a bound, only if the bound is the closure's purity or type (what a purity template was
      * inferred from it).
+     *
+     * @psalm-capabilities read-props
      */
     public static function getArgumentPurity(
         StatementsAnalyzer $statements_analyzer,
@@ -148,7 +154,7 @@ final class CallPurityResolver
             $template_types = $storage->template_types ?? [];
 
             if ($storage instanceof MethodStorage && $storage->defining_fqcln !== null) {
-                $template_types += $statements_analyzer->getCodebase()->classlike_storage_provider
+                $template_types += $statements_analyzer->codebase->classlike_storage_provider
                     ->get($storage->defining_fqcln)->template_types ?? [];
             }
 
@@ -213,6 +219,7 @@ final class CallPurityResolver
 
     /**
      * @param list<string> $exempt
+     * @param FunctionLikeAnalyzer<*> $source
      */
     private static function recordUsedTemplates(Union $purity, array $exempt, FunctionLikeAnalyzer $source): void
     {
@@ -234,9 +241,38 @@ final class CallPurityResolver
      * getCallCapabilities()): its capabilities, with those that depend on its arguments
      * ({@see FunctionLikeStorage::$conditional_capabilities}) resolved for the arguments of the call
      *
+     * @param FunctionLikeStorage $storage of a method or a named function: a closure may have a `$this`
      * @return CapabilitySet
      */
     public static function getOwnCapabilities(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        ?TemplateResult $template_result,
+    ): int {
+        $capabilities = self::getDeclaredCapabilities($codebase, $storage, $template_result);
+
+        // without a `$this`, it may only write that of a closure, which an object it is given or a global may hold;
+        // no parameter declares what func_get_args() gives
+        if (($capabilities & Capabilities::WRITE_THIS_PROPS) !== 0
+            && $capabilities !== Capabilities::ALL
+            && (!$storage instanceof MethodStorage || $storage->is_static)
+            && ($capabilities & Capabilities::READ_GLOBALS) === 0
+            && !$storage->variadic
+            && !array_any(
+                $storage->params,
+                static fn(FunctionLikeParameter $param): bool => $param->type?->holdsNoObject() !== true,
+            )
+        ) {
+            return $capabilities & ~Capabilities::WRITE_THIS_PROPS;
+        }
+
+        return $capabilities;
+    }
+
+    /**
+     * @return CapabilitySet
+     */
+    private static function getDeclaredCapabilities(
         Codebase $codebase,
         FunctionLikeStorage $storage,
         ?TemplateResult $template_result,
@@ -246,6 +282,7 @@ final class CallPurityResolver
         }
 
         $capabilities = $storage->unconditional_capabilities;
+        $template_result = self::getBoundTemplates($storage, $template_result);
 
         foreach ($storage->conditional_capabilities as $conditional) {
             $capabilities |= Capabilities::fromType(
@@ -254,6 +291,51 @@ final class CallPurityResolver
         }
 
         return $capabilities & $storage->capabilities;
+    }
+
+    /**
+     * The templates of $storage the arguments of the call bind: a condition on one they don't bind is not decided, but
+     * holds for every argument of a variadic parameter that takes none
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getBoundTemplates(
+        FunctionLikeStorage $storage,
+        TemplateResult $template_result,
+    ): TemplateResult {
+        $template_result = clone $template_result;
+        $last_param_offset = array_key_last($storage->params);
+        $last_param = $last_param_offset !== null ? $storage->params[$last_param_offset] : null;
+        $variadic_param_type = $last_param?->is_variadic === true ? $last_param->type : null;
+
+        foreach ($storage->template_types ?? [] as $template_name => $defining_types) {
+            foreach ($defining_types as $defining_class => $_) {
+                $is_bound = false;
+
+                foreach ($template_result->lower_bounds[$template_name][$defining_class] ?? [] as $bound) {
+                    // the return type of a function call is `never` where it has a template no argument binds
+                    $is_bound = $is_bound || $bound->arg_offset !== null || !$bound->type->isNever();
+                }
+
+                if ($is_bound) {
+                    continue;
+                }
+
+                unset($template_result->lower_bounds[$template_name][$defining_class]);
+
+                foreach ($variadic_param_type?->getTemplateTypes() ?? [] as $template_type) {
+                    if ($template_type->param_name === $template_name
+                        && $template_type->defining_class === $defining_class
+                    ) {
+                        $template_result->lower_bounds[$template_name][$defining_class] = [
+                            new TemplateBound(Type::getNever()),
+                        ];
+                    }
+                }
+            }
+        }
+
+        return $template_result;
     }
 
     /**
@@ -361,6 +443,7 @@ final class CallPurityResolver
 
     /**
      * @param array<array-key, Arg|VariadicPlaceholder> $args
+     * @psalm-capabilities read-props
      */
     private static function resolveMethodTemplateType(
         StatementsAnalyzer $statements_analyzer,

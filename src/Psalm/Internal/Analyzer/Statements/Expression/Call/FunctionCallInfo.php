@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use PhpParser;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_intersect_key;
 
 /**
@@ -20,7 +22,7 @@ final class FunctionCallInfo
 {
     public ?string $function_id = null;
 
-    public ?bool $function_exists = null;
+    public bool $function_exists = false;
 
     public bool $is_stubbed = false;
 
@@ -36,11 +38,41 @@ final class FunctionCallInfo
      */
     public ?array $function_params = null;
 
+    /**
+     * Whether a closure or a callable of the callee gave $function_params, null when it declares none
+     */
+    public bool $has_callable = false;
+
+    /**
+     * The params of the callees of a union other than the one that gave $function_params, null for a closure or a
+     * callable that declares none
+     *
+     * @var list<array<int, FunctionLikeParameter>|null>
+     */
+    public array $other_callees_params = [];
+
+    /**
+     * Whether the callee may be a callable whose params are unknown (a callable string, a mixed value)
+     */
+    public bool $has_unknown_callee = false;
+
     public bool $function_params_from_provider = false;
+
+    /**
+     * Whether the call of an object through its `__invoke()` analysed and counted the arguments in the type coverage
+     */
+    public bool $arguments_counted = false;
 
     public ?FunctionLikeStorage $function_storage = null;
 
     public ?PhpParser\Node\Name $new_function_name = null;
+
+    /**
+     * The functions the callee may name, $new_function_name being the last
+     *
+     * @var list<PhpParser\Node\Name>
+     */
+    public array $function_names = [];
 
     /**
      * When the call target is a callable value (closure / first-class callable) whose
@@ -78,6 +110,13 @@ final class FunctionCallInfo
     public ?Union $callable_return_type = null;
 
     /**
+     * The defaults of the templates of $callable_template_types that have one
+     *
+     * @var array<string, array<string, Union>>
+     */
+    public array $callable_template_defaults = [];
+
+    /**
      * The variables of the scope the called closure may write, as it captured them by reference
      *
      * @var array<string, true>
@@ -98,6 +137,14 @@ final class FunctionCallInfo
      * @var array<string, true>|null
      */
     public ?array $kept_memoized_results = null;
+
+    /**
+     * The methods the call may call through a callable array (`[$object, 'method']`) or string (`'Foo::method'`), each
+     * with the type of the object or class of the array
+     *
+     * @var list<array{MethodIdentifier, ?Union}>
+     */
+    public array $callable_methods = [];
 
     /**
      * A callable value the call may run, what it may write and the memoized method results it cannot change
@@ -124,12 +171,6 @@ final class FunctionCallInfo
             return false;
         }
 
-        foreach ($this->function_params as $value) {
-            if ($value->by_ref) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($this->function_params, static fn(FunctionLikeParameter $param): bool => $param->by_ref);
     }
 }

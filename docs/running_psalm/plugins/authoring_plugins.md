@@ -6,11 +6,21 @@ Maintaining a library rather than a standalone plugin? [Helping Psalm understand
 
 ### Using a template repository
 
-Head over to [plugin template repository](https://github.com/psalm/psalm-plugin-skeleton) on GitHub, login and click `Use this template` button.
+Open the [template repository](https://github.com/psalm/psalm-plugin-skeleton) on GitHub, log in and click `Use this template`. Clone your new repository and rename the template:
+
+```shell
+php bin/init.php acme/psalm-plugin-foo 'Acme\Psalm\FooPlugin'
+```
 
 ### Using skeleton project
 
-Run `composer create-project psalm/psalm-plugin-skeleton:dev-master your-plugin-name` to quickly bootstrap a new plugin project in `your-plugin-name` folder. Make sure you adjust namespaces in `composer.json`, `Plugin.php` and `tests` folder.
+Composer asks for the name and the namespace of your plugin, and renames the template:
+
+```shell
+composer create-project psalm/plugin-skeleton:dev-master psalm-plugin-foo
+```
+
+The [README of the template](https://github.com/psalm/psalm-plugin-skeleton#readme) shows how to replace its example with your first stub, test and hook.
 
 ## Psalm plugin API
 
@@ -29,6 +39,8 @@ All plugin API versions with a list of contained breaking changes will be listed
 Stub files provide a way to override third-party type information when you cannot add Psalm's extended docblocks to the upstream source files directly.
 By convention, stub files have `.phpstub` extension to avoid IDEs treating them as actual php code.
 
+A stub of an existing class, interface, trait or enum only has to declare what it changes or adds. What it leaves out stays as in the original: the members, the parent class, the interfaces, `final`, `abstract` and `readonly`, and the docblock tags of the class, such as `@deprecated` or `@psalm-type`. So a stub can add an interface to a class or make it `final`, but it can't remove either.
+
 A `@return` tag or `@psalm-overload` tags in a stub method's docblock replace the original method's `@return $this` and `@psalm-overload` tags.
 
 ## Generating stubs
@@ -39,7 +51,7 @@ composer require --dev cakephp/chronos
 ```
 Then generate the stubs
 ```
-vendor/bin/psalm --generate-stubs=stubs/chronos.phpstub
+vendor/bin/psalm --generate-stubs=stubs/chronos.phpstub vendor/cakephp/chronos/src
 ```
 Open the generated file and remove everything not related to the library you're stubbing. Tweak the docblocks to provide more accurate types.
 
@@ -88,19 +100,19 @@ class SomePlugin implements \Psalm\Plugin\EventHandler\AfterStatementAnalysisInt
 - `AfterAnalysisInterface` - called after Psalm has completed its analysis. Use this hook if you want to do something with the analysis results.
 - `AfterClassLikeAnalysisInterface` - called after Psalm has completed its analysis of a given class.
 - `AfterClassLikeExistenceCheckInterface` - called after Psalm analyzes a reference to a class, interface or trait.
-- `AfterClassLikeVisitInterface` - called after Psalm crawls the parsed Abstract Syntax Tree for a class-like (class, interface, trait). Due to caching the AST is crawled the first time Psalm sees the file, and is only re-crawled if the file changes, the cache is cleared, or you're disabling cache with `--no-cache`/`--no-reflection-cache`. Use this if you want to collect or modify information about a class before Psalm begins its analysis.
+- `AfterClassLikeVisitInterface` - called after Psalm crawls the parsed Abstract Syntax Tree for a class-like (class, interface, trait). Due to caching the AST is crawled the first time Psalm sees the file, and is only re-crawled if the file changes, a plugin changes (a `<plugin filename>` file, a file under the directory of a `<pluginClass>` class, or a Composer install or update in the vendor directory of that class; only the file of the class itself when it is a project file or at the root of the project), a file the plugin [declares](#declaring-the-files-your-plugin-reads) changes, the cache is cleared, or you're disabling cache with `--no-cache`/`--no-reflection-cache`. Use this if you want to collect or modify information about a class before Psalm begins its analysis.
 - `AfterCodebasePopulatedInterface` - called after Psalm has scanned necessary files and populated codebase data.
 - `AfterEveryFunctionCallAnalysisInterface` - called after Psalm evaluates any function call. Cannot influence the call further.
 - `AfterExpressionAnalysisInterface` - called after Psalm evaluates an expression.
 - `AfterFileAnalysisInterface` - called after Psalm analyzes a file.
-- `AfterFunctionCallAnalysisInterface` - called after Psalm evaluates a function call to any function defined within the project itself. Can alter the return type or perform modifications of the call.
+- `AfterFunctionCallAnalysisInterface` - called after Psalm evaluates a function call to any function defined within the project itself. Can perform modifications of the call, but not alter its return type: use `FunctionReturnTypeProviderInterface` for that.
 - `AfterFunctionLikeAnalysisInterface` - called after Psalm has completed its analysis of a given function-like.
 - `AfterMethodCallAnalysisInterface` - called after Psalm analyzes a method call.
 - `BeforeStatementAnalysisInterface` - called before Psalm evaluates a statement.
 - `AfterStatementAnalysisInterface` - called after Psalm evaluates a statement.
 - `BeforeAddIssueInterface` - called before Psalm adds an item to it's internal `IssueBuffer`, allows handling code issues individually
 - `BeforeFileAnalysisInterface` - called before Psalm analyzes a file.
-- `ClassFilePathProviderInterface.php` - can be used to determine the file path a of a class not autoloadable using composer, but autoloadable through a custom autoloader, to avoid actually invoking the autoloader and executing the class
+- `ClassFilePathProviderInterface.php` - can be used to determine the file path of a class not autoloadable using composer, but autoloadable through a custom autoloader, to avoid actually invoking the autoloader and executing the class
 - `FunctionExistenceProviderInterface` - can be used to override Psalm's builtin function existence checks for one or more functions.
 - `FunctionParamsProviderInterface.php` - can be used to override Psalm's builtin function parameter lookup for one or more functions.
 - `FunctionReturnTypeProviderInterface` - can be used to override Psalm's builtin function return type lookup for one or more functions.
@@ -114,6 +126,8 @@ class SomePlugin implements \Psalm\Plugin\EventHandler\AfterStatementAnalysisInt
 - `PropertyVisibilityProviderInterface` - can be used to override Psalm's builtin property visibility checks for one or more classes.
 - `AddCallTaintsInterface` and `RemoveCallTaintsInterface` - can be used to add or remove the taints of an argument going into a call, or of what a call returns, from the function-like called and the argument's offset and type (see [Wiring calls into the taint graph](#wiring-calls-into-the-taint-graph)).
 - `DynamicFunctionStorageProviderInterface` - can be used to override signature for one or more functions. It means you can define variadic param list. Infer return type by input args. Define function templates. Also check out `Psalm\Plugin\DynamicFunctionStorage` to find out what api it brings for you to change function's definition.
+
+If several files include a file, Psalm may analyse a function or method of that file fewer times than there are files including it. The hooks for statements, expressions, calls and function-likes then also run fewer times for its body. If a plugin implements `BeforeFileAnalysisInterface` or `AfterFileAnalysisInterface`, Psalm analyses the body again for each file.
 
 Here are a couple of example plugins:
  - [StringChecker](https://github.com/vimeo/psalm/blob/master/examples/plugins/StringChecker.php) - checks class references in strings
@@ -267,6 +281,125 @@ if ($event->getCodebase()->shouldFixIssue($issue, $source->getSuppressedIssues()
 Passing `true` as the third argument of `IssueBuffer::accepts()` makes Psalm suggest the fix at the end of its report.
 
 Only plugins enabled with `<pluginClass>` (or enabled automatically because the project requires their library) can declare fixable issues. They require `psalm/psalm-plugin-api` `^0.4.2`.
+
+## Declaring the files your plugin reads
+
+Psalm does not see the files a plugin opens itself. When one changes, the cache keeps what the plugin made of the old contents. Declare these files, and the next run after a change scans the project again:
+
+```php
+final class Plugin implements PluginEntryPointInterface, PluginFileReadsInterface
+{
+    #[Override]
+    public function getFileReads(?SimpleXMLElement $config = null): PluginFileReads
+    {
+        // every path the plugin tries, not only the one it finds
+        return PluginFileReads::only(['phpunit.xml', 'phpunit.xml.dist']);
+    }
+}
+```
+
+`only()` promises that the plugin reads no other file of the project. Use `atLeast()` if it also reads files it cannot name. The second argument of both is for what is not a file:
+
+```php
+return PluginFileReads::atLeast(['bootstrap/app.php', 'config']);                // it boots the application
+return PluginFileReads::only(['.env'], (string) getenv('APP_ENV'));              // an environment variable
+return PluginFileReads::only([(string) ($config->schema ?? 'schema.graphql')]);  // a path from the plugin config
+```
+
+Paths are absolute, or relative to the directory of the config file. They do not have to exist yet:
+
+```php
+'database/schema'        // this file, or every file below this directory
+'database/schema/*.sql'  // database/schema/mysql.sql, not database/schema/old/mysql.sql
+'config/v?.php'          // config/v1.php, not config/v10.php
+'templates/**/*.twig'    // templates/index.twig and templates/admin/user/list.twig
+```
+
+Declare every file the plugin chooses to read. The code that Psalm gives it through events and storages does not count:
+
+```php
+$codebase->getFileContents('facts.txt');       // counts, like file_get_contents()
+require 'bootstrap/app.php';                   // counts, and so does every file it reads
+new ReflectionClass(\App\Entity\User::class);  // counts: it loads src/Entity/User.php
+$event->getStorage();                          // does not count
+```
+
+Do not declare:
+
+- a file that the plugin or Psalm writes: a run that changes it makes its own caches useless.
+- a pattern such as `**/*.twig`: it also lists `vendor`. Write `templates/**/*.twig`.
+
+Psalm refuses an [overlay](../overlays.md) of a declared file (`unsupported`). Other overlay answers list the plugin in `plugins_with_unknown_reads`, unless it returned `only()`. So if `only()` misses a file, an answer can be wrong without a hint.
+
+Psalm calls `getFileReads()` on every start, before `__invoke()`. `psalm-mcp` also calls it before each answer, and loads the project again if a declared file changed. The language server does not. Restart it after such a change.
+
+Only plugins enabled with `<pluginClass>` (or enabled automatically because the project requires their library) can declare the files they read. They require `psalm/psalm-plugin-api` `^0.5.9`.
+
+## Changing the config `psalm --init` creates
+
+Implement `PluginInitConfigInterface` to change the `psalm.xml` that `psalm --init` creates. This requires `psalm/psalm-plugin-api` `^0.5.11`.
+
+```php
+use Override;
+use Psalm\Plugin\InitConfig;
+use Psalm\Plugin\PluginEntryPointInterface;
+use Psalm\Plugin\PluginInitConfigInterface;
+
+final class Plugin implements PluginEntryPointInterface, PluginInitConfigInterface
+{
+    // __invoke() as in every plugin
+
+    #[Override]
+    public function configureInit(InitConfig $init): void
+    {
+        if (!is_file($init->projectDir . '/artisan')) {
+            return; // not a Laravel project: change nothing
+        }
+
+        $init->set('findUnusedCode', false); // <psalm findUnusedCode="false">
+        $init->addProjectFiles(['config', 'routes', 'artisan']); // those that exist
+        $init->addIgnoreFiles(['storage']); // may be missing
+        $init->addIssueHandler('ClassMustBeFinal', 'info');
+        $init->addForbiddenFunctions(['dd', 'dump']);
+        $init->printMessage('Options: https://example.com/options'); // shown even if Psalm rejects the changes
+    }
+}
+```
+
+`set()` replaces a value. The `add` methods add to the section of `psalm.xml` they are named after, and keep what Psalm or another plugin wrote there.
+
+Change everything else in `$init->xml`, the `<psalm>` element as a `SimpleXMLElement`. For example, to set an option of your plugin:
+
+```php
+foreach ($init->xml->plugins->pluginClass as $plugin) {
+    if ((string) $plugin['class'] === self::class) {
+        $plugin->cache['dir'] = 'build'; // $config->cache['dir'] in __invoke()
+    }
+}
+```
+
+To try it, install the plugin in a project. `psalm-plugin enable` isn't needed:
+
+```bash
+composer require --dev acme/plugin
+vendor/bin/psalm --init --force # replaces an existing psalm.xml
+```
+
+### Changes Psalm rejects
+
+Psalm rejects each of these lines. It then drops all changes of the plugin and prints the reason:
+
+```php
+$init->set('errorLevel', 8); // plugins can't set the global level
+$init->addIssueHandler('TaintedHtml', 'info'); // hides security issues
+$init->addIssueHandler('MyPluginIssue', 'info'); // only issues of Psalm
+$init->addIgnoreFiles(['app/Models']); // app is the source: Psalm has to analyze all of it
+```
+
+An exception, a PHP warning or an invalid config also drops all changes.
+
+- Don't write files: Psalm may call the method twice.
+- Don't call `exit()`: it ends `psalm --init` without a config.
 
 ## Reporting issues in files Psalm doesn't analyze
 

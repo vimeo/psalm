@@ -6,14 +6,17 @@ namespace Psalm\Tests\LanguageServer;
 
 use LanguageServerProtocol\Position;
 use LanguageServerProtocol\Range;
+use LanguageServerProtocol\SignatureInformation;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\LanguageServer\PHPMarkdownContent;
 use Psalm\Internal\LanguageServer\Reference;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
@@ -30,7 +33,7 @@ use const DIRECTORY_SEPARATOR;
 
 final class SymbolLookupTest extends TestCase
 {
-    protected Codebase $codebase;
+    private Codebase $codebase;
 
     #[Override]
     public function setUp(): void
@@ -43,7 +46,7 @@ final class SymbolLookupTest extends TestCase
 
         $providers = new Providers(
             $this->file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             null,
             null,
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -65,6 +68,39 @@ final class SymbolLookupTest extends TestCase
 
         $this->project_analyzer->setPhpVersion('7.3', 'tests');
         $this->project_analyzer->getCodebase()->store_node_types = true;
+    }
+
+    public function testConstantValuesOnHover(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+
+                class A {
+                    const ON = true;
+                    const OFF = false;
+                    const ITEMS = [1, 2];
+                }',
+        );
+
+        new FileAnalyzer($this->project_analyzer, 'somefile.php', 'somefile.php');
+
+        $this->analyzeFile('somefile.php', new Context());
+
+        $range = new Range(new Position(1, 1), new Position(1, 1));
+
+        foreach ([
+            'ON' => 'public const ON = true;',
+            'OFF' => 'public const OFF = false;',
+            'ITEMS' => 'public const ITEMS',
+        ] as $const => $code) {
+            $information = $this->codebase->getMarkupContentForSymbolByReference(
+                new Reference('somefile.php', 'B\\A::' . $const, $range),
+            );
+            $this->assertInstanceOf(PHPMarkdownContent::class, $information);
+            $this->assertSame($code, $information->code);
+        }
     }
 
     public function testSimpleSymbolLookup(): void
@@ -121,7 +157,7 @@ final class SymbolLookupTest extends TestCase
                 $range,
             ),
         );
-        $this->assertNotNull($information);
+        $this->assertInstanceOf(PHPMarkdownContent::class, $information);
         $this->assertSame("public function foo(): void", $information->code);
         $this->assertSame("B\A::foo", $information->title);
         $this->assertNull($information->description);
@@ -133,7 +169,7 @@ final class SymbolLookupTest extends TestCase
                 $range,
             ),
         );
-        $this->assertNotNull($information);
+        $this->assertInstanceOf(PHPMarkdownContent::class, $information);
         $this->assertSame('protected int|null $a', $information->code);
         $this->assertSame('B\A::$a', $information->title);
         $this->assertSame('', $information->description);
@@ -145,7 +181,7 @@ final class SymbolLookupTest extends TestCase
                 $range,
             ),
         );
-        $this->assertNotNull($information);
+        $this->assertInstanceOf(PHPMarkdownContent::class, $information);
         $this->assertSame('function B\bar(): int', $information->code);
         $this->assertSame('b\bar', $information->title);
         $this->assertNull($information->description);
@@ -157,7 +193,7 @@ final class SymbolLookupTest extends TestCase
                 $range,
             ),
         );
-        $this->assertNotNull($information);
+        $this->assertInstanceOf(PHPMarkdownContent::class, $information);
         $this->assertSame('public const BANANA = 🍌;', $information->code);
         $this->assertSame('B\A::BANANA', $information->title);
         $this->assertNull($information->description);
@@ -169,7 +205,7 @@ final class SymbolLookupTest extends TestCase
                 $range,
             ),
         );
-        $this->assertNotNull($information);
+        $this->assertInstanceOf(PHPMarkdownContent::class, $information);
         $this->assertSame("function B\baz(\n    int \$a\n): int", $information->code);
         $this->assertSame('b\baz', $information->title);
         $this->assertNull($information->description);
@@ -181,7 +217,7 @@ final class SymbolLookupTest extends TestCase
                 $range,
             ),
         );
-        $this->assertNotNull($information);
+        $this->assertInstanceOf(PHPMarkdownContent::class, $information);
         $this->assertSame("function B\qux(\n    int \$a,\n    int \$b\n): int", $information->code);
         $this->assertSame('b\qux', $information->title);
         $this->assertNull($information->description);
@@ -193,7 +229,7 @@ final class SymbolLookupTest extends TestCase
                 $range,
             ),
         );
-        $this->assertNotNull($information);
+        $this->assertInstanceOf(PHPMarkdownContent::class, $information);
         $this->assertSame("array<non-empty-string, mixed>", $information->code);
         $this->assertSame('$_SESSION', $information->title);
         $this->assertNull($information->description);
@@ -205,7 +241,7 @@ final class SymbolLookupTest extends TestCase
                 $range,
             ),
         );
-        $this->assertNotNull($information);
+        $this->assertInstanceOf(PHPMarkdownContent::class, $information);
         $this->assertSame("string", $information->code);
         $this->assertSame('$my_global', $information->title);
         $this->assertNull($information->description);
@@ -233,7 +269,7 @@ final class SymbolLookupTest extends TestCase
                 $range,
             ),
         );
-        $this->assertNotNull($information);
+        $this->assertInstanceOf(PHPMarkdownContent::class, $information);
         $this->assertSame("const APPLE '🍏'", $information->code);
         $this->assertSame("APPLE", $information->title);
         $this->assertNull($information->description);
@@ -245,7 +281,7 @@ final class SymbolLookupTest extends TestCase
                 $range,
             ),
         );
-        $this->assertNotNull($information);
+        $this->assertInstanceOf(PHPMarkdownContent::class, $information);
         $this->assertSame("const BANANA '🍌'", $information->code);
         $this->assertSame("BANANA", $information->title);
         $this->assertNull($information->description);
@@ -278,7 +314,7 @@ final class SymbolLookupTest extends TestCase
                 new Range(new Position(1, 1), new Position(1, 1)),
             ),
         );
-        $this->assertNotNull($information);
+        $this->assertInstanceOf(PHPMarkdownContent::class, $information);
         $this->assertSame('B\A::$a', $information->title);
         $this->assertSame('Some description', $information->description);
     }
@@ -321,7 +357,7 @@ final class SymbolLookupTest extends TestCase
             $range,
         ));
 
-        $this->assertNotNull($method_symbol_location);
+        $this->assertInstanceOf(CodeLocation::class, $method_symbol_location);
         $this->assertSame(10, $method_symbol_location->getLineNumber());
         $this->assertSame(37, $method_symbol_location->getColumn());
 
@@ -331,7 +367,7 @@ final class SymbolLookupTest extends TestCase
             $range,
         ));
 
-        $this->assertNotNull($property_symbol_location);
+        $this->assertInstanceOf(CodeLocation::class, $property_symbol_location);
         $this->assertSame(6, $property_symbol_location->getLineNumber());
         $this->assertSame(31, $property_symbol_location->getColumn());
 
@@ -341,7 +377,7 @@ final class SymbolLookupTest extends TestCase
             $range,
         ));
 
-        $this->assertNotNull($constant_symbol_location);
+        $this->assertInstanceOf(CodeLocation::class, $constant_symbol_location);
         $this->assertSame(8, $constant_symbol_location->getLineNumber());
         $this->assertSame(27, $constant_symbol_location->getColumn());
 
@@ -351,7 +387,7 @@ final class SymbolLookupTest extends TestCase
             $range,
         ));
 
-        $this->assertNotNull($function_symbol_location);
+        $this->assertInstanceOf(CodeLocation::class, $function_symbol_location);
         $this->assertSame(17, $function_symbol_location->getLineNumber());
         $this->assertSame(26, $function_symbol_location->getColumn());
 
@@ -361,9 +397,94 @@ final class SymbolLookupTest extends TestCase
             $range,
         ));
 
-        $this->assertNotNull($function_symbol_location);
+        $this->assertInstanceOf(CodeLocation::class, $function_symbol_location);
         $this->assertSame(11, $function_symbol_location->getLineNumber());
         $this->assertSame(25, $function_symbol_location->getColumn());
+    }
+
+    public function testEveryKindOfClassLikeAndItsMembersAreFound(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+
+                interface I {}
+                trait T {}
+                enum E: string {
+                    case One = "one";
+                }
+                enum Pure {
+                    case One;
+                }
+                abstract class A {
+                    const C = Other::D . "x";
+                    /** @var int */
+                    public $p = 0;
+                }
+                class_alias(A::class, "B\Old");
+                class Other { const D = "d"; }
+                const NAMESPACED = 5;',
+        );
+
+        // the file is not analyzed: its constants have no type yet
+        $this->codebase->scanFiles();
+
+        $range = new Range(new Position(1, 1), new Position(1, 1));
+
+        foreach ([
+            'B\I' => ['interface B\I', 'B\I', 4],
+            'B\T' => ['trait B\T', 'B\T', 5],
+            'B\E' => ['enum B\E', 'B\E', 6],
+            'B\E::One' => ["case One = 'one';", 'B\E::One', 7],
+            'B\Pure::One' => ['case One;', 'B\Pure::One', 10],
+            'B\A' => ['abstract class B\A', 'B\A', 12],
+            'B\A::C' => ['public const C', 'B\A::C', 13],
+            'B\Old' => ['abstract class B\A', 'B\A', 12],
+            'B\Old::C' => ['public const C', 'B\Old::C', 13],
+            'B\Old::$p' => ['public int $p', 'B\Old::$p', 15],
+            'B\NAMESPACED' => ['const B\NAMESPACED 5', 'B\NAMESPACED', null],
+        ] as $symbol => [$code, $title, $line]) {
+            $reference = new Reference('somefile.php', $symbol, $range);
+
+            $information = $this->codebase->getMarkupContentForSymbolByReference($reference);
+            $this->assertInstanceOf(PHPMarkdownContent::class, $information, $symbol);
+            $this->assertSame($code, $information->code);
+            $this->assertSame($title, $information->title);
+            $this->assertSame(
+                $line,
+                $this->codebase->getSymbolLocationByReference($reference)?->getLineNumber(),
+                $symbol,
+            );
+        }
+
+        foreach ([
+            'B\A::NOPE',
+            'B\Nope::NOPE',
+            'B\A::$nope',
+            'B\Nope::$nope',
+            'B\A::nope()',
+            'B\Nope::nope()',
+        ] as $symbol) {
+            $reference = new Reference('somefile.php', $symbol, $range);
+            $this->assertNull($this->codebase->getMarkupContentForSymbolByReference($reference), $symbol);
+            $this->assertNull($this->codebase->getSymbolLocationByReference($reference), $symbol);
+        }
+    }
+
+    public function testSignatureOfABuiltinFunctionHasItsName(): void
+    {
+        $this->addFile('somefile.php', '<?php');
+        $this->codebase->scanFiles();
+
+        foreach ([null, 'somefile.php'] as $file_path) {
+            $this->assertSame(
+                'ctype_digit(int|string $text)',
+                $this->codebase->getSignatureInformation('ctype_digit', $file_path)?->label,
+            );
+            $this->assertNull($this->codebase->getSignatureInformation('not_a_function', $file_path));
+        }
     }
 
     public function testSymbolLookupOfBuiltinFunctionInUnanalyzedFile(): void
@@ -384,7 +505,7 @@ final class SymbolLookupTest extends TestCase
                 new Range(new Position(1, 16), new Position(1, 27)),
             ),
         );
-        $this->assertNotNull($information);
+        $this->assertInstanceOf(PHPMarkdownContent::class, $information);
         $this->assertSame('ctype_digit', $information->title);
         $this->assertStringContainsString('function ctype_digit(', $information->code);
     }
@@ -420,7 +541,7 @@ final class SymbolLookupTest extends TestCase
             $call_map_property->setValue(null, $call_map);
         }
 
-        $this->assertNotNull($information);
+        $this->assertInstanceOf(PHPMarkdownContent::class, $information);
         $this->assertSame('psalm_not_loaded_function', $information->title);
         $this->assertSame(
             "function psalm_not_loaded_function(\n    string \$value,\n    int \$flags\n): bool",
@@ -465,18 +586,18 @@ final class SymbolLookupTest extends TestCase
         );
 
         $information = $this->codebase->getMarkupContentForSymbolByReference($reference);
-        $this->assertNotNull($information);
+        $this->assertInstanceOf(PHPMarkdownContent::class, $information);
         $this->assertSame("function B\bar(\n    int \$a\n): int", $information->code);
         $this->assertSame('b\bar', $information->title);
         $this->assertSame('Some description', $information->description);
 
         $location = $this->codebase->getSymbolLocationByReference($reference);
-        $this->assertNotNull($location);
+        $this->assertInstanceOf(CodeLocation::class, $location);
         $this->assertSame($included_file_path, $location->file_path);
         $this->assertSame(7, $location->getLineNumber());
 
         $signature_information = $this->codebase->getSignatureInformation('B\bar', $file_path);
-        $this->assertNotNull($signature_information);
+        $this->assertInstanceOf(SignatureInformation::class, $signature_information);
         $this->assertNotNull($signature_information->parameters);
         $this->assertCount(1, $signature_information->parameters);
     }
@@ -544,19 +665,19 @@ final class SymbolLookupTest extends TestCase
 
         $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(10, 30));
 
-        $this->assertNotNull($reference);
+        $this->assertInstanceOf(Reference::class, $reference);
 
         $this->assertSame('245-246:int|null', $reference->symbol);
 
         $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(12, 30));
 
-        $this->assertNotNull($reference);
+        $this->assertInstanceOf(Reference::class, $reference);
 
         $this->assertSame('213-214:1', $reference->symbol);
 
         $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(17, 30));
 
-        $this->assertNotNull($reference);
+        $this->assertInstanceOf(Reference::class, $reference);
 
         $this->assertSame('425-426:2', $reference->symbol);
     }
@@ -588,9 +709,38 @@ final class SymbolLookupTest extends TestCase
 
         $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(9, 33));
 
-        $this->assertNotNull($reference);
+        $this->assertInstanceOf(Reference::class, $reference);
 
         $this->assertSame('B\A::foo()', $reference->symbol);
+    }
+
+    public function testGetSymbolPositionInConditionalType(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                class Foo {}
+
+                /**
+                 * @template T
+                 * @param T $x
+                 * @return (T is Foo ? int : string)
+                 */
+                function f($x) {
+                    return $x instanceof Foo ? 1 : "";
+                }',
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        // the first and the last character of `Foo`
+        foreach ([33, 35] as $column) {
+            $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(6, $column));
+            $this->assertInstanceOf(Reference::class, $reference);
+            $this->assertSame('Foo', $reference->symbol);
+        }
     }
 
     public function testGetSymbolPositionGlobalVariable(): void
@@ -614,12 +764,55 @@ final class SymbolLookupTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
 
         $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(2, 31));
-        $this->assertNotNull($reference);
+        $this->assertInstanceOf(Reference::class, $reference);
         $this->assertSame('$my_global', $reference->symbol);
 
         $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(3, 28));
-        $this->assertNotNull($reference);
+        $this->assertInstanceOf(Reference::class, $reference);
         $this->assertSame('73-82:string', $reference->symbol);
+    }
+
+    public function testGetSymbolPositionOfEveryReadOfASuperglobal(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                echo count($_GET);
+                echo count($_GET);',
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        foreach ([1, 2] as $line) {
+            $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position($line, 29));
+            $this->assertInstanceOf(Reference::class, $reference);
+            $this->assertSame('$_GET', $reference->symbol);
+        }
+    }
+
+    public function testGetSymbolPositionOfAVariableAfterExtract(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array<string, mixed> $vars */
+                function f(array $vars): int {
+                    extract($vars);
+                    $a = 1;
+                    return $a;
+                }',
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertInstanceOf(
+            Reference::class,
+            $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(5, 28)),
+        );
     }
 
     public function testGetSymbolPositionNullableArg(): void
@@ -642,7 +835,7 @@ final class SymbolLookupTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
 
         $reference =  $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(4, 33));
-        $this->assertNotNull($reference);
+        $this->assertInstanceOf(Reference::class, $reference);
 
         $this->assertSame('B\AClass', $reference->symbol);
     }
@@ -668,7 +861,7 @@ final class SymbolLookupTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
 
         $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(3, 47));
-        $this->assertNotNull($reference);
+        $this->assertInstanceOf(Reference::class, $reference);
 
         $this->assertSame('B\AClass', $reference->symbol);
     }
@@ -696,9 +889,39 @@ final class SymbolLookupTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
 
         $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(6, 27));
-        $this->assertNotNull($reference);
+        $this->assertInstanceOf(Reference::class, $reference);
 
         $this->assertSame('B\AClass', $reference->symbol);
+    }
+
+    public function testGetSymbolPositionOfAClassWhoseStaticCallResultHasAConstantFetched(): void
+    {
+        $config = $this->codebase->config;
+        $config->throw_exception = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+                class Product {
+                    const C = 1;
+                }
+                class Factory {
+                    public static function make(): Product {
+                        return new Product();
+                    }
+                }
+                echo Factory::make()::C;',
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(10, 22));
+        $this->assertInstanceOf(Reference::class, $reference);
+
+        $this->assertSame('B\Factory', $reference->symbol);
     }
 
     public function testGetSymbolPositionMethodWrongReturnType(): void
@@ -725,7 +948,7 @@ final class SymbolLookupTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
 
         $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(6, 60));
-        $this->assertNotNull($reference);
+        $this->assertInstanceOf(Reference::class, $reference);
 
         $this->assertSame('B\AClass', $reference->symbol);
     }
@@ -748,9 +971,41 @@ final class SymbolLookupTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
 
         $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(2, 25));
-        $this->assertNotNull($reference);
+        $this->assertInstanceOf(Reference::class, $reference);
 
         $this->assertSame('StreamWrapper', $reference->symbol);
+        $this->assertSame(20, $reference->range->start->character);
+        $this->assertSame(33, $reference->range->end->character);
+    }
+
+    public function testGetSymbolPositionGroupUseStatement(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            <<<'PHP'
+                <?php
+                namespace A {
+                    final class Foo {}
+                    final class Bar {}
+                }
+                namespace B {
+                    use A\{Foo, Bar as Baz};
+                }
+                PHP,
+        );
+
+        $this->codebase->file_provider->openFile('somefile.php');
+        $this->codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+
+        foreach ([[12, 'A\Foo', 11, 14], [17, 'A\Bar', 16, 26], [23, 'A\Bar', 16, 26]] as [$character, $symbol, $start, $end]) {
+            $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(6, $character));
+
+            $this->assertInstanceOf(Reference::class, $reference);
+            $this->assertSame($symbol, $reference->symbol);
+            $this->assertSame($start, $reference->range->start->character);
+            $this->assertSame($end, $reference->range->end->character);
+        }
     }
 
     public function testGetSymbolPositionRange(): void
@@ -777,7 +1032,7 @@ final class SymbolLookupTest extends TestCase
         // returned should also point to the same variable (that's where hover popovers will show)
         $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(6, 26));
 
-        $this->assertNotNull($reference);
+        $this->assertInstanceOf(Reference::class, $reference);
         $this->assertSame(16, $reference->range->start->character);
         $this->assertSame(30, $reference->range->end->character);
     }
@@ -804,7 +1059,7 @@ final class SymbolLookupTest extends TestCase
 
         $reference = $this->codebase->getReferenceAtPositionAsReference('somefile.php', new Position(4, 35));
 
-        $this->assertNotNull($reference);
+        $this->assertInstanceOf(Reference::class, $reference);
 
         $this->assertSame('Exception', $reference->symbol);
     }
@@ -897,7 +1152,7 @@ final class SymbolLookupTest extends TestCase
             if ($expected_param_count === null) {
                 $this->assertNull($symbol_information);
             } else {
-                $this->assertNotNull($symbol_information);
+                $this->assertInstanceOf(SignatureInformation::class, $symbol_information);
                 $this->assertNotNull($symbol_information->parameters);
                 $this->assertCount($expected_param_count, $symbol_information->parameters);
             }
@@ -930,7 +1185,7 @@ final class SymbolLookupTest extends TestCase
         $reference_location = $this->codebase->getFunctionArgumentAtPosition('somefile.php', new Position(7, 20));
         $this->assertNotNull($reference_location);
         $symbol_information = $this->codebase->getSignatureInformation($reference_location[0], 'somefile.php');
-        $this->assertNotNull($symbol_information);
+        $this->assertInstanceOf(SignatureInformation::class, $symbol_information);
         $this->assertNotNull($symbol_information->parameters);
         $this->assertEquals('The first param, a.', $symbol_information->parameters[0]->documentation);
     }

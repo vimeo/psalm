@@ -10,7 +10,9 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Codebase\TypeTemplateLowerBounds;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\DeprecatedClass;
@@ -19,6 +21,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_keys;
 use function array_reverse;
 use function array_values;
@@ -127,7 +130,21 @@ final class ClassLikeStorage implements HasAttributesInterface
 
     public ?bool $sealed_properties = null;
 
+    /**
+     * Whether $sealed_properties comes from the class-like's own `@seal-properties` or `@psalm-seal-properties`
+     *
+     * @internal
+     */
+    public bool $explicitly_sealed_properties = false;
+
     public ?bool $sealed_methods = null;
+
+    /**
+     * Whether $sealed_methods comes from the class-like's own `@seal-methods` or `@psalm-seal-methods`
+     *
+     * @internal
+     */
+    public bool $explicitly_sealed_methods = false;
 
     public bool $override_property_visibility = false;
 
@@ -209,6 +226,10 @@ final class ClassLikeStorage implements HasAttributesInterface
 
     public bool $final_from_docblock = false;
 
+    /**
+     * Whether this process analysed a class using the trait. Only kept for plugins: Psalm reads what all the processes
+     * found, in Analyzer::$used_traits.
+     */
     public bool $trait_used = false;
 
     /**
@@ -308,6 +329,14 @@ final class ClassLikeStorage implements HasAttributesInterface
     public bool $cli_only_instances = false;
 
     /**
+     * Whether only command-line processes load the class-like, which a plugin can say of e.g. the classes of a test
+     * suite, in AfterCodebasePopulatedInterface: its code only runs from the command line, whatever it overrides. It
+     * also holds for the class-likes extending or implementing it, but not for the classes using it as a trait. Unlike
+     * $cli_only, it doesn't make Psalm report the code calling it.
+     */
+    public bool $cli_only_loaded = false;
+
+    /**
      * @var array<lowercase-string, MethodStorage>
      */
     public array $methods = [];
@@ -380,14 +409,26 @@ final class ClassLikeStorage implements HasAttributesInterface
     public array $documenting_method_ids = [];
 
     /**
+     * The methods the class-like takes from its traits that take parameter types from the methods they override in
+     * it: a copy of the trait's method (see MethodSignatureInheritor)
+     *
+     * @var array<lowercase-string, MethodStorage>
+     */
+    public array $inheriting_trait_methods = [];
+
+    /**
      * @var array<lowercase-string, MethodIdentifier>
      */
     public array $inheritable_method_ids = [];
 
     /**
-     * @var array<lowercase-string, array<string, bool>>
+     * Per method name, the class-like it was inherited from, as `class` or, when a trait alias renames it,
+     * `class::method`.
+     *
+     * @internal
+     * @var array<lowercase-string, lowercase-string>
      */
-    public array $potential_declaring_method_ids = [];
+    public array $inherited_method_sources = [];
 
     /**
      * @var array<string, PropertyStorage>
@@ -419,6 +460,15 @@ final class ClassLikeStorage implements HasAttributesInterface
      * @var array<string, true>
      */
     public array $declared_pseudo_property_get_names = [];
+
+    /**
+     * The taints a read of each property of the objects of the class is a source of, by name: those of its
+     * `@psalm-taint-source`, or else those of the property it overrides or implements (set by the populator)
+     *
+     * @internal
+     * @var array<string, int>
+     */
+    public array $property_taint_sources = [];
 
     /**
      * @var array<string, string>
@@ -500,9 +550,22 @@ final class ClassLikeStorage implements HasAttributesInterface
      * what every value of the template requires, so the methods depending on it get these
      * capabilities unconditionally, and subclasses may not bind it to less.
      *
+     * @see self::$type_template_lower_bounds for the lower bounds of type templates
      * @var array<string, CapabilitySet>
      */
     public array $template_lower_bounds = [];
+
+    /**
+     * The lower bound of each type template that has one (`@template T super Cat`), as declared: a value of it fits
+     * the template whatever type the template stands for, and a type argument of the template must be a supertype of
+     * it. The analysis reads the lower bounds expanded, from the codebase's index of them.
+     *
+     * @see TypeTemplateLowerBounds
+     * @see self::$template_lower_bounds for the lower bounds of purity templates
+     * @see TemplateResult::$lower_bounds for the types a call infers for templates, unrelated
+     * @var array<string, Union>
+     */
+    public array $type_template_lower_bounds = [];
 
     /**
      * A map of which generic classlikes are extended or implemented by this class or interface.
@@ -513,6 +576,14 @@ final class ClassLikeStorage implements HasAttributesInterface
      * @var array<lowercase-string, non-empty-array<int, Union>>|null
      */
     public ?array $template_extended_offsets = null;
+
+    /**
+     * The offsets of the `*` arguments in $template_extended_offsets, which stand for the bound of the template
+     *
+     * @internal
+     * @var array<lowercase-string, non-empty-list<int>>
+     */
+    public array $template_extended_star_offsets = [];
 
     /**
      * A map of which generic classlikes are extended or implemented by this class or interface.
@@ -561,6 +632,9 @@ final class ClassLikeStorage implements HasAttributesInterface
     public array $invalid_dependencies = [];
 
     /**
+     * The classes that extend or implement it directly, or all its descendants once populated for a codebase that
+     * may run the taint analysis (Codebase::mayRunTaintAnalysis())
+     *
      * @var array<lowercase-string, bool>
      */
     public array $dependent_classlikes = [];
@@ -793,6 +867,10 @@ final class ClassLikeStorage implements HasAttributesInterface
      */
     public function getMixins(): array
     {
+        if ($this->namedMixins === [] && $this->templatedMixins === []) {
+            return [];
+        }
+
         $current_mixins = [...$this->namedMixins, ...$this->templatedMixins];
         $mixins = [];
 
@@ -809,6 +887,21 @@ final class ClassLikeStorage implements HasAttributesInterface
         }
 
         return $mixins;
+    }
+
+    /**
+     * @internal
+     * @return 'interface'|'trait'|'enum'|'class'
+     * @psalm-mutation-free
+     */
+    public function getKind(): string
+    {
+        return match (true) {
+            $this->is_interface => 'interface',
+            $this->is_trait => 'trait',
+            $this->is_enum => 'enum',
+            default => 'class',
+        };
     }
 
     /**
@@ -832,13 +925,10 @@ final class ClassLikeStorage implements HasAttributesInterface
      */
     private function hasAttribute(string $fq_class_name): bool
     {
-        foreach ($this->attributes as $attribute) {
-            if ($fq_class_name === $attribute->fq_class_name) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $this->attributes,
+            static fn(AttributeStorage $attribute): bool => $fq_class_name === $attribute->fq_class_name,
+        );
     }
 
     /**

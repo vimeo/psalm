@@ -47,6 +47,21 @@ final class FunctionAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
+     * Whether the storage was built from this declaration. The scanner skips a declaration under a guard it knows
+     * to be false (`if (\PHP_VERSION_ID >= 80000)` at PHP 7.4) and takes the function from another one, e.g. in
+     * the `else`.
+     *
+     * @psalm-capabilities read-props
+     */
+    public function isStorageDeclaration(): bool
+    {
+        $stmt_location = $this->storage->stmt_location;
+
+        return $stmt_location === null
+            || $stmt_location->raw_file_start === (int) $this->function->getAttribute('startFilePos');
+    }
+
+    /**
      * @return non-empty-lowercase-string
      * @throws UnexpectedValueException if function is closure or arrow function.
      * @psalm-mutation-free
@@ -81,7 +96,7 @@ final class FunctionAnalyzer extends FunctionLikeAnalyzer
             }
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$codebase->register_stub_files
             && !$codebase->register_autoload_files
@@ -99,33 +114,45 @@ final class FunctionAnalyzer extends FunctionLikeAnalyzer
             $config = Config::getInstance();
             $function_context->collect_exceptions = $config->check_for_throws_docblock;
 
-            if ($function_analyzer = $statements_analyzer->getFunctionAnalyzer($fq_function_name)) {
-                $function_analyzer->analyze(
-                    $function_context,
-                    $statements_analyzer->node_data,
-                    $context,
-                );
+            $function_analyzer = $statements_analyzer->getFunctionAnalyzer($fq_function_name);
 
-                if ($config->reportIssueInFile('InvalidReturnType', $statements_analyzer->getFilePath())) {
-                    $method_id = $function_analyzer->getId();
+            if ($function_analyzer && $function_analyzer->getFunctionLikeNode() === $stmt) {
+                $analyze = static function () use (
+                    $codebase,
+                    $statements_analyzer,
+                    $function_analyzer,
+                    $function_context,
+                    $stmt,
+                    $context,
+                ): void {
+                    $function_analyzer->analyze(
+                        $function_context,
+                        $statements_analyzer->node_data,
+                        $context,
+                    );
 
                     $function_storage = $codebase->functions->getStorage(
                         $statements_analyzer,
-                        strtolower($method_id),
+                        strtolower($function_analyzer->getId()),
                     );
-
-                    $return_type = $function_storage->return_type;
-                    $return_type_location = $function_storage->return_type_location;
 
                     $function_analyzer->verifyReturnType(
                         $stmt->getStmts(),
                         $statements_analyzer,
-                        $return_type,
+                        $function_storage->return_type,
                         $statements_analyzer->getFQCLN(),
-                        $return_type_location,
+                        $function_storage->return_type_location,
                         $function_context->has_returned,
                     );
-                }
+                };
+
+                IncludedBodies::analyze(
+                    $statements_analyzer->getFilePath() . "\0" . $stmt->getStartFilePos(),
+                    $function_analyzer,
+                    $function_context,
+                    $context,
+                    $analyze,
+                );
             }
         }
     }

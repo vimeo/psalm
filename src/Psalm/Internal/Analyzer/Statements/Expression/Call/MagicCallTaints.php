@@ -17,8 +17,9 @@ use function strtolower;
 
 /**
  * A call that __call() or __callStatic() implements, which is analyzed as a call of something else (a `@method`, a
- * method the caller can't access, a method nothing declares): its arguments are elements of the array given to
- * __call(), and it returns what the body of __call() returns.
+ * method the caller can't access, a method nothing declares, a method named by a value): its name is the first argument
+ * of __call(), its arguments are elements of the array given as the second, and it returns what the body of __call()
+ * returns.
  *
  * @internal
  */
@@ -44,8 +45,8 @@ final class MagicCallTaints
             return $type;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
-        $location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $codebase = $statements_analyzer->codebase;
+        $location = new CodeLocation($statements_analyzer, $stmt);
         $arguments_node = DataFlowNode::getForAssignment('arguments of ' . $magic_method_name, $location);
         $graph->addNode($arguments_node);
 
@@ -60,7 +61,7 @@ final class MagicCallTaints
                 $position = null;
                 $element_node = DataFlowNode::getForAssignment(
                     'unpacked argument of ' . $magic_method_name,
-                    new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                    new CodeLocation($statements_analyzer, $arg->value),
                 );
                 $graph->addNode($element_node);
 
@@ -80,7 +81,9 @@ final class MagicCallTaints
             }
         }
 
-        $name_type = $stmt->name instanceof PhpParser\Node\Identifier ? Type::getString($stmt->name->name) : null;
+        $name_type = $stmt->name instanceof PhpParser\Node\Identifier
+            ? Type::getString($stmt->name->name)
+            : $statements_analyzer->node_data->getType($stmt->name);
 
         foreach (self::getClasses($statements_analyzer, $fq_class_name, $magic_method_name) as $class_name) {
             $magic_method_id = $class_name . '::' . $magic_method_name;
@@ -97,7 +100,7 @@ final class MagicCallTaints
 
             $node = $codebase->addTaintedCall(
                 $magic_method_id,
-                [[], [$arguments_node]],
+                [array_values($name_type->parent_nodes ?? []), [$arguments_node]],
                 $name_type ? [0 => $name_type] : [],
                 $location,
                 $statements_analyzer,
@@ -124,7 +127,7 @@ final class MagicCallTaints
         string $fq_class_name,
         string $magic_method_name,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!$codebase->classlike_storage_provider->has($fq_class_name)) {
             return [];

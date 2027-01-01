@@ -5,23 +5,14 @@ declare(strict_types=1);
 namespace Psalm\Internal\Cli;
 
 use AssertionError;
-use Psalm\Config;
 use Psalm\Exception\UnsupportedIssueToFixException;
-use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CliUtils;
-use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
-use Psalm\Internal\Preloader;
-use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
-use Psalm\Internal\Provider\FileStorageCacheProvider;
-use Psalm\Internal\Provider\ProjectCacheProvider;
-use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\IssueBuffer;
 use Psalm\Report;
-use Psalm\Report\ReportOptions;
 
 use function array_filter;
 use function array_key_exists;
@@ -80,7 +71,7 @@ final class Psalter
 
     public const LONG_OPTIONS = [
         'help', 'debug', 'debug-by-line', 'debug-emitted-issues', 'config:', 'file:', 'root:', 'monochrome',
-        'plugin:', 'issues:', 'list-supported-issues', 'php-version:', 'dry-run', 'no-diff', 'safe-types',
+        'plugin:', 'issues:', 'list-supported-issues', 'php-version:', 'dry-run', 'no-diff', 'safe-types::',
         'find-unused-code', 'threads:', 'scan-threads:', 'codeowner:',
         'allow-backwards-incompatible-changes:',
         'add-newline-between-docblock-annotations:',
@@ -118,10 +109,7 @@ final class Psalter
             'file' => 'f',
         ]);
 
-        if (isset($options['c']) && is_array($options['c'])) {
-            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
-            exit(1);
-        }
+        CliUtils::rejectSeveralConfigs($options);
 
         if (array_key_exists('h', $options)) {
             echo <<<HELP
@@ -145,7 +133,8 @@ final class Psalter
                     Use PHP-provided ini defaults for memory and error display
 
                 --memory-limit=LIMIT
-                    Use a specific memory limit. Cannot be combined with --use-ini-defaults
+                    Use a specific memory limit for each process. Cannot be combined with --use-ini-defaults.
+                    Without it, the PSALM_MEMORY_LIMIT environment variable sets the limit, else there is none
 
                 -m, --monochrome
                     Enable monochrome output.
@@ -171,9 +160,11 @@ final class Psalter
                 --no-diff
                     Does not print the diff, only the list of changed files
 
-                --safe-types
+                --safe-types[=BOOL]
                     Only update PHP types when the new type information comes from other PHP types,
-                    as opposed to type information that just comes from docblocks
+                    as opposed to type information that just comes from docblocks.
+                    LooseEqualityComparison keeps the comparisons of docblock types by default: use
+                    --safe-types=false to replace them too.
 
                 --php-version=PHP_MAJOR_VERSION.PHP_MINOR_VERSION
 
@@ -187,15 +178,18 @@ final class Psalter
                 --find-unused-code
                     Include unused code as a candidate for removal
 
-                --threads=INT|auto
+                --threads=INT|auto|-INT|INT%
                     If greater than one, Psalm will run the scan and analysis on multiple threads,
                     speeding things up.
-                    `auto` (the default) uses the threads setting of the config, or else one thread per CPU core.
+                    `auto` (the default) uses the threads setting of the config, or else one thread per CPU Psalm
+                    may use (within a CPU limit of the container). `-2` is two fewer than those CPUs, `50%` half of
+                    them.
 
-                --scan-threads=INT|auto
+                --scan-threads=INT|auto|-INT|INT%
                     If greater than one, Psalm will run the scan on multiple threads, speeding things up
                     (if specified, takes priority over the --threads flag).
-                    `auto` (the default) uses the scanThreads setting of the config, or else one thread per CPU core.
+                    `auto` (the default) uses the scanThreads setting of the config, or else one thread per CPU
+                    Psalm may use. `-INT` and `INT%` are as for --threads.
 
                 --codeowner=[codeowner]
                     You can specify a GitHub code ownership group, and only that owner's code will be updated.
@@ -216,7 +210,7 @@ final class Psalter
 
         if (!isset($options['issues']) &&
             !isset($options['list-supported-issues']) &&
-            (!isset($options['plugin']) || $options['plugin'] === false)
+            !isset($options['plugin'])
         ) {
             fwrite(
                 STDERR,
@@ -245,8 +239,6 @@ final class Psalter
         // If Xdebug is enabled, restart without it
         CliUtils::createRestarter('PSALTER')->check();
 
-        Preloader::preload();
-
         $paths_to_check = CliUtils::getPathsToCheck($options['f'] ?? null);
 
         $path_to_config = CliUtils::getPathToConfig($options);
@@ -262,8 +254,6 @@ final class Psalter
             $config->cache_directory = null;
         }
 
-        CliUtils::initCachePhpVersion($options, $config);
-
         $config->setIncludeCollector($include_collector);
 
         if ($config->resolve_from_config_file) {
@@ -271,53 +261,33 @@ final class Psalter
             chdir($current_dir);
         }
         
-        $in_ci = CliUtils::runningInCI();
+        $plugins = [];
 
-        $threads = Psalm::getThreads($options, $config, false);
-        $scanThreads = Psalm::getThreads($options, $config, true);
+        if (isset($options['plugin'])) {
+            $plugins = $options['plugin'];
 
-        if ($config->cache_directory === null) {
-            $providers = new Providers(
-                new FileProvider(),
-            );
-        } else {
-            $providers = new Providers(
-                new FileProvider(),
-                null,
-                new FileStorageCacheProvider($config, Composer::getLockFile($current_dir)),
-                new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir)),
-                null,
-                new ProjectCacheProvider(),
-            );
+            if (!is_array($plugins)) {
+                $plugins = [$plugins];
+            }
         }
 
-        $progress = CliUtils::getAlterProgress($options, $in_ci);
+        // before the caches, which are keyed on the plugins
+        /** @var string $plugin_path */
+        foreach ($plugins as $plugin_path) {
+            $config->addPluginPath($plugin_path);
+        }
 
-        $stdout_report_options = new ReportOptions();
-        $stdout_report_options->use_color = CliUtils::useColor($options, true);
-        $stdout_report_options->in_ci = $in_ci;
-
-        $project_analyzer = new ProjectAnalyzer(
+        $project_analyzer = CliUtils::createAlterProjectAnalyzer(
             $config,
-            $providers,
-            $stdout_report_options,
-            [],
-            $threads,
-            $scanThreads,
-            $progress,
+            $options,
+            $current_dir,
+            CliUtils::runningInCI(),
         );
+        $file_provider = $project_analyzer->getCodebase()->file_provider;
 
         if (array_key_exists('list-supported-issues', $options)) {
             echo implode(',', $project_analyzer->getAllIssuesToFix()) . PHP_EOL;
             exit();
-        }
-
-        if (array_key_exists('debug-by-line', $options)) {
-            $project_analyzer->debug_lines = true;
-        }
-
-        if (array_key_exists('debug-emitted-issues', $options)) {
-            $config->debug_emitted_issues = true;
         }
 
         if (array_key_exists('issues', $options)) {
@@ -337,10 +307,8 @@ final class Psalter
             $keyed_issues = [];
         }
 
-        CliUtils::initPhpVersion($options, $config, $project_analyzer);
-
         if (isset($options['codeowner'])) {
-            $codeowner_files = self::loadCodeowners($providers, $current_dir);
+            $codeowner_files = self::loadCodeowners($file_provider, $current_dir);
 
             $desired_codeowners = is_array($options['codeowner']) ? $options['codeowner'] : [$options['codeowner']];
 
@@ -350,56 +318,23 @@ final class Psalter
                 $files_for_codeowners;
         }
 
-        if (isset($options['allow-backwards-incompatible-changes'])) {
-            $allow_backwards_incompatible_changes = filter_var(
-                $options['allow-backwards-incompatible-changes'],
-                FILTER_VALIDATE_BOOLEAN,
-                ['flags' => FILTER_NULL_ON_FAILURE],
-            );
+        $allow_backwards_incompatible_changes = self::parseBoolOption(
+            $options,
+            'allow-backwards-incompatible-changes',
+        );
 
-            if ($allow_backwards_incompatible_changes === null) {
-                fwrite(
-                    STDERR,
-                    '--allow-backwards-incompatible-changes expects a boolean value [true|false|1|0]' . PHP_EOL,
-                );
-                exit(1);
-            }
-
+        if ($allow_backwards_incompatible_changes !== null) {
             $project_analyzer->getCodebase()->allow_backwards_incompatible_changes
                 = $allow_backwards_incompatible_changes;
         }
 
-        if (isset($options['add-newline-between-docblock-annotations'])) {
-            $doc_block_add_new_line_before_return = filter_var(
-                $options['add-newline-between-docblock-annotations'],
-                FILTER_VALIDATE_BOOLEAN,
-                ['flags' => FILTER_NULL_ON_FAILURE],
-            );
+        $add_newline_between_annotations = self::parseBoolOption(
+            $options,
+            'add-newline-between-docblock-annotations',
+        );
 
-            if ($doc_block_add_new_line_before_return === null) {
-                fwrite(
-                    STDERR,
-                    '--add-newline-between-docblock-annotations expects a boolean value [true|false|1|0]' . PHP_EOL,
-                );
-                exit(1);
-            }
-
-            ParsedDocblock::addNewLineBetweenAnnotations($doc_block_add_new_line_before_return);
-        }
-
-        $plugins = [];
-
-        if (isset($options['plugin'])) {
-            $plugins = $options['plugin'];
-
-            if (!is_array($plugins)) {
-                $plugins = [$plugins];
-            }
-        }
-
-        /** @var string $plugin_path */
-        foreach ($plugins as $plugin_path) {
-            Config::getInstance()->addPluginPath($plugin_path);
+        if ($add_newline_between_annotations !== null) {
+            ParsedDocblock::addNewLineBetweenAnnotations($add_newline_between_annotations);
         }
 
         $find_unused_code = array_key_exists('find-unused-code', $options);
@@ -420,9 +355,14 @@ final class Psalter
             $project_analyzer->getCodebase()->reportUnusedCode();
         }
 
+        if (isset($keyed_issues['UnusedPsalmSuppress']) || isset($keyed_issues['all'])) {
+            $project_analyzer->trackUnusedSuppressions();
+        }
+
         $project_analyzer->alterCodeAfterCompletion(
             array_key_exists('dry-run', $options),
-            array_key_exists('safe-types', $options),
+            // without a value it means true
+            ($options['safe-types'] ?? null) === false ? true : self::parseBoolOption($options, 'safe-types'),
             !array_key_exists('no-diff', $options),
         );
 
@@ -447,7 +387,7 @@ final class Psalter
                     if (!is_dir($path_to_check)) {
                         $files_to_update[] = (string) realpath($path_to_check);
                     } else {
-                        foreach ($providers->file_provider->getFilesInDir($path_to_check, ['php']) as $php_file_path) {
+                        foreach ($file_provider->getFilesInDir($path_to_check, ['php']) as $php_file_path) {
                             $files_to_update[] = $php_file_path;
                         }
                     }
@@ -457,15 +397,34 @@ final class Psalter
             }
 
             $project_analyzer->check($current_dir);
-        } elseif ($paths_to_check) {
+        } else {
             $project_analyzer->checkPaths($paths_to_check);
         }
 
         IssueBuffer::finish($project_analyzer, false, $start_time);
     }
 
+    /**
+     * The value of an option like --allow-backwards-incompatible-changes=BOOL, null if it isn't given
+     */
+    private static function parseBoolOption(array $options, string $name): ?bool
+    {
+        if (!isset($options[$name])) {
+            return null;
+        }
+
+        $value = filter_var($options[$name], FILTER_VALIDATE_BOOLEAN, ['flags' => FILTER_NULL_ON_FAILURE]);
+
+        if ($value === null) {
+            fwrite(STDERR, '--' . $name . ' expects a boolean value [true|false|1|0]' . PHP_EOL);
+            exit(1);
+        }
+
+        return $value;
+    }
+
     /** @return array<string, array<int, string>> */
-    private static function loadCodeowners(Providers $providers, string $root_dir): array
+    private static function loadCodeowners(FileProvider $file_provider, string $root_dir): array
     {
         if (file_exists($root_dir . '/CODEOWNERS')) {
             $codeowners_file_path = (string) realpath($root_dir . '/CODEOWNERS');
@@ -479,7 +438,7 @@ final class Psalter
         }
 
         $codeowners_file = file_get_contents($codeowners_file_path);
-        assert($codeowners_file != false);
+        assert($codeowners_file !== false);
 
         $codeowner_lines = array_map(
             static function (string $line): array {
@@ -521,13 +480,13 @@ final class Psalter
                     $codeowner_files[$path] = $owners;
                 }
             } else {
-                foreach ($providers->file_provider->getFilesInDir($path, ['php']) as $php_file_path) {
+                foreach ($file_provider->getFilesInDir($path, ['php']) as $php_file_path) {
                     $codeowner_files[$php_file_path] = $owners;
                 }
             }
         }
 
-        if (!$codeowner_files) {
+        if ($codeowner_files === []) {
             fwrite(STDERR, 'Could not find any available entries in CODEOWNERS' . PHP_EOL);
             exit(1);
         }
@@ -549,7 +508,7 @@ final class Psalter
                 exit(1);
             }
 
-            if ($desired_codeowner[0] !== '@') {
+            if (!str_starts_with($desired_codeowner, '@')) {
                 fwrite(STDERR, '--codeowner option must start with @' . PHP_EOL);
                 exit(1);
             }
@@ -557,7 +516,7 @@ final class Psalter
             $matched_file = false;
 
             foreach ($codeowner_files as $file_path => $owners) {
-                if (in_array(strtolower($desired_codeowner), $owners)) {
+                if (in_array(strtolower($desired_codeowner), $owners, true)) {
                     $paths_to_check[] = $file_path;
                     $matched_file = true;
                 }
@@ -596,7 +555,7 @@ final class Psalter
             },
         ));
 
-        if (!$files) {
+        if ($files === []) {
             fwrite(STDERR, 'No PHP file in the given paths is owned by the requested --codeowner' . PHP_EOL);
             exit(1);
         }

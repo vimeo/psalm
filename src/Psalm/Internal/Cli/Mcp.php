@@ -13,10 +13,12 @@ use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Mcp\McpServer;
 use Psalm\Internal\Mcp\ProcessGroup;
 use Psalm\Internal\Mcp\Session;
+use Psalm\Internal\Mcp\SharedSession;
 use Psalm\Internal\Mcp\Worker;
 use Psalm\Internal\Mcp\WorkerTools;
 use Psalm\Report;
 
+use function array_diff_key;
 use function array_filter;
 use function array_key_exists;
 use function array_slice;
@@ -24,10 +26,9 @@ use function array_values;
 use function chdir;
 use function dirname;
 use function extension_loaded;
-use function fwrite;
 use function gc_disable;
-use function is_array;
 use function is_string;
+use function realpath;
 use function setlocale;
 use function time;
 
@@ -35,7 +36,6 @@ use const DIRECTORY_SEPARATOR;
 use const LC_CTYPE;
 use const PHP_BINARY;
 use const PHP_EOL;
-use const STDERR;
 
 // phpcs:disable PSR1.Files.SideEffects
 
@@ -50,6 +50,20 @@ require_once __DIR__ . '/../Mcp/ProcessGroup.php';
  */
 final class Mcp
 {
+    public const LONG_OPTIONS = [
+        'config:',
+        'help',
+        'ignore-baseline',
+        'php-version:',
+        'root:',
+        'threads:',
+        'use-baseline:',
+        'use-ini-defaults',
+        'version',
+        // the process that keeps the codebase, see WorkerTools
+        'worker',
+    ];
+
     /**
      * @param array<int,string> $argv
      */
@@ -62,25 +76,11 @@ final class Mcp
 
         $valid_short_options = ['h', 'v', 'c:', 'r:'];
 
-        $valid_long_options = [
-            'config:',
-            'help',
-            'ignore-baseline',
-            'php-version:',
-            'root:',
-            'threads:',
-            'use-baseline:',
-            'use-ini-defaults',
-            'version',
-            // the process that keeps the codebase, see WorkerTools
-            'worker',
-        ];
-
         $args = array_slice($argv, 1);
 
-        CliUtils::rejectUnrecognisedOptions($args, $valid_short_options, $valid_long_options, ['--mcp']);
+        CliUtils::rejectUnrecognisedOptions($args, $valid_short_options, self::LONG_OPTIONS, ['--mcp']);
 
-        $options = CliUtils::getOptions($args, $valid_short_options, $valid_long_options);
+        $options = CliUtils::getOptions($args, $valid_short_options, self::LONG_OPTIONS);
 
         // stdout carries the protocol, so PHP's own errors go to stderr
         CliUtils::setMemoryLimit($options);
@@ -92,10 +92,7 @@ final class Mcp
             'root' => 'r',
         ]);
 
-        if (isset($options['c']) && is_array($options['c'])) {
-            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
-            exit(1);
-        }
+        CliUtils::rejectSeveralConfigs($options);
 
         if (array_key_exists('h', $options)) {
             echo <<<HELP
@@ -106,7 +103,7 @@ final class Mcp
             the issues of files or of the whole project, the type of the code at a position, definitions,
             references, and the documentation of issue types. It keeps the codebase in memory like the
             language server, and picks up the files an agent changes on disk before every tool call. When the
-            config or the dependencies change, it loads the project again.
+            config, the dependencies or a file that a plugin declares change, it loads the project again.
 
             Options:
                 -h, --help
@@ -130,11 +127,14 @@ final class Mcp
                 --php-version=PHP_VERSION
                     The PHP version to analyse the code for, as in psalm --php-version
 
-                --threads=INT
-                    The number of threads to scan and analyse with. Defaults to the CPU count
+                --threads=INT|auto|-INT|INT%
+                    The number of threads to scan and analyse with. `auto` (the default) uses the threads setting of
+                    the config, or else one thread per CPU Psalm may use (within a CPU limit of the container). `-2` is
+                    two fewer than those CPUs, `50%` half of them.
 
                 --use-ini-defaults
-                    Use PHP-provided ini defaults for memory and error display
+                    Use PHP-provided ini defaults for memory and error display. Without it, the PSALM_MEMORY_LIMIT
+                    environment variable sets the memory limit of each process, else there is none
 
             HELP;
 
@@ -169,9 +169,11 @@ final class Mcp
 
             (new McpServer(new WorkerTools(
                 self::getWorkerCommand($argv),
-                self::getPsalmCommand($options, $path_to_config, $current_dir),
+                self::getChangeCommand('--alter', $options, $path_to_config, $current_dir),
+                self::getChangeCommand('--refactor', $options, $path_to_config, $current_dir),
                 $current_dir,
                 $path_to_config !== null,
+                self::getSharedPath($options, $current_dir),
             )))->run();
             exit;
         }
@@ -197,15 +199,39 @@ final class Mcp
 
         require_once __DIR__ . '/Psalm.php';
 
+        $threads = Psalm::getThreads($options, $config, false);
+        $scan_threads = Psalm::getThreads($options, $config, true);
+
+        CliUtils::printConfigWarningsToStderr($config);
+
         (new Worker(Session::create(
             $config,
             $current_dir,
             $options,
             $setup_files,
             $started_at,
-            Psalm::getThreads($options, $config, false),
-            Psalm::getThreads($options, $config, true),
+            $threads,
+            $scan_threads,
         )))->run();
+    }
+
+    /**
+     * Where a language server that analyses the project like this server would listen
+     *
+     * @param array<string,string|false|list<string|false>> $options
+     */
+    private static function getSharedPath(array $options, string $current_dir): ?string
+    {
+        if (array_diff_key($options, ['r' => true, 'root' => true, 'use-ini-defaults' => true]) !== []) {
+            return null;
+        }
+
+        $config = Config::locateConfigFile($current_dir);
+
+        // the paths of the tools are relative to the root
+        return $config !== null && realpath(dirname($config)) === realpath($current_dir)
+            ? SharedSession::getPath($config)
+            : null;
     }
 
     /**
@@ -213,9 +239,9 @@ final class Mcp
      *
      * @return list<string>
      */
-    private static function getSetupFiles(Config $config, string $current_dir, string $vendor_dir): array
+    public static function getSetupFiles(Config $config, string $current_dir, string $vendor_dir): array
     {
-        $composer_dir = $current_dir . DIRECTORY_SEPARATOR . $vendor_dir . DIRECTORY_SEPARATOR . 'composer'
+        $composer_dir = CliUtils::makeAbsolute($vendor_dir, $current_dir) . DIRECTORY_SEPARATOR . 'composer'
             . DIRECTORY_SEPARATOR;
 
         $files = [
@@ -270,23 +296,27 @@ final class Mcp
     }
 
     /**
-     * The `psalm` run that checks the whole project, with the options of this server that apply to it. They are the
-     * operator's options, passed on to the same tool, and proc_open() passes them as arguments, not to a shell.
+     * The `psalm` run that changes files, with the options of this server that apply to it. They are the operator's
+     * options, passed on to the same tool, and proc_open() passes them as arguments, not to a shell.
      *
      * @param array<string,string|false|list<string|false>> $options
      * @return list<string>
      * @psalm-taint-escape shell
      */
-    private static function getPsalmCommand(array $options, ?string $path_to_config, string $current_dir): array
-    {
+    private static function getChangeCommand(
+        string $mode,
+        array $options,
+        ?string $path_to_config,
+        string $current_dir,
+    ): array {
         $phar = self::getPhar();
 
         $command = [
             PHP_BINARY,
             $phar !== '' ? $phar : dirname(__DIR__, 4) . '/psalm',
+            $mode,
             '--no-progress',
             '--monochrome',
-            '--output-format=console',
             '--root=' . $current_dir,
         ];
 
@@ -294,14 +324,10 @@ final class Mcp
             $command[] = '--config=' . $path_to_config;
         }
 
-        foreach (['use-baseline', 'php-version', 'threads'] as $option) {
+        foreach (['php-version', 'threads'] as $option) {
             if (isset($options[$option]) && is_string($options[$option])) {
                 $command[] = '--' . $option . '=' . $options[$option];
             }
-        }
-
-        if (isset($options['ignore-baseline'])) {
-            $command[] = '--ignore-baseline';
         }
 
         return $command;

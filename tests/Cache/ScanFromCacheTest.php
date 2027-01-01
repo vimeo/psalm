@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Cache;
 
+use Composer\Autoload\ClassLoader;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
@@ -22,6 +23,8 @@ use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\RuntimeCaches;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
+use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
 use Psalm\Progress\Phase;
 use Psalm\Progress\Progress;
 use Psalm\Storage\FileStorage;
@@ -29,15 +32,21 @@ use Psalm\Tests\Internal\Provider\HashRecordingFileProvider;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
+use Psalm\Tests\fixtures\ScanHookAndAutoloadFiles\ScanHookPlugin;
 use RuntimeException;
 
 use function array_combine;
 use function array_fill_keys;
 use function array_slice;
 use function basename;
+use function file_put_contents;
 use function microtime;
 use function sprintf;
 use function str_contains;
+use function strtolower;
+use function sys_get_temp_dir;
+use function uniqid;
+use function unlink;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -66,7 +75,7 @@ final class ScanFromCacheTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|write-globals
      */
     #[Override]
     public function tearDown(): void
@@ -270,6 +279,204 @@ final class ScanFromCacheTest extends TestCase
             ['JsonException.php:DuplicateClass'],
             $this->analyze($this->createConfig('autoloader_names_native_class.php'), $providers),
         );
+    }
+
+    /**
+     * PHP has the function, whichever version the code is analyzed for: the polyfill doesn't replace its signature.
+     */
+    public function testCachedPolyfillOfANativeFunction(): void
+    {
+        [$config, $file_provider, $providers] = $this->createProviders();
+        $file_provider->registerFile(
+            $this->srcPath('polyfill.php'),
+            '<?php function ctype_alpha(string $text): string { return $text; }',
+        );
+        $file_provider->registerFile(
+            $this->srcPath('usage.php'),
+            '<?php function is_word(string $text): bool { return ctype_alpha($text); }',
+        );
+
+        self::assertSame([], $this->analyze($config, $providers, 'polyfill.php'), 'cold');
+        self::assertSame([], $this->analyze($config, $providers, 'polyfill.php'), 'warm');
+    }
+
+    /**
+     * The file of a class that a stub names is scanned with the stubs, which fill again the storages the cache has.
+     * The taint analysis knows the value of a constant that is declared once: ENT_QUOTES escapes the quotes
+     */
+    public function testFlagsOfAConstantDeclaredInACachedFileThatAStubReaches(): void
+    {
+        $library_path = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-cached-library-', true) . '.php';
+        file_put_contents(
+            $library_path,
+            '<?php namespace PsalmTestCachedLibrary; const FLAGS = ENT_QUOTES; final class Escaper {}',
+        );
+
+        try {
+            [$config, $file_provider, $providers] = $this->createProviders();
+            $file_provider->registerFile(
+                $this->srcPath('usage.php'),
+                '<?php
+                $title = (string) filter_input(INPUT_GET, "title");
+                echo "<a title=\'" . htmlspecialchars($title, \PsalmTestCachedLibrary\FLAGS) . "\'>";',
+            );
+            $stub_path = $config->base_dir . DIRECTORY_SEPARATOR . 'factory.phpstub';
+            $file_provider->registerFile(
+                $stub_path,
+                '<?php final class Factory { public static function create(): PsalmTestCachedLibrary\Escaper {} }',
+            );
+            $config->addStubFile($stub_path);
+            $loader = new ClassLoader();
+            $loader->addClassMap(['PsalmTestCachedLibrary\Escaper' => $library_path]);
+            $config->setComposerClassLoader([$loader]);
+
+            self::assertSame([], $this->analyze($config, $providers, taint: true), 'cold');
+            self::assertSame([], $this->analyze($config, $providers, taint: true), 'warm');
+        } finally {
+            unlink($library_path);
+        }
+    }
+
+    /**
+     * Nothing but the string names the class, which only Composer finds
+     */
+    #[DataProvider('provideClassesNamedByAString')]
+    public function testClassThatOnlyAStringNames(string $code): void
+    {
+        $library_path = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-cached-library-', true) . '.php';
+        file_put_contents(
+            $library_path,
+            '<?php namespace PsalmTestCachedLibrary;
+            final class Named { public static function f(int $i): int { return $i; } }',
+        );
+
+        try {
+            [$config, $file_provider, $providers] = $this->createProviders();
+            $file_provider->registerFile($this->srcPath('usage.php'), $code);
+            $loader = new ClassLoader();
+            $loader->addClassMap(['PsalmTestCachedLibrary\Named' => $library_path]);
+            $config->setComposerClassLoader([$loader]);
+
+            $issues = $this->analyze($config, $providers);
+            self::assertNotContains('usage.php:UndefinedClass', $issues);
+            self::assertSame($issues, $this->analyze($config, $providers));
+        } finally {
+            unlink($library_path);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideClassesNamedByAString(): iterable
+    {
+        yield 'is_a' => [
+            '<?php
+            function f(object $o): bool { return is_a($o, "\PsalmTestCachedLibrary\Named"); }',
+        ];
+        yield 'callback' => [
+            '<?php
+            /** @return list<int> */
+            function f(): array { return array_map("PsalmTestCachedLibrary\Named::f", [1, 2]); }',
+        ];
+    }
+
+    /**
+     * A file the autoloader ran gives an old name with class_alias() in a loop, which a scan can't follow, and declares
+     * it under `if (false)` to deprecate it: the alias wins over the declaration, also when the file comes from the cache
+     */
+    public function testCachedFileGivingANameInALoopKeepsTheAliasOverItsDeclarationThatNeverRuns(): void
+    {
+        $aliases_path = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-cached-loop-alias-', true) . '.php';
+        file_put_contents($aliases_path, '<?php
+            namespace PsalmTestCachedLoopAliasLib;
+            class Client {}
+            foreach ([Client::class => "PsalmTestCachedLoopAliasLib\\OldClient"] as $class => $alias) {
+                class_alias($class, $alias);
+            }
+            if (false) {
+                /** @deprecated */
+                class OldClient extends Client {}
+            }');
+
+        try {
+            /** @psalm-suppress UnresolvableInclude */
+            require_once $aliases_path;
+
+            [$config, $file_provider, $providers] = $this->createProviders();
+            $file_provider->registerFile(
+                $this->srcPath('usage.php'),
+                '<?php
+                function old(PsalmTestCachedLoopAliasLib\Client $c): PsalmTestCachedLoopAliasLib\OldClient {
+                    return $c;
+                }',
+            );
+
+            self::assertSame(
+                ['usage.php:DeprecatedClass'],
+                $this->analyze($config, $providers, autoloaded_file_path: $aliases_path),
+                'cold',
+            );
+            self::assertSame(
+                ['usage.php:DeprecatedClass'],
+                $this->analyze($config, $providers, autoloaded_file_path: $aliases_path),
+                'warm',
+            );
+        } finally {
+            unlink($aliases_path);
+        }
+    }
+
+    /**
+     * The plugin is not called for a class that comes from the cache
+     */
+    public function testClassThatAPluginQueuesForACachedFile(): void
+    {
+        $plugin = new class implements AfterClassLikeVisitInterface {
+            #[Override]
+            public static function afterClassLikeVisit(AfterClassLikeVisitEvent $event): void
+            {
+                if ($event->getStorage()->name === 'Services') {
+                    $event->getCodebase()->queueClassLikeForScanning('\\' . ScanHookPlugin::class);
+                }
+            }
+        };
+        [, $file_provider, $providers] = $this->createProviders();
+        $file_provider->registerFile($this->srcPath('Services.php'), '<?php class Services {}');
+        $file_provider->registerFile($this->srcPath('Other.php'), '<?php class Other {}');
+
+        foreach (['cold', 'warm'] as $run) {
+            $config = $this->createConfig();
+            $config->eventDispatcher->registerClass($plugin::class);
+            self::assertSame([], $this->analyze($config, $providers), $run);
+            self::assertArrayHasKey(strtolower(ScanHookPlugin::class), ClassLikeStorageProvider::getAll(), $run);
+            // it is no reference of the code: that would make the functions of its file known to this one
+            self::assertSame(
+                [],
+                $providers->file_storage_provider->get($this->srcPath('Services.php'))->referenced_classlikes,
+                $run,
+            );
+            self::assertSame(
+                [],
+                $providers->file_storage_provider->get($this->srcPath('Other.php'))->classlikes_queued_by_plugins,
+                $run,
+            );
+        }
+    }
+
+    public function testIncludedFileCreatedSinceTheIncludeWasScanned(): void
+    {
+        [$config, $file_provider, $providers] = $this->createProviders();
+
+        $file_provider->registerFile($this->srcPath('main.php'), '<?php require __DIR__ . "/lib.php"; greet();');
+        self::assertSame(
+            ['main.php:MissingFile', 'main.php:UndefinedFunction'],
+            $this->analyze($config, $providers),
+        );
+
+        $file_provider->registerFile($this->srcPath('lib.php'), '<?php function greet(): void {}');
+        self::assertSame([], $this->analyze($config, $providers));
     }
 
     public function testClassDeclaredByAnotherFileSinceTheStorageWasCached(): void
@@ -479,7 +686,7 @@ final class ScanFromCacheTest extends TestCase
     ): Providers {
         return new Providers(
             $file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             $file_storage_cache,
             new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -488,14 +695,28 @@ final class ScanFromCacheTest extends TestCase
     }
 
     /**
+     * @param ?string $autoloaded_file the name in `src` of a file Composer loads
+     * @param ?string $autoloaded_file_path the path of a file Composer loads, elsewhere
      * @return list<string> `file:type` of the issues
      */
-    private function analyze(Config $config, Providers $providers): array
-    {
+    private function analyze(
+        Config $config,
+        Providers $providers,
+        ?string $autoloaded_file = null,
+        ?string $autoloaded_file_path = null,
+        bool $taint = false,
+    ): array {
         RuntimeCaches::clearAll();
         IssueBuffer::clear();
 
         $project_analyzer = new ProjectAnalyzer($config, $providers);
+        if ($taint) {
+            $project_analyzer->trackTaintedInputs();
+        }
+        $file_path = $autoloaded_file !== null ? $this->srcPath($autoloaded_file) : $autoloaded_file_path;
+        if ($file_path !== null) {
+            $project_analyzer->getCodebase()->scanAutoloadedFiles([$file_path => $file_path]);
+        }
         $project_analyzer->check($config->base_dir);
         $project_analyzer->finish(microtime(true), PSALM_VERSION);
 

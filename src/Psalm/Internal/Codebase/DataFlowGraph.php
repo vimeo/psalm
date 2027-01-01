@@ -10,10 +10,13 @@ use Psalm\Type\TaintKind;
 
 use function abs;
 use function array_keys;
+use function array_map;
 use function array_sum;
 use function count;
 use function ctype_digit;
+use function explode;
 use function ltrim;
+use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
@@ -22,6 +25,7 @@ use function substr;
 
 /**
  * @internal
+ * @psalm-inheritors CombinedFlowGraph|TaintFlowGraph|VariableUseGraph
  * @psalm-capabilities read-props|write-this-props|write-props|write-refs
  */
 abstract class DataFlowGraph
@@ -48,6 +52,12 @@ abstract class DataFlowGraph
      */
     public const DECODING_PATH_TYPE = 'decoding';
 
+    /** The same for what decodes hexadecimal digits, whose text holds nothing of what it encodes (bin2hex()) */
+    public const HEX_DECODING_PATH_TYPE = 'hex-decoding';
+
+    /** The same for what only decodes quotes: str_replace('&quot;', '"', ...) */
+    public const QUOTE_DECODING_PATH_TYPE = 'quote-decoding';
+
     /** The same for what only decodes the special characters of HTML: htmlspecialchars_decode() */
     public const HTML_DECODING_PATH_TYPE = 'html-decoding';
 
@@ -69,6 +79,7 @@ abstract class DataFlowGraph
         self::UNSERIALIZATION_PATH_TYPE => TaintKind::ARRAY_ONLY,
         self::TEXT_UNSERIALIZATION_PATH_TYPE => TaintKind::ALL,
         self::DECODING_PATH_TYPE => TaintKind::ALL ^ TaintKind::ARRAY_ONLY,
+        self::HEX_DECODING_PATH_TYPE => TaintKind::ALL ^ TaintKind::ARRAY_ONLY,
         // html_entity_decode() decodes any other character (&#10;)
         self::DECODING_WITHOUT_QUOTES_PATH_TYPE => TaintKind::ALL ^ TaintKind::ARRAY_ONLY ^ TaintKind::INPUT_HAS_QUOTES,
         // < > & " and '
@@ -84,6 +95,12 @@ abstract class DataFlowGraph
         self::HTML_DECODING_WITHOUT_QUOTES_PATH_TYPE => TaintKind::INPUT_HTML
             | TaintKind::INPUT_HTML_ATTRIBUTE
             | TaintKind::INPUT_XPATH,
+        // " and ', but for has_quotes and html_attribute: text with typographic quotes is seldom put in an attribute
+        self::QUOTE_DECODING_PATH_TYPE => TaintKind::INPUT_SQL
+            | TaintKind::INPUT_SQL_UNQUOTED
+            | TaintKind::INPUT_SHELL
+            | TaintKind::INPUT_EVAL
+            | TaintKind::INPUT_XPATH_LITERAL,
         // it undoes the escapes adding backslashes before quotes
         self::UNSLASHING_PATH_TYPE => TaintKind::INPUT_SQL
             | TaintKind::INPUT_SQL_UNQUOTED
@@ -97,6 +114,24 @@ abstract class DataFlowGraph
      */
     public const INTEGER_KEY = '#';
 
+    private const INT_KEY_FROM_PREFIX = '#>=';
+
+    /**
+     * The start of the type of an edge replacing the value under a literal key of an array, followed by that key: it
+     * leaves out what was assigned under it
+     */
+    public const OVERWRITE_PREFIX = 'arrayvalue-overwrite-';
+
+    /**
+     * The key of an array value assigned under any key but the integers < $min (see keysMayBeEqual())
+     *
+     * @psalm-pure
+     */
+    public static function getIntKeyFrom(int $min): string
+    {
+        return self::INT_KEY_FROM_PREFIX . $min;
+    }
+
     /** @var array<string, array<string, Path>> */
     protected array $forward_edges = [];
 
@@ -107,6 +142,19 @@ abstract class DataFlowGraph
      * @var array<string, Path>
      */
     private array $paths = [];
+
+    /** @var array<string, array<int, Path>> the paths without taints, by type and length: most edges have one of them */
+    private array $plain_paths = [];
+
+    /** The taints the paths made (see getPath()) add, with those of the graphs merged into this one (see addPathsOf()) */
+    private int $added_taints = 0;
+
+    /**
+     * The sets of taints the paths made that add none remove, as $added_taints
+     *
+     * @var array<int, true>
+     */
+    private array $removals = [];
 
     abstract public function addNode(DataFlowNode $node): void;
 
@@ -164,9 +212,59 @@ abstract class DataFlowGraph
         int $removed_taints = 0,
         int $restored_taints = 0,
     ): Path {
-        $key = $type . "\0" . $length . "\0" . $added_taints . "\0" . $removed_taints . "\0" . $restored_taints;
+        if (($added_taints | $removed_taints | $restored_taints) === 0) {
+            $this->removals[0] = true;
 
-        return $this->paths[$key] ??= new Path($type, $length, $added_taints, $removed_taints, $restored_taints);
+            return $this->plain_paths[$type][$length] ??= new Path($type, $length);
+        }
+
+        $key = "$type\0$length\0$added_taints\0$removed_taints\0$restored_taints";
+
+        $path = $this->paths[$key] ?? null;
+
+        if ($path === null) {
+            $path = $this->paths[$key] = new Path($type, $length, $added_taints, $removed_taints, $restored_taints);
+            $this->added_taints |= $added_taints;
+
+            if ($added_taints === 0) {
+                $this->removals[$removed_taints] = true;
+            }
+        }
+
+        return $path;
+    }
+
+    /**
+     * The taints a path of this graph may add: none adds others, since an edge has a path made by getPath()
+     *
+     * @psalm-mutation-free
+     */
+    protected function getAddedTaints(): int
+    {
+        return $this->added_taints;
+    }
+
+    /**
+     * The sets of taints a path of this graph adding none may remove, as getAddedTaints()
+     *
+     * @return array<int, true>
+     * @psalm-mutation-free
+     */
+    protected function getRemovals(): array
+    {
+        return $this->removals;
+    }
+
+    /**
+     * Adds the taints the paths of the graph $other add and remove (see getAddedTaints()), as its edges are merged
+     * into this one
+     *
+     * @psalm-external-mutation-free
+     */
+    protected function addPathsOf(self $other): void
+    {
+        $this->added_taints |= $other->added_taints;
+        $this->removals += $other->removals;
     }
 
     /**
@@ -178,13 +276,12 @@ abstract class DataFlowGraph
         string $expression_type,
         array $previous_path_types,
     ): bool {
-        $el = strlen($expression_type);
-
         // arraykey-fetch requires a matching arraykey-assignment at the same level
         // otherwise the tainting is not valid
         if (str_starts_with($path_type, $expression_type . '-fetch-')
             || ($path_type === 'arraykey-fetch' && $expression_type === 'arrayvalue')
         ) {
+            $el = strlen($expression_type);
             $fetch_nesting = 0;
 
             for ($x = count($previous_path_types)-1; $x >= 0; $x--) {
@@ -251,6 +348,14 @@ abstract class DataFlowGraph
             );
         }
 
+        if (str_starts_with($assigned_key, self::INT_KEY_FROM_PREFIX)) {
+            $value = self::getKeyValue($fetched_key);
+
+            return $fetched_key !== ''
+                && ((string) (int) $value !== $value
+                    || (int) $value >= (int) substr($assigned_key, strlen(self::INT_KEY_FROM_PREFIX)));
+        }
+
         if ($assigned_key === self::INTEGER_KEY || $fetched_key === self::INTEGER_KEY) {
             $other = $assigned_key === self::INTEGER_KEY ? $fetched_key : $assigned_key;
             $prefix = self::getKeyPrefix($other);
@@ -278,13 +383,53 @@ abstract class DataFlowGraph
     }
 
     /**
+     * The keys one of which a fetch of the key $fetched_key is of: one of a few literals has them quoted and separated
+     * by '|' (see ArrayFetchAnalyzer::getFetchedKeys())
+     *
+     * @return non-empty-list<string>
+     * @psalm-pure
+     */
+    public static function getFetchedKeys(string $fetched_key): array
+    {
+        if (!str_starts_with($fetched_key, "'") || !str_contains($fetched_key, "'|'")) {
+            return [$fetched_key];
+        }
+
+        // without the first and the last quotes, as '|' is also the key |
+        return array_map(
+            static fn(string $key): string => "'" . $key . "'",
+            explode("'|'", substr($fetched_key, 1, -1)),
+        );
+    }
+
+    /**
+     * Whether a fetch of the key $fetched_key (see getFetchedKeys()) may take what was assigned under $assigned_key
+     * (see keysMayBeEqual())
+     *
+     * @psalm-pure
+     */
+    public static function fetchMayTake(string $assigned_key, string $fetched_key): bool
+    {
+        foreach (self::getFetchedKeys($fetched_key) as $key) {
+            if (self::keysMayBeEqual($assigned_key, $key)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Whether the key of a path type is equal to that key only (see keysMayBeEqual())
      *
      * @psalm-pure
      */
     public static function isKnownExactly(string $key): bool
     {
-        return $key !== self::INTEGER_KEY && self::getKeyPrefix($key) === null && self::getCaselessKey($key) === null;
+        return $key !== self::INTEGER_KEY
+            && !str_starts_with($key, self::INT_KEY_FROM_PREFIX)
+            && self::getKeyPrefix($key) === null
+            && self::getCaselessKey($key) === null;
     }
 
     /**
@@ -340,9 +485,7 @@ abstract class DataFlowGraph
 
                 $lengths += $path->length;
 
-                if (!isset($destination_counts[$to_id])) {
-                    $destination_counts[$to_id] = 0;
-                }
+                $destination_counts[$to_id] ??= 0;
 
                 $destination_counts[$to_id]++;
 

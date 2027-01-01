@@ -11,24 +11,34 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\RekeyedArrayTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\ArrayType;
+use Psalm\Internal\Type\AssertionReconciler;
+use Psalm\Internal\Type\AtomicKind;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
+use Psalm\Internal\Type\TypeCombiner;
+use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Expr\VirtualMethodCall;
+use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\Expr\VirtualStaticCall;
 use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\Name\VirtualFullyQualified;
@@ -37,21 +47,24 @@ use Psalm\Node\VirtualIdentifier;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\IsType;
 use Psalm\Type;
 use Psalm\Type\Atomic;
-use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
-use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
-use UnexpectedValueException;
 
+use function array_all;
+use function array_diff;
+use function array_fill;
 use function array_filter;
 use function array_map;
 use function array_shift;
@@ -61,11 +74,14 @@ use function assert;
 use function count;
 use function explode;
 use function implode;
+use function in_array;
 use function is_string;
 use function ltrim;
 use function max;
+use function preg_match;
 use function reset;
 use function str_contains;
+use function str_starts_with;
 use function strtolower;
 use function substr;
 
@@ -74,6 +90,82 @@ use function substr;
  */
 final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInterface
 {
+    /**
+     * The array arguments whose items are checked in a generated variable, by file and by the offset the variable is
+     * named after: issue messages show the code of the argument instead
+     *
+     * @var array<string, array<int, PhpParser\Node\Expr>>
+     */
+    private static array $arrays = [];
+
+    public static function recordArray(string $file_path, int $fake_var_discriminator, PhpParser\Node\Expr $array): void
+    {
+        self::$arrays[$file_path][$fake_var_discriminator] = $array;
+    }
+
+    /**
+     * Forgets the arrays of the files analysed so far, whose statements are not kept
+     */
+    public static function clearArrays(): void
+    {
+        self::$arrays = [];
+    }
+
+    /**
+     * The id of a variable as issue messages show it: the generated one of the items given to a callback is shown as
+     * an item of the array argument
+     */
+    public static function getDisplayName(string $var_id, string $file_path): string
+    {
+        if (!str_contains($var_id, '$__fake_') || !preg_match(
+            '/^(?:\$__fake_(?<array>\d+)_(?:item_var__|array_var__\[\$__fake_\d+_offset_var__\])'
+                . '|(?<array_id>.+?)\[\$__fake_\d+_offset_var__\])(?<suffix>.*)$/s',
+            $var_id,
+            $matches,
+        )) {
+            return $var_id;
+        }
+
+        if ($matches['array'] !== '') {
+            $array = self::$arrays[$file_path][(int) $matches['array']] ?? null;
+
+            if ($array === null) {
+                return $var_id;
+            }
+
+            $array_name = ExpressionIdentifier::getNameForMessage(null, $array);
+        } else {
+            $array_name = $matches['array_id'];
+        }
+
+        return ($matches['suffix'] === '' ? '' : $matches['suffix'] . ' of ') . 'an item of ' . $array_name;
+    }
+
+    /**
+     * The arrays an argument may be, as the callback is only called with the items of an array: null if it is never
+     * one, the type itself if it is always one
+     */
+    public static function getArrays(StatementsAnalyzer $statements_source, Union $type): ?Union
+    {
+        if ($type->isArray()) {
+            return $type;
+        }
+
+        $arrays = AssertionReconciler::reconcile(
+            new IsType(Type::getArrayAtomic()),
+            $type,
+            null,
+            $statements_source,
+            false,
+            [],
+        );
+
+        return $arrays->isNever() ? null : $arrays->setProperties([
+            'parent_nodes' => $type->parent_nodes,
+            'possibly_filled_by_include' => $type->possibly_filled_by_include,
+        ]);
+    }
+
     /**
      * @return array<lowercase-string>
      * @psalm-pure
@@ -103,89 +195,11 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         if ($function_call_type && $function_call_type->isNull()) {
             array_shift($call_args);
 
-            if (!$call_args) {
+            if ($call_args === []) {
                 return Type::getNever();
             }
 
-            // without a callback, it returns the elements of the arrays
-            $array_nodes = [];
-            foreach ($call_args as $call_arg) {
-                $array_nodes += $statements_source->node_data->getType($call_arg->value)?->parent_nodes ?? [];
-            }
-
-            $call_arg_types = [];
-
-            foreach ($call_args as $call_arg) {
-                $call_arg_type = $statements_source->node_data->getType($call_arg->value);
-
-                if (!$call_arg_type || $call_arg->unpack) {
-                    return Type::getArray();
-                }
-
-                $call_arg_types []= $call_arg_type;
-            }
-
-            // a single array comes back as it is
-            if (count($call_arg_types) === 1) {
-                return $call_arg_types[0]->isArray() ? $call_arg_types[0] : Type::getArray();
-            }
-
-            $array_arg_types = [];
-
-            foreach ($call_arg_types as $call_arg_type) {
-                // the n-th element of an array is known only when the keys before it are all set
-                if ($call_arg_type->isSingleAtomic()
-                    && ($call_arg_atomic = $call_arg_type->getSingleAtomic()) instanceof TKeyedArray
-                    && $call_arg_atomic->fallback_params === null
-                    && ($call_arg_atomic->is_list || !array_filter(
-                        $call_arg_atomic->properties,
-                        static fn(Union $property): bool => $property->possibly_undefined,
-                    ))
-                ) {
-                    $array_arg_types []= array_values($call_arg_atomic->properties);
-                } elseif ($call_arg_type->isSingleAtomic()
-                    && ($call_arg_atomic = $call_arg_type->getSingleAtomic()) instanceof TArray
-                    && $call_arg_atomic->isEmptyArray()
-                ) {
-                    $array_arg_types []= [];
-                } else {
-                    return self::getZippedListType($call_arg_types, $statements_source->getCodebase())
-                        ->addParentNodes($array_nodes);
-                }
-            }
-
-            $null = Type::getNull();
-            $zipped_types = [];
-
-            // an element is null where its array is shorter, and the row is there if one of its arrays reaches it
-            $row_count = max(array_map(count(...), $array_arg_types));
-
-            for ($i = 0; $i < $row_count; $i++) {
-                $row_possibly_undefined = true;
-                $columns = [];
-
-                foreach ($array_arg_types as $array_arg_type) {
-                    $column = $array_arg_type[$i] ?? null;
-
-                    if ($column === null) {
-                        $columns []= $null;
-                    } elseif ($column->possibly_undefined) {
-                        $columns []= Type::combineUnionTypes($column->setPossiblyUndefined(false), $null);
-                    } else {
-                        $columns []= $column;
-                        $row_possibly_undefined = false;
-                    }
-                }
-
-                $zipped_types []= (new Union([TKeyedArray::make($columns, null, null, true)]))
-                    ->setPossiblyUndefined($row_possibly_undefined);
-            }
-
-            if (!$zipped_types) {
-                return Type::getEmptyArray();
-            }
-
-            return (new Union([TKeyedArray::make($zipped_types, null, null, true)]))->addParentNodes($array_nodes);
+            return self::getZippedType($statements_source, $event->getStmt(), $call_args);
         }
 
         $array_arg = $call_args[1] ?? null;
@@ -194,18 +208,33 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             return Type::getArray();
         }
 
-        [$array_arg_atomic_type, $array_arg_type, $call_arg_count, $generic_key_type] = self::getArrayArgType(
+        $first_array_type = $statements_source->node_data->getType($array_arg->value);
+
+        // the callback is not called without elements
+        if ($first_array_type !== null && array_all(
+            array_slice($call_args, 1),
+            static fn(PhpParser\Node\Arg $arg): bool => !$arg->unpack
+                && self::isKnownEmptyArray($statements_source->node_data->getType($arg->value)),
+        )) {
+            // the result for a single array is appended to at the same key as the array
+            return count($call_args) === 2
+                ? new Union([$first_array_type->getSingleAtomic()])
+                : Type::getEmptyArray();
+        }
+
+        [$array_arg_atomic_type, $array_arg_type, $kept_key_type] = self::getArrayArgType(
             $statements_source,
             $array_arg,
             $call_args,
         );
         $mapping_return_type = null;
-        $element_nodes = [];
 
         if ($function_call_arg && $function_call_type) {
             // an invokable object maps through its __invoke, unless the arguments are yet to bind its return type
             if ($function_call_type->isSingleAtomic()
-                && ($callback = $function_call_type->getSingleAtomic()) instanceof TNamedObject
+                && (($callback = $function_call_type->getSingleAtomic()) instanceof TNamedObject
+                    || $callback instanceof TCallableObject
+                    || $callback instanceof TObjectWithProperties)
                 && !$callback instanceof TClosure
                 && ($invoke = CallableTypeComparator::getCallableFromAtomic(
                     $statements_source->getCodebase(),
@@ -224,25 +253,50 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $closure_atomic_type = reset($closure_types);
                 assert($closure_atomic_type !== false);
 
-                $closure_return_type = $closure_atomic_type->return_type ?: Type::getMixed();
+                // a type computed from the templates of a function (`list<key-of<T>>`) is not known without the
+                // elements, so its closure `f(...)` maps like its name `'f'`: by a call with them
+                $computed_from_templates_id = null;
 
-                if ($closure_return_type->isVoid()) {
-                    $closure_return_type = Type::getNull();
+                if ($closure_atomic_type instanceof TClosure
+                    && $closure_atomic_type->callable_id !== null
+                    && !str_contains($closure_atomic_type->callable_id, '::')
+                    && $closure_atomic_type->return_type
+                    && (new ContainsTemplateExpressionVisitor())->isIn($closure_atomic_type->return_type)
+                    && $statements_source->getCodebase()->functions->functionExists(
+                        $statements_source,
+                        $closure_atomic_type->callable_id,
+                    )
+                ) {
+                    $computed_from_templates_id = $statements_source->getCodebase()->functions
+                        ->getStorage($statements_source, $closure_atomic_type->callable_id)
+                        ->cased_name ?? $closure_atomic_type->callable_id;
                 }
+
+                $closure_atomic_type = CallableTemplates::atBounds(
+                    $statements_source->getCodebase(),
+                    $closure_atomic_type,
+                );
+                $closure_return_type = $computed_from_templates_id !== null
+                    ? self::getReturnTypeFromMappingIds(
+                        $statements_source,
+                        [$computed_from_templates_id],
+                        $context,
+                        $function_call_arg,
+                        array_slice($call_args, 1),
+                    )
+                    : ($closure_atomic_type->return_type ?: Type::getMixed());
 
                 $mapping_return_type = $closure_return_type->addParentNodes(
                     self::getCallableReturnNodes($statements_source, $event, $function_call_type),
                 );
-            } elseif ($function_call_arg->value instanceof PhpParser\Node\Scalar\String_
-                || $function_call_arg->value instanceof PhpParser\Node\Expr\Array_
-                || $function_call_arg->value instanceof PhpParser\Node\Expr\BinaryOp\Concat
-            ) {
-                $mapping_function_ids = CallAnalyzer::getFunctionIdsFromCallableArg(
+            } else {
+                $mapping_function_ids = CallAnalyzer::getFunctionIdsFromCallable(
                     $statements_source,
                     $function_call_arg->value,
+                    $function_call_type,
                 );
 
-                if ($mapping_function_ids) {
+                if ($mapping_function_ids !== []) {
                     $mapping_return_type = self::getReturnTypeFromMappingIds(
                         $statements_source,
                         $mapping_function_ids,
@@ -250,83 +304,161 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                         $function_call_arg,
                         array_slice($call_args, 1),
                     );
+                } else {
+                    $return_nodes = self::getCallableReturnNodes($statements_source, $event, $function_call_type);
+
+                    if ($return_nodes !== []) {
+                        $mapping_return_type = Type::getMixed()->addParentNodes($return_nodes);
+                    }
                 }
 
                 if ($function_call_arg->value instanceof PhpParser\Node\Expr\Array_
                     && isset($function_call_arg->value->items[0])
                     && isset($function_call_arg->value->items[1])
                     && $function_call_arg->value->items[1]->value instanceof PhpParser\Node\Scalar\String_
+                    && $function_call_arg->value->items[1]->value->value !== ''
                     && $function_call_arg->value->items[0]->value instanceof PhpParser\Node\Expr\Variable
                     && ($variable_type
                         = $statements_source->node_data->getType($function_call_arg->value->items[0]->value))
                 ) {
-                    $fake_method_call = null;
-
                     foreach ($variable_type->getAtomicTypes() as $variable_atomic_type) {
                         if ($variable_atomic_type instanceof TTemplateParam
                             || $variable_atomic_type instanceof TTemplateParamClass
                         ) {
-                            $fake_method_call = new VirtualStaticCall(
-                                $function_call_arg->value->items[0]->value,
-                                $function_call_arg->value->items[1]->value->value,
-                                [],
-                            );
-                        }
-                    }
+                            $mapping_return_type = self::executeFakeCall(
+                                $statements_source,
+                                new VirtualStaticCall(
+                                    $function_call_arg->value->items[0]->value,
+                                    $function_call_arg->value->items[1]->value->value,
+                                    [],
+                                ),
+                                $context,
+                            ) ?? $mapping_return_type;
 
-                    if ($fake_method_call) {
-                        $fake_method_return_type = self::executeFakeCall(
-                            $statements_source,
-                            $fake_method_call,
-                            $context,
-                        );
-
-                        if ($fake_method_return_type) {
-                            $mapping_return_type = $fake_method_return_type;
+                            break;
                         }
                     }
                 }
-            } else {
-                $element_nodes = self::getCallableReturnNodes($statements_source, $event, $function_call_type);
             }
         }
 
-        if ($mapping_return_type) {
-            return self::getMappedArrayType(
+        // no taint is followed through an unknown callback, not even those of the keys
+        $key_nodes = $mapping_return_type === null
+            ? []
+            : self::getKeyNodes($statements_source, $event, $array_arg_type->key ?? null);
+        $mapping_return_type ??= Type::getMixed();
+
+        if ($mapping_return_type->isVoid()) {
+            $mapping_return_type = Type::getNull()->addParentNodes($mapping_return_type->parent_nodes);
+        }
+
+        return ($kept_key_type === null
+            ? self::getMappedListType($statements_source, $call_args, $mapping_return_type)
+            : self::getMappedArrayType(
                 $array_arg_atomic_type,
-                $call_arg_count,
-                $generic_key_type,
+                $kept_key_type,
                 $mapping_return_type,
-            )->addParentNodes(self::getElementNodes($statements_source, $event, $mapping_return_type))
-                ->addParentNodes(self::getKeyNodes($statements_source, $event, $array_arg_type->key ?? null));
-        }
-
-        $mapped_array_type = $call_arg_count === 2 && !($array_arg_type->is_list ?? false)
-            ? new Union([
-                new TArray([
-                    $generic_key_type,
-                    Type::getMixed(),
-                ]),
-            ])
-            : Type::getList();
-
-        if ($element_nodes === []) {
-            return $mapped_array_type;
-        }
-
-        return $mapped_array_type
-            ->addParentNodes(
-                self::getElementNodes($statements_source, $event, Type::getMixed()->addParentNodes($element_nodes)),
-            )
-            ->addParentNodes(self::getKeyNodes($statements_source, $event, $array_arg_type->key ?? null));
+                $statements_source->codebase,
+            ))
+            ->addParentNodes(self::getElementNodes($statements_source, $event, $mapping_return_type))
+            ->addParentNodes($key_nodes);
     }
 
     /**
-     * The type of the first array the call is given, the number of arguments that tells whether array_map() keeps its
-     * keys (2, the callback and one array), and the type of the keys of the array it returns
+     * Without a callback, array_map() returns the elements of the arrays, side by side
+     *
+     * @param non-empty-list<PhpParser\Node\Arg> $call_args
+     */
+    private static function getZippedType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        array $call_args,
+    ): Union {
+        $array_nodes = [];
+        $call_arg_types = [];
+
+        foreach ($call_args as $call_arg) {
+            $call_arg_type = $statements_analyzer->node_data->getType($call_arg->value);
+
+            if (!$call_arg_type || $call_arg->unpack) {
+                return Type::getArray()->addParentNodes(
+                    RekeyedArrayTaints::getZippedNodes($statements_analyzer, $stmt, $call_args),
+                );
+            }
+
+            $array_nodes += $call_arg_type->parent_nodes;
+            $call_arg_types []= $call_arg_type;
+        }
+
+        // a single array comes back as it is
+        if (count($call_arg_types) === 1) {
+            return $call_arg_types[0]->isArray() ? $call_arg_types[0] : Type::getArray();
+        }
+
+        $array_arg_types = [];
+
+        foreach ($call_arg_types as $call_arg_type) {
+            // the n-th element of an array is known only when the keys before it are all set
+            if ($call_arg_type->isSingleAtomic()
+                && ($call_arg_atomic = $call_arg_type->getSingleAtomic()) instanceof TKeyedArray
+                && $call_arg_atomic->fallback_params === null
+                && ($call_arg_atomic->is_list || $call_arg_atomic->allShapeKeysAlwaysDefined())
+            ) {
+                // a shape that is not a list doesn't fix the order of its keys
+                $array_arg_types []= $call_arg_atomic->is_list
+                    ? array_values($call_arg_atomic->properties)
+                    : array_fill(0, count($call_arg_atomic->properties), $call_arg_atomic->getGenericValueType());
+            } elseif ($call_arg_type->isSingleAtomic()
+                && ($call_arg_atomic = $call_arg_type->getSingleAtomic()) instanceof TArray
+                && $call_arg_atomic->isEmptyArray()
+            ) {
+                $array_arg_types []= [];
+            } else {
+                return self::getZippedListType($call_arg_types, $statements_analyzer->getCodebase())
+                    ->addParentNodes($array_nodes);
+            }
+        }
+
+        $null = Type::getNull();
+        $zipped_types = [];
+
+        // an element is null where its array is shorter, and the row is there if one of its arrays reaches it
+        $row_count = max(array_map(count(...), $array_arg_types));
+
+        for ($i = 0; $i < $row_count; $i++) {
+            $row_possibly_undefined = true;
+            $columns = [];
+
+            foreach ($array_arg_types as $array_arg_type) {
+                $column = $array_arg_type[$i] ?? null;
+
+                if ($column === null) {
+                    $columns []= $null;
+                } elseif ($column->possibly_undefined) {
+                    $columns []= Type::combineUnionTypes($column->setPossiblyUndefined(false), $null);
+                } else {
+                    $columns []= $column;
+                    $row_possibly_undefined = false;
+                }
+            }
+
+            $zipped_types []= (new Union([TKeyedArray::make($columns, null, null, true)]))
+                ->setPossiblyUndefined($row_possibly_undefined);
+        }
+
+        if ($zipped_types === []) {
+            return Type::getEmptyArray();
+        }
+
+        return (new Union([TKeyedArray::make($zipped_types, null, null, true)]))->addParentNodes($array_nodes);
+    }
+
+    /**
+     * The type of the first array the call is given, and the type of the keys of the array it returns if array_map()
+     * keeps them, as it does given one array: null if it returns a list
      *
      * @param list<PhpParser\Node\Arg> $call_args
-     * @return array{Atomic|null, ArrayType|null, int, Union}
+     * @return array{Atomic|null, ArrayType|null, Union|null}
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getArrayArgType(
@@ -340,25 +472,12 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
         if ($array_arg_union_type = $statements_analyzer->node_data->getType($array_arg->value)) {
             // a template stands for its bound, which may overlap an atomic of the union (`array<string, int>|T`)
-            $expanded_arg_type = null;
+            $unpacked_type = ArrayAnalyzer::getUnpackedType($statements_analyzer->codebase, $array_arg_union_type);
+            $arg_types = $unpacked_type->getAtomicTypes();
 
-            foreach ($array_arg_union_type->getAtomicTypes() as $arg_atomic_type) {
-                $arg_type_part = $arg_atomic_type instanceof TTemplateParam
-                    ? $arg_atomic_type->as
-                    : new Union([$arg_atomic_type]);
-
-                $expanded_arg_type = $expanded_arg_type === null
-                    ? $arg_type_part
-                    : Type::combineUnionTypes($expanded_arg_type, $arg_type_part, $statements_analyzer->getCodebase());
-            }
-
-            $arg_types = $expanded_arg_type->getAtomicTypes();
-
-            if (isset($arg_types['array'])) {
-                $array_arg_atomic_type = $arg_types['array'];
-
-                $array_arg_type = ArrayType::infer($array_arg_atomic_type);
-            }
+            // a mixed, an iterable or a callable next to the array may be any array (`$mixed ?? ["a" => 1]`)
+            $array_arg_atomic_type = ArrayType::getOnlyArray($unpacked_type);
+            $array_arg_type = $array_arg_atomic_type !== null ? ArrayType::infer($array_arg_atomic_type) : null;
         }
 
         $call_arg_count = count($call_args);
@@ -369,8 +488,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             return [
                 $array_arg_atomic_type,
                 $array_arg_type,
-                $call_arg_count,
-                $call_arg_count === 2 ? $array_arg_type->key ?? Type::getArrayKey() : Type::getInt(),
+                $call_arg_count === 2 ? $array_arg_type->key ?? Type::getArrayKey() : null,
             ];
         }
 
@@ -384,13 +502,12 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         }
 
         if ($array_arg_type?->is_list) {
-            return [$array_arg_atomic_type, $array_arg_type, 3, Type::getInt()];
+            return [$array_arg_atomic_type, $array_arg_type, null];
         }
 
         return [
             null,
             $array_arg_type,
-            2,
             Type::combineUnionTypes($array_arg_type->key ?? Type::getArrayKey(), Type::getInt()),
         ];
     }
@@ -421,9 +538,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                     }
 
                     $value_type = Type::combineUnionTypes($array->value, $value_type, $codebase);
-                    $array_non_empty = $array_non_empty
-                        && ($part instanceof TNonEmptyArray
-                            || ($part instanceof TKeyedArray && $part->isNonEmpty()));
+                    $array_non_empty = $array_non_empty && ArrayType::isNonEmpty($part);
                 }
             }
 
@@ -517,7 +632,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             }
 
             // the issues of the call are those of the closure and of its type
-            IssueBuffer::startRecording();
+            $edits_before = IssueBuffer::startDiscardedRecording();
             $return_nodes += self::getReturnTypeFromMappingIds(
                 $statements_analyzer,
                 [$builtin_id],
@@ -525,8 +640,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $call_args[0],
                 array_slice($call_args, 1),
             )->parent_nodes;
-            IssueBuffer::clearRecordingLevel();
-            IssueBuffer::stopRecording();
+            IssueBuffer::stopDiscardedRecording($edits_before);
         }
 
         if ($callables === []) {
@@ -547,7 +661,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             $statements_analyzer,
             $graph,
             'array_map',
-            new Union($callables),
+            (new Union($callables))->setParentNodes($callable_type->parent_nodes),
             $elements_node,
             $location,
         );
@@ -577,10 +691,9 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             return [];
         }
 
-        $location = new CodeLocation($statements_analyzer, $event->getStmt());
-        $fetched_keys_node = DataFlowNode::getForAssignment('array_map keys', $location);
-        $array_node = DataFlowNode::getForAssignment('array_map unpacked array', $location);
-        $has_keys = false;
+        $location = null;
+        $fetched_keys_node = null;
+        $array_node = null;
 
         foreach ($array_args as $array_arg) {
             $array_type = $statements_analyzer->node_data->getType($array_arg->value);
@@ -588,11 +701,13 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 continue;
             }
 
-            $has_keys = true;
+            $location ??= new CodeLocation($statements_analyzer, $event->getStmt());
+            $fetched_keys_node ??= DataFlowNode::getForAssignment('array_map keys', $location);
             $graph->addNode($fetched_keys_node);
 
             if ($array_arg->unpack) {
                 // the arrays are the elements of the unpacked one, whose keys name parameters
+                $array_node ??= DataFlowNode::getForAssignment('array_map unpacked array', $location);
                 $graph->addNode($array_node);
 
                 foreach ($array_type->parent_nodes as $parent_node) {
@@ -607,14 +722,14 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             // what the keys cannot hold, given their type
             $removed_taints = $key_type === null || $array_type->containsFromTypeVariable()
                 ? 0
-                : $key_type->getTaintsToRemove($statements_analyzer->getCodebase()->getInputTaints());
+                : $key_type->getTaintsToRemove($statements_analyzer->codebase->getInputTaints());
 
             foreach ($array_type->parent_nodes as $parent_node) {
                 $graph->addPath($parent_node, $fetched_keys_node, 'arraykey-fetch', 0, $removed_taints);
             }
         }
 
-        if (!$has_keys) {
+        if ($location === null || $fetched_keys_node === null) {
             return [];
         }
 
@@ -663,6 +778,12 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             return null;
         }
 
+        $array_type = $statements_analyzer->node_data->getType($array);
+
+        if ($array_type === null || !ArrayAssignmentAnalyzer::hasElementsOfItsOwn($array_type)) {
+            return null;
+        }
+
         // the variables of a call of the closure are its own, unless static or global, and so are the values it
         // captured, unless they are objects (or may hold some), which every call sees, as `$this` and $GLOBALS
         if ((new NodeFinder())->findFirst(
@@ -678,15 +799,9 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         foreach (self::getCapturedVarIds($callback) as $var_id) {
             $captured_type = $context->vars_in_scope[$var_id] ?? null;
 
-            if ($captured_type !== null && !self::isPlainValue($captured_type)) {
+            if ($captured_type !== null && !$captured_type->holdsNoObject()) {
                 return null;
             }
-        }
-
-        $array_type = $statements_analyzer->node_data->getType($array);
-
-        if ($array_type === null || !ArrayAssignmentAnalyzer::hasElementsOfItsOwn($array_type)) {
-            return null;
         }
 
         $source = $statements_analyzer->getSource();
@@ -695,8 +810,8 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             : null;
 
         return implode(':', [
-            $function_location?->raw_file_start ?? $callback->getStartFilePos(),
-            $function_location?->raw_file_end ?? $array->getEndFilePos(),
+            $function_location->raw_file_start ?? $callback->getStartFilePos(),
+            $function_location->raw_file_end ?? $array->getEndFilePos(),
             $callback->getStartFilePos(),
             $array->getEndFilePos(),
             // no variable of the body of a loop: one of a call of the closure isn't seen by the next one
@@ -709,7 +824,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
      * The variables of the enclosing scope closure $callback captures: those it uses, and for an arrow function
      * those of its body that aren't its parameters (the others aren't in the enclosing scope)
      *
-     * @return list<string>
+     * @return array<string, string>
      */
     private static function getCapturedVarIds(
         PhpParser\Node\Expr\Closure|PhpParser\Node\Expr\ArrowFunction $callback,
@@ -719,7 +834,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
             foreach ($callback->uses as $use) {
                 if (is_string($use->var->name)) {
-                    $var_ids[] = '$' . $use->var->name;
+                    $var_ids[$use->var->name] = '$' . $use->var->name;
                 }
             }
 
@@ -738,7 +853,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
         foreach ((new NodeFinder())->findInstanceOf($callback->expr, PhpParser\Node\Expr\Variable::class) as $var) {
             if (is_string($var->name) && !isset($param_ids['$' . $var->name])) {
-                $var_ids[] = '$' . $var->name;
+                $var_ids[$var->name] = '$' . $var->name;
             }
         }
 
@@ -746,96 +861,51 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
     }
 
     /**
-     * Whether a value of type $type is plainly a value, which a closure can't keep anything in for another call of
-     * it: scalars, and arrays of them
-     *
-     * @psalm-pure
-     */
-    private static function isPlainValue(Union $type): bool
-    {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof Scalar || $atomic_type instanceof TNull) {
-                continue;
-            }
-
-            if ($atomic_type instanceof TArray) {
-                if (!self::isPlainValue($atomic_type->type_params[1])) {
-                    return false;
-                }
-
-                continue;
-            }
-
-            if ($atomic_type instanceof TKeyedArray) {
-                foreach ($atomic_type->properties as $property_type) {
-                    if (!self::isPlainValue($property_type)) {
-                        return false;
-                    }
-                }
-
-                if ($atomic_type->fallback_params !== null && !self::isPlainValue($atomic_type->fallback_params[1])) {
-                    return false;
-                }
-
-                continue;
-            }
-
-            return false;
-        }
-
-        return true;
-    }
-
-    /**
      * @param array<string, array<array<int, Assertion>>>|null $assertions
      */
     private static function executeFakeCall(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr $fake_call,
+        VirtualFuncCall|VirtualMethodCall|VirtualStaticCall $fake_call,
         Context $context,
         ?array &$assertions = null,
     ): ?Union {
-        $old_data_provider = $statements_analyzer->node_data;
-
-        $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
-        $suppressed_issues = $statements_analyzer->getSuppressedIssues();
-
-        if (!isset($suppressed_issues['PossiblyInvalidMethodCall'])) {
-            $statements_analyzer->addSuppressedIssues(['PossiblyInvalidMethodCall']);
-        }
-
-        if (!isset($suppressed_issues['MixedArrayOffset'])) {
-            $statements_analyzer->addSuppressedIssues(['MixedArrayOffset']);
-        }
+        $suppressed_issues = array_diff(
+            ['PossiblyInvalidMethodCall', 'MixedArrayOffset'],
+            $statements_analyzer->getSuppressedIssues(),
+        );
+        $statements_analyzer->addSuppressedIssues($suppressed_issues);
 
         $was_inside_call = $context->inside_call;
 
         $context->inside_call = true;
 
-        if ($fake_call instanceof PhpParser\Node\Expr\StaticCall) {
+        // the user's code was counted already
+        $codebase = $statements_analyzer->codebase;
+        $analyzer = $codebase->analyzer;
+        $file_path = $statements_analyzer->getFilePath();
+        $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
+        if ($fake_call instanceof VirtualStaticCall) {
             StaticCallAnalyzer::analyze(
                 $statements_analyzer,
                 $fake_call,
                 $context,
             );
-        } elseif ($fake_call instanceof PhpParser\Node\Expr\MethodCall) {
+        } elseif ($fake_call instanceof VirtualMethodCall) {
             MethodCallAnalyzer::analyze(
                 $statements_analyzer,
                 $fake_call,
                 $context,
             );
-        } elseif ($fake_call instanceof PhpParser\Node\Expr\FuncCall) {
+        } else {
             FunctionCallAnalyzer::analyze(
                 $statements_analyzer,
                 $fake_call,
                 $context,
             );
-        } else {
-            throw new UnexpectedValueException('UnrecognizedCall');
         }
 
-        $codebase = $statements_analyzer->getCodebase();
+        $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
 
         if ($assertions !== null) {
             $anded_assertions = AssertionFinder::scrapeAssertions(
@@ -850,85 +920,90 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
         $context->inside_call = $was_inside_call;
 
-        if (!isset($suppressed_issues['PossiblyInvalidMethodCall'])) {
-            $statements_analyzer->removeSuppressedIssues(['PossiblyInvalidMethodCall']);
-        }
+        $statements_analyzer->removeSuppressedIssues($suppressed_issues);
 
-        if (!isset($suppressed_issues['MixedArrayOffset'])) {
-            $statements_analyzer->removeSuppressedIssues(['MixedArrayOffset']);
-        }
-
-        $return_type = $statements_analyzer->node_data->getType($fake_call) ?? null;
-
-        $statements_analyzer->node_data = $old_data_provider;
-
-        return $return_type;
+        return $statements_analyzer->node_data->getType($fake_call);
     }
 
     /**
-     * @psalm-capabilities read-props
+     * Given several arrays, array_map() returns a list as long as the longest one
+     *
+     * @param list<PhpParser\Node\Arg> $call_args
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getMappedListType(
+        StatementsAnalyzer $statements_analyzer,
+        array $call_args,
+        Union $mapping_return_type,
+    ): Union {
+        foreach (array_slice($call_args, 1) as $array_arg) {
+            $array_type = $array_arg->unpack ? null : $statements_analyzer->node_data->getType($array_arg->value);
+
+            if ($array_type !== null
+                && ($array = ArrayType::getOnlyArray(
+                    ArrayAnalyzer::getUnpackedType($statements_analyzer->codebase, $array_type),
+                )) !== null
+                && ArrayType::isNonEmpty($array)
+            ) {
+                return Type::getNonEmptyList($mapping_return_type);
+            }
+        }
+
+        return Type::getList($mapping_return_type);
+    }
+
+    /**
+     * Given one array, array_map() returns one with its keys
+     *
+     * @psalm-capabilities read-props|write-this-props
      */
     private static function getMappedArrayType(
         ?Atomic $array_arg_atomic_type,
-        int $call_arg_count,
-        Union $generic_key_type,
+        Union $key_type,
         Union $mapping_return_type,
+        Codebase $codebase,
     ): Union {
-        if ($array_arg_atomic_type instanceof TKeyedArray && $call_arg_count === 2) {
-            $atomic_type = TKeyedArray::make(
-                array_map(
-                    static fn(Union $in): Union => $mapping_return_type->setPossiblyUndefined(
-                        $in->possibly_undefined,
-                    ),
-                    $array_arg_atomic_type->properties,
-                ),
-                null,
-                $array_arg_atomic_type->fallback_params === null
-                    ? null
-                    : [$array_arg_atomic_type->fallback_params[0], $mapping_return_type],
-                $array_arg_atomic_type->is_list,
-            );
+        if ($array_arg_atomic_type instanceof TKeyedArray) {
+            // each shape keeps its own keys, and the empty array stays empty
+            return TypeCombiner::combine(array_map(
+                static function (TKeyedArray|TArray $shape) use ($mapping_return_type): Atomic {
+                    if ($shape instanceof TArray) {
+                        return $shape;
+                    }
 
-            return new Union([$atomic_type]);
-        }
+                    $mapped = TKeyedArray::make(
+                        array_map(
+                            static fn(Union $in): Union => $mapping_return_type->setPossiblyUndefined(
+                                $in->possibly_undefined,
+                            ),
+                            $shape->properties,
+                        ),
+                        null,
+                        $shape->fallback_params === null
+                            ? null
+                            : [$shape->fallback_params[0], $mapping_return_type],
+                        $shape->is_list,
+                    );
 
-        if (($array_arg_atomic_type instanceof TKeyedArray && $array_arg_atomic_type->is_list)
-            || $call_arg_count !== 2
-        ) {
-            if ($array_arg_atomic_type instanceof TKeyedArray && $array_arg_atomic_type->isNonEmpty()) {
-                return Type::getNonEmptyList(
-                    $mapping_return_type,
-                );
-            }
-
-            return Type::getList(
-                $mapping_return_type,
-            );
-        }
-
-        if ($array_arg_atomic_type instanceof TNonEmptyArray) {
-            return new Union([
-                new TNonEmptyArray([
-                    $generic_key_type,
-                    $mapping_return_type,
-                ]),
-            ]);
+                    return $mapped instanceof TKeyedArray && $shape->isNonEmpty() ? $mapped->setNonEmpty() : $mapped;
+                },
+                $array_arg_atomic_type->getDisjointMembers(),
+            ), $codebase);
         }
 
         return new Union([
-            new TArray([
-                $generic_key_type,
-                $mapping_return_type,
-            ]),
+            $array_arg_atomic_type instanceof TNonEmptyArray
+                ? new TNonEmptyArray([$key_type, $mapping_return_type])
+                : new TArray([$key_type, $mapping_return_type]),
         ]);
     }
 
     /**
      * @param non-empty-array<int, string> $mapping_function_ids
      * @param list<PhpParser\Node\Arg> $array_args
-     * @param int|null $fake_var_discriminator Set the fake variable id to a known value with the discriminator
-     *                                         as a substring, and don't clear it from the context.
-     * @param array<string, array<array<int, Assertion>>>|null $assertions
+     * @param list<array<string, array<array<int, Assertion>>>>|null $assertions Filled with what holds when each
+     *                                                                           function returns true, of variables
+     *                                                                           the caller removes with cleanContext().
      */
     public static function getReturnTypeFromMappingIds(
         StatementsAnalyzer $statements_source,
@@ -937,165 +1012,354 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         PhpParser\Node\Arg $function_call_arg,
         array $array_args,
         ?array &$assertions = null,
-        ?int $fake_var_discriminator = null,
     ): Union {
         $mapping_return_type = null;
 
-        $codebase = $statements_source->getCodebase();
+        // Derived from the call's position, so that the names of the synthetic variables (and the ids of the taint
+        // graph nodes built from them) are the same across runs and threads.
+        $fake_var_discriminator = $function_call_arg->getStartFilePos();
 
-        $clean_context = false;
+        // an argument that may be something other than an array is stood in for by a variable holding its arrays
+        $array_vars = [];
+        $original_array_args = $array_args;
 
-        foreach ($mapping_function_ids as $mapping_function_id) {
-            $mapping_function_id_parts = explode('&', $mapping_function_id);
+        foreach ($array_args as $i => $array_arg) {
+            $array_type = $array_arg->unpack ? null : $statements_source->node_data->getType($array_arg->value);
+            $arrays = $array_type ? self::getArrays($statements_source, $array_type) : null;
 
-            // the methods of an intersection (`$Foo::m&Bar::m`) are all called on the same object
-            if ($mapping_function_id[0] === '$') {
-                $mapping_function_id_parts = array_map(
-                    static fn(string $part): string => $part[0] === '$' ? $part : '$' . $part,
-                    $mapping_function_id_parts,
+            if ($arrays === $array_type) {
+                continue;
+            }
+
+            // the callback is not called on a value that is never an array
+            if ($arrays === null) {
+                return Type::getMixed();
+            }
+
+            $array_var_discriminator = $array_arg->value->getStartFilePos();
+            $array_var_name = "__fake_{$array_var_discriminator}_array_var__";
+            $array_vars['$' . $array_var_name] = $arrays;
+            self::recordArray($statements_source->getFilePath(), $array_var_discriminator, $array_arg->value);
+
+            $array_var = new VirtualVariable($array_var_name, $array_arg->value->getAttributes());
+            // createFakeCall() pads an empty array with null
+            $statements_source->node_data->setType($array_var, $arrays);
+            $array_args[$i] = new VirtualArg($array_var, false, false, $array_arg->getAttributes());
+        }
+
+        // the callback is not called without elements
+        if (array_all(
+            $array_args,
+            static fn(PhpParser\Node\Arg $arg): bool => !$arg->unpack
+                && self::isKnownEmptyArray($statements_source->node_data->getType($arg->value)),
+        )) {
+            return Type::getNever();
+        }
+
+        $context->vars_in_scope += $array_vars;
+
+        // PHP evaluates the arrays once, and they are analysed already
+        $evaluated_arrays = [];
+
+        foreach ($array_args as $array_arg) {
+            // the call may have narrowed the type of a variable
+            if (!self::isReadOfVariable($array_arg->value)) {
+                $evaluated_arrays[] = $array_arg->value;
+            }
+        }
+
+        $statements_source->node_data->markEvaluated($evaluated_arrays);
+
+        try {
+            foreach ($mapping_function_ids as $mapping_function_id) {
+                $mapping_function_id_parts = explode('&', $mapping_function_id);
+
+                // the methods of an intersection (`$Foo::m&Bar::m`) are all called on the same object
+                if (str_starts_with($mapping_function_id, '$')) {
+                    $mapping_function_id_parts = array_map(
+                        static fn(string $part): string => str_starts_with($part, '$') ? $part : '$' . $part,
+                        $mapping_function_id_parts,
+                    );
+                }
+
+                // what a function asserts on its argument doesn't hold when another one is called instead
+                self::cleanContext($context, $fake_var_discriminator, 'offset_var__');
+
+                $function_assertions = $assertions === null ? null : [];
+
+                foreach ($mapping_function_id_parts as $mapping_function_id_part) {
+                    $call = self::createFakeCall(
+                        $statements_source,
+                        $context,
+                        $mapping_function_id_part,
+                        $function_call_arg,
+                        $array_args,
+                        $fake_var_discriminator,
+                    );
+
+                    $function_id_return_type = self::executeFakeCall(
+                        $statements_source,
+                        $call,
+                        $context,
+                        $function_assertions,
+                    ) ?? Type::getMixed();
+                }
+
+                if ($assertions === null) {
+                    self::cleanContext($context, $fake_var_discriminator);
+                } else {
+                    $assertions[] = $function_assertions ?? [];
+                }
+
+                $mapping_return_type = Type::combineUnionTypes(
+                    $function_id_return_type,
+                    $mapping_return_type,
+                    $statements_source->codebase,
                 );
             }
+        } finally {
+            $statements_source->node_data->unmarkEvaluated($evaluated_arrays);
 
-            if ($fake_var_discriminator === null) {
-                // Derive the discriminator deterministically from the call's position instead of mt_rand(),
-                // so the synthetic variable names (and therefore the taint-graph node ids built from them)
-                // are identical across runs and threads. A random value here made the taint graph — and thus
-                // the set of reported taint issues — non-deterministic, especially once analysis is reused
-                // from cache or split across worker processes.
-                $fake_var_discriminator = $function_call_arg->getStartFilePos();
-                $clean_context = true;
+            foreach ($array_vars as $array_var_id => $_) {
+                unset($context->vars_in_scope[$array_var_id]);
             }
+        }
 
-            foreach ($mapping_function_id_parts as $mapping_function_id_part) {
-                $fake_args = [];
-
-                foreach ($array_args as $array_arg) {
-                    $fake_args[] = new VirtualArg(
-                        new VirtualArrayDimFetch(
-                            $array_arg->value,
-                            new VirtualVariable(
-                                "__fake_{$fake_var_discriminator}_offset_var__",
-                                $array_arg->value->getAttributes(),
-                            ),
-                            $array_arg->value->getAttributes(),
-                        ),
-                        false,
-                        false,
-                        $array_arg->getAttributes(),
+        // The synthetic padding variables share the original arguments' source locations.
+        $codebase = $statements_source->codebase;
+        if ($codebase->store_node_types && !$context->collect_initializations) {
+            foreach ($original_array_args as $i => $array_arg) {
+                $array_type = $statements_source->node_data->getType($array_arg->value);
+                if ($array_type !== null
+                    && !$array_arg->unpack
+                    && self::isKnownEmptyArray($statements_source->node_data->getType($array_args[$i]->value))
+                ) {
+                    $codebase->analyzer->addNodeType(
+                        $statements_source->getFilePath(),
+                        $array_arg->value,
+                        $array_type->getId(),
                     );
                 }
-
-                if (str_contains($mapping_function_id_part, '::')) {
-                    $is_instance = false;
-
-                    if ($mapping_function_id_part[0] === '$') {
-                        $mapping_function_id_part = substr($mapping_function_id_part, 1);
-                        $is_instance = true;
-                    }
-
-                    $method_id_parts = explode('::', $mapping_function_id_part);
-                    [$callable_fq_class_name, $callable_method_name] = $method_id_parts;
-
-                    if ($is_instance) {
-                        $fake_method_call = new VirtualMethodCall(
-                            new VirtualVariable(
-                                "__fake_{$fake_var_discriminator}_method_call_var__",
-                                $function_call_arg->getAttributes(),
-                            ),
-                            new VirtualIdentifier(
-                                $callable_method_name,
-                                $function_call_arg->getAttributes(),
-                            ),
-                            $fake_args,
-                            $function_call_arg->getAttributes(),
-                        );
-
-                        $lhs_instance_type = null;
-
-                        $callable_type = $statements_source->node_data->getType($function_call_arg->value);
-
-                        if ($callable_type) {
-                            foreach ($callable_type->getAtomicTypes() as $atomic_type) {
-                                if ($atomic_type instanceof TKeyedArray
-                                    && count($atomic_type->properties) === 2
-                                    && isset($atomic_type->properties[0])
-                                ) {
-                                    $lhs_instance_type = $atomic_type->properties[0];
-                                }
-                            }
-                        }
-
-                        $context->vars_in_scope["\$__fake_{$fake_var_discriminator}_offset_var__"] = Type::getMixed();
-                        $context->vars_in_scope["\$__fake_{$fake_var_discriminator}_method_call_var__"] =
-                            $lhs_instance_type ?: new Union([new TNamedObject($callable_fq_class_name)]);
-                    } else {
-                        $fake_method_call = new VirtualStaticCall(
-                            new VirtualFullyQualified(
-                                $callable_fq_class_name,
-                                $function_call_arg->getAttributes(),
-                            ),
-                            new VirtualIdentifier(
-                                $callable_method_name,
-                                $function_call_arg->getAttributes(),
-                            ),
-                            $fake_args,
-                            $function_call_arg->getAttributes(),
-                        );
-
-                        $context->vars_in_scope["\$__fake_{$fake_var_discriminator}_offset_var__"] = Type::getMixed();
-                    }
-
-                    $fake_method_return_type = self::executeFakeCall(
-                        $statements_source,
-                        $fake_method_call,
-                        $context,
-                        $assertions,
-                    );
-
-                    $function_id_return_type = $fake_method_return_type ?? Type::getMixed();
-                } else {
-                    $fake_function_call = new VirtualFuncCall(
-                        new VirtualFullyQualified(
-                            $mapping_function_id_part,
-                            $function_call_arg->getAttributes(),
-                        ),
-                        $fake_args,
-                        $function_call_arg->getAttributes(),
-                    );
-
-                    $context->vars_in_scope["\$__fake_{$fake_var_discriminator}_offset_var__"] = Type::getMixed();
-
-                    $fake_function_return_type = self::executeFakeCall(
-                        $statements_source,
-                        $fake_function_call,
-                        $context,
-                        $assertions,
-                    );
-
-                    $function_id_return_type = $fake_function_return_type ?? Type::getMixed();
-                }
             }
-
-            if ($clean_context) {
-                self::cleanContext($context, $fake_var_discriminator);
-            }
-
-            $fake_var_discriminator = null;
-
-            $mapping_return_type = Type::combineUnionTypes(
-                $function_id_return_type,
-                $mapping_return_type,
-                $codebase,
-            );
         }
 
         return $mapping_return_type;
     }
 
-    public static function cleanContext(Context $context, int $fake_var_discriminator): void
+    /**
+     * Whether an expression only reads a variable, a property or an item, so that analysing it again changes nothing
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isReadOfVariable(PhpParser\Node\Expr $expr): bool
     {
+        while (($expr instanceof PhpParser\Node\Expr\PropertyFetch && $expr->name instanceof PhpParser\Node\Identifier)
+            || ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+                && ($expr->dim instanceof PhpParser\Node\Scalar\String_
+                    || $expr->dim instanceof PhpParser\Node\Scalar\Int_
+                    || ($expr->dim !== null && self::isReadOfVariable($expr->dim))))
+        ) {
+            $expr = $expr->var;
+        }
+
+        return ($expr instanceof PhpParser\Node\Expr\Variable && is_string($expr->name))
+            || ($expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
+                && $expr->class instanceof PhpParser\Node\Name
+                && $expr->name instanceof PhpParser\Node\VarLikeIdentifier);
+    }
+
+    /**
+     * @psalm-pure
+     * @psalm-assert-if-true !null $array_type
+     */
+    private static function isKnownEmptyArray(?Union $array_type): bool
+    {
+        return $array_type !== null && $array_type->isEmptyArray() && !$array_type->possibly_filled_by_include;
+    }
+
+    /**
+     * The call array_map() makes of a function or method with an element of each array
+     *
+     * @param list<PhpParser\Node\Arg> $array_args
+     */
+    private static function createFakeCall(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $function_id,
+        PhpParser\Node\Arg $function_call_arg,
+        array $array_args,
+        int $fake_var_discriminator,
+    ): VirtualFuncCall|VirtualMethodCall|VirtualStaticCall {
+        $offset_var_name = "__fake_{$fake_var_discriminator}_offset_var__";
+        $context->vars_in_scope['$' . $offset_var_name] = Type::getMixed();
+        $fake_args = [];
+
+        foreach ($array_args as $i => $array_arg) {
+            $attributes = $array_arg->value->getAttributes();
+
+            if ($array_arg->unpack) {
+                $value = new VirtualPipeValue(
+                    self::getElementsOfUnpackedArrays($statements_analyzer, $array_arg),
+                    $attributes,
+                );
+            } elseif (self::isKnownEmptyArray($statements_analyzer->node_data->getType($array_arg->value))) {
+                // PHP pads the shorter arrays with null
+                $null_var_name = "__fake_{$fake_var_discriminator}_null_var_{$i}__";
+                $context->vars_in_scope['$' . $null_var_name] = Type::getNull();
+                $value = new VirtualVariable($null_var_name, $attributes);
+            } else {
+                $value = new VirtualArrayDimFetch(
+                    $array_arg->value,
+                    new VirtualVariable($offset_var_name, $attributes),
+                    $attributes,
+                );
+            }
+
+            $fake_args[] = new VirtualArg(
+                $value,
+                false,
+                $array_arg->unpack,
+                $array_arg->getAttributes(),
+            );
+        }
+
+        $attributes = $function_call_arg->getAttributes();
+
+        if (!str_contains($function_id, '::')) {
+            return new VirtualFuncCall(new VirtualFullyQualified($function_id, $attributes), $fake_args, $attributes);
+        }
+
+        [$class, $method] = explode('::', $function_id);
+        $identifier = new VirtualIdentifier($method, $attributes);
+
+        if (!str_starts_with($class, '$')) {
+            return new VirtualStaticCall(
+                new VirtualFullyQualified($class, $attributes),
+                $identifier,
+                $fake_args,
+                $attributes,
+            );
+        }
+
+        $class = substr($class, 1);
+        $receiver = self::getMappedReceiverType($statements_analyzer, $function_call_arg->value, $class);
+
+        return new VirtualMethodCall(
+            new VirtualPipeValue($receiver ?? new Union([new TNamedObject($class)]), $attributes),
+            $identifier,
+            $fake_args,
+            $attributes,
+        );
+    }
+
+    /**
+     * The array of the elements that array_map() takes together from the arrays an unpacked argument holds, to unpack
+     * in the call of the callback
+     */
+    private static function getElementsOfUnpackedArrays(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Arg $unpacked_arg,
+    ): Union {
+        $codebase = $statements_analyzer->codebase;
+        $unpacked_type = $statements_analyzer->node_data->getType($unpacked_arg->value);
+        $array_types = ArgumentsAnalyzer::getUnpackedValues($codebase, $unpacked_type);
+
+        if ($array_types !== null && $array_types !== []) {
+            $elements_type = new Union([TKeyedArray::make(
+                array_map(
+                    static fn(Union $array_type): Union => self::getElementType($array_type, $codebase)
+                        ->setPossiblyUndefined($array_type->possibly_undefined),
+                    $array_types,
+                ),
+                null,
+                null,
+                true,
+            )]);
+        } else {
+            $elements_type = Type::getList(self::getElementType(
+                $unpacked_type === null ? Type::getMixed() : self::getElementType($unpacked_type, $codebase),
+                $codebase,
+            ));
+        }
+
+        return $elements_type->addParentNodes(
+            RekeyedArrayTaints::getArgumentNodesOfUnpacked($statements_analyzer, $unpacked_arg),
+        );
+    }
+
+    /**
+     * The type of the elements of an array or iterator, mixed if it may be something else that can be one
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function getElementType(Union $iterable_type, Codebase $codebase): Union
+    {
+        $element_type = null;
+
+        foreach (ArrayAnalyzer::getUnpackedType($codebase, $iterable_type)->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type->isIterable($codebase)) {
+                $element_type = Type::combineUnionTypes(
+                    $element_type,
+                    ArrayType::infer($atomic_type)->value
+                        ?? $codebase->getKeyValueParamsForTraversableObject($atomic_type)[1],
+                    $codebase,
+                );
+            } elseif (!AtomicKind::isNeverArray($atomic_type)) {
+                return Type::getMixed();
+            }
+        }
+
+        return $element_type ?? Type::getMixed();
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function getMappedReceiverType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $callback,
+        string $receiver_class,
+    ): ?Union {
+        if ($callback instanceof PhpParser\Node\Expr\MethodCall && $callback->isFirstClassCallable()) {
+            $receiver_type = $statements_analyzer->node_data->getType($callback->var);
+        } else {
+            $receiver_type = null;
+            $callable_type = $statements_analyzer->node_data->getType($callback);
+            foreach ($callable_type?->getAtomicTypes() ?? [] as $atomic_type) {
+                if ($atomic_type instanceof TKeyedArray
+                    && count($atomic_type->properties) === 2
+                    && isset($atomic_type->properties[0])
+                ) {
+                    $receiver_type = Type::combineUnionTypes($receiver_type, $atomic_type->properties[0]);
+                }
+            }
+        }
+
+        if ($receiver_type === null) {
+            return null;
+        }
+
+        $receiver_types = array_filter(
+            $receiver_type->getAtomicTypes(),
+            static fn(Atomic $type): bool => $type instanceof TNamedObject
+                && ($type->value === $receiver_class
+                    || in_array(
+                        $receiver_class,
+                        CallableTypeComparator::getIntersectionClassNames($type->extra_types),
+                        true,
+                    )),
+        );
+
+        return $receiver_types === [] ? $receiver_type : $receiver_type->setTypes($receiver_types);
+    }
+
+    public static function cleanContext(
+        Context $context,
+        int $fake_var_discriminator,
+        string $fake_var_suffix = '',
+    ): void {
         foreach ($context->vars_in_scope as $var_in_scope => $_) {
-            if (str_contains($var_in_scope, "__fake_{$fake_var_discriminator}_")) {
+            if (str_contains($var_in_scope, "__fake_{$fake_var_discriminator}_{$fake_var_suffix}")) {
                 unset($context->vars_in_scope[$var_in_scope]);
             }
         }

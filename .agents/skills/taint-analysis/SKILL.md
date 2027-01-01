@@ -97,8 +97,10 @@ metadata:
   method writing a static property.
 - Two `@psalm-taint-escape (cond ? ...)` annotations on one function make every call
   remove both kinds, whatever the arguments.
-- `@psalm-suppress TaintedHtml` (or any specific `Tainted*`) in a docblock does nothing.
-  Only `@psalm-suppress TaintedInput` (it cuts the graph in that scope) and config
+- `@psalm-suppress TaintedHtml` (or any specific `Tainted*`) in a docblock only suppresses
+  the issue where it is reported (`TaintFlowGraph::addSuppressions()`): on the code with
+  the sink, not on a caller of a function with a sink of its own. For that, only
+  `@psalm-suppress TaintedInput` (it cuts the graph in that scope) and config
   `<issueHandlers>` work.
 - Under `GITHUB_WORKFLOW` with generated reports, `IssueBuffer::finish()` skips its
   `exit(2)` when taint analysis ran. End-to-end tests asserting exit 2 set
@@ -112,6 +114,9 @@ metadata:
 
 ## Writing tests
 
+- Put a new case right after the TaintTest case closest to it (same sink, function or
+  taint kind), not at the start or end of a provider: many PRs edit TaintTest at once,
+  and cases added at the same spot conflict (see "Tests" in AGENTS.md).
 - An invalid provider case and `DocumentationTest` only see the **first** issue. Which
   kind comes first when one sink reports several depends on the graph. **Whenever a change
   gives a sink more kinds, grep every provider case and docs example reaching it**

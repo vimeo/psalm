@@ -18,16 +18,17 @@ use function array_key_exists;
 use function array_slice;
 use function chdir;
 use function explode;
+use function filter_var;
 use function fwrite;
 use function gc_disable;
-use function is_array;
 use function is_numeric;
 use function is_string;
 use function setlocale;
 use function str_contains;
 use function strlen;
-use function strtolower;
 
+use const FILTER_NULL_ON_FAILURE;
+use const FILTER_VALIDATE_BOOLEAN;
 use const LC_CTYPE;
 use const PHP_EOL;
 use const STDERR;
@@ -45,6 +46,35 @@ require_once __DIR__ . '/../LanguageServer/ClientConfiguration.php';
  */
 final class LanguageServer
 {
+    public const LONG_OPTIONS = [
+        'config:',
+        'find-dead-code',
+        'help',
+        'root:',
+        'scan-threads:',
+        'map-folder::',
+        'use-ini-defaults',
+        'version',
+        'tcp:',
+        'tcp-server',
+        'disable-on-change::',
+        'use-baseline:',
+        'enable-autocomplete::',
+        'enable-code-actions::',
+        'enable-provide-diagnostics::',
+        'enable-provide-hover::',
+        'enable-provide-signature-help::',
+        'enable-provide-document-symbols::',
+        'enable-provide-definition::',
+        'show-diagnostic-warnings::',
+        'in-memory::',
+        'disable-xdebug::',
+        'on-change-debounce-ms::',
+        'on-open-debounce-ms::',
+        'use-extended-diagnostic-codes',
+        'verbose',
+    ];
+
     /**
      * @param array<int,string> $argv
      */
@@ -52,7 +82,6 @@ final class LanguageServer
     {
         CliUtils::checkRuntimeRequirements();
         $argv = CliUtils::chosenByOperator($argv);
-        $clientConfiguration = new ClientConfiguration();
         gc_disable();
         ErrorHandler::install($argv);
         $valid_short_options = [
@@ -62,47 +91,19 @@ final class LanguageServer
             'r:',
         ];
 
-        $valid_long_options = [
-            'config:',
-            'find-dead-code',
-            'help',
-            'root:',
-            'scan-threads:',
-            'map-folder::',
-            'use-ini-defaults',
-            'version',
-            'tcp:',
-            'tcp-server',
-            'disable-on-change::',
-            'use-baseline:',
-            'enable-autocomplete::',
-            'enable-code-actions::',
-            'enable-provide-diagnostics::',
-            'enable-provide-hover::',
-            'enable-provide-signature-help::',
-            'enable-provide-definition::',
-            'show-diagnostic-warnings::',
-            'in-memory::',
-            'disable-xdebug::',
-            'on-change-debounce-ms::',
-            'on-open-debounce-ms::',
-            'use-extended-diagnostic-codes',
-            'verbose',
-        ];
-
         $args = array_slice($argv, 1);
 
         CliUtils::rejectUnrecognisedOptions(
             $args,
             $valid_short_options,
-            $valid_long_options,
+            self::LONG_OPTIONS,
             ['--language-server'],
         );
 
         // get options from command line
-        $options = CliUtils::getOptions($args, $valid_short_options, $valid_long_options);
+        $options = CliUtils::getOptions($args, $valid_short_options, self::LONG_OPTIONS);
 
-        CliUtils::setMemoryLimit($options, '1');
+        CliUtils::setMemoryLimit($options);
 
         CliUtils::syncShortOptions($options, [
             'help' => 'h',
@@ -111,10 +112,7 @@ final class LanguageServer
             'root' => 'r',
         ]);
 
-        if (isset($options['c']) && is_array($options['c'])) {
-            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
-            exit(1);
-        }
+        CliUtils::rejectSeveralConfigs($options);
 
         if (array_key_exists('h', $options)) {
             echo <<<HELP
@@ -134,9 +132,10 @@ final class LanguageServer
                 -r, --root
                     If running Psalm globally you'll need to specify a project root. Defaults to cwd
 
-                --scan-threads=INT|auto
+                --scan-threads=INT|auto|-INT|INT%
                     The number of threads to scan the project with. `auto` (the default) uses the scanThreads setting of
-                    the config, or else one thread per CPU core.
+                    the config, or else one thread per CPU Psalm may use (within a CPU limit of the container). `-2` is
+                    two fewer than those CPUs, `50%` half of them.
 
                 --map-folder[=SERVER_FOLDER:CLIENT_FOLDER]
                     Specify folder to map between the client and the server. Use this when the client
@@ -150,7 +149,8 @@ final class LanguageServer
                     Look for dead code
 
                 --use-ini-defaults
-                    Use PHP-provided ini defaults for memory and error display
+                    Use PHP-provided ini defaults for memory and error display. Without it, the PSALM_MEMORY_LIMIT
+                    environment variable sets the memory limit of each process, else there is none
 
                 --use-baseline=PATH
                     Allows you to use a baseline other than the default baseline provided in your config
@@ -179,6 +179,9 @@ final class LanguageServer
 
                 --enable-provide-signature-help[=BOOL]
                     Enables or disables providing signature help. Default is true.
+
+                --enable-provide-document-symbols[=BOOL]
+                    Enables or disables providing document symbols. Default is true.
 
                 --enable-provide-definition[=BOOL]
                     Enables or disables providing definition. Default is true.
@@ -230,12 +233,8 @@ final class LanguageServer
 
         $ini_handler = CliUtils::createRestarter('PSALM');
 
-        $disableXdebug = !isset($options['disable-xdebug'])
-            || !is_string($options['disable-xdebug'])
-            || strtolower($options['disable-xdebug']) !== 'false';
-
         // If Xdebug is enabled, restart without it based on cli
-        if ($disableXdebug) {
+        if (self::getBoolOption($options, 'disable-xdebug', true)) {
             $ini_handler->check();
         }
 
@@ -265,9 +264,7 @@ final class LanguageServer
 
         $config->setServerMode();
 
-        $inMemory = isset($options['in-memory']) &&
-            is_string($options['in-memory']) &&
-            strtolower($options['in-memory']) === 'true';
+        $inMemory = self::getBoolOption($options, 'in-memory', false);
 
         if ($inMemory) {
             $config->cache_directory = null;
@@ -279,13 +276,35 @@ final class LanguageServer
             }
         }
 
+        require_once __DIR__ . '/Psalm.php';
+
+        $scan_threads = Psalm::getThreads($options, $config, true);
+
+        CliUtils::printConfigWarningsToStderr($config);
+
+        LanguageServerLanguageServer::run(
+            $config,
+            self::createClientConfiguration($options, $config),
+            $current_dir,
+            $path_mapper,
+            $inMemory,
+            $scan_threads,
+        );
+    }
+
+    /**
+     * @param array<string,string|false|list<string|false>> $options
+     * @psalm-capabilities read-props
+     */
+    public static function createClientConfiguration(array $options, Config $config): ClientConfiguration
+    {
+        $clientConfiguration = new ClientConfiguration();
+
         if (isset($options['use-baseline']) && is_string($options['use-baseline'])) {
             $clientConfiguration->baseline = $options['use-baseline'];
         }
 
-        if (isset($options['disable-on-change']) && is_numeric($options['disable-on-change'])) {
-            $clientConfiguration->onchangeLineLimit = (int) $options['disable-on-change'];
-        }
+        $clientConfiguration->onchangeLineLimit = self::getOnchangeLineLimit($options);
 
         if (isset($options['on-change-debounce-ms']) && is_numeric($options['on-change-debounce-ms'])) {
             $clientConfiguration->onChangeDebounceMs = (int) $options['on-change-debounce-ms'];
@@ -295,69 +314,75 @@ final class LanguageServer
             $clientConfiguration->onOpenDebounceMs = (int) $options['on-open-debounce-ms'];
         }
 
-        $clientConfiguration->provideDefinition = !isset($options['enable-provide-definition'])
-            || !is_string($options['enable-provide-definition'])
-            || strtolower($options['enable-provide-definition']) !== 'false';
+        $clientConfiguration->provideDefinition = self::getBoolOption($options, 'enable-provide-definition', true);
+        $clientConfiguration->provideSignatureHelp
+            = self::getBoolOption($options, 'enable-provide-signature-help', true);
+        $clientConfiguration->provideDocumentSymbols
+            = self::getBoolOption($options, 'enable-provide-document-symbols', true);
+        $clientConfiguration->provideHover = self::getBoolOption($options, 'enable-provide-hover', true);
+        $clientConfiguration->provideDiagnostics = self::getBoolOption($options, 'enable-provide-diagnostics', true);
+        $clientConfiguration->provideCodeActions = self::getBoolOption($options, 'enable-code-actions', true);
+        $clientConfiguration->provideCompletion = self::getBoolOption($options, 'enable-autocomplete', true);
+        $clientConfiguration->hideWarnings = !self::getBoolOption($options, 'show-diagnostic-warnings', true);
 
-        $clientConfiguration->provideSignatureHelp = !isset($options['enable-provide-signature-help'])
-            || !is_string($options['enable-provide-signature-help'])
-            || strtolower($options['enable-provide-signature-help']) !== 'false';
-
-        $clientConfiguration->provideHover = !isset($options['enable-provide-hover'])
-            || !is_string($options['enable-provide-hover'])
-            || strtolower($options['enable-provide-hover']) !== 'false';
-
-        $clientConfiguration->provideDiagnostics = !isset($options['enable-provide-diagnostics'])
-            || !is_string($options['enable-provide-diagnostics'])
-            || strtolower($options['enable-provide-diagnostics']) !== 'false';
-
-        $clientConfiguration->provideCodeActions = !isset($options['enable-code-actions'])
-            || !is_string($options['enable-code-actions'])
-            || strtolower($options['enable-code-actions']) !== 'false';
-
-        $clientConfiguration->provideCompletion = !isset($options['enable-autocomplete'])
-            || !is_string($options['enable-autocomplete'])
-            || strtolower($options['enable-autocomplete']) !== 'false';
-
-        $clientConfiguration->hideWarnings = !(
-            !isset($options['show-diagnostic-warnings'])
-            || !is_string($options['show-diagnostic-warnings'])
-            || strtolower($options['show-diagnostic-warnings']) !== 'false'
-        );
-
-        /**
-         *         if ($config->find_unused_variables) {
-         *   $project_analyzer->getCodebase()->reportUnusedVariables();
-         * }
-         */
-
-        $find_unused_code = isset($options['find-dead-code']) ? 'auto' : null;
-        if ($config->find_unused_code) {
-            $find_unused_code = 'auto';
-        }
-        if ($find_unused_code) {
-            $clientConfiguration->findUnusedCode = $find_unused_code;
+        if (isset($options['find-dead-code']) || $config->find_unused_code) {
+            $clientConfiguration->findUnusedCode = 'auto';
         }
 
-        if (isset($options['verbose'])) {
-            $clientConfiguration->logLevel = $options['verbose'] ? MessageType::LOG : MessageType::INFO;
-        } else {
-            $clientConfiguration->logLevel = MessageType::INFO;
+        if (isset($options['find-dead-code'])) {
+            $clientConfiguration->findUnusedVariables = true;
         }
 
-        $clientConfiguration->TCPServerAddress = $options['tcp'] ?? null;
+        $clientConfiguration->logLevel = isset($options['verbose']) ? MessageType::LOG : MessageType::INFO;
+
+        $clientConfiguration->TCPServerAddress = isset($options['tcp']) && is_string($options['tcp'])
+            ? $options['tcp']
+            : null;
         $clientConfiguration->TCPServerMode = isset($options['tcp-server']);
 
-        require_once __DIR__ . '/Psalm.php';
+        return $clientConfiguration;
+    }
 
-        LanguageServerLanguageServer::run(
-            $config,
-            $clientConfiguration,
-            $current_dir,
-            $path_mapper,
-            $inMemory,
-            Psalm::getThreads($options, $config, true),
-        );
+    /**
+     * The value of an option like --in-memory[=BOOL]: true without a value, and $default when it isn't given or its
+     * value isn't a boolean
+     *
+     * @param array<string,string|false|list<string|false>> $options
+     * @psalm-pure
+     */
+    public static function getBoolOption(array $options, string $name, bool $default): bool
+    {
+        $value = $options[$name] ?? null;
+
+        if ($value === false) {
+            return true;
+        }
+
+        return is_string($value)
+            ? filter_var($value, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? $default
+            : $default;
+    }
+
+    /**
+     * The line limit of --disable-on-change: 0 when the option is given without a value, so that no change is
+     * analyzed, the given line count when it has one, and null (no limit) when it isn't given
+     *
+     * @param array<string,string|false|list<string|false>> $options
+     * @psalm-pure
+     */
+    public static function getOnchangeLineLimit(array $options): ?int
+    {
+        if (!isset($options['disable-on-change'])) {
+            return null;
+        }
+
+        $value = $options['disable-on-change'];
+
+        if ($value === false) {
+            return 0;
+        }
+
+        return is_numeric($value) ? (int) $value : null;
     }
 
     /** @param array<string,string|false|list<string|false>> $options */
@@ -383,7 +408,6 @@ final class LanguageServer
                 );
                 exit(1);
             }
-            /** @psalm-suppress PossiblyUndefinedArrayOffset we just checked that we have the separator*/
             [$server_dir, $client_dir] = explode(':', $map_folder, 2);
             if (!strlen($server_dir) || !strlen($client_dir)) {
                 fwrite(

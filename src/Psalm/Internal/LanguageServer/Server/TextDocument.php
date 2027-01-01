@@ -13,23 +13,30 @@ use LanguageServerProtocol\Location;
 use LanguageServerProtocol\Position;
 use LanguageServerProtocol\Range;
 use LanguageServerProtocol\SignatureHelp;
+use LanguageServerProtocol\SymbolInformation;
 use LanguageServerProtocol\TextDocumentContentChangeEvent;
 use LanguageServerProtocol\TextDocumentIdentifier;
 use LanguageServerProtocol\TextDocumentItem;
 use LanguageServerProtocol\TextEdit;
 use LanguageServerProtocol\VersionedTextDocumentIdentifier;
 use LanguageServerProtocol\WorkspaceEdit;
+use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Exception\UnanalyzedFileException;
-use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\LanguageServer\DocumentSymbol;
 use Psalm\Internal\LanguageServer\LanguageServer;
+use Psalm\Internal\LanguageServer\PositionConverter;
+use Psalm\Storage\ClassLikeStorage;
 use UnexpectedValueException;
 
+use function array_filter;
 use function array_values;
 use function count;
+use function in_array;
 use function preg_match;
-use function substr_count;
+use function str_contains;
+use function usort;
 
 /**
  * Provides method handlers for all textDocument/* methods
@@ -42,9 +49,8 @@ final class TextDocument
      * @psalm-mutation-free
      */
     public function __construct(
-        protected LanguageServer $server,
-        protected Codebase $codebase,
-        protected ProjectAnalyzer $project_analyzer,
+        private LanguageServer $server,
+        private Codebase $codebase,
     ) {
     }
 
@@ -73,8 +79,7 @@ final class TextDocument
         $file_path = $this->server->uriToPath($textDocument->uri);
 
         $this->codebase->removeTemporaryFileChanges($file_path);
-        $this->codebase->file_provider->openFile($file_path);
-        $this->codebase->file_provider->setOpenContents($file_path, $textDocument->text);
+        $this->codebase->file_provider->openFile($file_path, $textDocument->text);
 
         $this->server->queueOpenFileAnalysis($file_path, $textDocument->uri, $textDocument->version);
     }
@@ -131,14 +136,7 @@ final class TextDocument
             throw new UnexpectedValueException('Not expecting partial diff');
         }
 
-        if ($this->project_analyzer->onchange_line_limit !== null) {
-            if (substr_count($new_content, "\n") > $this->project_analyzer->onchange_line_limit) {
-                return;
-            }
-        }
-
-        $this->codebase->addTemporaryFileChanges($file_path, $new_content, $textDocument->version);
-        $this->server->queueChangeFileAnalysis($file_path, $textDocument->uri, $textDocument->version);
+        $this->server->changeDocument($file_path, $textDocument->uri, $new_content, $textDocument->version);
     }
 
     /**
@@ -170,6 +168,24 @@ final class TextDocument
     }
 
     /**
+     * The path of the file that a request is about, null if the request gets no answer: its setting is off, or the
+     * document is not a file of the project
+     */
+    private function getRequestedFile(TextDocumentIdentifier $textDocument, string $method, ?bool $provided): ?string
+    {
+        if (!$provided || !LanguageServer::isFileUri($textDocument->uri)) {
+            return null;
+        }
+
+        $this->server->logDebug('textDocument/' . $method);
+
+        $file_path = $this->server->uriToPath($textDocument->uri);
+
+        //This currently doesnt work right with out of project files
+        return $this->codebase->config->isInProjectDirs($file_path) ? $file_path : null;
+    }
+
+    /**
      * The goto definition request is sent from the client to the server to resolve the definition location of a symbol
      * at a given text document position.
      *
@@ -178,22 +194,12 @@ final class TextDocument
      */
     public function definition(TextDocumentIdentifier $textDocument, Position $position): ?Location
     {
-        if (!LanguageServer::isFileUri($textDocument->uri)) {
-            return null;
-        }
-
-        if (!$this->server->client->clientConfiguration->provideDefinition) {
-            return null;
-        }
-
-        $this->server->logDebug(
-            'textDocument/definition',
+        $file_path = $this->getRequestedFile(
+            $textDocument,
+            'definition',
+            $this->server->client->clientConfiguration->provideDefinition,
         );
-
-        $file_path = $this->server->uriToPath($textDocument->uri);
-
-        //This currently doesnt work right with out of project files
-        if (!$this->codebase->config->isInProjectDirs($file_path)) {
+        if ($file_path === null) {
             return null;
         }
 
@@ -219,10 +225,7 @@ final class TextDocument
 
         return new Location(
             $this->server->pathToUri($code_location->file_path),
-            new Range(
-                new Position($code_location->getLineNumber() - 1, $code_location->getColumn() - 1),
-                new Position($code_location->getEndLineNumber() - 1, $code_location->getEndColumn() - 1),
-            ),
+            self::getRange($code_location),
         );
     }
 
@@ -235,22 +238,12 @@ final class TextDocument
      */
     public function hover(TextDocumentIdentifier $textDocument, Position $position): ?Hover
     {
-        if (!LanguageServer::isFileUri($textDocument->uri)) {
-            return null;
-        }
-
-        if (!$this->server->client->clientConfiguration->provideHover) {
-            return null;
-        }
-
-        $this->server->logDebug(
-            'textDocument/hover',
+        $file_path = $this->getRequestedFile(
+            $textDocument,
+            'hover',
+            $this->server->client->clientConfiguration->provideHover,
         );
-
-        $file_path = $this->server->uriToPath($textDocument->uri);
-
-        //This currently doesnt work right with out of project files
-        if (!$this->codebase->config->isInProjectDirs($file_path)) {
+        if ($file_path === null) {
             return null;
         }
 
@@ -296,22 +289,12 @@ final class TextDocument
      */
     public function completion(TextDocumentIdentifier $textDocument, Position $position): ?CompletionList
     {
-        if (!LanguageServer::isFileUri($textDocument->uri)) {
-            return null;
-        }
-
-        if (!$this->server->client->clientConfiguration->provideCompletion) {
-            return null;
-        }
-
-        $this->server->logDebug(
-            'textDocument/completion',
+        $file_path = $this->getRequestedFile(
+            $textDocument,
+            'completion',
+            $this->server->client->clientConfiguration->provideCompletion,
         );
-
-        $file_path = $this->server->uriToPath($textDocument->uri);
-
-        //This currently doesnt work right with out of project files
-        if (!$this->codebase->config->isInProjectDirs($file_path)) {
+        if ($file_path === null) {
             return null;
         }
 
@@ -364,22 +347,12 @@ final class TextDocument
      */
     public function signatureHelp(TextDocumentIdentifier $textDocument, Position $position): ?SignatureHelp
     {
-        if (!LanguageServer::isFileUri($textDocument->uri)) {
-            return null;
-        }
-
-        if (!$this->server->client->clientConfiguration->provideSignatureHelp) {
-            return null;
-        }
-
-        $this->server->logDebug(
-            'textDocument/signatureHelp',
+        $file_path = $this->getRequestedFile(
+            $textDocument,
+            'signatureHelp',
+            $this->server->client->clientConfiguration->provideSignatureHelp,
         );
-
-        $file_path = $this->server->uriToPath($textDocument->uri);
-
-        //This currently doesnt work right with out of project files
-        if (!$this->codebase->config->isInProjectDirs($file_path)) {
+        if ($file_path === null) {
             return null;
         }
 
@@ -424,7 +397,7 @@ final class TextDocument
     {
         $indentation = '';
         if (preg_match('/^(\s*)/', $snippet, $matches)) {
-            $indentation = $matches[1] ?? '';
+            $indentation = $matches[1];
         }
 
         $insert_position = new Position($line_from - 1, 0);
@@ -436,28 +409,266 @@ final class TextDocument
     }
 
     /**
+     * The document symbol request is sent from the client to the server to list the classes, interfaces, traits, enums
+     * and functions declared in a document, with their members.
+     *
+     * @return list<DocumentSymbol>|list<SymbolInformation>|null nested symbols if the client supports them
+     */
+    public function documentSymbol(TextDocumentIdentifier $textDocument): ?array
+    {
+        $file_path = $this->getRequestedFile(
+            $textDocument,
+            'documentSymbol',
+            $this->server->client->clientConfiguration->provideDocumentSymbols,
+        );
+        if ($file_path === null) {
+            return null;
+        }
+
+        $this->server->analyzePendingFile($file_path);
+
+        if (!$this->codebase->file_storage_provider->has($file_path)) {
+            return null;
+        }
+
+        $file_storage = $this->codebase->file_storage_provider->get($file_path);
+
+        $symbols = [];
+        foreach ($file_storage->classlikes_in_file as $fq_classlike_name) {
+            if (!$this->codebase->classlike_storage_provider->has($fq_classlike_name)) {
+                continue;
+            }
+            $storage = $this->codebase->classlike_storage_provider->get($fq_classlike_name);
+            if ($storage->anonymous) {
+                continue;
+            }
+            $symbol = $this->getClassLikeSymbol($storage, $file_path);
+            if ($symbol !== null) {
+                $symbols[] = $symbol;
+            }
+        }
+
+        foreach ($file_storage->functions as $function_storage) {
+            // closures and arrow functions have storage too, but no name
+            if ($function_storage->cased_name === null || str_contains($function_storage->cased_name, '{')) {
+                continue;
+            }
+            $symbol = self::getSymbol(
+                $function_storage->cased_name,
+                DocumentSymbol::KIND_FUNCTION,
+                $function_storage->stmt_location,
+                $function_storage->location,
+                $file_path,
+            );
+            if ($symbol !== null) {
+                $symbols[] = $symbol;
+            }
+        }
+
+        $symbols = self::sortByPosition($symbols);
+
+        if ($this->server->clientCapabilities->textDocument->documentSymbol->hierarchicalDocumentSymbolSupport
+            ?? false
+        ) {
+            return $symbols;
+        }
+
+        $symbol_information = [];
+        self::flattenSymbols($symbols, $textDocument->uri, null, $symbol_information);
+
+        return $symbol_information;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private function getClassLikeSymbol(ClassLikeStorage $storage, string $file_path): ?DocumentSymbol
+    {
+        $children = [];
+
+        // without a value set, clients only have to support the kinds up to Array (18)
+        $case_kind = in_array(
+            DocumentSymbol::KIND_ENUM_MEMBER,
+            $this->server->clientCapabilities->textDocument->documentSymbol->symbolKind->valueSet ?? [],
+            true,
+        ) ? DocumentSymbol::KIND_ENUM_MEMBER : DocumentSymbol::KIND_CONSTANT;
+
+        foreach ($storage->enum_cases as $name => $case_storage) {
+            $children[] = self::getSymbol(
+                $name,
+                $case_kind,
+                $case_storage->stmt_location,
+                $case_storage->stmt_location,
+                $file_path,
+                $storage->stmt_location,
+            );
+        }
+
+        foreach ($storage->constants as $name => $constant_storage) {
+            $children[] = self::getSymbol(
+                $name,
+                DocumentSymbol::KIND_CONSTANT,
+                $constant_storage->stmt_location,
+                $constant_storage->location,
+                $file_path,
+                $storage->stmt_location,
+            );
+        }
+
+        foreach ($storage->properties as $name => $property_storage) {
+            $children[] = self::getSymbol(
+                '$' . $name,
+                DocumentSymbol::KIND_PROPERTY,
+                $property_storage->stmt_location,
+                $property_storage->location,
+                $file_path,
+                $storage->stmt_location,
+            );
+        }
+
+        foreach ($storage->methods as $name => $method_storage) {
+            $children[] = self::getSymbol(
+                $method_storage->cased_name ?? $name,
+                $name === '__construct' ? DocumentSymbol::KIND_CONSTRUCTOR : DocumentSymbol::KIND_METHOD,
+                $method_storage->stmt_location,
+                $method_storage->location,
+                $file_path,
+                $storage->stmt_location,
+            );
+        }
+
+        if ($storage->is_interface) {
+            $kind = DocumentSymbol::KIND_INTERFACE;
+        } elseif ($storage->is_enum) {
+            $kind = DocumentSymbol::KIND_ENUM;
+        } else {
+            $kind = DocumentSymbol::KIND_CLASS;
+        }
+
+        return self::getSymbol(
+            $storage->name,
+            $kind,
+            $storage->stmt_location,
+            $storage->location,
+            $file_path,
+            children: self::sortByPosition(array_values(array_filter($children))),
+        );
+    }
+
+    /**
+     * Symbols declared outside the file or outside their class-like are left out: a class-like's storage also has the
+     * constants of its parent, interfaces and traits, with their location
+     *
+     * @param DocumentSymbol::KIND_* $kind
+     * @param ?CodeLocation $parent the declaration of the class-like of a member
+     * @param list<DocumentSymbol> $children
+     * @psalm-pure
+     */
+    private static function getSymbol(
+        string $name,
+        int $kind,
+        ?CodeLocation $stmt_location,
+        ?CodeLocation $location,
+        string $file_path,
+        ?CodeLocation $parent = null,
+        array $children = [],
+    ): ?DocumentSymbol {
+        $stmt_location ??= $location;
+        $location ??= $stmt_location;
+
+        if ($stmt_location === null || $location === null
+            || $stmt_location->file_path !== $file_path
+            || $location->file_path !== $file_path
+        ) {
+            return null;
+        }
+
+        if ($parent !== null
+            && ($stmt_location->raw_file_start < $parent->raw_file_start
+                || $stmt_location->raw_file_end > $parent->raw_file_end)
+        ) {
+            return null;
+        }
+
+        return new DocumentSymbol(
+            $name,
+            $kind,
+            self::getRange($stmt_location),
+            self::getRange($location),
+            $children,
+        );
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getRange(CodeLocation $location): Range
+    {
+        [$start, $end] = $location->getSelectionBounds();
+        [$snippet_start] = $location->getSnippetBounds();
+
+        return PositionConverter::getSelectionRange(
+            $location->getLineNumber(),
+            $location->getEndLineNumber(),
+            $location->getSnippet(),
+            $start - $snippet_start,
+            $end - $snippet_start,
+        );
+    }
+
+    /**
+     * @param list<DocumentSymbol> $symbols
+     * @return list<DocumentSymbol>
+     * @psalm-capabilities read-props
+     */
+    private static function sortByPosition(array $symbols): array
+    {
+        usort(
+            $symbols,
+            static fn(DocumentSymbol $a, DocumentSymbol $b): int
+                => [$a->range->start->line, $a->range->start->character]
+                    <=> [$b->range->start->line, $b->range->start->character],
+        );
+
+        return $symbols;
+    }
+
+    /**
+     * @param list<DocumentSymbol> $symbols
+     * @param list<SymbolInformation> $symbol_information
+     * @param-out list<SymbolInformation> $symbol_information
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function flattenSymbols(
+        array $symbols,
+        string $uri,
+        ?string $container_name,
+        array &$symbol_information,
+    ): void {
+        foreach ($symbols as $symbol) {
+            $symbol_information[] = new SymbolInformation(
+                $symbol->name,
+                $symbol->kind,
+                new Location($uri, $symbol->range),
+                $container_name,
+            );
+            self::flattenSymbols($symbol->children, $uri, $symbol->name, $symbol_information);
+        }
+    }
+
+    /**
      * The code action request is sent from the client to the server to compute commands
      * for a given text document and range. These commands are typically code fixes to
      * either fix problems or to beautify/refactor code.
      */
     public function codeAction(TextDocumentIdentifier $textDocument, CodeActionContext $context): ?array
     {
-        if (!LanguageServer::isFileUri($textDocument->uri)) {
-            return null;
-        }
-
-        if (!$this->server->client->clientConfiguration->provideCodeActions) {
-            return null;
-        }
-
-        $this->server->logDebug(
-            'textDocument/codeAction',
+        $file_path = $this->getRequestedFile(
+            $textDocument,
+            'codeAction',
+            $this->server->client->clientConfiguration->provideCodeActions,
         );
-
-        $file_path = $this->server->uriToPath($textDocument->uri);
-
-        //Don't report code actions for files we arent watching
-        if (!$this->codebase->config->isInProjectDirs($file_path)) {
+        if ($file_path === null) {
             return null;
         }
 
@@ -488,7 +699,7 @@ final class TextDocument
             );
         }
 
-        if (empty($fixers)) {
+        if ($fixers === []) {
             return null;
         }
 

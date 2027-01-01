@@ -50,7 +50,7 @@ final class Generator implements Iterator {
     /**
      * @psalm-pure
      * @psalm-purity-from-template TPurity
-     * @return TKey scalar on success, or null on failure.
+     * @return (TKey is never ? null : TKey) scalar on success, or null on failure.
      */
     public function key() {}
 
@@ -76,7 +76,7 @@ final class Generator implements Iterator {
     public function getReturn() {}
 
     /**
-     * @psalm-capabilities (TSend is null|scalar|UnitEnum|array<null|scalar|UnitEnum|array<null|scalar|UnitEnum>> ? pure : write-this-props)
+     * @psalm-pure
      * @psalm-purity-from-template TPurity
      * @param TSend $value
      * @psalm-ignore-nullable-return
@@ -606,8 +606,7 @@ final class WeakMap implements ArrayAccess, Countable, IteratorAggregate, Traver
 
     /**
      * @param TKey $object
-     * @return TVal|null
-     * @psalm-ignore-nullable-return
+     * @return TVal
      *
      * @psalm-mutation-free
      */
@@ -664,6 +663,8 @@ class mysqli
     /**
      * Escapes the string and puts it in quotes
      *
+     * @param string $string
+     * @return non-empty-string
      * @psalm-pure
      *
      * @psalm-taint-escape sql
@@ -695,42 +696,36 @@ class DateInterval
     /**
      * Number of years
      * @var int
-     * @readonly
      */
     public $y;
 
     /**
      * Number of months
      * @var int
-     * @readonly
      */
     public $m;
 
     /**
      * Number of days
      * @var int
-     * @readonly
      */
     public $d;
 
     /**
      * Number of hours
      * @var int
-     * @readonly
      */
     public $h;
 
     /**
      * Number of minutes
      * @var int
-     * @readonly
      */
     public $i;
 
     /**
      * Number of seconds
      * @var int
-     * @readonly
      */
     public $s;
 
@@ -738,7 +733,6 @@ class DateInterval
      * Number of microseconds
      * @since 7.1.0
      * @var float
-     * @readonly
      */
     public $f;
 
