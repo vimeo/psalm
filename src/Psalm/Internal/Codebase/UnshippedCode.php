@@ -6,6 +6,7 @@ namespace Psalm\Internal\Codebase;
 
 use Psalm\Internal\Composer;
 
+use function array_any;
 use function array_filter;
 use function array_keys;
 use function array_shift;
@@ -15,6 +16,7 @@ use function count;
 use function explode;
 use function file_get_contents;
 use function implode;
+use function in_array;
 use function is_array;
 use function is_readable;
 use function is_string;
@@ -28,8 +30,8 @@ use function str_contains;
 use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
+use function strcmp;
 use function strlen;
-use function strpos;
 use function strtolower;
 use function substr;
 use function trim;
@@ -42,6 +44,10 @@ use function trim;
  */
 final readonly class UnshippedCode
 {
+    private const CHARACTER_CLASS_NAMES = [
+        'alnum', 'alpha', 'blank', 'cntrl', 'digit', 'graph', 'lower', 'print', 'punct', 'space', 'upper', 'xdigit',
+    ];
+
     /**
      * @param list<array{string, string}> $namespaces lowercase namespace prefixes of autoload, with the directory of
      *     each
@@ -90,7 +96,7 @@ final readonly class UnshippedCode
             if ($pattern === null
                 || $pattern === ''
                 || $pattern[0] === '#'
-                || $pattern[0] === '['
+                || str_starts_with($pattern, '[attr]')
                 || $pattern[0] === '"'
             ) {
                 continue;
@@ -120,7 +126,10 @@ final readonly class UnshippedCode
                 continue;
             }
 
-            $export_ignore_rules[] = [self::globToRegex($pattern), $basename, $directory_only, $export_ignore];
+            $regex = self::globToRegex($pattern);
+            if ($regex !== null) {
+                $export_ignore_rules[] = [$regex, $basename, $directory_only, $export_ignore];
+            }
         }
 
         return new self(
@@ -213,13 +222,7 @@ final readonly class UnshippedCode
             }
         }
 
-        foreach ($paths as $path) {
-            if (self::isWithin($relative_path, $path)) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any($paths, static fn(string $path): bool => self::isWithin($relative_path, $path));
     }
 
     /**
@@ -257,7 +260,7 @@ final readonly class UnshippedCode
             return [$value];
         }
 
-        return is_array($value) ? array_values(array_filter($value, 'is_string')) : [];
+        return is_array($value) ? array_values(array_filter($value, is_string(...))) : [];
     }
 
     /**
@@ -285,10 +288,10 @@ final readonly class UnshippedCode
     /**
      * Translates a pattern of .gitattributes, which follows the rules of .gitignore.
      *
-     * @return non-empty-string
+     * @return non-empty-string|null null if the pattern has an invalid character class: git matches nothing with it
      * @psalm-pure
      */
-    private static function globToRegex(string $pattern): string
+    private static function globToRegex(string $pattern): ?string
     {
         $regex = '';
         $length = strlen($pattern);
@@ -316,11 +319,14 @@ final readonly class UnshippedCode
                 $regex .= '[^/]*';
             } elseif ($char === '?') {
                 $regex .= '[^/]';
-            } elseif ($char === '[' && ($end = strpos($pattern, ']', $i + 2)) !== false) {
-                $class = substr($pattern, $i + 1, $end - $i - 1);
-                $class = str_replace('#', '\\#', $class);
-                $regex .= '[' . (str_starts_with($class, '!') ? '^' . substr($class, 1) : $class) . ']';
-                $i = $end;
+            } elseif ($char === '[') {
+                $class = self::characterClassToRegex($pattern, $i);
+                if ($class === null) {
+                    return null;
+                }
+
+                [$class_regex, $i] = $class;
+                $regex .= $class_regex;
             } elseif ($char === '\\' && $i + 1 < $length) {
                 $regex .= preg_quote($pattern[++$i], '#');
             } else {
@@ -329,5 +335,49 @@ final readonly class UnshippedCode
         }
 
         return '#^' . $regex . '$#';
+    }
+
+    /**
+     * @return array{string, int}|null the regex of the class that starts at $offset, and the offset of its last "]"
+     * @psalm-pure
+     */
+    private static function characterClassToRegex(string $pattern, int $offset): ?array
+    {
+        $offset++;
+        $negated = in_array($pattern[$offset] ?? '', ['!', '^'], true);
+        if ($negated) {
+            $offset++;
+        }
+
+        // a class never matches "/", even when it is negated
+        $regex = '(?!/)[' . ($negated ? '^' : '');
+
+        // a "]" at the start of the class doesn't end it
+        do {
+            if (preg_match('~\G\[:([^]]*):\]~', $pattern, $matches, 0, $offset) === 1) {
+                if (!in_array($matches[1], self::CHARACTER_CLASS_NAMES, true)) {
+                    return null;
+                }
+
+                $regex .= $matches[0];
+                $offset += strlen($matches[0]);
+                continue;
+            }
+
+            // a character or a range
+            if (preg_match('~\G\\\\?(.)(?:-(?!\])\\\\?(.))?~s', $pattern, $matches, 0, $offset) !== 1) {
+                return null;
+            }
+
+            $regex .= preg_quote($matches[1], '#');
+            // git only matches the first character of a reversed range
+            if (isset($matches[2]) && strcmp($matches[1], $matches[2]) <= 0) {
+                $regex .= '-' . preg_quote($matches[2], '#');
+            }
+
+            $offset += strlen($matches[0]);
+        } while (($pattern[$offset] ?? '') !== ']');
+
+        return [$regex . ']', $offset];
     }
 }

@@ -70,14 +70,14 @@ trait UnserializeMemoryUsageSuppressionTrait
             unset($properties[SerializedProperties::UNSET_KEY]);
 
             foreach ($unset_names as $name) {
-                unset($this->$name);
+                unset($this->{$name});
             }
         }
 
         if ($special_keys === []) {
             /** @psalm-suppress MixedAssignment, DynamicPropertyAssignment */
             foreach ($properties as $key => $value) {
-                $this->$key = $value;
+                $this->{$key} = $value;
             }
 
             return;
@@ -88,7 +88,7 @@ trait UnserializeMemoryUsageSuppressionTrait
             $special_key = $special_keys[$key] ?? $key;
 
             if (is_string($special_key)) {
-                $this->$special_key = $value;
+                $this->{$special_key} = $value;
             } else {
                 /** @psalm-suppress ImpureMethodCall It initializes a property of $this */
                 $special_key->setValue($this, $value);

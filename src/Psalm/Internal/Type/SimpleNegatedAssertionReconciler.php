@@ -265,6 +265,20 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             }
         }
 
+        // null, true and false are one value each: a mixed union not identical to it (`!=null`) doesn't hold it
+        if ($assertion instanceof IsNotIdentical
+            && ($assertion_type instanceof TNull
+                || $assertion_type instanceof TTrue
+                || $assertion_type instanceof TFalse)
+            && !self::isComparedWithOneValue($assertion)
+            && isset($existing_var_type->getAtomicTypes()[$assertion_type->getKey()])
+        ) {
+            $builder = $existing_var_type->getBuilder();
+            $builder->removeType($assertion_type->getKey());
+
+            return $builder->freeze();
+        }
+
         if ($assertion_type instanceof TCallable && !self::isComparedWithOneValue($assertion)) {
             return self::reconcileCallable(
                 $existing_var_type,
@@ -286,7 +300,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         ?CodeLocation $code_location,
         array $suppressed_issues,
     ): Union {
-        if ($existing_var_type->possibly_undefined) {
+        if ($existing_var_type->possibly_undefined || $existing_var_type->possibly_undefined_from_try) {
             // a variable that is not set reads as null (and may still be undefined), an offset or a property
             // that is not set has no value unless it can hold an explicit null
             return ($key !== null && str_starts_with($key, '$') && strpbrk($key, '[-:') === false)
@@ -395,6 +409,10 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
             if ($type->isCallableType()) {
                 $existing_var_type->removeType($atomic_key);
+                continue;
+            }
+
+            if ($type instanceof TNamedObject && CallableTypeComparator::isCallableForSomeValues($type)) {
                 continue;
             }
 

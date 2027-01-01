@@ -243,7 +243,7 @@ foreach ($times as $time) {
 
 ### `@psalm-suppress SomeIssueName`
 
-This annotation is used to suppress issues. It can be used in function docblocks, class docblocks and also inline, applying to the following statement.
+This annotation is used to suppress issues. It can be used in function docblocks, class docblocks, on the `use` statement of a trait and also inline, applying to the following statement.
 
 Function docblock example:
 
@@ -792,6 +792,35 @@ class Phone {
 }
 ```
 
+An alias can have templates, given in the same way as to a class, except that an alias takes no `*` argument and
+`covariant` changes nothing. A template without an argument is its bound, or `mixed`:
+
+```php
+<?php
+/**
+ * @psalm-type Pair<T> = array{T, T}
+ * @psalm-type Dictionary<K of array-key, V> = array<K, V>
+ */
+class Types {
+    /** @return Pair<int> */
+    public static function point(): array {
+        return [1, "2"]; // InvalidReturnStatement: list{int, int} expected
+    }
+
+    /** @return Dictionary<string, Pair<float>> */
+    public static function points(): array {
+        return ["origin" => [0.0, 0.0]]; // no issue
+    }
+
+    /** @return Dictionary */
+    public static function anything(): array {
+        return [1 => true]; // no issue: array<array-key, mixed>
+    }
+}
+```
+
+An argument outside the bound of its template is an `InvalidTemplateParam`. Only an alias of a class can have templates, and an alias with templates can't refer to itself.
+
 ### `@psalm-import-type`
 
 You can use this annotation to import a type defined with [`@psalm-type`](#psalm-type) if it was defined somewhere else.
@@ -826,6 +855,16 @@ class User {
         return array_merge([], (new Phone())->toArray());
     }
 }
+```
+
+You can also import a type from a class that imports it, under the name that class gives it:
+
+```php
+<?php
+/**
+ * @psalm-import-type MyPhoneTypeAlias from User
+ */
+class Company {}
 ```
 
 ### `@psalm-require-extends`
@@ -1094,7 +1133,7 @@ class BarClass extends BaseClass {}
 class BazClass extends BaseClass {} // this is an error
 ```
 
-Psalm also reads the `@phpstan-sealed` spelling. When a docblock has both, only the `@psalm-inheritors` tags are used.
+Psalm also reads the `@inheritors` and `@phpstan-sealed` spellings. When a docblock has several, `@psalm-inheritors` wins over `@phpstan-sealed`, which wins over `@inheritors`.
 
 ## Type Syntax
 

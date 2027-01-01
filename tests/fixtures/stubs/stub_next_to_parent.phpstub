@@ -1,0 +1,9 @@
+<?php
+
+namespace StubDependency;
+
+class Cache extends Store
+{
+    /** @return non-empty-string */
+    public static function declared(): string {}
+}

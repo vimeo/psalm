@@ -82,7 +82,7 @@ foreach (PAIRS as [$version, $tag, $previous_tag]) {
         $previous_names += array_fill_keys($names, true);
     }
 
-    [$major, $minor] = array_map('intval', explode('.', $version));
+    [$major, $minor] = array_map(intval(...), explode('.', $version));
 
     foreach ($constants as $extension => $names) {
         if (!isset($previous_constants[$extension])) {

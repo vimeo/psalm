@@ -467,7 +467,7 @@ function array_fill_keys(array $keys, $value): array
  * @psalm-ignore-falsable-return
  * @psalm-flow ($array) -> return
  */
-function preg_grep($pattern, array $array, $flags = 0)
+function preg_grep(string $pattern, array $array, $flags = 0)
 {
 }
 
@@ -638,6 +638,17 @@ function show_source($filename, bool $return = false) {}
 function php_strip_whitespace(string $filename) : string {}
 
 /**
+ * @psalm-pure
+ * @return non-empty-string
+ */
+function zend_version(): string {}
+
+/**
+ * @return ($zend_extensions is true ? list<non-empty-string> : non-empty-list<non-empty-string>)
+ */
+function get_loaded_extensions(bool $zend_extensions = false): array {}
+
+/**
  * @param mixed $string
  * @return ($return is true ? string : bool)
  *
@@ -766,7 +777,9 @@ function getenv(string $name = '', bool $local_only = false) {}
  * @psalm-pure
  *
  * @return (
- *     $string is non-empty-string ? non-empty-lowercase-string : lowercase-string
+ *     $string is non-falsy-string
+ *     ? lowercase-string&non-falsy-string
+ *     : ($string is non-empty-string ? non-empty-lowercase-string : lowercase-string)
  * )
  *
  * @psalm-flow ($string) -> return
@@ -822,9 +835,9 @@ function stripos(string $haystack, string $needle, int $offset = 0) {}
  * @psalm-pure
  *
  * @return (
- *      $string is class-string
- *          ? ($characters is '\\' ? class-string : string)
- *          : ($string is lowercase-string ? lowercase-string : string)
+ *      $string is lowercase-string
+ *          ? lowercase-string
+ *          : ($string is class-string ? ($characters is '\\' ? class-string : string) : string)
  * )
  *
  * @psalm-flow ($string) -> return
@@ -835,9 +848,9 @@ function trim(string $string, string $characters = " \t\n\r\0\x0B") : string {}
  * @psalm-pure
  *
  * @return (
- *      $string is class-string
- *          ? ($characters is '\\' ? class-string : string)
- *          : ($string is lowercase-string ? lowercase-string : string)
+ *      $string is lowercase-string
+ *          ? lowercase-string
+ *          : ($string is class-string ? ($characters is '\\' ? class-string : string) : string)
  * )
  *
  * @psalm-flow ($string) -> return
@@ -1167,6 +1180,8 @@ function rawurldecode(string $string) : string {}
  * @psalm-taint-escape header
  * @psalm-taint-escape html_attribute
  * @psalm-taint-escape url_scheme
+ * @psalm-taint-escape ssrf
+ * @psalm-taint-escape file
  * @psalm-flow ($data) -(serialization)-> return
  * @psalm-flow ($numeric_prefix, $arg_separator) -> return
  */
@@ -1540,7 +1555,7 @@ function iterator_apply(Traversable $iterator, callable $callback, ?array $args 
  * @return int<0,max>|false
  * @psalm-ignore-falsable-return
  */
-function preg_match_all($pattern, $subject, &$matches = [], int $flags = 1, int $offset = 0) {}
+function preg_match_all(string $pattern, string $subject, &$matches = [], int $flags = 1, int $offset = 0) {}
 
 /**
  * @psalm-capabilities write-refs
@@ -1558,7 +1573,7 @@ function preg_match_all($pattern, $subject, &$matches = [], int $flags = 1, int 
  * @return 1|0|false
  * @psalm-ignore-falsable-return
  */
-function preg_match($pattern, $subject, &$matches = [], int $flags = 0, int $offset = 0) {}
+function preg_match(string $pattern, string $subject, &$matches = [], int $flags = 0, int $offset = 0) {}
 
 /**
  * @psalm-pure
@@ -1661,7 +1676,7 @@ function vprintf(string $format, array $values) {}
  *
  * @psalm-taint-specialize
  *
- * @return string|false
+ * @return non-falsy-string|false
  * @psalm-ignore-falsable-return
  *
  * @psalm-flow ($path) -> return
@@ -1940,7 +1955,8 @@ function unpack(string $format, string $string, int $offset = 0) {}
 function base64_decode(string $string, bool $strict = false) {}
 
 /**
- * Letters, digits, `+`, `/` and `=`: no `.` or `%` can make a `..` segment of a URL path either
+ * Letters, digits, `+`, `/` and `=`: no `.` or `%` can make a `..` segment of a URL path either. Outside quotes, letters
+ * are SQL.
  *
  * @psalm-pure
  *
@@ -1950,6 +1966,9 @@ function base64_decode(string $string, bool $strict = false) {}
  * @psalm-taint-escape html_attribute
  * @psalm-taint-escape url_scheme
  * @psalm-taint-escape url_path
+ * @psalm-taint-escape header
+ * @psalm-taint-escape sql_in_quotes
+ * @psalm-taint-escape shell
  * @template T as string
  * @param T $string
  * @return (T is non-empty-string ? non-empty-string : string)
@@ -2230,15 +2249,15 @@ if (defined('GLOB_BRACE')) {
 }
 
 /**
- * @psalm-template TOutput of array|null
+ * @psalm-template TOutput
  *
  * @param TOutput $output
- * @param-out (TOutput is null|array{} ? list<string> : array) $output
+ * @param-out (TOutput is non-empty-array ? array : list<string>) $output
  * @param-out int $result_code
  *
  * @psalm-taint-specialize
  */
-function exec(string $command, &$output = null, int &$result_code = null): string|false {}
+function exec(string $command, &$output = null, &$result_code = null): string|false {}
 
 /**
  * @psalm-taint-specialize

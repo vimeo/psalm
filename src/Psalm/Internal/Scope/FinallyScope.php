@@ -24,6 +24,22 @@ final class FinallyScope
     public array $returns = [];
 
     /**
+     * The loops that the `break` and `continue` statements running this finally land in, which get the variables the
+     * finally assigns once it has run, each with whether a `continue` goes on to its next iteration
+     *
+     * @var list<array{LoopScope, bool}>
+     */
+    public array $jump_targets = [];
+
+    /**
+     * The cases a break may leave through this finally, each with what its breaks before the try hold and how many
+     * break reference snapshots were already recorded
+     *
+     * @var list<array{CaseScope, ?array<string, Union>, int}>
+     */
+    public array $case_scopes = [];
+
+    /**
      * @var array<string, Union>
      */
     public readonly array $vars_before_try;

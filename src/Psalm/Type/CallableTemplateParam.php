@@ -31,10 +31,9 @@ final class CallableTemplateParam implements TypeNode
     }
 
     /**
-     * @return static
      * @psalm-capabilities read-props
      */
-    public function replace(Union $as, ?Union $default): self
+    public function replace(Union $as, ?Union $default): static
     {
         if ($as === $this->as && $default === $this->default) {
             return $this;

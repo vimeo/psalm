@@ -8,8 +8,11 @@ use PhpParser\Node\Arg;
 use PhpParser\Node\Expr\Variable;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\MethodComparator;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallableStringResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
@@ -17,6 +20,7 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateLowerBoundInference;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
@@ -50,6 +54,7 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_all;
+use function array_any;
 use function array_filter;
 use function array_find;
 use function array_intersect_key;
@@ -122,6 +127,28 @@ final class CallableTypeComparator
             return true;
         }
         assert($input_type_part instanceof TClosure || $input_type_part instanceof TCallable);
+
+        if ($input_type_part instanceof TClosure
+            && $input_type_part->callable_id !== null
+            && $container_type_part->params !== null
+            && !str_contains($input_type_part->callable_id, '::')
+            && !$codebase->functions->hasStubbedFunction($input_type_part->callable_id)
+            && count(InternalCallMapHandler::getCallablesFromCallMap($input_type_part->callable_id) ?? []) > 1
+        ) {
+            // A first-class callable of a builtin with several signatures fits when the signature that
+            // takes the parameters of the expected callable does, as a string callable does (#18377)
+            $matching_callable = self::getCallableFromCallMap(
+                $codebase,
+                $input_type_part->callable_id,
+                $container_type_part,
+                null,
+            );
+            // Keep the Closure so its arity and purity are still checked
+            $input_type_part = $input_type_part->replace(
+                $matching_callable->params,
+                $matching_callable->return_type,
+            );
+        }
 
         if ($input_type_part->templates !== null || $container_type_part->templates !== null) {
             return self::isGenericCallableContainedBy(
@@ -231,8 +258,8 @@ final class CallableTypeComparator
                     $codebase,
                     $input_return,
                     $container_type_part->return_type,
-                    false,
-                    false,
+                    $input_return->ignore_nullable_issues,
+                    $input_return->ignore_falsable_issues,
                     $atomic_comparison_result,
                 )
             ) {
@@ -391,6 +418,64 @@ final class CallableTypeComparator
             || $key_type->hasTemplate();
     }
 
+    /**
+     * The callable arrays among those of a shape that may have other items or lack one of the two: `array{A, string}`
+     * for `array{0: A, 2?: int, ...<int, string>}`
+     *
+     * @return list<TKeyedArray>
+     */
+    public static function getPossibleCallableArrays(Codebase $codebase, TKeyedArray $shape): array
+    {
+        $callable_arrays = [];
+
+        foreach ($shape->getDisjointMembers() as $member) {
+            if (!$member instanceof TKeyedArray) {
+                continue;
+            }
+
+            $class = self::getPossibleItemAt($codebase, $member, 0);
+            $method = self::getPossibleItemAt($codebase, $member, 1);
+
+            if ($class === null || $method === null) {
+                continue;
+            }
+
+            foreach ($member->properties as $offset => $property) {
+                if ($offset !== 0 && $offset !== 1 && !$property->possibly_undefined) {
+                    continue 2;
+                }
+            }
+
+            $pair = $member->withItems([$class, $method], null);
+
+            if ($pair instanceof TKeyedArray
+                && self::getCallableMethodIdFromTKeyedArray($pair, $codebase) !== 'not-callable'
+            ) {
+                $callable_arrays[] = $pair;
+            }
+        }
+
+        return $callable_arrays;
+    }
+
+    private static function getPossibleItemAt(Codebase $codebase, TKeyedArray $shape, int $offset): ?Union
+    {
+        $item = $shape->properties[$offset] ?? null;
+
+        if ($item === null
+            && $shape->fallback_params !== null
+            && UnionTypeComparator::isContainedBy(
+                $codebase,
+                Type::getInt(false, $offset),
+                ArrayFetchAnalyzer::replaceTemplatesWithBounds($shape->fallback_params[0]),
+            )
+        ) {
+            $item = $shape->fallback_params[1];
+        }
+
+        return $item?->setPossiblyUndefined(false);
+    }
+
     public static function isNotExplicitlyCallableTypeCallable(
         Codebase $codebase,
         Atomic $input_type_part,
@@ -426,7 +511,9 @@ final class CallableTypeComparator
             }
 
             return false;
-        } elseif ($input_type_part instanceof TKeyedArray) {
+        }
+
+        if ($input_type_part instanceof TKeyedArray) {
             if (($expanded_pairs = self::expandUnionBoundClassStringPair($input_type_part)) !== null) {
                 foreach ($expanded_pairs as $pair) {
                     if (!self::isNotExplicitlyCallableTypeCallable(
@@ -445,6 +532,28 @@ final class CallableTypeComparator
             $method_id = self::getCallableMethodIdFromTKeyedArray($input_type_part, $codebase);
 
             if ($method_id === 'not-callable') {
+                if (!$atomic_comparison_result) {
+                    return false;
+                }
+
+                foreach (self::getPossibleCallableArrays($codebase, $input_type_part) as $callable_array) {
+                    if (self::isNotExplicitlyCallableTypeCallable(
+                        $codebase,
+                        $callable_array,
+                        $container_type_part,
+                        null,
+                    )) {
+                        $atomic_comparison_result->type_coerced = true;
+
+                        if (array_any(
+                            $callable_array->properties,
+                            static fn(Union $item): bool => $item->hasMixed() || $item->hasScalar(),
+                        )) {
+                            $atomic_comparison_result->type_coerced_from_mixed = true;
+                        }
+                    }
+                }
+
                 return false;
             }
 
@@ -657,10 +766,15 @@ final class CallableTypeComparator
                 : $codebase->methods->getClassLikeStorageForMethod($declaring_method_id);
 
             $static_class = $method_id->fq_class_name;
+            $static_class_storage = $codebase->classlike_storage_provider->get($static_class);
             // `self` is the class the method appears in: the one using the trait, for a trait method
-            $self_class = ($codebase->methods->getAppearingMethodId($method_id) ?? $declaring_method_id)
-                ->fq_class_name;
-            $exact_static = $exact_static || $codebase->classlike_storage_provider->get($static_class)->final;
+            $self_class = $is_pseudo_method
+                ? MethodComparator::getSelfStorage($codebase, $declaring_class_storage, $static_class_storage)->name
+                : ($codebase->methods->getAppearingMethodId($method_id) ?? $declaring_method_id)->fq_class_name;
+            $exact_static = $exact_static || $static_class_storage->final;
+            $self_parent_class = $codebase->classlike_storage_provider->has($self_class)
+                ? $codebase->classlike_storage_provider->get($self_class)->parent_class
+                : null;
 
             $return_type = $method_storage->return_type
                 ? TypeExpander::expandUnion(
@@ -668,7 +782,7 @@ final class CallableTypeComparator
                     $method_storage->return_type,
                     $self_class,
                     $static_class,
-                    null,
+                    $self_parent_class,
                     true,
                     false,
                     $exact_static,
@@ -727,6 +841,7 @@ final class CallableTypeComparator
                     $callable,
                     $method_template_types,
                     $container_type_part,
+                    (string) $method_id,
                 );
             }
 
@@ -756,9 +871,7 @@ final class CallableTypeComparator
                 new Union([$callable]),
                 $self_class,
                 $static_class,
-                $codebase->classlike_storage_provider->has($self_class)
-                    ? $codebase->classlike_storage_provider->get($self_class)->parent_class
-                    : null,
+                $self_parent_class,
                 true,
                 !$keep_conditional_types,
                 $exact_static,
@@ -821,6 +934,7 @@ final class CallableTypeComparator
         TCallable $callable,
         array $method_template_types,
         TCallable $container_type_part,
+        string $method_id,
     ): TCallable {
         $template_result = new TemplateResult($method_template_types, []);
 
@@ -865,7 +979,12 @@ final class CallableTypeComparator
             }
         }
 
-        return self::replaceTemplates($codebase, $callable, $template_result);
+        return self::replaceTemplates(
+            $codebase,
+            $callable,
+            // a call of the method joins the lower bound of a template with what it infers
+            TemplateLowerBoundInference::preview($codebase, $template_result, $method_id, true, of_callable: true),
+        );
     }
 
     /**
@@ -1209,6 +1328,16 @@ final class CallableTypeComparator
     }
 
     /**
+     * Whether only some objects of the class are callable: an `FFI\CData` is when it holds a function pointer
+     *
+     * @psalm-pure
+     */
+    public static function isCallableForSomeValues(TNamedObject $object): bool
+    {
+        return strtolower($object->value) === 'ffi\cdata';
+    }
+
+    /**
      * The member of an object type whose `__invoke` it has: the type itself, or else the first class of those it is
      * intersected with
      */
@@ -1268,7 +1397,7 @@ final class CallableTypeComparator
             return self::getSingleTemplateParamClassName($bound);
         }
 
-        if ($bound instanceof TClassString) {
+        if ($bound instanceof TClassString && $bound->as !== 'object') {
             return $bound->as;
         }
 
@@ -1276,6 +1405,7 @@ final class CallableTypeComparator
     }
 
     /**
+     * @param lowercase-string&non-falsy-string|null $calling_method_id
      * @return null|'not-callable'|MethodIdentifier
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
@@ -1302,7 +1432,9 @@ final class CallableTypeComparator
         $rhs_low_info = $rhs->hasMixed() || $rhs->hasScalar();
 
         if ($rhs_low_info || !$rhs->isSingleStringLiteral()) {
-            if (!$rhs_low_info && !$rhs->hasString()) {
+            $method_type = ArrayFetchAnalyzer::replaceTemplatesWithBounds($rhs);
+
+            if (!$method_type->hasMixed() && !$method_type->hasScalar() && !$method_type->hasString()) {
                 return 'not-callable';
             }
 
@@ -1368,7 +1500,7 @@ final class CallableTypeComparator
                 }
             } elseif ($lhs_atomic_type instanceof TTemplateParamClass) {
                 $class_name = self::getSingleTemplateParamClassName($lhs_atomic_type);
-            } elseif ($lhs_atomic_type instanceof TClassString) {
+            } elseif ($lhs_atomic_type instanceof TClassString && $lhs_atomic_type->as !== 'object') {
                 $class_name = $lhs_atomic_type->as;
             }
         }
@@ -1664,7 +1796,7 @@ final class CallableTypeComparator
     private static function getCallableFromCallMap(
         Codebase $codebase,
         string $function_id,
-        ?TCallable $container_type_part,
+        TCallable|TClosure|null $container_type_part,
         ?StatementsAnalyzer $statements_analyzer,
     ): TCallable {
         $args = [];
@@ -1692,7 +1824,13 @@ final class CallableTypeComparator
 
         return new TCallable(
             $matching_callable->params,
-            $matching_callable->return_type,
+            $matching_callable->return_type === null
+                ? null
+                : FunctionCallReturnTypeFetcher::ignoreFalse(
+                    $codebase,
+                    $function_id,
+                    $matching_callable->return_type,
+                ),
             $codebase->functions->getCallMapFunctionCapabilities(
                 $statements_analyzer,
                 $codebase,

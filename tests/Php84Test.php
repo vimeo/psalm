@@ -211,6 +211,23 @@ final class Php84Test extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'hooksOfAReflectionPropertyAreReflectionMethodsKeyedByGetAndSet' => [
+                'code' => '<?php
+                    final class User {
+                        public string $name = "" {
+                            get => ucfirst($this->name);
+                        }
+                    }
+                    $hooks = (new ReflectionProperty(User::class, "name"))->getHooks();
+                    $get = $hooks["get"] ?? null;
+                    $doc = $get?->getDocComment();',
+                'assertions' => [
+                    '$hooks===' => 'array{get?: ReflectionMethod, set?: ReflectionMethod}',
+                    '$get===' => 'ReflectionMethod|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'propertyHook' => [
                 'code' => '<?php
                     class Foo {

@@ -66,7 +66,7 @@ final class ParsedDocblock
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|read-globals
      */
     public function render(string $left_padding): string
     {
@@ -115,7 +115,7 @@ final class ParsedDocblock
     /**
      * Sets whether a new line should be added between the annotations or not.
      *
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function addNewLineBetweenAnnotations(bool $should = true): void
     {
@@ -123,7 +123,7 @@ final class ParsedDocblock
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function resetNewlineBetweenAnnotations(): void
     {
