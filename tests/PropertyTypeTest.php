@@ -6389,6 +6389,348 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'propertyAssignedByAMethodThatATraitMethodCallsOnSelfIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    trait Sells {
+                        protected function finish(): void {
+                            self::afterSale();
+                        }
+                        abstract protected function afterSale(): void;
+                    }
+
+                    final class C {
+                        use Sells;
+                        private int $coins = 0;
+                        public function f(): string {
+                            $this->coins = 2;
+                            $this->finish();
+                            return $this->coins === 0 ? "a" : "b";
+                        }
+                        protected function afterSale(): void {
+                            $this->coins = 0;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyOfAnArgumentAssignedByAnOverrideThatAnInheritedMethodPassesItToIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Till {
+                        public int $coins = 0;
+                    }
+
+                    abstract class Machine {
+                        public function finish(Till $till): void {
+                            $this->afterSale($till);
+                        }
+                        protected function afterSale(Till $till): void {}
+                    }
+
+                    final class C extends Machine {
+                        #[Override]
+                        protected function afterSale(Till $till): void {
+                            $till->coins = 0;
+                        }
+                    }
+
+                    function f(C $c, Till $till): string {
+                        $till->coins = 2;
+                        $c->finish($till);
+                        return $till->coins === 0 ? "a" : "b";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyOfAnArgumentAssignedByAnOverrideThatAnInheritedConstructorPassesItToIsForgottenAfterTheNew' => [
+                'code' => '<?php
+                    final class Till {
+                        public int $coins = 0;
+                    }
+
+                    abstract class Machine {
+                        public function __construct(Till $till) {
+                            $this->init($till);
+                        }
+                        protected function init(Till $till): void {}
+                    }
+
+                    final class C extends Machine {
+                        #[Override]
+                        protected function init(Till $till): void {
+                            $till->coins = 0;
+                        }
+                    }
+
+                    function f(Till $till): string {
+                        $till->coins = 2;
+                        new C($till);
+                        return $till->coins === 0 ? "a" : "b";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'staticPropertyAssignedByAnOverrideIsForgottenAfterTheCallNamingTheAncestor' => [
+                'code' => '<?php
+                    abstract class Machine {
+                        public static int $total = 0;
+                        public function finish(): void {
+                            $this->afterSale();
+                        }
+                        protected function afterSale(): void {}
+                    }
+
+                    final class C extends Machine {
+                        public function sell(): string {
+                            self::$total = 2;
+                            Machine::finish();
+                            return self::$total === 0 ? "a" : "b";
+                        }
+                        #[Override]
+                        protected function afterSale(): void {
+                            self::$total = 0;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'globalAssignedByAnOverrideIsReadAgainAfterTheCallNamingTheAncestor' => [
+                'code' => '<?php
+                    abstract class Machine {
+                        public function finish(): void {
+                            $this->afterSale();
+                        }
+                        protected function afterSale(): void {}
+                    }
+
+                    final class C extends Machine {
+                        public function sell(): string {
+                            /** @var int $gcoins */
+                            global $gcoins;
+                            $gcoins = 2;
+                            Machine::finish();
+                            return $gcoins === 0 ? "a" : "b";
+                        }
+                        #[Override]
+                        protected function afterSale(): void {
+                            global $gcoins;
+                            $gcoins = 0;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'globalAssignedByAnOverrideThatAParentMethodCallsIsReadAgainAfterTheParentCall' => [
+                'code' => '<?php
+                    abstract class Machine {
+                        public function finish(): void {
+                            $this->afterSale();
+                        }
+                        protected function afterSale(): void {}
+                    }
+
+                    final class C extends Machine {
+                        public function sell(): string {
+                            /** @var int $gcoins */
+                            global $gcoins;
+                            $gcoins = 2;
+                            parent::finish();
+                            return $gcoins === 0 ? "a" : "b";
+                        }
+                        #[Override]
+                        protected function afterSale(): void {
+                            global $gcoins;
+                            $gcoins = 0;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyAssignedByAnOverrideIsForgottenAfterTheCallOfAClosureCallingTheParentMethod' => [
+                'code' => '<?php
+                    abstract class Machine {
+                        protected int $coins = 0;
+                        public function finish(): void {
+                            $this->afterSale();
+                        }
+                        protected function afterSale(): void {}
+                    }
+
+                    final class C extends Machine {
+                        public function viaThis(): string {
+                            $this->coins = 2;
+                            array_map(function (int $_): void { $this->finish(); }, [1]);
+                            return $this->coins === 0 ? "a" : "b";
+                        }
+                        public function viaParent(): string {
+                            $this->coins = 2;
+                            array_map(function (int $_): void { parent::finish(); }, [1]);
+                            return $this->coins === 0 ? "a" : "b";
+                        }
+                        #[Override]
+                        protected function afterSale(): void {
+                            $this->coins = 0;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyOfACapturedObjectAssignedByAnOverrideIsForgottenAfterTheCallOfTheClosure' => [
+                'code' => '<?php
+                    abstract class Machine {
+                        public int $coins = 0;
+                        public function finish(): void {
+                            $this->afterSale();
+                        }
+                        protected function afterSale(): void {}
+                    }
+
+                    final class C extends Machine {
+                        #[Override]
+                        protected function afterSale(): void {
+                            $this->coins = 0;
+                        }
+                    }
+
+                    function f(C $c): string {
+                        $c->coins = 2;
+                        array_map(function (int $_) use ($c): void { $c->finish(); }, [1]);
+                        return $c->coins === 0 ? "a" : "b";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'staticPropertyAssignedByAnOverrideThatACallableMethodCallsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    abstract class Machine {
+                        public static int $total = 0;
+                        public function finish(): void {
+                            $this->afterSale();
+                        }
+                        protected function afterSale(): void {}
+                    }
+
+                    final class C extends Machine {
+                        #[Override]
+                        protected function afterSale(): void {
+                            self::$total = 0;
+                        }
+                    }
+
+                    function f(C $c): string {
+                        Machine::$total = 2;
+                        call_user_func([$c, "finish"]);
+                        return Machine::$total === 0 ? "a" : "b";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'privatePropertyPassedByReferenceByAnOverrideIsForgottenThoughTheParentAssignsItsOwnOfThatName' => [
+                'code' => '<?php
+                    function wipe(int &$i): void {
+                        $i = 0;
+                    }
+
+                    abstract class Machine {
+                        private int $coins = 0;
+                        protected function finish(): void {
+                            $this->coins = 1;
+                            $this->afterSale();
+                        }
+                        protected function afterSale(): void {}
+                        public function getCoins(): int {
+                            return $this->coins;
+                        }
+                    }
+
+                    final class C extends Machine {
+                        private int $coins = 0;
+                        public function sell(): string {
+                            $this->coins = 2;
+                            parent::finish();
+                            return $this->coins === 0 ? "a" : "b";
+                        }
+                        #[Override]
+                        protected function afterSale(): void {
+                            wipe($this->coins);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'privatePropertyIsKeptAfterAParentCallReachingAnOverrideThatAssignsAnotherOneOfThatName' => [
+                'code' => '<?php
+                    abstract class Base {
+                        protected function run(): void {
+                            $this->hook();
+                        }
+                        protected function hook(): void {}
+                    }
+
+                    abstract class Middle extends Base {
+                        private ?string $value = null;
+                        #[Override]
+                        protected function hook(): void {
+                            $this->value = null;
+                        }
+                        public function get(): ?string {
+                            return $this->value;
+                        }
+                    }
+
+                    final class Leaf extends Middle {
+                        private ?string $value = null;
+                        public function f(): string {
+                            $this->value = "a";
+                            parent::run();
+                            return $this->value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'privatePropertyIsKeptAfterACallReachingAnInheritedOverrideThatAssignsAnotherOneOfThatName' => [
+                'code' => '<?php
+                    abstract class Base {
+                        protected function run(): void {
+                            $this->hook();
+                        }
+                        protected function hook(): void {}
+                    }
+
+                    abstract class Middle extends Base {
+                        private ?string $value = null;
+                        #[Override]
+                        protected function hook(): void {
+                            $this->value = null;
+                        }
+                        public function get(): ?string {
+                            return $this->value;
+                        }
+                    }
+
+                    final class Leaf extends Middle {
+                        private ?string $value = null;
+                        public function f(): string {
+                            $this->value = "a";
+                            $this->run();
+                            return $this->value;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'propertyAssignedByAParentMethodIsForgottenInTheRestOfTheCondition' => [
                 'code' => '<?php
                     class Counter {
@@ -22265,6 +22607,117 @@ final class PropertyTypeTest extends TestCase
 
                         public function getSales(): int {
                             return $this->sales;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyAssignedByAnOverrideIsKeptAfterAnInheritedMethodCallingTheMethodOnSelf' => [
+                'code' => '<?php
+                    abstract class Machine {
+                        protected int $coins = 0;
+                        protected function finish(): void {
+                            self::afterSale();
+                        }
+                        protected function afterSale(): void {}
+                    }
+
+                    final class C extends Machine {
+                        public function sell(): string {
+                            $this->coins = 2;
+                            $this->finish();
+                            return $this->coins === 0 ? "a" : "b";
+                        }
+                        #[Override]
+                        protected function afterSale(): void {
+                            $this->coins = 0;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'staticPropertyAssignedByAnOverrideIsKeptAfterAnInheritedMethodCallingTheMethodOnSelf' => [
+                'code' => '<?php
+                    abstract class Machine {
+                        public static int $total = 0;
+                        public static function finish(): void {
+                            self::afterSale();
+                        }
+                        protected static function afterSale(): void {}
+                    }
+
+                    final class C extends Machine {
+                        #[Override]
+                        protected static function afterSale(): void {
+                            self::$total = 0;
+                        }
+                    }
+
+                    function f(): string {
+                        Machine::$total = 2;
+                        C::finish();
+                        return Machine::$total === 0 ? "a" : "b";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyAssignedByAnOverrideIsKeptAfterAnInheritedMethodCallingTheMethodOfItsOwnParent' => [
+                'code' => '<?php
+                    abstract class Base {
+                        protected int $coins = 0; protected function afterSale(): void {}
+                    }
+
+                    abstract class Machine extends Base {
+                        public function finish(): void {
+                            Base::afterSale();
+                        }
+                    }
+
+                    final class C extends Machine {
+                        public function f(): string {
+                            $this->coins = 2;
+                            $this->finish();
+                            return $this->coins === 0 ? "a" : "b";
+                        }
+                        #[Override]
+                        protected function afterSale(): void {
+                            $this->coins = 0;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'propertyAssignedByAnOverrideIsKeptAfterAMethodOfTheTraitOfTheParentCallingTheMethodOnSelf' => [
+                'code' => '<?php
+                    trait Sells {
+                        protected function finish(): void {
+                            self::afterSale();
+                        }
+                    }
+
+                    abstract class Machine {
+                        use Sells;
+
+                        protected int $coins = 0;
+
+                        protected function afterSale(): void {}
+                    }
+
+                    final class CoffeeMachine extends Machine {
+                        public function sell(): string {
+                            $this->coins = 2;
+                            $this->finish();
+
+                            return $this->coins === 0 ? "empty" : "not empty";
+                        }
+
+                        #[Override]
+                        protected function afterSale(): void {
+                            $this->coins = 0;
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType',

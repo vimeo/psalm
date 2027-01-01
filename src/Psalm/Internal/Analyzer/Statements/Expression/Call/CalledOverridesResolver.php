@@ -72,6 +72,7 @@ final class CalledOverridesResolver
 
     /**
      * @return array<lowercase-string, MethodStorage>
+     * @psalm-capabilities read-props
      */
     private static function findOverrides(Codebase $codebase, MethodStorage $method_storage, string $class_name): array
     {
@@ -83,39 +84,21 @@ final class CalledOverridesResolver
 
         while ($queue) {
             $caller_storage = array_pop($queue);
-            $caller_class = strtolower($caller_storage->defining_fqcln ?? '');
 
             foreach (self::getCallsOnThis($caller_storage) as $call_id => $_) {
+                $run_storage = self::getRunStorage($codebase, $caller_storage, $call_id, $class_name);
+
+                if ($run_storage === null) {
+                    continue;
+                }
+
                 [$called_class, $method_name] = explode('::', $call_id, 2) + [1 => ''];
 
-                if ($method_name === '' || !$codebase->classlike_storage_provider->has($called_class)) {
-                    continue;
+                if ($run_storage !== self::getMethodStorage($codebase, $called_class, $method_name)) {
+                    $overrides[$method_name] = $run_storage;
                 }
 
-                $callee_storage = self::getMethodStorage($codebase, $called_class, $method_name);
-
-                if ($called_class === $caller_class) {
-                    // the class using a trait may replace its private methods too
-                    $is_private = $callee_storage?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
-                        && !$codebase->classlike_storage_provider->get($called_class)->is_trait;
-
-                    $run_storage = $is_private
-                        ? $callee_storage
-                        : self::getMethodStorage($codebase, $class_name, $method_name);
-
-                    if ($run_storage !== null && $run_storage !== $callee_storage) {
-                        $overrides[$method_name] = $run_storage;
-                    }
-                } elseif ($codebase->classlike_storage_provider->has($caller_class)
-                    && isset($codebase->classlike_storage_provider->get($caller_class)->parent_classes[$called_class])
-                ) {
-                    // `parent::method()` runs the method it names
-                    $run_storage = $callee_storage;
-                } else {
-                    continue;
-                }
-
-                if ($run_storage !== null && !isset($seen[$run_storage])) {
+                if (!isset($seen[$run_storage])) {
                     $seen[$run_storage] = true;
                     $queue[] = $run_storage;
                 }
@@ -123,6 +106,74 @@ final class CalledOverridesResolver
         }
 
         return $overrides;
+    }
+
+    /**
+     * The method that a call of the body of $caller_storage runs on $class_name, which the caller is called on. Null if
+     * the call is not one of a method of its class or of a parent class.
+     *
+     * @param lowercase-string $call_id one of FunctionLikeStorage::$called_function_like_ids
+     * @psalm-capabilities read-props
+     */
+    public static function getRunStorage(
+        Codebase $codebase,
+        MethodStorage $caller_storage,
+        string $call_id,
+        string $class_name,
+    ): ?MethodStorage {
+        [$called_class, $method_name] = explode('::', $call_id, 2) + [1 => ''];
+        $caller_class = strtolower($caller_storage->defining_fqcln ?? '');
+
+        if ($method_name === ''
+            || !$codebase->classlike_storage_provider->has($called_class)
+            || !$codebase->classlike_storage_provider->has($caller_class)
+        ) {
+            return null;
+        }
+
+        $caller_class_storage = $codebase->classlike_storage_provider->get($caller_class);
+
+        if ($called_class !== $caller_class) {
+            // `parent::method()` runs the method it names
+            return isset($caller_class_storage->parent_classes[$called_class])
+                ? self::getMethodStorage($codebase, $called_class, $method_name)
+                : null;
+        }
+
+        $is_virtual = isset($caller_storage->virtual_calls[$method_name]);
+
+        if ($caller_class_storage->is_trait) {
+            return self::getMethodStorage(
+                $codebase,
+                $is_virtual ? $class_name : self::getClassUsingTrait($codebase, $caller_class, $class_name),
+                $method_name,
+            );
+        }
+
+        $called_storage = self::getMethodStorage($codebase, $called_class, $method_name);
+
+        return $is_virtual && $called_storage?->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
+            ? self::getMethodStorage($codebase, $class_name, $method_name)
+            : $called_storage;
+    }
+
+    /**
+     * What `self` is in a trait, for a method of it called on $class_name
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getClassUsingTrait(Codebase $codebase, string $trait_name, string $class_name): string
+    {
+        foreach ($codebase->classlike_storage_provider->get($class_name)->parent_classes as $parent_class) {
+            if ($codebase->classlike_storage_provider->has($parent_class)
+                && isset($codebase->classlike_storage_provider->get($parent_class)->used_traits[$trait_name])
+                && !isset($codebase->classlike_storage_provider->get($class_name)->used_traits[$trait_name])
+            ) {
+                return $parent_class;
+            }
+        }
+
+        return $class_name;
     }
 
     /**
@@ -146,6 +197,7 @@ final class CalledOverridesResolver
 
     /**
      * @param lowercase-string $method_name
+     * @psalm-capabilities read-props
      */
     private static function getMethodStorage(
         Codebase $codebase,

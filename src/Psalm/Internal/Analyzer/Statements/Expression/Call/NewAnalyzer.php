@@ -837,6 +837,7 @@ final class NewAnalyzer extends CallAnalyzer
             $context,
             $method_storage,
             $stmt->getArgs(),
+            called_class: $method_id->fq_class_name,
         );
 
         if (!$method_storage->assertions || !$stmt->class instanceof PhpParser\Node\Name) {

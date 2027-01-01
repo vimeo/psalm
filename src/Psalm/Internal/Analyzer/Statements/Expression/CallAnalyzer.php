@@ -385,6 +385,7 @@ abstract class CallAnalyzer
      *
      * @param list<PhpParser\Node\Arg> $args
      * @param CapabilitySet|null $capabilities those of $function_storage if null
+     * @param ?string $called_class the class a method is called on
      */
     public static function forgetArgumentPropertiesWrittenByCallee(
         StatementsAnalyzer $statements_analyzer,
@@ -392,6 +393,7 @@ abstract class CallAnalyzer
         FunctionLikeStorage $function_storage,
         array $args,
         ?int $capabilities = null,
+        ?string $called_class = null,
     ): void {
         if ((($capabilities ?? $function_storage->capabilities) & Capabilities::WRITE_PROPS) !== 0) {
             foreach ($args as $arg) {
@@ -411,6 +413,7 @@ abstract class CallAnalyzer
         $param_property_mutations = ParamPropertyMutationResolver::getParamPropertyMutations(
             $statements_analyzer,
             $function_storage,
+            $called_class,
         );
 
         if ($param_property_mutations === []) {
@@ -632,12 +635,10 @@ abstract class CallAnalyzer
             $method_id,
         );
 
-        $overrides = CalledOverridesResolver::getOverrides($codebase, $storage, $method_id->fq_class_name);
-
         self::forgetStaticPropertiesWrittenByOverrides(
             $statements_analyzer,
             $context,
-            $overrides,
+            $storage,
             $method_id->fq_class_name,
         );
 
@@ -670,29 +671,35 @@ abstract class CallAnalyzer
             return;
         }
 
-        foreach ([$storage, ...$overrides] as $run_storage) {
-            self::forgetWrittenProperties(
+        self::forgetWrittenProperties(
+            $statements_analyzer,
+            $context,
+            $object_id,
+            ParamPropertyMutationResolver::getReceiverPropertyMutations(
                 $statements_analyzer,
-                $context,
-                $object_id,
-                ParamPropertyMutationResolver::getReceiverPropertyMutations($statements_analyzer, $run_storage),
-            );
-        }
+                $storage,
+                $codebase->classlike_storage_provider->has($method_id->fq_class_name)
+                    ? $codebase->classlike_storage_provider->get($method_id->fq_class_name)
+                    : null,
+            ),
+        );
     }
 
     /**
-     * Forgets what is known of the static properties that the overrides of CalledOverridesResolver::getOverrides()
-     * write
-     *
-     * @param array<lowercase-string, MethodStorage> $overrides
+     * Forgets what is known of the static properties that the overrides of the class a method is called on write (see
+     * CalledOverridesResolver)
      */
     public static function forgetStaticPropertiesWrittenByOverrides(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
-        array $overrides,
+        MethodStorage $storage,
         string $class_name,
     ): void {
-        foreach ($overrides as $method_name => $override) {
+        foreach (CalledOverridesResolver::getOverrides(
+            $statements_analyzer->codebase,
+            $storage,
+            $class_name,
+        ) as $method_name => $override) {
             self::forgetStaticPropertiesWrittenDirectlyByFunctionLike(
                 $statements_analyzer,
                 $context,

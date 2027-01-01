@@ -14,7 +14,6 @@ use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\CalledOverridesResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
@@ -440,7 +439,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 $context,
                 $method_storage,
                 $stmt->getArgs(),
-                $called_class,
+                self::getRunningClass($codebase, $stmt, $context, $method_id, $class_storage),
             );
         }
 
@@ -549,11 +548,14 @@ final class ExistingAtomicStaticCallAnalyzer
             $method_storage,
         );
 
+        $running_class = self::getRunningClass($codebase, $stmt, $context, $method_id, $class_storage);
+
         CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
             $statements_analyzer,
             $context,
             $method_storage,
             $args,
+            called_class: $running_class,
         );
 
         // `parent::method()` and `Ancestor::method()` run an instance method on `$this`
@@ -583,19 +585,17 @@ final class ExistingAtomicStaticCallAnalyzer
             return;
         }
 
-        $called_class = self::forwardsStatic($stmt) && $context->self !== null ? $context->self : $class_storage->name;
-
         CallAnalyzer::forgetStaticPropertiesWrittenByOverrides(
             $statements_analyzer,
             $context,
-            CalledOverridesResolver::getOverrides($codebase, $method_storage, $called_class),
-            $called_class,
+            $method_storage,
+            $running_class,
         );
 
         if ($static_property_mutations !== []) {
             $context->resetMutatedStaticProperties(
                 $static_property_mutations,
-                $called_class,
+                $running_class,
                 $codebase->methods->getAppearingMethodId($method_id)->fq_class_name
                     ?? $declaring_method_id->fq_class_name,
                 $codebase,
@@ -1232,6 +1232,24 @@ final class ExistingAtomicStaticCallAnalyzer
     private static function forwardsStatic(StaticCall $stmt): bool
     {
         return $stmt->class instanceof PhpParser\Node\Name && !self::namesTheClass($stmt);
+    }
+
+    /**
+     * The class `static` stands for in the method called
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getRunningClass(
+        Codebase $codebase,
+        StaticCall $stmt,
+        Context $context,
+        MethodIdentifier $method_id,
+        ClassLikeStorage $class_storage,
+    ): string {
+        return $context->self !== null
+            && (self::forwardsStatic($stmt) || self::runsOnThis($codebase, $context, $method_id))
+                ? $context->self
+                : $class_storage->name;
     }
 
     /**
