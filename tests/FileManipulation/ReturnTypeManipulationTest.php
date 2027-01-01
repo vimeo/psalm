@@ -740,7 +740,7 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'input' => '<?php
                     final class Form
                     {
-                        /** @var number */
+                        /** @var Missing */
                         private $id = 5;
 
                         /** @var The accepted types */
@@ -767,7 +767,7 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'output' => '<?php
                     final class Form
                     {
-                        /** @var number */
+                        /** @var Missing */
                         private $id = 5;
 
                         /** @var The accepted types */
@@ -826,7 +826,7 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'input' => '<?php
                     final class Form
                     {
-                        /** @var number */
+                        /** @var Missing */
                         private $id = 5;
 
                         /** @return string */
@@ -838,11 +838,11 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'output' => '<?php
                     final class Form
                     {
-                        /** @var number */
+                        /** @var Missing */
                         private $id = 5;
 
                         /**
-                         * @return number
+                         * @return Missing
                          */
                         public function getId()
                         {
