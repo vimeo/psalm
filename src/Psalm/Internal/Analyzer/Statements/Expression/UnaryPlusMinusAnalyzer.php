@@ -22,6 +22,7 @@ use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClassStringMap;
+use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
@@ -32,6 +33,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonspecificLiteralInt;
+use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
@@ -171,6 +173,8 @@ final class UnaryPlusMinusAnalyzer
         } elseif ($type_part instanceof TArray
             || $type_part instanceof TKeyedArray
             || $type_part instanceof TClassStringMap
+            || $type_part instanceof TResource
+            || $type_part instanceof TClosedResource
             || ($type_part instanceof TNamedObject && self::isPlainObject($codebase, $type_part))
         ) {
             $unacceptable_type ??= $type_part;
@@ -181,7 +185,7 @@ final class UnaryPlusMinusAnalyzer
 
     /**
      * Whether PHP can't compute with any object of the class. Some of its own classes, such as SimpleXMLElement and
-     * tidy, are read as numbers, so only a class that surely is none of them and has none as a parent counts.
+     * tidy, are read as numbers, so only a class that surely is none of them and has none as an ancestor counts.
      *
      * @psalm-mutation-free
      */
@@ -199,11 +203,17 @@ final class UnaryPlusMinusAnalyzer
 
         $storage = $codebase->classlikes->getStorageFor($type_part->value);
 
-        return $storage !== null
-            && $storage->user_defined
-            && !$storage->is_interface
-            && !$storage->is_trait
-            && $storage->parent_classes === [];
+        if ($storage === null || !$storage->user_defined || $storage->is_interface || $storage->is_trait) {
+            return false;
+        }
+
+        foreach ($storage->parent_classes as $parent_class) {
+            if (!$codebase->classlikes->getStorageFor($parent_class)?->user_defined) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

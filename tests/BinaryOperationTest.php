@@ -6085,6 +6085,7 @@ final class BinaryOperationTest extends TestCase
             'unaryOperatorsOfObjectsThatMayBeNumbersAreNotReported' => [
                 'code' => '<?php
                     class XmlChild extends SimpleXMLElement {}
+                    final class XmlGrandchild extends XmlChild {}
                     final class Plain {}
 
                     /**
@@ -6095,13 +6096,15 @@ final class BinaryOperationTest extends TestCase
                     function negate(
                         SimpleXMLElement $xml,
                         XmlChild $child,
+                        XmlGrandchild $grandchild,
                         Countable $interface,
                         object $object,
                         $template,
                         $intersection,
                         ?bool $scalar,
                     ): int {
-                        return -$xml + -$child + -$interface + -$object + -$template + -$intersection + +$scalar;
+                        return -$grandchild + -$xml + -$child + -$interface + -$object
+                            + -$template + -$intersection + +$scalar;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -7624,6 +7627,24 @@ final class BinaryOperationTest extends TestCase
                 'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:2:31 - Cannot perform unary + with a non-numeric type list{1',
             ],
+            'invalidUnaryMinusOnResource' => [
+                'code' => '<?php
+                    /** @param resource $value */
+                    function negate($value): void {
+                        $result = -$value;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:35 - Cannot perform unary - with a non-numeric type resource',
+            ],
+            'invalidUnaryPlusOnClosedResource' => [
+                'code' => '<?php
+                    /** @param closed-resource $value */
+                    function positive($value): void {
+                        $result = +$value;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:35 - Cannot perform unary + with a non-numeric type closed-resource',
+            ],
             'invalidUnaryMinusOnObject' => [
                 'code' => '<?php
                     function negate(stdClass $value): void {
@@ -7665,6 +7686,18 @@ final class BinaryOperationTest extends TestCase
                     $result = -new Money();',
                 'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:6:31 - Cannot perform unary - with a non-numeric type Money',
+            ],
+            'invalidUnaryMinusOnObjectOfAChildUserClass' => [
+                'code' => '<?php
+                    class Money {
+                        public int $amount = 5;
+                    }
+
+                    final class Euro extends Money {}
+
+                    $result = -new Euro();',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:8:31 - Cannot perform unary - with a non-numeric type Euro',
             ],
             'bitwiseOperationOfAnIntOrStringWithAnIntOrStringIsPossiblyInvalid' => [
                 'code' => '<?php
