@@ -192,9 +192,12 @@ final class CleanedValuesTest extends TestCase
                 get_headers($url . "?a=" . urlencode($a));
                 file_get_contents($url . "?a=" . urlencode($a)); // TaintedFile
                 file_get_contents($url . "?a=" . rawurlencode($a) . "&b=" . \urlencode($a) . "#c"); // TaintedFile
-                file_get_contents($url . "?b=" . $b . "&a=/" . urlencode($a)); // TaintedFile
+                file_get_contents($url . "?b=" . $b . "&a=" . urlencode($a)); // TaintedFile
                 file_get_contents("$url?b=$b&a=" . urlencode($a)); // TaintedFile
                 file_get_contents($url . ("?a=" . urlencode($a) . "&b=" . urlencode($a))); // TaintedFile
+                file_get_contents($url . "?a=" . $b . ("&a=" . urlencode($a))); // TaintedFile
+                file_get_contents($url . "#a-" . urlencode($a)); // TaintedFile
+                file_get_contents(sprintf("%2\$s?a=%1\$s", urlencode($a), $url)); // TaintedFile
                 file_get_contents(sprintf("%s?a=%s&b=%s", $url, urlencode($a), rawurlencode($a))); // TaintedFile
                 $appended = $url;
                 $appended .= "?a=" . urlencode($a);
@@ -210,7 +213,7 @@ final class CleanedValuesTest extends TestCase
                 // libxml decodes `%2F..%2F`
                 $document->save($url . "?a=" . urlencode($a)); // TaintedFile
                 file_put_contents($url . "?a=" . urlencode($a), ""); // TaintedFile
-                file_get_contents($url . "?a=/" . urlencode($a)); // TaintedFile
+                file_get_contents($url . "?a=" . urlencode($a)); // TaintedFile
                 $curl = curl_init();
                 curl_setopt($curl, CURLOPT_URL, $url . "?a=" . urlencode($a)); // TaintedFile
             }
@@ -238,6 +241,26 @@ final class CleanedValuesTest extends TestCase
                 file_get_contents(vsprintf("%s?a=%s", [$url, $a])); // TaintedFile, TaintedSSRF
                 $separator = $b === "" ? "?" : "&";
                 file_get_contents($url . $separator . "a=" . urlencode($a)); // TaintedFile, TaintedSSRF
+            }
+        '];
+
+        yield 'urlencode() as a server after an unknown URL and a query' => ['<?php
+            function get(string $url, string $b): void {
+                $a = (string) $_GET["a"];
+                get_headers("php://filter/read=string.toupper?a=b/resource=http://" . urlencode($a)); // TaintedSSRF
+                get_headers($url . "?a=b/resource=http://" . urlencode($a) . "/x"); // TaintedSSRF
+                get_headers($url . "?a=b/resource=" . "http" . ":/" . "/" . urlencode($a)); // TaintedSSRF
+                get_headers($url . ("?a=b/resource=http://" . urlencode($a))); // TaintedSSRF
+                get_headers($url . "?a=http://b." . urlencode($a)); // TaintedSSRF
+                get_headers($url . "?a=http://b@" . urlencode($a)); // TaintedSSRF
+                get_headers($url . "?a=" . $b . urlencode($a)); // TaintedSSRF
+                get_headers("$url?a=$b" . urlencode($a)); // TaintedSSRF
+                get_headers(sprintf("%s?a=b/resource=http://%s", $url, urlencode($a))); // TaintedSSRF
+                get_headers(sprintf("%s?a=%s%s", $url, $b, urlencode($a))); // TaintedSSRF
+                get_headers(sprintf("%s%%3F%s", $url, urlencode($a))); // TaintedSSRF
+                get_headers(sprintf($b === "" ? "%s?a=%s" : "%s/%s", $url, urlencode($a))); // TaintedSSRF
+                ldap_connect($url . "??sub ldap://" . urlencode($a)); // TaintedSSRF
+                ldap_connect($url . "??sub " . urlencode($a)); // TaintedSSRF
             }
         '];
 

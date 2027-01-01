@@ -3334,7 +3334,7 @@ final class FunctionCallReturnTypeFetcher
             foreach ($contexts as $arg_context) {
                 $removed_by_context &= $arg_context->getRemovedTaints();
                 $position_removed_by_context &= $arg_context->getPositionRemovedTaints()
-                    | ($is_url_encoded && $arg_context->isAfterQuery() ? TaintKind::INPUT_SSRF : 0);
+                    | ($is_url_encoded && $arg_context->isUrlQueryValue() ? TaintKind::INPUT_SSRF : 0);
             }
 
             $removed_by_format = $arg_removed_taints[$i] ?? 0;

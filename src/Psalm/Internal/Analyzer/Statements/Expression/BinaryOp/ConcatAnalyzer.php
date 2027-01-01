@@ -265,22 +265,37 @@ final class ConcatAnalyzer
         PhpParser\Node\Expr $left,
         PhpParser\Node\Expr $right,
     ): bool {
-        $after_query = StringContext::getForExpression($statements_analyzer, $left)->isAfterQuery();
+        return self::getContextAfterEncodedQuery(
+            $statements_analyzer,
+            StringContext::getForExpression($statements_analyzer, $left),
+            $right,
+        ) !== null;
+    }
 
-        while ($right instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
-            if (!$right->right instanceof PhpParser\Node\Scalar\String_
-                && (!self::isUrlEncoded($statements_analyzer, $right->right)
-                    || (!$after_query
-                        && !StringContext::getForExpression($statements_analyzer, $right->left)->isAfterQuery()))
-            ) {
-                return false;
-            }
+    /**
+     * Where $expr embedded at $context ends, null if it has anything else than literals and URL-encoded values of a
+     * query
+     */
+    private static function getContextAfterEncodedQuery(
+        StatementsAnalyzer $statements_analyzer,
+        StringContext $context,
+        PhpParser\Node\Expr $expr,
+    ): ?StringContext {
+        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
+            $context = self::getContextAfterEncodedQuery($statements_analyzer, $context, $expr->left);
 
-            $right = $right->left;
+            return $context === null
+                ? null
+                : self::getContextAfterEncodedQuery($statements_analyzer, $context, $expr->right);
         }
 
-        return $right instanceof PhpParser\Node\Scalar\String_
-            || ($after_query && self::isUrlEncoded($statements_analyzer, $right));
+        if ($expr instanceof PhpParser\Node\Scalar\String_) {
+            return $context->afterLiterals([$expr->value]);
+        }
+
+        return $context->isUrlQueryValue() && self::isUrlEncoded($statements_analyzer, $expr)
+            ? $context->afterValue()
+            : null;
     }
 
     public static function isUrlEncoded(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $value): bool
