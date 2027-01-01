@@ -330,10 +330,12 @@ final class ResultCacheTest extends TestCase
     public function testWhatTheConfigMemoizesDoesNotChangeItsHash(): void
     {
         $config = $this->loadConfig('');
+        $plugin_file_reads = $config->getPluginFileReads();
         $hash = (new StorageHasher())->hashGraph($config);
         $file_path = $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php';
         self::assertTrue($config->isInProjectDirs($file_path));
         $config->getLowestComposerPhpVersionIdOf($file_path);
+        $plugin_file_reads->getCacheDependencies();
 
         self::assertSame($hash, (new StorageHasher())->hashGraph($config));
         self::assertNotSame($hash, (new StorageHasher())->hashGraph($this->loadConfig('errorLevel="8"')));

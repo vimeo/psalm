@@ -292,6 +292,11 @@ final class ResultCache
     private function computeGlobalKey(): string
     {
         $codebase = $this->codebase;
+        // found in the order of the scan, which the cache changes
+        $recorded_targets = $codebase->code_use_graph->recorded_targets;
+        if ($recorded_targets !== null) {
+            ksort($recorded_targets);
+        }
 
         return (new StorageHasher())->hashGraph([
             self::FORMAT,
@@ -305,7 +310,7 @@ final class ResultCache
             $codebase->track_unused_suppressions,
             $codebase->infer_types_from_usage,
             $codebase->code_use_graph->record_edges,
-            $codebase->code_use_graph->recorded_targets,
+            $recorded_targets,
             $codebase->collect_locations,
             array_diff_key($this->options, array_fill_keys(self::DISPLAY_OPTIONS, true)),
             $this->config,

@@ -62,6 +62,8 @@ final class StorageHasher
         // what the config memoizes, see Fingerprints::COMPOSER_PACKAGE
         "\0Psalm\\Config\0composer_packages" => true,
         "\0Psalm\\Config\0project_vendor_dir" => true,
+        // in the key of the cache, with the time the files were read at here
+        "\0Psalm\\Config\0plugin_file_reads" => true,
         // how often a filter of the config was used
         'suppressions' => true,
         // what the last file a filter of the config was asked about gave
