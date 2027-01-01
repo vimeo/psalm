@@ -7197,7 +7197,11 @@ final class AssertionFinder
                 return 'Variable ' . $name . ' is not an object so the assertion cannot be applied';
             }
 
-            $class_definition = $codebase->classlike_storage_provider->get($type->value);
+            $class_definition = $codebase->classlikes->getStorageFor($type->value);
+            if ($class_definition === null) {
+                return "Cannot resolve class {$type->value} so the assertion cannot be applied";
+            }
+
             $property_definition = $class_definition->properties[$property] ?? null;
 
             if (!$property_definition instanceof PropertyStorage) {
@@ -7210,20 +7214,47 @@ final class AssertionFinder
                     );
                 }
 
-                $magic_getter_id = $codebase->methods->getDeclaringMethodId(
-                    new MethodIdentifier($class_definition->name, '__get'),
-                );
-                // without a `__get()` the docblock may stand for the property, but another part of an intersection
-                // may have one
-                $can_assert = $magic_getter_id !== null
-                    ? $codebase->methods->getStorage($magic_getter_id)->isMutationFree()
-                    : $type->extra_types === []
-                        && ($codebase->config->use_phpdoc_property_without_magic_or_parent
-                            || $class_definition->hasAttributeIncludingParents('AllowDynamicProperties', $codebase));
+                // Another part can supply the getter when the main type has none.
+                $has_magic_getter = false;
+                foreach ([$type, ...array_values($type->extra_types)] as $part) {
+                    if ($part instanceof TTemplateParam) {
+                        return "Cannot resolve the getter for template {$part->param_name}"
+                            . " so the assertion cannot be applied";
+                    }
 
-                if (!$can_assert) {
-                    return "{$class_definition->name}::__get needs more than read-props,"
-                        . " so the assertion cannot be applied";
+                    if (!$part instanceof TNamedObject) {
+                        continue;
+                    }
+
+                    $part_class = $codebase->classlikes->getStorageFor($part->value);
+                    if ($part_class === null) {
+                        return "Cannot resolve class {$part->value} so the assertion cannot be applied";
+                    }
+
+                    $magic_getter_id = $codebase->methods->getDeclaringMethodId(
+                        new MethodIdentifier($part_class->name, '__get'),
+                    );
+                    if ($magic_getter_id === null) {
+                        continue;
+                    }
+
+                    if (!$codebase->methods->getStorage($magic_getter_id)->isMutationFree()) {
+                        return "{$part_class->name}::__get needs more than read-props,"
+                            . " so the assertion cannot be applied";
+                    }
+
+                    $has_magic_getter = true;
+                    if ($part === $type) {
+                        break;
+                    }
+                }
+
+                if (!$has_magic_getter
+                    && !$codebase->config->use_phpdoc_property_without_magic_or_parent
+                    && !$class_definition->hasAttributeIncludingParents('AllowDynamicProperties', $codebase)
+                ) {
+                    return "{$class_definition->name} has no __get(), and the @property is only readable"
+                        . " with #[AllowDynamicProperties] or usePhpDocPropertiesWithoutMagicCall";
                 }
             }
         }
