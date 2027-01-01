@@ -86,6 +86,7 @@ final class CarriedFlowTest extends TestCase
 
     /**
      * @return array<string, array{string}>
+     * @psalm-pure
      */
     public static function providerCarriedTypes(): array
     {
@@ -207,10 +208,10 @@ final class CarriedFlowTest extends TestCase
 
         self::assertSame(
             ['MixedAssignment', 'MixedArgument'],
-            array_values(array_map(
+            array_map(
                 static fn(IssueData $issue): string => $issue->type,
                 IssueBuffer::getIssuesDataForFile($file_path),
-            )),
+            ),
         );
     }
 
@@ -236,15 +237,16 @@ final class CarriedFlowTest extends TestCase
 
         self::assertSame(
             [],
-            array_values(array_map(
+            array_map(
                 static fn(IssueData $issue): string => $issue->type,
                 IssueBuffer::getIssuesDataForFile($file_path),
-            )),
+            ),
         );
     }
 
     /**
      * @return array<string, array{string}>
+     * @psalm-pure
      */
     public static function providerCarriedFlows(): array
     {

@@ -2839,6 +2839,7 @@ final class LoopAnalyzer
      *
      * @param array<string> $always_assigned_before_loop_body_vars
      * @return KnownFirstPass|null
+     * @psalm-capabilities read-props
      */
     private static function getKnownFirstPass(
         StatementsAnalyzer $statements_analyzer,
@@ -2918,6 +2919,7 @@ final class LoopAnalyzer
      * @param array<string, Union> $vars_at_end
      * @param array<string, Union> $vars_before_loop
      * @param array<string, Union> $vars_after_condition
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function startedWithMore(
         array $known_types,
@@ -2951,6 +2953,7 @@ final class LoopAnalyzer
      *
      * @param array<string> $always_assigned_before_loop_body_vars
      * @return array{array<string, Union>, array<string, true>}
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getStartVarsAfterDraft(
         Context $continue_context,
@@ -2997,6 +3000,7 @@ final class LoopAnalyzer
             return false;
         }
 
+        /** @var bool|null $has_loop */
         $has_loop = $stmts[0]->getAttribute(self::HAS_LOOP_ATTRIBUTE);
 
         if ($has_loop === null) {
@@ -3010,7 +3014,7 @@ final class LoopAnalyzer
             $stmts[0]->setAttribute(self::HAS_LOOP_ATTRIBUTE, $has_loop);
         }
 
-        return $has_loop === true;
+        return $has_loop;
     }
 
     /**
