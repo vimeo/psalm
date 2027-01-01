@@ -7,9 +7,6 @@ namespace Psalm\Type\Atomic;
 use Override;
 use Psalm\Type\Union;
 
-use function implode;
-use function sort;
-
 /**
  * Represents a string whose value is a fully-qualified class found by get_class($var)
  *
@@ -53,25 +50,16 @@ final class TDependentGetClass extends TString implements DependentType
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
-        $class_names = [];
-
-        foreach ($this->as_type->getAtomicTypes() as $type) {
-            if ($type::class !== TNamedObject::class || $type->getIntersectionTypes()) {
-                return parent::toNamespacedString($namespace, $aliased_classes, $this_class, $use_phpdoc_format);
-            }
-
-            if ($type->value === 'static' || ($type->is_static && $type->value === $this_class)) {
-                $class_names[] = 'static';
-            } else {
-                // the full name, which no import or type alias of the file can change
-                $class_names[] = '\\' . $type->value . ($type->is_static && !$use_phpdoc_format ? '&static' : '');
-            }
+        if ($this->as_type->isMixed() || $this->as_type->hasObject()) {
+            return 'class-string';
         }
 
-        // in the order of Union::getId()
-        sort($class_names);
-
-        return 'class-string<' . implode('|', $class_names) . '>';
+        return 'class-string<' . $this->as_type->toNamespacedString(
+            $namespace,
+            $aliased_classes,
+            $this_class,
+            $use_phpdoc_format,
+        ) . '>';
     }
 
     #[Override]

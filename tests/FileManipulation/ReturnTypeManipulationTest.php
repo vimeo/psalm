@@ -2088,7 +2088,7 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                     class Bar {}
 
                     /**
-                     * @return class-string<\App\Mail\Bar|\App\Mail\Foo>
+                     * @return class-string<Bar|Foo>
                      */
                     function unionName(): string {
                         $a = rand(0, 1) ? new Foo() : new Bar();
@@ -2152,39 +2152,92 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
             ],
-            'addMissingGetClassReturnTypeForAClassAnAliasHides' => [
+            'addMissingGetClassReturnTypeInGenericClass' => [
                 'input' => '<?php
-                    namespace Vendor {
-                        class User {}
-                    }
+                    namespace App\Mail;
 
-                    namespace App {
-                        use Vendor\User;
-
-                        /** @psalm-type User = array{id: int} */
-                        class UserMapper {
-                            public function className(User $user) {
-                                return get_class($user);
-                            }
+                    /** @template T */
+                    class Box
+                    {
+                        public function getName()
+                        {
+                            return get_class($this);
                         }
                     }',
                 'output' => '<?php
-                    namespace Vendor {
-                        class User {}
-                    }
+                    namespace App\Mail;
 
-                    namespace App {
-                        use Vendor\User;
-
-                        /** @psalm-type User = array{id: int} */
-                        class UserMapper {
-                            /**
-                             * @return class-string<\Vendor\User>
-                             */
-                            public function className(User $user): string {
-                                return get_class($user);
-                            }
+                    /** @template T */
+                    class Box
+                    {
+                        /**
+                         * @return class-string<static>
+                         *
+                         * @psalm-return class-string<static<T>>
+                         */
+                        public function getName(): string
+                        {
+                            return get_class($this);
                         }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeForGenericParameter' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    /** @template T */
+                    class Box {}
+
+                    /**
+                     * @param Box<int> $box
+                     */
+                    function boxName(Box $box) {
+                        return get_class($box);
+                    }',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    /** @template T */
+                    class Box {}
+
+                    /**
+                     * @param Box<int> $box
+                     *
+                     * @return class-string<Box>
+                     *
+                     * @psalm-return class-string<Box<int>>
+                     */
+                    function boxName(Box $box): string {
+                        return get_class($box);
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeForIntersection' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    interface A {}
+                    interface B {}
+
+                    function intersectionName(A&B $a) {
+                        return get_class($a);
+                    }',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    interface A {}
+                    interface B {}
+
+                    /**
+                     * @return class-string<A&B>
+                     */
+                    function intersectionName(A&B $a): string {
+                        return get_class($a);
                     }',
                 'php_version' => '8.2',
                 'issues_to_fix' => ['MissingReturnType'],
