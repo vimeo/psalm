@@ -4631,7 +4631,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
      * The methods PHP names the hooks of the property: `A::$name::get`
      *
      * @return list<string>
-     * @psalm-pure
+     * @psalm-mutation-free
      */
     private static function getHookIds(string $class_name, string $property_name, PropertyStorage $storage): array
     {
