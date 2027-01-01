@@ -8325,6 +8325,15 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $list = list<Foo|int> */
                     }',
             ],
+            'classStringMapWithObjectBound' => [
+                'code' => '<?php
+                    final class Direct {
+                        /** @param class-string-map<V as object, V> $e */
+                        public function m(array $e): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'arrayPushUnpackedIntersectionWithATraversable' => [
                 'code' => '<?php
                     interface Named {}
