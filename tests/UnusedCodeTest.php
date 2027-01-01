@@ -2443,6 +2443,34 @@ final class UnusedCodeTest extends TestCase
                         return Math::addOne(Math::addOne(1));
                     }',
             ],
+            'pureMethodCallsInTheInitializerOfAStaticVariableAreUsed' => [
+                'code' => '<?php
+                    final class Box
+                    {
+                        /** @psalm-pure */
+                        public static function make(): int
+                        {
+                            return 1;
+                        }
+
+                        /** @psalm-pure */
+                        public function get(): int
+                        {
+                            return 2;
+                        }
+                    }
+
+                    function test(Box $box): void {
+                        static $made = Box::make();
+                        static $got = $box->get();
+
+                        echo $made + $got;
+                    }
+
+                    test(new Box());',
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'unusedResultOfAnImpureStaticMethodCallIsNotReported' => [
                 'code' => '<?php
                     final class Counter
@@ -2972,6 +3000,20 @@ final class UnusedCodeTest extends TestCase
                 'code' => '<?php
                     $a = strlen("goodbye");
                     echo $a;',
+            ],
+            'functionCallInTheInitializerOfAStaticVariableIsUsed' => [
+                'code' => '<?php
+                    function test(): void {
+                        static $s_len = strlen("asdf");
+                        static $lens = [strlen("a"), (string) strlen("b")];
+
+                        echo "work with $s_len";
+                        print_r($lens);
+                    }
+
+                    test();',
+                'ignored_issues' => [],
+                'php_version' => '8.3',
             ],
             'possiblyUnusedParamWithUnderscore' => [
                 'code' => '<?php
