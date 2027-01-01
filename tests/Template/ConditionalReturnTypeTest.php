@@ -846,6 +846,39 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'conditionalOnATemplateBoundedByAListOrNullKeepsAListWhoseItemsAreNotOfTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T as list<int>|null
+                     * @param T $t
+                     * @return (T is null ? null : list<int>)
+                     */
+                    function keepList(?array $t): ?array {
+                        return $t;
+                    }
+
+                    /**
+                     * @template T as array<int>|null
+                     * @param T $t
+                     * @return (T is null ? null : array<int>)
+                     */
+                    function keep(?array $t): ?array {
+                        return $t;
+                    }
+
+                    /** @param list<string>|null $strings */
+                    function f(mixed $m, bool $b, ?array $strings): void {
+                        /** @psalm-suppress MixedArgumentTypeCoercion */
+                        $kept = keepList($b ? [$m] : null);
+                        /** @psalm-check-type-exact $kept = list<int>|null */;
+                        /** @psalm-suppress InvalidScalarArgument */
+                        $fromStrings = keep($strings);
+                        /** @psalm-check-type-exact $fromStrings = array<array-key, int>|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'conditionalReturnTypeWithAMixedBranchTakesNull' => [
                 'code' => '<?php
                     /**

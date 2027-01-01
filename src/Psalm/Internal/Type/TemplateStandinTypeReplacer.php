@@ -3803,7 +3803,6 @@ final class TemplateStandinTypeReplacer
             }
 
             $input_type->removeType($atomic_key);
-            $bound_arrays = [];
             $contains_a_bound_part = false;
 
             foreach ($bound->getAtomicTypes() as $bound_atomic_type) {
@@ -3816,37 +3815,35 @@ final class TemplateStandinTypeReplacer
                 )) {
                     $bounded_input_types[] = $bound_atomic_type;
                     $contains_a_bound_part = true;
-                } elseif ($bound_atomic_type instanceof TArray || $bound_atomic_type instanceof TKeyedArray) {
-                    $bound_arrays[] = $bound_atomic_type;
                 }
             }
 
             // an array whose items are not of the bound is still an array, of what it has in common with the arrays of
             // the bound
             if (!$contains_a_bound_part
+                && $bound->hasArray()
                 && ($input_atomic_type instanceof TKeyedArray
                     || ($input_atomic_type instanceof TArray && !$input_atomic_type->isEmptyArray()))
             ) {
-                foreach ($bound_arrays as $bound_array) {
-                    $common_type = Type::intersectUnionTypes(
-                        new Union([$input_atomic_type]),
-                        new Union([$bound_array]),
-                        $codebase,
-                    );
+                $bound_array = $bound->getArray();
+                $common_type = Type::intersectUnionTypes(
+                    new Union([$input_atomic_type]),
+                    new Union([$bound_array]),
+                    $codebase,
+                );
 
-                    // arrays whose items have no type in common still both hold the empty array
-                    if ($common_type === null
-                        && $input_atomic_type instanceof TArray
-                        && !$input_atomic_type instanceof TNonEmptyArray
-                        && !$bound_array instanceof TNonEmptyArray
-                        && !($bound_array instanceof TKeyedArray && $bound_array->isNonEmpty())
-                    ) {
-                        $common_type = Type::getEmptyArray();
-                    }
+                // arrays whose items have no type in common still both hold the empty array
+                if ($common_type === null
+                    && (($input_atomic_type instanceof TArray && !$input_atomic_type instanceof TNonEmptyArray)
+                        || ($input_atomic_type instanceof TKeyedArray && !$input_atomic_type->isNonEmpty()))
+                    && !$bound_array instanceof TNonEmptyArray
+                    && !($bound_array instanceof TKeyedArray && $bound_array->isNonEmpty())
+                ) {
+                    $common_type = Type::getEmptyArray();
+                }
 
-                    foreach ($common_type?->getAtomicTypes() ?? [] as $common_atomic_type) {
-                        $bounded_input_types[] = $common_atomic_type;
-                    }
+                foreach ($common_type?->getAtomicTypes() ?? [] as $common_atomic_type) {
+                    $bounded_input_types[] = $common_atomic_type;
                 }
             }
         }
