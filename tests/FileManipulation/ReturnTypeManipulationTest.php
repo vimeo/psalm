@@ -151,6 +151,25 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => true,
             ],
+            'dontFixInvalidReturnTypeAsAPossiblyInvalidReturnType' => [
+                'input' => '<?php
+                    /**
+                     * @return int
+                     */
+                    function foo() {
+                        return "hello";
+                    }',
+                'output' => '<?php
+                    /**
+                     * @return int
+                     */
+                    function foo() {
+                        return "hello";
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['PossiblyInvalidReturnType'],
+                'safe_types' => true,
+            ],
             'dontFixPossiblyInvalidReturnTypeSuppressedAsAnInvalidReturnType' => [
                 'input' => '<?php
                     /**

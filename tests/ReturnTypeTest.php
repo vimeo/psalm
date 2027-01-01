@@ -4751,6 +4751,59 @@ final class ReturnTypeTest extends TestCase
                 'error_message' => 'PossiblyInvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
                 'error_levels' => ['PossiblyInvalidReturnStatement'],
             ],
+            'unionThatMayFitNextToAnIntReturnedAsAFloatIsAPossiblyInvalidReturnType' => [
+                'code' => '<?php
+                    /** @param float|array $a */
+                    function f($a): float {
+                        if (rand(0, 1)) {
+                            return 1;
+                        }
+
+                        return $a;
+                    }',
+                'error_message' => 'PossiblyInvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:37',
+                'error_levels' => ['PossiblyInvalidReturnStatement'],
+            ],
+            'unionThatMayFitNextToAStringableReturnedAsAStringIsAPossiblyInvalidReturnType' => [
+                'code' => '<?php
+                    final class S {
+                        public function __toString(): string {
+                            return "s";
+                        }
+                    }
+
+                    /** @param string|array $a */
+                    function f($a): string {
+                        if (rand(0, 1)) {
+                            return new S();
+                        }
+
+                        return $a;
+                    }',
+                'error_message' => 'PossiblyInvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:37',
+                'error_levels' => ['PossiblyInvalidReturnStatement'],
+            ],
+            'unionThatMayFitNextToAStringableUnderStrictTypesIsAnInvalidReturnType' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    final class S {
+                        public function __toString(): string {
+                            return "s";
+                        }
+                    }
+
+                    /** @param string|array $a */
+                    function f($a): string {
+                        if (rand(0, 1)) {
+                            return new S();
+                        }
+
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:37',
+                'error_levels' => ['InvalidReturnStatement', 'PossiblyInvalidReturnStatement'],
+            ],
             'returnThatNeverFitsNextToOneThatMayFitIsAnInvalidReturnType' => [
                 'code' => '<?php
                     /** @param int|string $a */

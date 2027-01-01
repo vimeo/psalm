@@ -1546,22 +1546,44 @@ final class ReturnTypeAnalyzer
             ),
         );
 
+        $accepts_string_cast = $declared_return_type->from_docblock
+            || !DeclareAnalyzer::declaresStrictTypes($codebase, $source->getFilePath());
+
         return $parts !== [] && array_all(
             $parts,
-            static fn(Union $part): bool => UnionTypeComparator::canBeContainedBy(
+            static function (Union $part) use (
                 $codebase,
-                TypeExpander::expandUnion(
+                $source,
+                $declared_return_type,
+                $accepts_string_cast,
+            ): bool {
+                $part = TypeExpander::expandUnion(
                     $codebase,
                     $part,
                     $source->getFQCLN(),
                     $source->getFQCLN(),
                     $source->getParentFQCLN(),
-                ),
-                $declared_return_type,
-                true,
-                true,
-                coerced_parts_match: true,
-            ),
+                );
+                $comparison_result = new TypeComparisonResult();
+
+                // a conversion PHP makes, such as int to float, fits the whole value but none of its parts
+                return (UnionTypeComparator::isContainedBy(
+                    $codebase,
+                    $part,
+                    $declared_return_type,
+                    true,
+                    true,
+                    $comparison_result,
+                ) && ($accepts_string_cast || !$comparison_result->to_string_cast))
+                    || UnionTypeComparator::canBeContainedBy(
+                        $codebase,
+                        $part,
+                        $declared_return_type,
+                        true,
+                        true,
+                        coerced_parts_match: true,
+                    );
+            },
         );
     }
 
