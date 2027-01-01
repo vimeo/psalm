@@ -80,6 +80,7 @@ final class SwitchAnalyzer
                     $stmt->cond,
                     $context->self,
                     $statements_analyzer->node_data,
+                    $statements_analyzer,
                 ))
             )
         ) {
@@ -679,6 +680,7 @@ final class SwitchAnalyzer
                 $case->cond,
                 $statements_analyzer->getFQCLN(),
                 $statements_analyzer->node_data,
+                $statements_analyzer,
             );
 
             $has_call = $has_call

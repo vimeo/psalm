@@ -365,6 +365,7 @@ final class FormulaGenerator
                         $conditional->expr,
                         $this_class_name,
                         self::getNodeData($source),
+                        $source,
                     );
 
                     $assigned_call_clauses = self::withoutClausesMentioning($assigned_call_clauses, $assigned_ids);
@@ -623,7 +624,12 @@ final class FormulaGenerator
     ): array {
         // what the left side tested of the previous value of a variable the right one assigns says nothing of the
         // value that follows the assignment
-        $right_assigned_ids = self::getAssignedTargetIds($right, $this_class_name, self::getNodeData($source));
+        $right_assigned_ids = self::getAssignedTargetIds(
+            $right,
+            $this_class_name,
+            self::getNodeData($source),
+            $source,
+        );
 
         if ($right_assigned_ids !== []) {
             $left_clauses = self::renameAssignedHaystacks(
@@ -655,7 +661,7 @@ final class FormulaGenerator
             $right_clauses,
             static fn(Clause $clause): bool => $clause->wedge || !$clause->reconcilable,
         )
-            ? self::getAssignedVarIds($right, $this_class_name, self::getNodeData($source))
+            ? self::getAssignedVarIds($right, $this_class_name, self::getNodeData($source), $source)
             : [];
 
         if ($right_assigned_var_ids !== []) {
@@ -1819,8 +1825,8 @@ final class FormulaGenerator
         FileSource $source,
     ): ?PhpParser\Node\Expr {
         if (!$conditional instanceof PhpParser\Node\Expr\BinaryOp\LogicalXor
-            || self::getAssignedVarIds($conditional->left, $this_class_name, self::getNodeData($source))
-            || self::getAssignedVarIds($conditional->right, $this_class_name, self::getNodeData($source))
+            || self::getAssignedVarIds($conditional->left, $this_class_name, self::getNodeData($source), $source)
+            || self::getAssignedVarIds($conditional->right, $this_class_name, self::getNodeData($source), $source)
         ) {
             return null;
         }
@@ -1859,13 +1865,13 @@ final class FormulaGenerator
             }
 
             return self::neverReturns($ternary->else)
-                || self::getAssignedVarIds($ternary->else, $this_class_name, self::getNodeData($source))
+                || self::getAssignedVarIds($ternary->else, $this_class_name, self::getNodeData($source), $source)
                     ? null
                     : new VirtualBooleanOr($ternary->cond, $ternary->else, $conditional->getAttributes());
         }
 
         // the condition is evaluated once, so one that assigns is not expanded
-        if (self::getAssignedVarIds($ternary->cond, $this_class_name, self::getNodeData($source))) {
+        if (self::getAssignedVarIds($ternary->cond, $this_class_name, self::getNodeData($source), $source)) {
             return null;
         }
 
@@ -2130,20 +2136,23 @@ final class FormulaGenerator
         PhpParser\Node\Expr $expr,
         ?string $this_class_name,
         ?NodeDataProvider $node_data,
+        ?FileSource $source = null,
     ): array {
-        return self::getRootVarIds(self::getWrittenExprs([$expr], false, $node_data), $this_class_name);
+        return self::getRootVarIds(self::getWrittenExprs([$expr], false, $node_data), $this_class_name, $source);
     }
 
     /**
      * @param list<PhpParser\Node\Expr|string> $targets see getWrittenExprs()
      * @return array<string, true>
      */
-    public static function getRootVarIds(array $targets, ?string $this_class_name): array
+    public static function getRootVarIds(array $targets, ?string $this_class_name, ?FileSource $source = null): array
     {
         $var_ids = [];
 
         foreach ($targets as $target) {
-            $var_id = is_string($target) ? $target : ExpressionIdentifier::getRootVarId($target, $this_class_name);
+            $var_id = is_string($target)
+                ? $target
+                : ExpressionIdentifier::getRootVarId($target, $this_class_name, $source);
 
             if ($var_id !== null) {
                 $var_ids[$var_id] = true;
@@ -2254,6 +2263,7 @@ final class FormulaGenerator
         PhpParser\Node\Expr $expr,
         ?string $this_class_name,
         ?NodeDataProvider $node_data,
+        ?FileSource $source,
     ): array {
         $target_ids = [];
 
@@ -2261,7 +2271,7 @@ final class FormulaGenerator
             $exact = true;
             $target_id = is_string($target)
                 ? $target
-                : self::getAssignedTargetId($target, $this_class_name, $exact);
+                : self::getAssignedTargetId($target, $this_class_name, $source, $exact);
 
             if ($target_id !== null) {
                 $target_ids[$target_id] = true;
@@ -2277,6 +2287,7 @@ final class FormulaGenerator
     private static function getAssignedTargetId(
         PhpParser\Node\Expr $target,
         ?string $this_class_name,
+        ?FileSource $source,
         bool &$exact,
     ): ?string {
         if ($target instanceof PhpParser\Node\Expr\Variable
@@ -2286,7 +2297,7 @@ final class FormulaGenerator
         }
 
         if ($target instanceof PhpParser\Node\Expr\PropertyFetch) {
-            $object_id = self::getAssignedTargetId($target->var, $this_class_name, $exact);
+            $object_id = self::getAssignedTargetId($target->var, $this_class_name, $source, $exact);
 
             if ($object_id === null || !$exact) {
                 return $object_id;
@@ -2302,7 +2313,13 @@ final class FormulaGenerator
         }
 
         if ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-            $array_id = self::getAssignedTargetId($target->var, $this_class_name, $exact);
+            $global_var_id = ExpressionIdentifier::getGlobalVarId($target, $source);
+
+            if ($global_var_id !== null) {
+                return $global_var_id;
+            }
+
+            $array_id = self::getAssignedTargetId($target->var, $this_class_name, $source, $exact);
 
             if ($array_id === null || !$exact) {
                 return $array_id;

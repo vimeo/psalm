@@ -6,6 +6,7 @@ namespace Psalm\Internal\PhpVisitor;
 
 use Override;
 use PhpParser;
+use Psalm\FileSource;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 
 use function array_all;
@@ -142,6 +143,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     private function __construct(
         private readonly ?string $this_class_name,
         private readonly bool $collects_feeding_var_ids,
+        private readonly ?FileSource $source,
     ) {
     }
 
@@ -154,8 +156,9 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
         array $nodes,
         ?string $this_class_name,
         bool $collects_feeding_var_ids = false,
+        ?FileSource $source = null,
     ): self {
-        $visitor = new self($this_class_name, $collects_feeding_var_ids);
+        $visitor = new self($this_class_name, $collects_feeding_var_ids, $source);
 
         if ($collects_feeding_var_ids) {
             foreach ($nodes as $node) {
@@ -178,6 +181,16 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
         $traverser = new PhpParser\NodeTraverser;
         $traverser->addVisitor($this);
         $traverser->traverse($nodes);
+    }
+
+    /**
+     * What the ids are built for: code of a function in the loop doesn't run in its scope
+     *
+     * @psalm-mutation-free
+     */
+    private function getSource(): ?FileSource
+    {
+        return $this->function_like_depth === 0 ? $this->source : null;
     }
 
     #[Override]
@@ -242,7 +255,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
             if ($node->expr instanceof PhpParser\Node\Expr\Assign) {
                 $this->ignoreNestingInItself(
                     $node->expr->expr,
-                    ExpressionIdentifier::getRootVarId($node->expr->var, $this->this_class_name),
+                    ExpressionIdentifier::getRootVarId($node->expr->var, $this->this_class_name, $this->getSource()),
                 );
             } elseif (($node->expr instanceof PhpParser\Node\Expr\AssignOp
                     || $node->expr instanceof PhpParser\Node\Expr\PostInc
@@ -264,7 +277,11 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
         } elseif ($node instanceof PhpParser\Node\Stmt\Foreach_) {
             if ($node->byRef) {
                 // written through the value
-                $iterated_var_id = ExpressionIdentifier::getRootVarId($node->expr, $this->this_class_name);
+                $iterated_var_id = ExpressionIdentifier::getRootVarId(
+                    $node->expr,
+                    $this->this_class_name,
+                    $this->getSource(),
+                );
 
                 if ($iterated_var_id !== null) {
                     $this->addWrittenVarId($iterated_var_id);
@@ -288,7 +305,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
 
     private function addReference(PhpParser\Node\Expr\AssignRef $node): void
     {
-        $right_var_id = ExpressionIdentifier::getRootVarId($node->expr, $this->this_class_name);
+        $right_var_id = ExpressionIdentifier::getRootVarId($node->expr, $this->this_class_name, $this->getSource());
 
         // written through the reference
         if ($right_var_id !== null) {
@@ -308,7 +325,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
 
     private function addAssignment(PhpParser\Node\Expr\Assign $node): void
     {
-        $right_var_id = ExpressionIdentifier::getRootVarId($node->expr, $this->this_class_name);
+        $right_var_id = ExpressionIdentifier::getRootVarId($node->expr, $this->this_class_name, $this->getSource());
         $left_var_ids = $this->getAssignedRootVarIds($node->var);
         $is_bitwise = self::isBitwise($node->expr);
 
@@ -378,7 +395,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
                 $this->addReadVarId('$' . $arg->value->value);
             }
 
-            $arg_var_id = ExpressionIdentifier::getRootVarId($arg->value, $this->this_class_name);
+            $arg_var_id = ExpressionIdentifier::getRootVarId($arg->value, $this->this_class_name, $this->getSource());
 
             if ($arg_var_id !== null) {
                 // left out of the map for constructors, which rarely write their arguments: the propagation
@@ -395,7 +412,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
         if ($node instanceof PhpParser\Node\Expr\MethodCall
             || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall
         ) {
-            $var_id = ExpressionIdentifier::getRootVarId($node->var, $this->this_class_name);
+            $var_id = ExpressionIdentifier::getRootVarId($node->var, $this->this_class_name, $this->getSource());
 
             if ($var_id !== null) {
                 $this->assignment_map[$var_id][$var_id] = true;
@@ -453,7 +470,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
                 return;
             }
 
-            $var_id = ExpressionIdentifier::getRootVarId($node, $this->this_class_name);
+            $var_id = ExpressionIdentifier::getRootVarId($node, $this->this_class_name, $this->getSource());
 
             if ($var_id !== null) {
                 $this->addReadVarId($var_id);
@@ -507,7 +524,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
             $this->ignoreNestingInItself($expr->left, $var_id);
             $this->ignoreNestingInItself($expr->right, $var_id);
         } elseif ($var_id !== null
-            && ExpressionIdentifier::getRootVarId($expr, $this->this_class_name) === $var_id
+            && ExpressionIdentifier::getRootVarId($expr, $this->this_class_name, $this->getSource()) === $var_id
         ) {
             $this->addWrittenNode($expr);
         }
@@ -583,7 +600,7 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
 
         $this->addWrittenNode($target);
 
-        $var_id = ExpressionIdentifier::getRootVarId($target, $this->this_class_name);
+        $var_id = ExpressionIdentifier::getRootVarId($target, $this->this_class_name, $this->getSource());
 
         if ($var_id === null) {
             $this->has_unfollowed_writes = true;
@@ -630,12 +647,12 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     {
         if ($expr instanceof PhpParser\Node\Expr\PropertyFetch) {
             return $expr->name instanceof PhpParser\Node\Identifier && $this->getPlainVarId($expr->var) !== null
-                ? ExpressionIdentifier::getRootVarId($expr, $this->this_class_name)
+                ? ExpressionIdentifier::getRootVarId($expr, $this->this_class_name, $this->getSource())
                 : null;
         }
 
         return $expr instanceof PhpParser\Node\Expr\Variable || $expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
-            ? ExpressionIdentifier::getRootVarId($expr, $this->this_class_name)
+            ? ExpressionIdentifier::getRootVarId($expr, $this->this_class_name, $this->getSource())
             : null;
     }
 
@@ -661,7 +678,11 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
                 }
             } elseif (($node instanceof PhpParser\Node\Expr\PropertyFetch
                     || $node instanceof PhpParser\Node\Expr\StaticPropertyFetch)
-                && ($var_id = ExpressionIdentifier::getRootVarId($node, $this->this_class_name)) !== null
+                && ($var_id = ExpressionIdentifier::getRootVarId(
+                    $node,
+                    $this->this_class_name,
+                    $this->getSource(),
+                )) !== null
             ) {
                 $var_ids[$var_id] = true;
             }

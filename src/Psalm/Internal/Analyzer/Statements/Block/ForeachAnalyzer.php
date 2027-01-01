@@ -705,6 +705,7 @@ final class ForeachAnalyzer
         $assigned_var_ids = AssignmentMapVisitor::collect(
             [$stmt->valueVar, ...$stmt->stmts],
             $statements_analyzer->getFQCLN(),
+            source: $statements_analyzer,
         )->getAssignedVarIds()
             + AssignmentAnalyzer::getDestructuredVarIds($stmt->valueVar)
             + ($stmt->keyVar ? AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar) : []);

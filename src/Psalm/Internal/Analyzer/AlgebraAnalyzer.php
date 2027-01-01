@@ -422,6 +422,7 @@ final class AlgebraAnalyzer
                 $operand,
                 $statements_analyzer->getFQCLN(),
                 $statements_analyzer->node_data,
+                $statements_analyzer,
             );
 
             // a call may change what an operand before it said of an object

@@ -290,6 +290,7 @@ final class IfAnalyzer
                         $stmt->cond,
                         $outer_context->self,
                         $statements_analyzer->node_data,
+                        $statements_analyzer,
                     ) + $if_conditional_scope->assigned_in_conditional_var_ids,
                     // nothing else narrows what the condition tested when it assigns no variable for sure
                     !array_filter($if_conditional_scope->assigned_in_conditional_var_ids),

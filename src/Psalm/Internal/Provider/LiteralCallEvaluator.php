@@ -83,7 +83,9 @@ final class LiteralCallEvaluator
             }
 
             // the passes over a loop may not see every literal it gives a variable
-            if ($context->inside_loop && ArithmeticOpAnalyzer::isChangeableByLoop($arg->value, $context, false)) {
+            if ($context->inside_loop
+                && ArithmeticOpAnalyzer::isChangeableByLoop($arg->value, $context, false, $event->getStatementsSource())
+            ) {
                 return null;
             }
 

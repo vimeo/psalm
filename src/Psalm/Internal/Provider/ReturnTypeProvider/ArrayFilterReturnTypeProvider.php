@@ -531,6 +531,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                     $stmt->expr,
                     $context->self,
                     $statements_source->node_data,
+                    $statements_source,
                 )['$' . $param->var->name])
             ) {
                 $cond_object_id = spl_object_id($stmt->expr);

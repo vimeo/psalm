@@ -482,6 +482,7 @@ final class MatchAnalyzer
             $expr,
             $context->self,
             $statements_analyzer->node_data,
+            $statements_analyzer,
         ) !== [];
     }
 

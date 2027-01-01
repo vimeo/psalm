@@ -69,6 +69,7 @@ use Psalm\Issue\PossiblyUndefinedStringOffset;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\Expr\VirtualMethodCall;
+use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Node\VirtualName;
@@ -267,6 +268,28 @@ final class ArrayFetchAnalyzer
     ): bool {
         NullsafeChainState::reset($stmt);
 
+        $global_var_id = ExpressionIdentifier::getGlobalVarId($stmt, $statements_analyzer);
+
+        // in the global scope, `$GLOBALS['x']` reads the variable `$x`; one never set is read as an unknown item of
+        // `$GLOBALS`, which doesn't set it
+        if ($global_var_id !== null
+            && $stmt->dim instanceof PhpParser\Node\Scalar\String_
+            && isset($context->vars_possibly_in_scope[$global_var_id])
+        ) {
+            $global_var = new VirtualVariable($stmt->dim->value, $stmt->getAttributes());
+
+            if (VariableFetchAnalyzer::analyze($statements_analyzer, $global_var, $context) === false) {
+                return false;
+            }
+
+            $statements_analyzer->node_data->setType(
+                $stmt,
+                $statements_analyzer->node_data->getType($global_var) ?? Type::getMixed(),
+            );
+
+            return true;
+        }
+
         $extended_var_id = ExpressionIdentifier::getExtendedVarId(
             $stmt->var,
             $statements_analyzer->getFQCLN(),
@@ -298,10 +321,11 @@ final class ArrayFetchAnalyzer
             }
         }
 
+        // what is read of a global never set is not that global
         $keyed_array_var_id = ExpressionIdentifier::getExtendedVarId(
             $stmt,
             $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
+            $global_var_id === null ? $statements_analyzer : null,
         );
 
         $dim_var_id = null;

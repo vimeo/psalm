@@ -140,8 +140,8 @@ final class BinaryOpAnalyzer
 
             // the passes over a loop may not see every literal it gives a variable
             $changes_in_loop = $context->inside_loop
-                && (ArithmeticOpAnalyzer::isChangeableByLoop($stmt->left, $context, false)
-                    || ArithmeticOpAnalyzer::isChangeableByLoop($stmt->right, $context, false));
+                && (ArithmeticOpAnalyzer::isChangeableByLoop($stmt->left, $context, false, $statements_analyzer)
+                    || ArithmeticOpAnalyzer::isChangeableByLoop($stmt->right, $context, false, $statements_analyzer));
 
             $statements_analyzer->node_data->setType(
                 $stmt,

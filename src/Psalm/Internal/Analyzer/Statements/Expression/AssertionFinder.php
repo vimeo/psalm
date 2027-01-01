@@ -1009,7 +1009,7 @@ final class AssertionFinder
             // after `$a ?? ($a = D)`, `$a` is set on both branches, and may be `D` whatever its type was
             if (FormulaGenerator::isChangedByAnyAssigned(
                 $var_id,
-                FormulaGenerator::getAssignedVarIds($coalesce->right, $this_class_name, $source->node_data),
+                FormulaGenerator::getAssignedVarIds($coalesce->right, $this_class_name, $source->node_data, $source),
             )) {
                 return [[$var_id => $negated
                     ? [[new IsEqualIsset()], [$not_value]]
@@ -3534,7 +3534,7 @@ final class AssertionFinder
             // the check is then of what the default left in $a, not of the value $a had
             || FormulaGenerator::isChangedByAnyAssigned(
                 $var_id,
-                FormulaGenerator::getAssignedVarIds($expr->right, $this_class_name, $source->node_data),
+                FormulaGenerator::getAssignedVarIds($expr->right, $this_class_name, $source->node_data, $source),
             )
         ) {
             return null;
@@ -5174,6 +5174,7 @@ final class AssertionFinder
                 $later_operand,
                 $this_class_name,
                 $source instanceof StatementsAnalyzer ? $source->node_data : null,
+                $source,
             );
 
             $root_var_id = ExpressionIdentifier::getRootVarId(
@@ -6643,7 +6644,7 @@ final class AssertionFinder
         if ($left_type === null
             || $right_type === null
             || $conditional instanceof VirtualNode
-            || FormulaGenerator::getAssignedVarIds($conditional, $this_class_name, $source->node_data) !== []
+            || FormulaGenerator::getAssignedVarIds($conditional, $this_class_name, $source->node_data, $source) !== []
         ) {
             return;
         }
@@ -6784,6 +6785,7 @@ final class AssertionFinder
                 $conditional->right,
                 $this_class_name,
                 $source->node_data,
+                $source,
             )[$var_id])
         ) {
             return null;

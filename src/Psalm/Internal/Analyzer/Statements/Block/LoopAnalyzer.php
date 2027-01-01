@@ -121,6 +121,7 @@ final class LoopAnalyzer
             $loop_nodes,
             $loop_context->self,
             collects_feeding_var_ids: true,
+            source: $statements_analyzer,
         );
 
         $assignment_map = $assignment_mapper->getAssignmentMap();
@@ -401,7 +402,11 @@ final class LoopAnalyzer
             $settled = false;
 
             // what the post-expressions (`$i++`) assign starts the next iteration, after the continues
-            $post_expression_var_ids = self::getAssignedVarIds($post_expressions, $continue_context->self);
+            $post_expression_var_ids = self::getAssignedVarIds(
+                $statements_analyzer,
+                $post_expressions,
+                $continue_context->self,
+            );
 
             for ($i = 0; $i < $max_passes; ++$i) {
                 $vars_to_remove = [];
@@ -1125,6 +1130,7 @@ final class LoopAnalyzer
         $loop_scope->condition_written_vars = $condition_written_var_ids;
 
         self::markVarsUnsetAtJumpsPossiblyUndefined(
+            $statements_analyzer,
             $loop_parent_context,
             $loop_scope,
             $pre_conditions,
@@ -1379,13 +1385,18 @@ final class LoopAnalyzer
      * @param array<PhpParser\Node\Expr> $post_expressions
      */
     private static function markVarsUnsetAtJumpsPossiblyUndefined(
+        StatementsAnalyzer $statements_analyzer,
         Context $loop_parent_context,
         LoopScope $loop_scope,
         array $pre_conditions,
         array $post_expressions,
     ): void {
         $assigned_after_continue = $loop_scope->vars_at_continues !== null
-            ? self::getAssignedVarIds([...$pre_conditions, ...$post_expressions], $loop_parent_context->self)
+            ? self::getAssignedVarIds(
+                $statements_analyzer,
+                [...$pre_conditions, ...$post_expressions],
+                $loop_parent_context->self,
+            )
             : [];
 
         foreach ($loop_parent_context->vars_in_scope as $var_id => $type) {
@@ -2931,7 +2942,7 @@ final class LoopAnalyzer
 
             if ($statements_analyzer->stopsAt($post_expression, $analysed === false)) {
                 $statements_analyzer->analysis_stopped = true;
-                self::forgetWhatIsWrittenIn(array_slice($post_expressions, $offset), $context);
+                self::forgetWhatIsWrittenIn($statements_analyzer, array_slice($post_expressions, $offset), $context);
 
                 break;
             }
@@ -2941,6 +2952,7 @@ final class LoopAnalyzer
             $issues = IssueBuffer::clearRecordingLevel();
             IssueBuffer::stopRecording();
             $forgotten_var_ids = self::getWrittenVarIds(
+                $statements_analyzer,
                 $statements_analyzer->unanalyzed_statements,
                 $context->self,
             );
@@ -3209,13 +3221,17 @@ final class LoopAnalyzer
      * @param array<PhpParser\Node\Expr> $exprs
      * @return array<string, true>
      */
-    private static function getAssignedVarIds(array $exprs, ?string $this_class_name): array
-    {
+    private static function getAssignedVarIds(
+        StatementsAnalyzer $statements_analyzer,
+        array $exprs,
+        ?string $this_class_name,
+    ): array {
         if ($exprs === []) {
             return [];
         }
 
-        return AssignmentMapVisitor::collect($exprs, $this_class_name)->getAssignedVarIds();
+        return AssignmentMapVisitor::collect($exprs, $this_class_name, source: $statements_analyzer)
+            ->getAssignedVarIds();
     }
 
     /**
@@ -3607,16 +3623,23 @@ final class LoopAnalyzer
             return [];
         }
 
-        return self::forgetWhatIsWrittenIn($statements_analyzer->unanalyzed_statements, $continue_context);
+        return self::forgetWhatIsWrittenIn(
+            $statements_analyzer,
+            $statements_analyzer->unanalyzed_statements,
+            $continue_context,
+        );
     }
 
     /**
      * @param array<PhpParser\Node> $nodes
      * @return array<string, true> the variables that the nodes may assign, and that nothing assigned in the context
      */
-    private static function forgetWhatIsWrittenIn(array $nodes, Context $context): array
-    {
-        $written_var_ids = self::getWrittenVarIds($nodes, $context->self);
+    private static function forgetWhatIsWrittenIn(
+        StatementsAnalyzer $statements_analyzer,
+        array $nodes,
+        Context $context,
+    ): array {
+        $written_var_ids = self::getWrittenVarIds($statements_analyzer, $nodes, $context->self);
 
         $node_finder = new PhpParser\NodeFinder();
 
@@ -3677,9 +3700,12 @@ final class LoopAnalyzer
      * @param array<PhpParser\Node> $nodes
      * @return array<string, true> the variables that the nodes may write
      */
-    private static function getWrittenVarIds(array $nodes, ?string $this_class_name): array
-    {
-        $visitor = AssignmentMapVisitor::collect($nodes, $this_class_name);
+    private static function getWrittenVarIds(
+        StatementsAnalyzer $statements_analyzer,
+        array $nodes,
+        ?string $this_class_name,
+    ): array {
+        $visitor = AssignmentMapVisitor::collect($nodes, $this_class_name, source: $statements_analyzer);
 
         return $visitor->getWrittenVarIds() + $visitor->getDefinedVarIds() + $visitor->getByRefArgVarIds();
     }

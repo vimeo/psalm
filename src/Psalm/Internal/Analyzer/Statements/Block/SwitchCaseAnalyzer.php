@@ -2274,6 +2274,7 @@ final class SwitchCaseAnalyzer
             $case_cond,
             $case_context->self,
             $statements_analyzer->node_data,
+            $statements_analyzer,
         );
 
         foreach ($case_context->assigned_var_ids as $var_id => $offset) {
@@ -2383,6 +2384,7 @@ final class SwitchCaseAnalyzer
                 $condition,
                 $class_name,
                 $statements_analyzer->node_data,
+                $statements_analyzer,
             );
             $stale_var_ids = $switch_scope->vars_changed_by_conditions + array_filter(
                 $changed_var_ids,

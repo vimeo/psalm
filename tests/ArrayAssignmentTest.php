@@ -6456,6 +6456,43 @@ final class ArrayAssignmentTest extends TestCase
                     '$bound===' => '5',
                 ],
             ],
+            'globalsItemReadInALoopIsTheGlobalVariable' => [
+                'code' => '<?php
+                    $m = 0;
+                    $last = 0;
+                    foreach ([1, 2, 3] as $v) {
+                        $last = $GLOBALS["m"] + 1;
+                        $m = $last;
+                    }
+                    if ($last === 3) {}
+
+                    $a = null;
+                    $b = null;
+                    $c = null;
+                    for ($i = 0; $i < 5; $i++) {
+                        if ($a !== null) {
+                            echo "set";
+                        }
+                        $a = $GLOBALS["b"];
+                        $b = $c;
+                        $c = "x";
+                    }',
+                'assertions' => [
+                    '$last===' => 'int<1, max>',
+                ],
+            ],
+            'globalsItemWrittenInALoopIsTheGlobalVariable' => [
+                'code' => '<?php
+                    $prev = null;
+                    $cur = null;
+                    foreach ([1, 2] as $w) {
+                        if ($prev !== null) {
+                            echo "prev";
+                        }
+                        $GLOBALS["prev"] = $cur;
+                        $GLOBALS["cur"] = $w;
+                    }',
+            ],
             'implementsArrayAccessInheritingDocblock' => [
                 'code' => '<?php
                     /**
@@ -11193,6 +11230,21 @@ final class ArrayAssignmentTest extends TestCase
                     unset($GLOBALS["name"]);
                     echo $name;',
                 'error_message' => 'UndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26',
+            ],
+            'globalsItemOfAVariableNeverSetDoesNotSetIt' => [
+                'code' => '<?php
+                    /** @var string */
+                    $y = $GLOBALS["neverSet"];
+                    echo $neverSet;',
+                'error_message' => 'UndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26',
+            ],
+            'globalsItemOfAVariableSetInABranchIsAPossiblyUndefinedGlobalVariable' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        $maybe = 1;
+                    }
+                    echo $GLOBALS["maybe"];',
+                'error_message' => 'PossiblyUndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:26',
             ],
             'itemWrittenThroughGlobalsIsCheckedInTheGlobalVariable' => [
                 'code' => '<?php

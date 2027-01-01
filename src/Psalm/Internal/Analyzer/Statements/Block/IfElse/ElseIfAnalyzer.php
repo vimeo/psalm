@@ -135,6 +135,7 @@ final class ElseIfAnalyzer
             $elseif->cond,
             $outer_context->self,
             $statements_analyzer->node_data,
+            $statements_analyzer,
         ) + $assigned_in_conditional_var_ids;
 
         self::forgetWhatWasSaidOfPreviousValues($else_context, $if_scope, $changed_var_ids + $changed_by_condition);

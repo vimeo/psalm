@@ -698,7 +698,7 @@ final class AssignmentAnalyzer
                 : null;
             $is_unchanged_by_loop = $loop_var_id !== null
                 && $assign_value !== null
-                && !ArithmeticOpAnalyzer::isChangeableByLoop($assign_value, $context, false);
+                && !ArithmeticOpAnalyzer::isChangeableByLoop($assign_value, $context, false, $statements_analyzer);
 
             $assigned_type = self::analyzeAfterTheKeys(
                 $statements_analyzer,

@@ -9,6 +9,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\FileSource;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\IncDecExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -155,6 +156,7 @@ final class ArithmeticOpAnalyzer
             $string_increment_message = null;
 
             [$left_type_parts, $right_type_parts] = self::getOperandsParts(
+                $statements_source,
                 $left_type,
                 $right_type,
                 $left,
@@ -402,6 +404,7 @@ final class ArithmeticOpAnalyzer
      * @return array{list<Atomic>, list<Atomic>}
      */
     private static function getOperandsParts(
+        ?StatementsSource $statements_source,
         Union $left_type,
         Union $right_type,
         PhpParser\Node\Expr $left,
@@ -409,8 +412,8 @@ final class ArithmeticOpAnalyzer
         PhpParser\Node $parent,
         ?Context $context,
     ): array {
-        $right_parts = self::getOperandParts($right_type, $right, $parent, $context);
-        $left_parts = self::getOperandParts($left_type, $left, $parent, $context);
+        $right_parts = self::getOperandParts($statements_source, $right_type, $right, $parent, $context);
+        $left_parts = self::getOperandParts($statements_source, $left_type, $left, $parent, $context);
 
         if (!self::givesMoreLiteralsThanTheLimit($parent, $left_parts, $right_parts)) {
             return [$left_parts, $right_parts];
@@ -506,6 +509,7 @@ final class ArithmeticOpAnalyzer
      * @return list<Atomic>
      */
     private static function getOperandParts(
+        ?StatementsSource $statements_source,
         Union $type,
         PhpParser\Node\Expr $operand,
         PhpParser\Node $parent,
@@ -522,7 +526,7 @@ final class ArithmeticOpAnalyzer
         if (count($parts) < 2
             || $context === null
             || !$context->inside_loop
-            || !self::isChangeableByLoop($operand, $context)
+            || !self::isChangeableByLoop($operand, $context, source: $statements_source)
         ) {
             return $parts;
         }
@@ -757,7 +761,8 @@ final class ArithmeticOpAnalyzer
             // we don't try to do arithmetics on what a loop can change in loops: variables, items, properties
             && ($computes_literal_pairs ??= $context === null
                 || $context->inside_loop === false
-                || (!self::isChangeableByLoop($left, $context) && !self::isChangeableByLoop($right, $context)))
+                || (!self::isChangeableByLoop($left, $context, source: $statements_source)
+                    && !self::isChangeableByLoop($right, $context, source: $statements_source)))
         ) {
             // get_class is fine here because both classes are final.
             if ($left_number::class !== $right_number::class) {
@@ -830,7 +835,7 @@ final class ArithmeticOpAnalyzer
 
             if ($other_type_part instanceof TBool && !$other_type_part instanceof TFalse) {
                 $result_type = Type::combineUnionTypes(
-                    self::getResultOfInts($context, $left, $right, $parent, new TInt(), new TInt()),
+                    self::getResultOfInts($statements_source, $context, $left, $right, $parent, new TInt(), new TInt()),
                     $result_type,
                 );
             }
@@ -1073,6 +1078,7 @@ final class ArithmeticOpAnalyzer
 
             if ($left_type_part instanceof TInt && $right_type_part instanceof TInt) {
                 $new_result_type = self::getResultOfInts(
+                    $statements_source,
                     $context,
                     $left,
                     $right,
@@ -1095,6 +1101,7 @@ final class ArithmeticOpAnalyzer
                 }
 
                 $new_result_type = self::getResultOfNumbers(
+                    $statements_source,
                     $context,
                     $left,
                     $right,
@@ -1120,6 +1127,7 @@ final class ArithmeticOpAnalyzer
         ) {
             $result_type = Type::combineUnionTypes(
                 self::getResultOfNumbers(
+                    $statements_source,
                     $context,
                     $left,
                     $right,
@@ -1283,6 +1291,7 @@ final class ArithmeticOpAnalyzer
      * bool, which PHP converts to an int
      */
     private static function getResultOfNumbers(
+        ?StatementsSource $statements_source,
         ?Context $context,
         PhpParser\Node\Expr $left,
         PhpParser\Node\Expr $right,
@@ -1296,6 +1305,7 @@ final class ArithmeticOpAnalyzer
                 || (($left_type_part instanceof TInt || $left_type_part instanceof TBool)
                     && ($right_type_part instanceof TInt || $right_type_part instanceof TBool))
                 => self::getResultOfInts(
+                    $statements_source,
                     $context,
                     $left,
                     $right,
@@ -1309,6 +1319,7 @@ final class ArithmeticOpAnalyzer
     }
 
     private static function getResultOfInts(
+        ?StatementsSource $statements_source,
         ?Context $context,
         PhpParser\Node\Expr $left,
         PhpParser\Node\Expr $right,
@@ -1326,7 +1337,17 @@ final class ArithmeticOpAnalyzer
 
         if (!$has_range && ($parent instanceof VirtualPlus || $parent instanceof VirtualMinus)) {
             return new Union(
-                [self::getSteppedInt($context, $left, $right, $parent, $left_type_part, $right_type_part)],
+                [
+                    self::getSteppedInt(
+                        $statements_source,
+                        $context,
+                        $left,
+                        $right,
+                        $parent,
+                        $left_type_part,
+                        $right_type_part,
+                    ),
+                ],
                 ['from_calculation' => true],
             );
         }
@@ -1435,6 +1456,7 @@ final class ArithmeticOpAnalyzer
      * `-=`, if that operand is a literal the loop leaves alone
      */
     private static function getSteppedInt(
+        ?StatementsSource $statements_source,
         ?Context $context,
         PhpParser\Node\Expr $left,
         PhpParser\Node\Expr $right,
@@ -1444,7 +1466,7 @@ final class ArithmeticOpAnalyzer
     ): Atomic {
         if (!$left_type_part instanceof TLiteralInt
             || !$right_type_part instanceof TLiteralInt
-            || self::isChangeableByLoop($right, $context, false)
+            || self::isChangeableByLoop($right, $context, false, source: $statements_source)
         ) {
             return new TInt();
         }
@@ -1455,7 +1477,10 @@ final class ArithmeticOpAnalyzer
             return $left_type_part;
         }
 
-        if (!is_int($step) || !$context?->inside_loop || !self::isChangeableByLoop($left, $context)) {
+        if (!is_int($step)
+            || !$context?->inside_loop
+            || !self::isChangeableByLoop($left, $context, source: $statements_source)
+        ) {
             return new TInt();
         }
 
@@ -1807,8 +1832,12 @@ final class ArithmeticOpAnalyzer
      * passes to a call, and what is computed from those or from a variable the loop assigns (`$a ?? 0`,
      * `max($a, 0)`). What only selects between values (the condition of `$a ? 1 : 2`) doesn't count.
      */
-    public static function isChangeableByLoop(PhpParser\Node $expr, ?Context $context, bool $is_operand = true): bool
-    {
+    public static function isChangeableByLoop(
+        PhpParser\Node $expr,
+        ?Context $context,
+        bool $is_operand = true,
+        ?FileSource $source = null,
+    ): bool {
         if ($expr instanceof PhpParser\Node\Expr\Variable) {
             // a variable still holding what this pass assigned it, of a value the loop doesn't change
             if (is_string($expr->name)
@@ -1851,7 +1880,7 @@ final class ArithmeticOpAnalyzer
                 /** @var mixed $sub_node */
                 foreach (is_array($sub_nodes) ? $sub_nodes : [$sub_nodes] as $sub_node) {
                     if ($sub_node instanceof PhpParser\Node
-                        && self::isChangeableByLoop($sub_node, $context, false)
+                        && self::isChangeableByLoop($sub_node, $context, false, $source)
                     ) {
                         return true;
                     }
@@ -1861,7 +1890,7 @@ final class ArithmeticOpAnalyzer
             return false;
         }
 
-        $root_var_id = $context !== null ? ExpressionIdentifier::getRootVarId($expr, $context->self) : null;
+        $root_var_id = $context !== null ? ExpressionIdentifier::getRootVarId($expr, $context->self, $source) : null;
 
         if ($root_var_id === null || $context?->loop_scope === null) {
             return true;

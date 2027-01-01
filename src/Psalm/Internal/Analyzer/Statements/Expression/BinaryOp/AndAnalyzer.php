@@ -441,6 +441,7 @@ final class AndAnalyzer
             $left,
             $right_context->self,
             $statements_analyzer->node_data,
+            $statements_analyzer,
         );
 
         IfAnalyzer::addConditionallyAssignedVarsToContext(
