@@ -5349,6 +5349,70 @@ final class ArrayAssignmentTest extends TestCase
                             return isset($items["a"]) ? "a" : "no a";
                         }
 
+                        /** @psalm-mutation-free */
+                        public function get(string $k): int {
+                            return strlen($k);
+                        }
+
+                        public function maybeReset(): string {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = 1;
+                                if (rand(0, 1)) {
+                                    $this->reset();
+                                }
+                            }
+                            $items = $this->items;
+
+                            return isset($items["a"]) ? "a" : "no a";
+                        }
+
+                        public function resetThenRead(): string {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = 1;
+                                $this->reset();
+                                echo count($this->items);
+                            }
+                            $items = $this->items;
+
+                            return isset($items["a"]) ? "a" : "no a";
+                        }
+
+                        public function methodWithoutMutation(): int {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = $this->get($k);
+                            }
+
+                            return $this->items["a"];
+                        }
+
+                        public function nullsafeMethodWithoutMutation(?self $other): int {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = $other?->get($k) ?? 1;
+                            }
+
+                            return $this->items["a"];
+                        }
+
+                        /** @param mixed $other */
+                        public function partlyUnknownObject($other): string {
+                            $object = rand(0, 1) ? $this : $other;
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = 1;
+                                $object->get($k);
+                            }
+                            $items = $this->items;
+
+                            return isset($items["a"]) ? "a" : "no a";
+                        }
+
+                        public function immutableObject(): int {
+                            foreach (["a", "b"] as $k) {
+                                $this->items[$k . ""] = (new DateTimeImmutable("now"))->getOffset();
+                            }
+
+                            return $this->items["a"];
+                        }
+
                         public function builtinFunction(): int {
                             foreach (["a", "b"] as $k) {
                                 $this->items[$k . ""] = strlen($k);
@@ -5357,6 +5421,9 @@ final class ArrayAssignmentTest extends TestCase
                             return $this->items["a"];
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedMethodCall'],
+                'php_version' => '8.0',
             ],
             'writeInALoopUnderAKeyComputedFromKnownItemsSetsEachKey' => [
                 'code' => '<?php
@@ -5542,6 +5609,14 @@ final class ArrayAssignmentTest extends TestCase
                         $replaced[$k] = 1;
                     }
 
+                    $maybe_empty = [];
+                    if (rand(0, 1)) {
+                        $maybe_empty = rand(0, 1) ? ["t" => 1] : ["t" => "x", "c" => null];
+                    }
+                    foreach (["a", "b"] as $k) {
+                        $maybe_empty[$k] = 1;
+                    }
+
                     $written_twice = [];
                     foreach (["a", "b"] as $k) {
                         $written_twice["a"] = "z";
@@ -5571,6 +5646,7 @@ final class ArrayAssignmentTest extends TestCase
                     '$triple===' => 'array{a: array{c: array{e: 1, f: 1}, d: array{e: 1, f: 1}}, b: array{c: array{e: 1, f: 1}, d: array{e: 1, f: 1}}}',
                     '$below===' => 'array{x: array{a: 1, b: 1}}',
                     '$replaced===' => 'array{a: 1, b: 1, c: float}',
+                    '$maybe_empty===' => "array{a: 1, b: 1, c?: null, t?: 'x'|1}",
                     '$written_twice===' => 'array{a: \'z\'|1, b: 1}',
                     '$filled' => 'array{a: non-empty-list<int>, b: non-empty-list<int>}',
                     '$values===' => 'array{h: 1, s: 1}',

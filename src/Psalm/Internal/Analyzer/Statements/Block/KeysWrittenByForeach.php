@@ -12,11 +12,12 @@ use Psalm\Context;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Type\TypeCombiner;
+use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TEnumCase;
@@ -136,10 +137,6 @@ final class KeysWrittenByForeach
             ? []
             : self::followStatementsOfTheBody($statements_analyzer, $stmt, $context, $chains, $iterations);
 
-        $calls_other_code = (new NodeFinder())->findFirst(
-            $stmt->stmts,
-            static fn(PhpParser\Node $node): bool => self::mayRunOtherCode($statements_analyzer, $node),
-        ) !== null;
         $names = [];
 
         foreach ($depths as $written_id => $_) {
@@ -195,8 +192,7 @@ final class KeysWrittenByForeach
                 $depth,
                 $has_other_writes,
                 $iterations,
-                // a method may change the property after the write
-                $calls_other_code && !preg_match('/^\$\w+$/', $root_id) ? [] : $keys_of_every_iteration,
+                self::mayBeChangedByACall($stmt->stmts, $root_id) ? [] : $keys_of_every_iteration,
                 $inner_loop_context,
                 $context,
             );
@@ -218,21 +214,29 @@ final class KeysWrittenByForeach
     }
 
     /**
-     * Whether the node may run code of the project: anything but a builtin function
+     * Whether the statements run code that may change the property: what Context::removeMutableObjectVars() forgets
+     *
+     * @param array<PhpParser\Node> $stmts
      */
-    private static function mayRunOtherCode(StatementsAnalyzer $statements_analyzer, PhpParser\Node $node): bool
+    private static function mayBeChangedByACall(array $stmts, string $root_id): bool
     {
-        return $node instanceof PhpParser\Node\Expr\Yield_
-            || $node instanceof PhpParser\Node\Expr\YieldFrom
-            || ($node instanceof PhpParser\Node\Expr\CallLike
-                && !($node instanceof PhpParser\Node\Expr\FuncCall
-                    && $node->name instanceof PhpParser\Node\Name
-                    && InternalCallMapHandler::inCallMap(
-                        $statements_analyzer->codebase->functions->getCalledFunctionName(
-                            $node->name,
-                            $statements_analyzer,
-                        ),
-                    )));
+        $is_property = str_contains($root_id, '->');
+        $is_static = str_contains($root_id, '::');
+
+        return ($is_property || $is_static) && (new NodeFinder())->findFirst(
+            $stmts,
+            static function (PhpParser\Node $node) use ($is_property, $is_static): bool {
+                if (!$node instanceof PhpParser\Node\Expr\CallLike) {
+                    return $node instanceof PhpParser\Node\Expr\Yield_
+                        || $node instanceof PhpParser\Node\Expr\YieldFrom;
+                }
+
+                $capabilities = NewAnalyzer::getCalleeCapabilities($node) ?? Capabilities::ALL;
+
+                return ($is_property && Capabilities::mayWriteProperties($capabilities))
+                    || ($is_static && ($capabilities & Capabilities::WRITE_GLOBALS) !== 0);
+            },
+        ) !== null;
     }
 
     /**
@@ -564,9 +568,6 @@ final class KeysWrittenByForeach
         return $types;
     }
 
-    /**
-     * @psalm-pure
-     */
     private static function getLiteralType(int|string $value): Union
     {
         return is_int($value)
