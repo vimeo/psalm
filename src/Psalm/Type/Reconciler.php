@@ -2936,7 +2936,7 @@ class Reconciler
                         ) {
                             $dom_offset_type = $has_isset && !$has_inverted_isset && !$has_inverted_key_exists
                                 && $key_parts === []
-                                ? ArrayFetchAnalyzer::getDeclaredDomCollectionOffsetType(
+                                ? ArrayFetchAnalyzer::getDeclaredNativeOffsetType(
                                     $codebase,
                                     $existing_key_type_part,
                                 )
@@ -5061,7 +5061,8 @@ class Reconciler
     }
 
     /**
-     * A value assertion can narrow a DOM collection even when it says nothing about any one array key.
+     * A value assertion can narrow a DOM collection or a ResourceBundle even when it says nothing about any one
+     * array key.
      *
      * @param string[] $key_parts
      * @param array<string, Union> $existing_types
@@ -5323,7 +5324,8 @@ class Reconciler
     }
 
     /**
-     * An offset-value assertion rules out a DOM collection if its declared item type cannot satisfy it.
+     * An offset-value assertion rules out a DOM collection or a ResourceBundle if its declared item type cannot
+     * satisfy it.
      */
     private static function narrowDomCollectionsByOffset(
         Codebase $codebase,
@@ -5347,7 +5349,7 @@ class Reconciler
                     }
                 }
             } elseif ($atomic_type instanceof TNamedObject
-                && ($declared_type = ArrayFetchAnalyzer::getDeclaredDomCollectionOffsetType(
+                && ($declared_type = ArrayFetchAnalyzer::getDeclaredNativeOffsetType(
                     $codebase,
                     $atomic_type,
                 )) !== null
