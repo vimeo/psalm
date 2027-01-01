@@ -5928,6 +5928,46 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callOnThisOfAHostWithATemplateMixinKeepsTheOrderOfTheMixins' => [
+                'code' => '<?php
+                    class Reader
+                    {
+                        public function read(int $id): int
+                        {
+                            return $id;
+                        }
+                    }
+
+                    final class Other
+                    {
+                        public function read(string $id): string
+                        {
+                            return $id;
+                        }
+                    }
+
+                    /**
+                     * @template T of Reader
+                     * @mixin T
+                     * @mixin Other
+                     */
+                    final class Host
+                    {
+                        public function readFirst(): int
+                        {
+                            return $this->read(42);
+                        }
+
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'mixinBoundNamingAnotherTemplateIsBoundForTheReceiver' => [
                 'code' => '<?php
                     /** @template V */
