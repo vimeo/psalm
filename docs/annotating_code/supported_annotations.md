@@ -1123,7 +1123,7 @@ class BarClass extends BaseClass {}
 class BazClass extends BaseClass {} // this is an error
 ```
 
-Psalm also reads the `@phpstan-sealed` spelling. When a docblock has both, only the `@psalm-inheritors` tags are used.
+Psalm also reads the `@inheritors` and `@phpstan-sealed` spellings. When a docblock has several, `@psalm-inheritors` wins over `@phpstan-sealed`, which wins over `@inheritors`.
 
 ## Type Syntax
 

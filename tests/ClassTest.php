@@ -6380,6 +6380,43 @@ final class ClassTest extends TestCase
                 'error_message' => 'InheritorViolation',
                 'error_levels' => [],
             ],
+            'classCannotExtendIfNotInInheritorsUsingUnprefixedInheritors' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @inheritors FooClass|BarClass
+                     */
+                    class BaseClass {}
+                    class BazClass extends BaseClass {} // this is an error
+                    PHP,
+                'error_message' => 'InheritorViolation',
+            ],
+            'psalmInheritorsWinOverUnprefixedInheritors' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @inheritors FooClass|BazClass
+                     * @psalm-inheritors FooClass
+                     */
+                    class BaseClass {}
+                    class FooClass extends BaseClass {}
+                    class BazClass extends BaseClass {}
+                    PHP,
+                'error_message' => 'InheritorViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:1',
+            ],
+            'phpstanSealedWinsOverUnprefixedInheritors' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @inheritors FooClass|BazClass
+                     * @phpstan-sealed FooClass
+                     */
+                    class BaseClass {}
+                    class FooClass extends BaseClass {}
+                    class BazClass extends BaseClass {}
+                    PHP,
+                'error_message' => 'InheritorViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:1',
+            ],
             'classCannotImplementIfNotInInheritors' => [
                 'code' => <<<'PHP'
                     <?php
