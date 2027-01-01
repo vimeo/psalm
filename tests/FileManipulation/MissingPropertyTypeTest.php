@@ -390,12 +390,7 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                     }',
                 'output' => '<?php
                     class A {
-                        /**
-                         * @var int|null
-                         *
-                         * @psalm-var 4|null
-                         */
-                        public $v;
+                        public ?int $v = null;
 
                         public function __construct() {
                             if (rand(0, 1)) {
@@ -404,6 +399,358 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                         }
                     }',
                 'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addADefaultOfNullToAPropertyOfAClassWithoutConstructor74' => [
+                'input' => '<?php
+                    final class Service {
+                        private $cache;
+
+                        public function get(): object {
+                            if ($this->cache === null) {
+                                $this->cache = new stdClass();
+                            }
+
+                            return $this->cache;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Service {
+                        private ?stdClass $cache = null;
+
+                        public function get(): object {
+                            if ($this->cache === null) {
+                                $this->cache = new stdClass();
+                            }
+
+                            return $this->cache;
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addTheNullOfAPropertyOfAClassWithoutConstructorToItsDocblock56' => [
+                'input' => '<?php
+                    final class Service {
+                        private $cache;
+
+                        public function get(): object {
+                            if ($this->cache === null) {
+                                $this->cache = new stdClass();
+                            }
+
+                            return $this->cache;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Service {
+                        /**
+                         * @var null|stdClass
+                         */
+                        private $cache;
+
+                        public function get(): object {
+                            if ($this->cache === null) {
+                                $this->cache = new stdClass();
+                            }
+
+                            return $this->cache;
+                        }
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addADefaultOfNullToAStaticProperty' => [
+                'input' => '<?php
+                    final class Init {
+                        private static $loader;
+                        private static $count;
+
+                        public function __construct() {
+                            self::$count = 1;
+                        }
+
+                        public static function getLoader(): object {
+                            if (null !== self::$loader) {
+                                return self::$loader;
+                            }
+
+                            return self::$loader = new stdClass();
+                        }
+                    }',
+                'output' => '<?php
+                    final class Init {
+                        private static ?stdClass $loader = null;
+                        private static ?int $count = null;
+
+                        public function __construct() {
+                            self::$count = 1;
+                        }
+
+                        public static function getLoader(): object {
+                            if (null !== self::$loader) {
+                                return self::$loader;
+                            }
+
+                            return self::$loader = new stdClass();
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addADefaultOfNullToThePropertiesTheConstructorMayReadOrLeaveUnset' => [
+                'input' => '<?php
+                    final class Service {
+                        private $read;
+                        private $read_by_method;
+                        private $left;
+                        private $checked;
+                        private $set;
+
+                        public function __construct(bool $stop) {
+                            if ($this->read === null) {
+                                $this->read = 1;
+                            }
+
+                            $this->setUp();
+                            $this->checked = isset($this->checked) ? 3 : 4;
+                            $this->set = 5;
+
+                            if ($stop) {
+                                return;
+                            }
+
+                            $this->left = 6;
+                        }
+
+                        private function setUp(): void {
+                            if ($this->read_by_method === null) {
+                                $this->read_by_method = 2;
+                            }
+                        }
+                    }',
+                'output' => '<?php
+                    final class Service {
+                        private ?int $read = null;
+                        private ?int $read_by_method = null;
+                        private ?int $left = null;
+                        private int $checked;
+                        private int $set;
+
+                        public function __construct(bool $stop) {
+                            if ($this->read === null) {
+                                $this->read = 1;
+                            }
+
+                            $this->setUp();
+                            $this->checked = isset($this->checked) ? 3 : 4;
+                            $this->set = 5;
+
+                            if ($stop) {
+                                return;
+                            }
+
+                            $this->left = 6;
+                        }
+
+                        private function setUp(): void {
+                            if ($this->read_by_method === null) {
+                                $this->read_by_method = 2;
+                            }
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'addADefaultOfNullOnlyWhereTheConstructorThatRunsLeavesThePropertyUnset' => [
+                'input' => '<?php
+                    abstract class Shape {
+                        protected $width;
+
+                        abstract public function __construct();
+
+                        public function setWidth(): void {
+                            $this->width = 1;
+                        }
+                    }
+                    class Box {
+                        protected $height;
+
+                        public function __construct() {
+                            $this->setHeight();
+                        }
+
+                        protected function setHeight(): void {
+                            $this->height = 2;
+                        }
+                    }
+                    final class Crate extends Box {
+                        private $depth;
+                        private $weight;
+
+                        protected function setHeight(): void {
+                            parent::setHeight();
+                            $this->depth = 3;
+                        }
+
+                        public function setWeight(): void {
+                            $this->weight = 4;
+                        }
+                    }',
+                'output' => '<?php
+                    abstract class Shape {
+                        protected ?int $width = null;
+
+                        abstract public function __construct();
+
+                        public function setWidth(): void {
+                            $this->width = 1;
+                        }
+                    }
+                    class Box {
+                        protected int $height;
+
+                        public function __construct() {
+                            $this->setHeight();
+                        }
+
+                        protected function setHeight(): void {
+                            $this->height = 2;
+                        }
+                    }
+                    final class Crate extends Box {
+                        private int $depth;
+                        private ?int $weight = null;
+
+                        protected function setHeight(): void {
+                            parent::setHeight();
+                            $this->depth = 3;
+                        }
+
+                        public function setWeight(): void {
+                            $this->weight = 4;
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'dontAddADefaultOfNullWhenPropertyNotSetInConstructorIsSuppressed' => [
+                'input' => '<?php
+                    final class Service {
+                        private $set;
+                        private $left;
+
+                        public function __construct() {
+                            $this->set = $this->getCount();
+                        }
+
+                        public function leave(): void {
+                            $this->left = 1;
+                        }
+
+                        private function getCount(): int {
+                            return 1;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Service {
+                        private int $set;
+                        private ?int $left = null;
+
+                        public function __construct() {
+                            $this->set = $this->getCount();
+                        }
+
+                        public function leave(): void {
+                            $this->left = 1;
+                        }
+
+                        private function getCount(): int {
+                            return 1;
+                        }
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setCustomErrorLevel('PropertyNotSetInConstructor', TestConfig::REPORT_SUPPRESS);
+                    $config->setCustomErrorLevel('MissingConstructor', TestConfig::REPORT_SUPPRESS);
+                },
+            ],
+            'dontAddADefaultOfNullWithoutANativeType' => [
+                'input' => '<?php
+                    final class Options {
+                        public $limit;
+
+                        public function reset(): void {
+                            $this->limit = 1.5;
+                        }
+                    }
+
+                    function change(Options $options): void {
+                        $options->limit = "none";
+                    }',
+                'output' => '<?php
+                    final class Options {
+                        /**
+                         * @var float|null
+                         */
+                        public $limit;
+
+                        public function reset(): void {
+                            $this->limit = 1.5;
+                        }
+                    }
+
+                    function change(Options $options): void {
+                        $options->limit = "none";
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingPropertyType'],
+                'safe_types' => true,
+            ],
+            'dontAddNullToTheTypeOfAVirtualProperty' => [
+                'input' => '<?php
+                    final class Options {
+                        private int $value = 0;
+                        public $limit {
+                            get => $this->value;
+                            set(int $limit) {
+                                $this->value = $limit;
+                            }
+                        }
+
+                        public function reset(): void {
+                            $this->limit = 1;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Options {
+                        private int $value = 0;
+
+                        /**
+                         * @var int
+                         */
+                        public $limit {
+                            get => $this->value;
+                            set(int $limit) {
+                                $this->value = $limit;
+                            }
+                        }
+
+                        public function reset(): void {
+                            $this->limit = 1;
+                        }
+                    }',
+                'php_version' => '8.4',
                 'issues_to_fix' => ['MissingPropertyType'],
                 'safe_types' => true,
             ],

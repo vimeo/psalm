@@ -259,6 +259,20 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
      */
     public array $inferred_property_types = [];
 
+    /**
+     * The properties without a default value that are set whenever the constructor ends
+     *
+     * @var array<string, true>
+     */
+    private array $properties_set_by_constructor = [];
+
+    /**
+     * The properties that the constructor, or a method it calls, reads while they may not be set yet
+     *
+     * @var array<string, true>
+     */
+    public array $properties_read_before_set = [];
+
     /** From then on, the types inferred for some properties are used already */
     public bool $analyzes_properties = false;
 
@@ -2241,19 +2255,25 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ?Context $global_context = null,
         ?MethodAnalyzer $constructor_analyzer = null,
     ): void {
-        $reports_property_not_set = $config->reportIssueInFile(
+        $runs_initialization_pass = $config->reportIssueInFile(
             'PropertyNotSetInConstructor',
             $this->getFilePath(),
-        );
+        )
+            // Psalter gives a default value to the properties that the constructor doesn't set
+            || $codebase->shouldFixIssueType(
+                'MissingPropertyType',
+                $this->getFilePath(),
+                $this->getSuppressedIssues(),
+            );
 
-        if ((!$reports_property_not_set || !isset($storage->declaring_method_ids['__construct']))
+        if ((!$runs_initialization_pass || !isset($storage->declaring_method_ids['__construct']))
             && !$config->reportIssueInFile('MissingConstructor', $this->getFilePath())
         ) {
             return;
         }
 
         // a class with a constructor runs the initialisation pass only when PropertyNotSetInConstructor is reported
-        if ($constructor_analyzer && !$reports_property_not_set) {
+        if ($constructor_analyzer && !$runs_initialization_pass) {
             return;
         }
 
@@ -2427,7 +2447,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             true,
                         )))
             ) {
-                if (!$reports_property_not_set) {
+                if (!$runs_initialization_pass) {
                     return;
                 }
 
@@ -2457,6 +2477,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $fq_class_name,
             )
         ) {
+            $this->properties_set_by_constructor = $uninitialized_property_names;
+
             if (!IssueBuffer::isRecording()) {
                 $codebase->analyzer->setAnalyzedMethod(
                     $included_file_path,
@@ -2600,9 +2622,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             $this->inferred_property_types[$property_name]
                                 ->getBuilder()
                                 ->addType(new TNull())
-                                ->setFromDocblock(true)
                                 ->freeze();
                     }
+                } elseif (!isset($this->properties_read_before_set[$property_name])) {
+                    $this->properties_set_by_constructor[$property_name] = true;
                 }
             }
 
@@ -3311,6 +3334,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 return;
             }
 
+            // without a type, the property starts as null; with one, reading it before it is set throws
+            $starts_as_null = !$property_storage->has_default
+                && !$property_storage->is_virtual
+                && ($property_storage->is_static || !isset($this->properties_set_by_constructor[$property_name]));
+
+            if ($starts_as_null && !$suggested_type->isNullable()) {
+                $suggested_type = $suggested_type->getBuilder()->addType(new TNull())->freeze();
+            }
+
             self::addOrUpdatePropertyType(
                 ProjectAnalyzer::getInstance(),
                 $stmt,
@@ -3325,6 +3357,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     || $stmt->hooks !== []
                     // the types that the class writes are dropped then
                     || $this->uses_missing_trait,
+                $starts_as_null,
             );
 
             return;
@@ -3512,6 +3545,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         StatementsSource $source,
         bool $docblock_only,
         bool $drops_native_type,
+        bool $starts_as_null,
     ): void {
         $codebase = $project_analyzer->getCodebase();
         $inferred_type = TemplateInferredTypeReplacer::getWritableType($inferred_type, $codebase);
@@ -3571,6 +3605,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $print($inferred_type, true),
             $inferred_type->canBeFullyExpressedInPhp($codebase->analysis_php_version_id),
             [$print($general_type, false), $print($general_type, true)],
+            $starts_as_null,
         );
     }
 
