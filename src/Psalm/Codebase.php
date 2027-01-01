@@ -30,6 +30,7 @@ use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\CalledOverridesResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
@@ -1160,6 +1161,7 @@ final class Codebase
         GlobalAnalyzer::clearCache();
         ObjectHandOffAnalyzer::clearCache();
         ParamPropertyMutationResolver::clearCache();
+        CalledOverridesResolver::clearCache();
         IncludedBodies::clearCache();
         TraitAnalyzer::clearCache();
         $project_analyzer->clearStatementsForMutations();

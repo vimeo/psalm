@@ -17,6 +17,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\CalledOverridesResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
@@ -631,6 +632,15 @@ abstract class CallAnalyzer
             $method_id,
         );
 
+        $overrides = CalledOverridesResolver::getOverrides($codebase, $storage, $method_id->fq_class_name);
+
+        self::forgetStaticPropertiesWrittenByOverrides(
+            $statements_analyzer,
+            $context,
+            $overrides,
+            $method_id->fq_class_name,
+        );
+
         if ($callable instanceof PhpParser\Node\Expr\MethodCall) {
             $object = $callable->var;
         } elseif ($callable instanceof PhpParser\Node\Expr\Array_) {
@@ -660,12 +670,36 @@ abstract class CallAnalyzer
             return;
         }
 
-        self::forgetWrittenProperties(
-            $statements_analyzer,
-            $context,
-            $object_id,
-            ParamPropertyMutationResolver::getReceiverPropertyMutations($statements_analyzer, $storage),
-        );
+        foreach ([$storage, ...$overrides] as $run_storage) {
+            self::forgetWrittenProperties(
+                $statements_analyzer,
+                $context,
+                $object_id,
+                ParamPropertyMutationResolver::getReceiverPropertyMutations($statements_analyzer, $run_storage),
+            );
+        }
+    }
+
+    /**
+     * Forgets what is known of the static properties that the overrides of CalledOverridesResolver::getOverrides()
+     * write
+     *
+     * @param array<lowercase-string, MethodStorage> $overrides
+     */
+    public static function forgetStaticPropertiesWrittenByOverrides(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        array $overrides,
+        string $class_name,
+    ): void {
+        foreach ($overrides as $method_name => $override) {
+            self::forgetStaticPropertiesWrittenDirectlyByFunctionLike(
+                $statements_analyzer,
+                $context,
+                $override,
+                new MethodIdentifier($class_name, $method_name),
+            );
+        }
     }
 
     /**

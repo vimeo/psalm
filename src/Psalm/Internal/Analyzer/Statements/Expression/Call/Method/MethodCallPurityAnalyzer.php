@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer as AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\CalledOverridesResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NoDiscardAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
@@ -53,6 +54,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_key_exists;
 use function array_pop;
 use function array_values;
@@ -670,9 +672,19 @@ final class MethodCallPurityAnalyzer
             );
         }
 
+        $overrides = CalledOverridesResolver::getOverrides($codebase, $method_storage, $class_storage->name);
+
+        CallAnalyzer::forgetStaticPropertiesWrittenByOverrides(
+            $statements_analyzer,
+            $context,
+            $overrides,
+            $class_storage->name,
+        );
+
         $this_property_mutations = ParamPropertyMutationResolver::getThisPropertyMutations(
             $statements_analyzer,
             $method_storage,
+            $overrides,
         ) ?? self::getBuiltinPropertyMutations($method_storage, $class_storage, $callee_capabilities);
 
         if (!$config->remember_property_assignments_after_call) {
@@ -705,11 +717,12 @@ final class MethodCallPurityAnalyzer
                     $context,
                     $result,
                     $lhs_var_id,
-                    $method_storage,
                     $this_property_mutations,
+                    ParamPropertyMutationResolver::getThisPropertyItemMutations($method_storage, $overrides),
                     ParamPropertyMutationResolver::getThisPropertyMutationsOfCalls(
                         $statements_analyzer,
                         $method_storage,
+                        $overrides,
                     ),
                     $class_storage,
                     $class_template_params,
@@ -747,9 +760,12 @@ final class MethodCallPurityAnalyzer
             $codebase->methods->getAppearingMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name,
         );
 
+        $overrides = CalledOverridesResolver::getOverrides($codebase, $method_storage, $class_storage->name);
+
         $this_property_mutations = ParamPropertyMutationResolver::getThisPropertyMutations(
             $statements_analyzer,
             $method_storage,
+            $overrides,
         ) ?? self::getBuiltinPropertyMutations($method_storage, $ancestor_storage, $method_storage->capabilities);
 
         self::forgetMemoizedCalls(
@@ -777,7 +793,11 @@ final class MethodCallPurityAnalyzer
             // nothing is known of a property the caller does not declare, and a read of it is still undefined
             if ((!isset($class_storage->declaring_property_ids[$name])
                     && !isset($context->vars_in_scope['$this->' . $name]))
-                || self::isPrivateToAncestor($codebase, $ancestor_storage, $class_storage, $name)
+                || (self::isPrivateToAncestor($codebase, $ancestor_storage, $class_storage, $name)
+                    && !array_any(
+                        $overrides,
+                        static fn(MethodStorage $override): bool => isset($override->this_property_mutations[$name]),
+                    ))
             ) {
                 unset($this_property_mutations[$path]);
 
@@ -813,9 +833,13 @@ final class MethodCallPurityAnalyzer
             $context,
             new AtomicMethodCallAnalysisResult(),
             '$this',
-            $method_storage,
             $this_property_mutations,
-            ParamPropertyMutationResolver::getThisPropertyMutationsOfCalls($statements_analyzer, $method_storage),
+            ParamPropertyMutationResolver::getThisPropertyItemMutations($method_storage, $overrides),
+            ParamPropertyMutationResolver::getThisPropertyMutationsOfCalls(
+                $statements_analyzer,
+                $method_storage,
+                $overrides,
+            ),
             $class_storage,
             [],
             null,
@@ -924,8 +948,11 @@ final class MethodCallPurityAnalyzer
             $lhs_var_id,
             $method_storage,
             $class_storage,
-            ParamPropertyMutationResolver::getThisPropertyMutations($statements_analyzer, $method_storage)
-                ?? self::getBuiltinPropertyMutations($method_storage, $class_storage, $callee_capabilities),
+            ParamPropertyMutationResolver::getThisPropertyMutations(
+                $statements_analyzer,
+                $method_storage,
+                CalledOverridesResolver::getOverrides($codebase, $method_storage, $class_storage->name),
+            ) ?? self::getBuiltinPropertyMutations($method_storage, $class_storage, $callee_capabilities),
             $callee_capabilities,
         );
     }
@@ -1140,6 +1167,7 @@ final class MethodCallPurityAnalyzer
      * Resets what is known of the properties of the receiver the method writes, and of what they hold
      *
      * @param array<string, bool> $this_property_mutations
+     * @param array<string, array<string, bool>> $this_property_item_mutations
      * @param array<string, bool> $mutations_of_calls those of them that calls the method makes write: what these write
      *                                                of an object passed whole is not recorded
      * @param array<string, array<string, Union>> $class_template_params
@@ -1151,8 +1179,8 @@ final class MethodCallPurityAnalyzer
         Context $context,
         AtomicMethodCallAnalysisResult $result,
         string $lhs_var_id,
-        MethodStorage $method_storage,
         array $this_property_mutations,
+        array $this_property_item_mutations,
         array $mutations_of_calls,
         ClassLikeStorage $class_storage,
         array $class_template_params,
@@ -1199,7 +1227,7 @@ final class MethodCallPurityAnalyzer
                 continue;
             }
 
-            $item_mutations = $method_storage->this_property_item_mutations[$name] ?? [];
+            $item_mutations = $this_property_item_mutations[$name] ?? [];
 
             foreach ($item_mutations_of_calls[$name] ?? [] as $sub_path => $writes_last) {
                 $item_mutations[$sub_path] = $writes_last || ($item_mutations[$sub_path] ?? false);

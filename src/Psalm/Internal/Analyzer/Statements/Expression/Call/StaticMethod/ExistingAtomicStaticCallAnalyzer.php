@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\CalledOverridesResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
@@ -439,6 +440,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 $context,
                 $method_storage,
                 $stmt->getArgs(),
+                $called_class,
             );
         }
 
@@ -577,10 +579,23 @@ final class ExistingAtomicStaticCallAnalyzer
             }
         }
 
-        if ($static_property_mutations !== [] && !$context->collect_initializations) {
+        if ($context->collect_initializations) {
+            return;
+        }
+
+        $called_class = self::forwardsStatic($stmt) && $context->self !== null ? $context->self : $class_storage->name;
+
+        CallAnalyzer::forgetStaticPropertiesWrittenByOverrides(
+            $statements_analyzer,
+            $context,
+            CalledOverridesResolver::getOverrides($codebase, $method_storage, $called_class),
+            $called_class,
+        );
+
+        if ($static_property_mutations !== []) {
             $context->resetMutatedStaticProperties(
                 $static_property_mutations,
-                self::forwardsStatic($stmt) && $context->self !== null ? $context->self : $class_storage->name,
+                $called_class,
                 $codebase->methods->getAppearingMethodId($method_id)->fq_class_name
                     ?? $declaring_method_id->fq_class_name,
                 $codebase,

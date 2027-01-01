@@ -824,7 +824,13 @@ final class NewAnalyzer extends CallAnalyzer
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
         $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
-        GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage, $stmt->getArgs());
+        GlobalAnalyzer::readGlobalsWrittenBy(
+            $statements_analyzer,
+            $context,
+            $method_storage,
+            $stmt->getArgs(),
+            $method_id->fq_class_name,
+        );
 
         CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
             $statements_analyzer,
