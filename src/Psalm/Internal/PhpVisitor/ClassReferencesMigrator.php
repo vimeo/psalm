@@ -80,6 +80,8 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
     /** @var list<array<string, true>> the names of the templates and of the type aliases, in each scope around the node */
     private array $type_names;
 
+    private ?Aliases $destination_aliases = null;
+
     /**
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
@@ -99,6 +101,35 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
         $traverser = new NodeTraverser();
         $traverser->addVisitor(new self($codebase, $source));
         $traverser->traverse($stmts);
+    }
+
+    /** Migrate class tags that the analyzer does not rewrite when the surrounding method moves. */
+    public static function migrateMovedClassDocblock(
+        Codebase $codebase,
+        StatementsSource $source,
+        Doc $docblock,
+        string $destination_class,
+    ): void {
+        $aliases = $codebase->classlike_storage_provider->get($destination_class)->aliases;
+        if ($aliases === null) {
+            return;
+        }
+
+        $migrator = new self($codebase, $source);
+        $migrator->destination_aliases = $aliases;
+        $migrator->type_names = [self::getTemplateNames($docblock) + ($migrator->type_names[0] ?? [])];
+        $parsed = DocComment::parsePreservingLength($docblock, true);
+        $tags = [
+            'method' => $parsed->combined_tags['method'] ?? [],
+            'mixin' => $parsed->tags['mixin'] ?? [],
+            'extends' => $parsed->combined_tags['extends'] ?? [],
+        ];
+
+        foreach ($tags as $tag => $declarations) {
+            foreach ($declarations as $offset => $_) {
+                $migrator->migrateTag($docblock, $tag, $offset);
+            }
+        }
     }
 
     #[Override]
@@ -247,17 +278,22 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
                     continue;
                 }
 
-                // up to the next tag or empty line, where DocblockParser ends it
-                $declaration = preg_split(
-                    '/\n(?=[ \t]*\*?[ \t]*@\w|\s*\n)/',
-                    substr($text, $offset - $start, -strlen('*/')),
-                    2,
-                )[0] ?? '';
-
-                foreach (self::getTypeRanges($tag, $declaration) as $type_offset => $length) {
-                    $this->migrateNames(substr($declaration, $type_offset, $length), $offset + $type_offset);
-                }
+                $this->migrateTag($docblock, $tag, $offset);
             }
+        }
+    }
+
+    private function migrateTag(Doc $docblock, string $tag, int $offset): void
+    {
+        // up to the next tag or empty line, where DocblockParser ends it
+        $declaration = preg_split(
+            '/\n(?=[ \t]*\*?[ \t]*@\w|\s*\n)/',
+            substr($docblock->getText(), $offset - $docblock->getStartFilePos(), -strlen('*/')),
+            2,
+        )[0] ?? '';
+
+        foreach (self::getTypeRanges($tag, $declaration) as $type_offset => $length) {
+            $this->migrateNames(substr($declaration, $type_offset, $length), $offset + $type_offset);
         }
     }
 
@@ -445,45 +481,60 @@ final class ClassReferencesMigrator extends NodeVisitorAbstract
         $storage = $class_storage_provider->get($fq_class_name);
         $new_fq_class_name = $this->codebase->class_transforms[strtolower($fq_class_name)] ?? null;
 
-        if (($may_be_text && !$this->isWrittenLike($name, $storage->name))
-            || ($new_fq_class_name === null && $this->isMovedWithItsFile($storage))
+        // The move pass visits type positions only. An anonymous class may know an alias without its written case.
+        if ($this->destination_aliases === null
+            && (($may_be_text && !$this->isWrittenLike($name, $storage->name))
+                || ($new_fq_class_name === null && $this->isMovedWithItsFile($storage)))
         ) {
             return;
         }
 
+        $move_and_rename = $this->destination_aliases !== null && $new_fq_class_name !== null;
         $new_fq_class_name ??= $fq_class_name;
 
         if (str_starts_with($name, '\\')) {
             $new_name = '\\' . $new_fq_class_name;
         } else {
-            $class_name = end($this->class_names);
-            [$namespace, $uses_flipped] = ClassLikes::getMigratedNames(
-                $this->codebase,
-                $this->source,
-                $class_name === false ? null : $class_name,
-            );
-            $uses = [];
+            $aliases = $this->destination_aliases;
+            if ($aliases === null) {
+                $class_name = end($this->class_names);
+                [$namespace, $uses_flipped] = ClassLikes::getMigratedNames(
+                    $this->codebase,
+                    $this->source,
+                    $class_name === false ? null : $class_name,
+                );
+                $uses = [];
 
-            foreach ($uses_flipped as $used_class => $alias) {
-                $uses[strtolower($alias)] = $used_class;
+                foreach ($uses_flipped as $used_class => $alias) {
+                    $uses[strtolower($alias)] = $used_class;
+                }
+
+                $aliases = new Aliases($namespace, $uses, uses_flipped: $uses_flipped);
             }
 
             // the name may still stand for the class, as the alias of an import does
-            if (strtolower(Type::getFQCLNFromString($name, new Aliases($namespace, $uses)))
-                === strtolower($new_fq_class_name)
-            ) {
-                return;
-            }
+            if (strtolower(Type::getFQCLNFromString($name, $aliases)) === strtolower($new_fq_class_name)) {
+                $new_name = $name;
+            } else {
+                $new_name = Type::getStringFromFQCLN(
+                    $new_fq_class_name,
+                    $aliases->namespace,
+                    $aliases->uses_flipped,
+                    null,
+                );
 
-            $new_name = Type::getStringFromFQCLN($new_fq_class_name, $namespace, $uses_flipped, null);
-
-            // the new name may already be the one of a template or of a type alias
-            if (isset(end($this->type_names)[$new_name])) {
-                $new_name = '\\' . $new_fq_class_name;
+                // the new name may already belong to a template, type alias or destination import
+                if (isset(end($this->type_names)[$new_name])
+                    || ($this->destination_aliases !== null
+                        && strtolower(Type::getFQCLNFromString($new_name, $aliases)) !== strtolower($new_fq_class_name))
+                ) {
+                    $new_name = '\\' . $new_fq_class_name;
+                }
             }
         }
 
-        if ($new_name !== $name) {
+        // The rename pass may have recorded a replacement for the source scope at this same range.
+        if ($new_name !== $name || $move_and_rename) {
             FileManipulationBuffer::add(
                 $this->source->getFilePath(),
                 [new FileManipulation($start, $start + strlen($name), $new_name)],
