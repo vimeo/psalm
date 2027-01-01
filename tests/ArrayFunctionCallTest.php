@@ -8796,6 +8796,112 @@ final class ArrayFunctionCallTest extends TestCase
                         return $k;
                     }',
             ],
+            'arrayMergeAndReplaceInConditionImpossibleInTheFirstPassOfALoop' => [
+                'code' => '<?php
+                    /** @param list<list<int>> $lists */
+                    function merged(array $lists): void {
+                        $result = null;
+                        foreach ($lists as $list) {
+                            $result = $result === null ? $list : array_merge($result, $list);
+                        }
+
+                        /** @psalm-check-type-exact $result = list<int>|null */;
+                    }
+
+                    /** @param list<list<int>> $lists */
+                    function mergedRecursive(array $lists): void {
+                        $result = null;
+                        foreach ($lists as $list) {
+                            $result = $result === null
+                                ? $list
+                                : array_merge_recursive($result, $list);
+                        }
+
+                        /** @psalm-check-type-exact $result = list<int>|null */;
+                    }
+
+                    /** @param list<array<string, int>> $rows */
+                    function replaced(array $rows): void {
+                        $result = null;
+                        foreach ($rows as $row) {
+                            $result = $result === null ? $row : array_replace($result, $row);
+                        }
+
+                        /** @psalm-check-type-exact $result = array<string, int>|null */;
+                    }
+
+                    /** @param list<array<string, int>> $rows */
+                    function replacedRecursive(array $rows): void {
+                        $result = null;
+                        foreach ($rows as $row) {
+                            $result = $result === null
+                                ? $row
+                                : array_replace_recursive($result, $row);
+                        }
+
+                        /** @psalm-check-type-exact $result = array<string, int>|null */;
+                    }
+
+                    /** @param list<array<string, int>> $rows */
+                    function replacedRecursiveAlone(array $rows): void {
+                        $result = null;
+                        foreach ($rows as $row) {
+                            $result = $result === null
+                                ? $row
+                                : array_replace_recursive($result);
+                        }
+
+                        /** @psalm-check-type-exact $result = array<string, int>|null */;
+                    }',
+            ],
+            'arrayMergeAndReplaceInConditionImpossibleInTheFirstPassOfALoopWithShapes' => [
+                'code' => '<?php
+                    /** @param list<int> $ids */
+                    function mergedShapes(array $ids): ?int {
+                        $r = null;
+                        foreach ($ids as $id) {
+                            $r = $r === null ? ["a" => $id] : array_merge($r, ["b" => "x"]);
+                        }
+
+                        return $r === null ? null : $r["a"];
+                    }
+
+                    /** @param list<int> $ids */
+                    function replacedShapes(array $ids): ?int {
+                        $r = null;
+                        foreach ($ids as $id) {
+                            $r = $r === null ? ["a" => $id] : array_replace($r, ["b" => "x"]);
+                        }
+
+                        return $r === null ? null : $r["a"];
+                    }
+
+                    /** @param list<int> $ids */
+                    function mergedIfShapes(array $ids): ?int {
+                        $r = null;
+                        foreach ($ids as $id) {
+                            if ($r === null) {
+                                $r = ["a" => $id];
+                            } else {
+                                $r = array_merge($r, ["b" => "x"]);
+                            }
+                        }
+
+                        return $r === null ? null : $r["a"];
+                    }
+
+                    /** @param list<int> $ids */
+                    function replacedRecursiveShapes(array $ids): ?int {
+                        $r = null;
+                        foreach ($ids as $id) {
+                            $r = $r === null
+                                ? ["a" => $id]
+                                : array_replace_recursive($r, ["b" => "x"]);
+                        }
+
+                        return $r === null ? null : $r["a"];
+                    }',
+            ],
             'arrayReversePreserveNonEmptiness' => [
                 'code' => '<?php
                     /** @param string[] $arr */
