@@ -62,11 +62,13 @@ final class LoopTypeWidener
                 continue;
             }
 
+            $widened_type_params = [];
             $widened_type = self::widenIntRanges(
                 $vars_at_start[$var_id],
                 $end_type,
                 $bounds,
                 $type_variable_tracker,
+                $widened_type_params,
             );
 
             if ($widened_type !== $end_type) {
@@ -564,12 +566,16 @@ final class LoopTypeWidener
      * Literals are left alone: they come from assignments, so the passes reach all of them.
      *
      * @param ?list<int> $bounds sorted
+     * @param array<string, non-empty-list<Union>> $widened_type_params the type arguments of the objects with type
+     *     variables that are widened already, by their type: an object may be in itself
+     *     (`$nodes[$parent]->add($nodes[$id])`), so each is widened once
      */
     private static function widenIntRanges(
         Union $start_type,
         Union $end_type,
         ?array $bounds,
         TypeVariableTracker $type_variable_tracker,
+        array &$widened_type_params,
     ): Union {
         // what is below a recursive alias is written in it: no pass makes it grow
         if ($start_type->getRecursiveParts() !== null || $end_type->getRecursiveParts() !== null) {
@@ -579,14 +585,30 @@ final class LoopTypeWidener
         $end_type = self::widenArrayValues(
             $start_type,
             $end_type,
-            static fn(Union $start_value, Union $end_value): Union => self::widenIntRanges(
-                $start_value,
-                $end_value,
+            static function (
+                Union $start_value,
+                Union $end_value,
+            ) use (
                 $bounds,
                 $type_variable_tracker,
-            ),
+                &$widened_type_params,
+            ): Union {
+                return self::widenIntRanges(
+                    $start_value,
+                    $end_value,
+                    $bounds,
+                    $type_variable_tracker,
+                    $widened_type_params,
+                );
+            },
         );
-        $end_type = self::widenTypeArgumentIntRanges($start_type, $end_type, $bounds, $type_variable_tracker);
+        $end_type = self::widenTypeArgumentIntRanges(
+            $start_type,
+            $end_type,
+            $bounds,
+            $type_variable_tracker,
+            $widened_type_params,
+        );
 
         $start_bounds = self::getIntBounds($start_type);
 
@@ -721,12 +743,14 @@ final class LoopTypeWidener
 
     /**
      * @param ?list<int> $bounds sorted
+     * @param array<string, non-empty-list<Union>> $widened_type_params see widenIntRanges()
      */
     private static function widenTypeArgumentIntRanges(
         Union $start_type,
         Union $end_type,
         ?array $bounds,
         TypeVariableTracker $type_variable_tracker,
+        array &$widened_type_params,
     ): Union {
         $types = [];
         $changed = false;
@@ -734,10 +758,28 @@ final class LoopTypeWidener
 
         foreach ($end_type->getAtomicTypes() as $key => $atomic) {
             if ($atomic instanceof TGenericObject) {
+                $object_key = self::hasTypeVariable($atomic) ? $atomic->getKey() : null;
+
+                if ($object_key !== null && isset($widened_type_params[$object_key])) {
+                    if ($widened_type_params[$object_key] !== $atomic->type_params) {
+                        $atomic = $atomic->setTypeParams($widened_type_params[$object_key]);
+                        $key = $atomic->getKey();
+                        $changed = true;
+                    }
+
+                    $types[$key] = $atomic;
+
+                    continue;
+                }
+
                 $start_params = self::getGenericObjectTypeParams($start_type, $atomic);
                 $end_params = self::getGenericObjectTypeParams($end_type, $atomic);
 
                 if ($start_params !== null && $end_params !== null) {
+                    if ($object_key !== null) {
+                        $widened_type_params[$object_key] = $atomic->type_params;
+                    }
+
                     $type_params = [];
 
                     foreach ($end_params as $i => $end_param) {
@@ -746,6 +788,7 @@ final class LoopTypeWidener
                             self::getGrowingLiteralIntsAsRange($start_params[$i], $end_param),
                             $bounds,
                             $type_variable_tracker,
+                            $widened_type_params,
                         );
                     }
 
@@ -765,6 +808,10 @@ final class LoopTypeWidener
                         $atomic = $atomic->setTypeParams($type_params);
                         $key = $atomic->getKey();
                         $changed = true;
+
+                        if ($object_key !== null) {
+                            $widened_type_params[$object_key] = $type_params;
+                        }
                     }
                 }
             }
@@ -773,6 +820,20 @@ final class LoopTypeWidener
         }
 
         return $changed ? $end_type->setTypes($types) : $end_type;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function hasTypeVariable(TGenericObject $object): bool
+    {
+        return array_any(
+            $object->type_params,
+            static fn(Union $type_param): bool => array_any(
+                $type_param->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TTypeVariable,
+            ),
+        );
     }
 
     /**

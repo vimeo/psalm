@@ -1558,6 +1558,61 @@ final class ForeachTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'foreachPuttingObjectsOfOneClassIntoEachOther' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Node {
+                        /** @var list<T> */
+                        public array $children = [];
+
+                        /** @param T $child */
+                        public function add(mixed $child): void { $this->children[] = $child; }
+                    }
+
+                    /** @param array<int, int> $parents */
+                    function tree(array $parents): int {
+                        $nodes = [];
+                        foreach ($parents as $id => $parent) {
+                            $nodes[$id] = new Node();
+                            $nodes[$parent]->add($nodes[$id]);
+                        }
+
+                        return count($nodes);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'foreachIntArgumentOfObjectsPutIntoEachOtherIsWidened' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Node {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+
+                        /** @param T $value */
+                        public function set(mixed $value): void { $this->value = $value; }
+                    }
+
+                    /** @return list<int> */
+                    function ids(): array { return [1, 2]; }
+
+                    $nodes = [];
+                    $count = 0;
+                    foreach (ids() as $id) {
+                        $nodes[$id] = new Node($count);
+                        $nodes[$id]->set($nodes[$id]);
+                        $count++;
+                    }
+
+                    $value = end($nodes)->value;
+                    $last_count = is_int($value) ? $value : 0;',
+                'assertions' => [
+                    '$last_count' => 'int<0, max>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'foreachIntRangeSummedInArrayValuesIsWidened' => [
                 'code' => '<?php
                     /**
