@@ -9872,6 +9872,40 @@ final class PropertyTypeTest extends TestCase
                     'MixedAssignment',
                 ],
             ],
+            'propertyOfAMixedValueIsStillAnArrayAfterAnItemOfItIsWritten' => [
+                'code' => '<?php
+                    /** @param mixed $r */
+                    function f($r, bool $b): int {
+                        if (is_array($r->items) && $b) {
+                            $r->items["a"] = 1;
+                            $r->items["b"] = 2;
+                            return count($r->items);
+                        }
+                        return 0;
+                    }
+
+                    /** @param mixed $r */
+                    function g($r): int {
+                        if (isset($r->items) && is_array($r->items)) {
+                            $r->items["a"] = 1;
+                            return count($r->items);
+                        }
+                        return 0;
+                    }
+
+                    /** @param mixed $r */
+                    function h($r, bool $b): int {
+                        if (is_array($r->items) && $b) {
+                            while (rand(0, 1)) {
+                                $r->items["a"] = 1;
+                            }
+                            return count($r->items);
+                        }
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedPropertyFetch', 'MixedPropertyAssignment'],
+            ],
             'propertySetInBothIfBranches' => [
                 'code' => '<?php
                     class Foo
@@ -21369,6 +21403,28 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'MixedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - f() of type mixed cannot be assigned to',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'propertyOfAMixedValueAssignedAfterAConditionOnItIsMixed' => [
+                'code' => '<?php
+                    /** @param mixed $response */
+                    function f($response, bool $b): void {
+                        if ($response->error === false && $b) {
+                            $response->error = "text";
+                            echo strlen($response->error);
+                        }
+                    }',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41',
+                'error_levels' => ['MixedPropertyFetch', 'MixedPropertyAssignment'],
+            ],
+            'propertyOfAMixedValueReadAfterItIsAssignedIsAFetchOnTheMixedValue' => [
+                'code' => '<?php
+                    /** @param mixed $response */
+                    function f($response): void {
+                        $response->error = "text";
+                        echo $response->error;
+                    }',
+                'error_message' => 'MixedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30',
+                'error_levels' => ['MixedPropertyAssignment'],
             ],
             'arrayOffsetObjectOfPropertyAssignmentIsNamed' => [
                 'code' => '<?php
