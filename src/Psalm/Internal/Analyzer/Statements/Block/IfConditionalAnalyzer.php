@@ -1005,7 +1005,6 @@ final class IfConditionalAnalyzer
     }
 
     /**
-     * @psalm-assert-if-true PhpParser\Node\Expr\BinaryOp $expr
      * @psalm-pure
      */
     private static function isAndOrOr(PhpParser\Node\Expr $expr): bool
@@ -1024,7 +1023,7 @@ final class IfConditionalAnalyzer
      */
     private static function startsWithNegatedOrComparedCondition(PhpParser\Node\Expr $expr): bool
     {
-        while (self::isAndOrOr($expr)) {
+        while ($expr instanceof PhpParser\Node\Expr\BinaryOp && self::isAndOrOr($expr)) {
             $expr = $expr->left;
         }
 
