@@ -857,6 +857,16 @@ class User {
 }
 ```
 
+You can also import a type from a class that imports it, under the name that class gives it:
+
+```php
+<?php
+/**
+ * @psalm-import-type MyPhoneTypeAlias from User
+ */
+class Company {}
+```
+
 ### `@psalm-require-extends`
 
 The `@psalm-require-extends` annotation allows you to define the requirements that a trait imposes on the using class.
@@ -1123,7 +1133,7 @@ class BarClass extends BaseClass {}
 class BazClass extends BaseClass {} // this is an error
 ```
 
-Psalm also reads the `@phpstan-sealed` spelling. When a docblock has both, only the `@psalm-inheritors` tags are used.
+Psalm also reads the `@inheritors` and `@phpstan-sealed` spellings. When a docblock has several, `@psalm-inheritors` wins over `@phpstan-sealed`, which wins over `@inheritors`.
 
 ## Type Syntax
 
