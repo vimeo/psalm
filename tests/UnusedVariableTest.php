@@ -468,6 +468,37 @@ final class UnusedVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.5',
             ],
+            'objectOfAPossiblyInvalidCloneIsUsed' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 1;
+                    }
+
+                    function copyOf(?Box $box): Box {
+                        $item = $box;
+                        $copy = clone $item;
+                        $copy->n = 2;
+                        return $copy;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [
+                    'PossiblyInvalidClone',
+                    'MixedAssignment',
+                    'MixedPropertyAssignment',
+                    'MixedReturnStatement',
+                ],
+            ],
+            'valueOfAnInvalidCloneIsUsed' => [
+                'code' => '<?php
+                    function copyOf(int $i): mixed {
+                        $item = $i;
+                        $copy = clone $item;
+                        return $copy;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidClone', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'methodNameOfAStaticCallOnAStringIsUsed' => [
                 'code' => '<?php
                     function f(string $class): void {
@@ -4695,6 +4726,18 @@ final class UnusedVariableTest extends TestCase
                         return $vars;
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+            ],
+            'objectOfAValidCloneWhoseCopyIsUnusedIsUnused' => [
+                'code' => '<?php
+                    final class Box {
+                        public int $n = 1;
+                    }
+
+                    function copyOf(Box $box): void {
+                        $item = $box;
+                        $copy = clone $item;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
             ],
             'variableThatCompactDoesNotNameInItsArrayIsUnused' => [
                 'code' => '<?php

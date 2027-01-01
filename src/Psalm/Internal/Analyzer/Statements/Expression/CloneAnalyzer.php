@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAss
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\StatementsProvider;
@@ -88,6 +89,15 @@ final class CloneAnalyzer
 
             if ($result_type !== null) {
                 $statements_analyzer->node_data->setType($stmt, $result_type);
+            } elseif ($statements_analyzer->data_flow_graph) {
+                // a clone that is not valid still uses the object
+                foreach ($statements_analyzer->node_data->getType($stmt->expr)->parent_nodes ?? [] as $parent_node) {
+                    $statements_analyzer->data_flow_graph->addPath(
+                        $parent_node,
+                        DataFlowNode::getForVariableUse(),
+                        'variable-use',
+                    );
+                }
             }
         }
 
