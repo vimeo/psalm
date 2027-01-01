@@ -314,15 +314,6 @@ abstract class SourceAnalyzer implements StatementsSource
             }
 
             $src->intrinsic_capabilities |= $mutation_level;
-
-            if ($src->storage instanceof MethodStorage
-                && $src->storage->defining_fqcln !== null
-            ) {
-                $src->getCodebase()->analyzer->addMutableClass(
-                    $src->storage->defining_fqcln,
-                    $src->intrinsic_capabilities,
-                );
-            }
         }
     }
 

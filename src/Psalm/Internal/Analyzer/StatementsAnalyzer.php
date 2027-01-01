@@ -318,6 +318,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
      */
     public readonly bool $owns_type_variable_tracker;
 
+    private readonly bool $debug_lines;
+
     /**
      * @psalm-mutation-free
      */
@@ -331,6 +333,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $this->file_analyzer = $source->getFileAnalyzer();
         $this->codebase = $source->getCodebase();
         $this->source_fqcln = $source->getFQCLN();
+        $this->debug_lines = $source->getProjectAnalyzer()->debug_lines;
 
         $function_source = $source instanceof FunctionLikeAnalyzer
             ? $source->getSource()
@@ -1539,7 +1542,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return false;
         }
 
-        if ($this->getProjectAnalyzer()->debug_lines) {
+        if ($this->debug_lines) {
             fwrite(STDERR, $this->getFilePath() . ':' . $stmt->getLine() . "\n");
         }
 

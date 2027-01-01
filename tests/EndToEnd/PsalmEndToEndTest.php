@@ -1596,6 +1596,26 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         }
     }
 
+    public function testDebugByLinePrintsTheLineOfEachStatement(): void
+    {
+        $this->runPsalmInit(1);
+        $file = self::$tmpDir . '/src/Lines.php';
+        file_put_contents($file, "<?php\nfunction lines(): int\n{\n    \$a = 1;\n    return \$a;\n}\n");
+
+        try {
+            $result = $this->runPsalm(['--no-cache', '--debug-by-line', $file], self::$tmpDir);
+
+            $this->assertStringContainsString('Lines.php:4' . "\n", $result['STDERR']);
+            $this->assertStringContainsString('Lines.php:5' . "\n", $result['STDERR']);
+
+            $result = $this->runPsalm(['--no-cache', '--debug', $file], self::$tmpDir);
+
+            $this->assertStringNotContainsString('Lines.php:4' . "\n", $result['STDERR']);
+        } finally {
+            @unlink($file);
+        }
+    }
+
     public function testTheJsonMapOfInvalidUtf8IsWritten(): void
     {
         $this->runPsalmInit(1);

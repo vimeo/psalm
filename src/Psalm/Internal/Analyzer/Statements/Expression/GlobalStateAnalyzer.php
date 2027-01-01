@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\CodeIssue;
+use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Storage\Capabilities;
 
 use function is_string;
@@ -96,7 +97,10 @@ final class GlobalStateAnalyzer
             }
         }
 
-        if ($stmt->getAttribute(self::ATTRIBUTE) === true) {
+        // a pipe value has the attributes of the expression it stands for, which may be a call
+        if (($stmt instanceof Expr\CallLike || $stmt instanceof VirtualPipeValue)
+            && $stmt->getAttribute(self::ATTRIBUTE) === true
+        ) {
             self::mark($statements_analyzer, $stmt, $context);
         }
     }

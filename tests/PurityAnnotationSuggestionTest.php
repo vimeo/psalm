@@ -13,6 +13,7 @@ use function array_column;
 use function array_filter;
 use function array_unique;
 use function array_values;
+use function explode;
 use function implode;
 use function in_array;
 use function sort;
@@ -145,6 +146,61 @@ final class PurityAnnotationSuggestionTest extends TestCase
         }
 
         self::assertSame([3, 8], $lines);
+    }
+
+    public function testClassIsSuggestedTheAnnotationAllItsMethodsNeed(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->suggest_purity_annotations = true;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class WritesItself {
+                    private int $n = 0;
+                    public function next(): int { return ++$this->n; }
+                    public function get(): int { return $this->n; }
+                }
+                final class WritesThroughACall {
+                    private int $n = 0;
+                    public function next(): int { return $this->add(); }
+                    private function add(): int { return ++$this->n; }
+                }
+                final class Prints {
+                    public function get(): int { echo "x"; return 1; }
+                }
+                trait PrintsWhenBuilt {
+                    public function __construct() { echo "x"; }
+                }
+                final class BuiltByATrait {
+                    use PrintsWhenBuilt;
+                    public function get(): int { return 1; }
+                }
+                final class Reads {
+                    public function get(): int { return 1; }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $suggestions = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'MissingImmutableAnnotation') {
+                $suggestions[] = explode(' to document', $issue->message)[0];
+            }
+        }
+
+        self::assertSame(
+            [
+                'WritesItself could be marked @psalm-capabilities read-props|write-this-props|write-refs',
+                'WritesThroughACall could be marked @psalm-capabilities read-props|write-this-props|write-refs',
+                'Reads could be marked @psalm-pure',
+            ],
+            $suggestions,
+        );
     }
 
     public function testToStringCastInfersUnannotatedCallerLikeExplicitCall(): void

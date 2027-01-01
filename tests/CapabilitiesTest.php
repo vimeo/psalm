@@ -16230,6 +16230,69 @@ final class CapabilitiesTest extends TestCase
         self::assertSame([32, 34, 36, 38, 40, 42, 44, 49, 54, 59, 64, 69, 74, 83, 92], $lines);
     }
 
+    public function testItemsOfWhatACallReadsFromGlobalStateAreReportedWhereTheyMayBeWritten(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Box {
+                public int $n = 0;
+                public static ?Box $shared = null;
+            }
+            final class Bumper {
+                /** @psalm-capabilities write-props */
+                public function __set(string $name, Box $box): void { $box->n = 1; }
+            }
+            /** @psalm-capabilities write-props */
+            function bump(Box $box): int { $box->n = 1; return 1; }
+            /**
+             * @return list<Box>
+             * @psalm-capabilities read-globals
+             */
+            function shared(): array { return [Box::$shared ?? new Box()]; }
+            /**
+             * @return list<list<Box>>
+             * @psalm-capabilities read-globals
+             */
+            function sharedLists(): array { return [shared()]; }
+            /**
+             * @return list<Box>
+             * @psalm-pure
+             */
+            function fresh(): array { return [new Box()]; }
+            /**
+             * @return list<list<Box>>
+             * @psalm-pure
+             */
+            function freshLists(): array { return [fresh()]; }
+
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function unpackShared(): array { return array_map("bump", ...sharedLists()); }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function unpackFresh(): array { return array_map("bump", ...freshLists()); }
+            /**
+             * @psalm-capabilities read-props|write-props|read-globals
+             * @psalm-suppress UndefinedMagicPropertyAssignment
+             */
+            function setShared(Bumper $b): void { foreach (shared() as $b->box) {} }
+            /**
+             * @psalm-capabilities read-props|write-props|read-globals
+             * @psalm-suppress UndefinedMagicPropertyAssignment
+             */
+            function setFresh(Bumper $b): void { foreach (fresh() as $b->box) {} }
+        ');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            self::assertStringContainsString('passing a value reached from global state', $issue->message);
+            $issues[] = $issue->line_from . ' ' . $issue->type;
+        }
+
+        self::assertSame(['34 ImpureFunctionCall', '41 ImpureMethodCall'], $issues);
+    }
+
     public function testComparisonWithAValueThatMayBeAStringCallsToString(): void
     {
         $this->testConfig->throw_exception = false;
