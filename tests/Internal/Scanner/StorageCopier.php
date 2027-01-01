@@ -6,6 +6,7 @@ namespace Psalm\Tests\Internal\Scanner;
 
 use LogicException;
 use Psalm\CodeLocation;
+use Psalm\Internal\LocationDetails;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\TypeAlias\InlineTypeAlias;
@@ -52,7 +53,8 @@ final class StorageCopier
     /** The properties of the shared objects that are written after the scan */
     private const CACHES = [
         Atomic::class => ['checked'],
-        CodeLocation::class => ['located_code'],
+        CodeLocation::class => ['details'],
+        LocationDetails::class => ['located_code'],
         Union::class => ['flags', 'exact_id', 'id'],
     ];
 
@@ -216,8 +218,14 @@ final class StorageCopier
 
             $values = [];
             foreach ($names as $name) {
-                /** @var mixed */
-                $values[$name] = self::getProperty($class, $name)->getValue($object);
+                /** @var mixed $value */
+                $value = self::getProperty($class, $name)->getValue($object);
+
+                // the analysis only fills such a cache when it is null, and each object must keep its own
+                if (!is_object($value)) {
+                    /** @var mixed */
+                    $values[$name] = $value;
+                }
             }
 
             $key = $class . serialize($values);

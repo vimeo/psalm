@@ -2495,7 +2495,7 @@ final class TypeExpander
         $class_storage = self::getStorageOfAlias($this->codebase, $return_type);
 
         if ($class_storage === null) {
-            return [new TMixed(false, $return_type->hasFlag(Union::FROM_DOCBLOCK))];
+            return [new TMixed(false, $return_type->from_docblock)];
         }
 
         $type_alias_name = $return_type->alias_name;
@@ -2511,7 +2511,7 @@ final class TypeExpander
             );
 
         if ($replacement_atomic_types === []) {
-            return [new TMixed(false, $return_type->hasFlag(Union::FROM_DOCBLOCK))];
+            return [new TMixed(false, $return_type->from_docblock)];
         }
 
         $type_alias_id = $class_storage->name . '::' . $type_alias_name;
