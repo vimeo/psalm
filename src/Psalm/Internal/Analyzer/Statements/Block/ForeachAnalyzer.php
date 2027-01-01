@@ -863,10 +863,8 @@ final class ForeachAnalyzer
             ...FormulaGenerator::getWrittenExprs($stmt->stmts, false),
             ...self::getArgumentsPossiblyWritten($statements_analyzer, $stmt->stmts),
         ];
-        $writes_key = array_any(
-            $written_exprs,
-            static fn(PhpParser\Node\Expr|string $target): bool
-                => $target instanceof PhpParser\Node\Expr && self::getPlainVarId($target) === $key_var_id,
+        $writes_key = isset(
+            FormulaGenerator::getRootVarIds($written_exprs, $statements_analyzer->getFQCLN())[$key_var_id],
         );
 
         foreach ($written_exprs as $target) {

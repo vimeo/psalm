@@ -7262,6 +7262,20 @@ final class ForeachTest extends TestCase
                 PHP,
                 'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
+            'itemAtTheKeyOfTheIterationUnsetAfterACharacterOfTheKeyWasWrittenIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a?: int, b?: int} $row */
+                    function f(array $row): void {
+                        foreach ($row as $k => $_) {
+                            echo $row[$k];
+                            $k[0] = 'b';
+                            unset($row[$k]);
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
             'itemAtTheKeyOfTheIterationUnsetAfterAReferenceToTheKeyWasWrittenIsPossiblyUndefined' => [
                 'code' => <<<'PHP'
                     <?php
