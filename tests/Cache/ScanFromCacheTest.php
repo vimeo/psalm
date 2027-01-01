@@ -495,7 +495,7 @@ final class ScanFromCacheTest extends TestCase
     #[DataProvider('provideIncludePathsOfTheProcess')]
     public function testIncludePathThatTheProcessChangesSinceTheIncludeWasScanned(string $path, callable $select): void
     {
-        $include_path = (string) get_include_path();
+        $include_path = get_include_path();
         $dir = TemporaryDirectory::create('psalm-include-path-');
         mkdir($dir . '/first');
         mkdir($dir . '/second');
@@ -551,7 +551,7 @@ final class ScanFromCacheTest extends TestCase
 
     public function testFileCreatedEarlierInTheIncludePathSinceTheIncludeWasScanned(): void
     {
-        $include_path = (string) get_include_path();
+        $include_path = get_include_path();
         $dir = TemporaryDirectory::create('psalm-include-path-');
         mkdir($dir . '/first');
         mkdir($dir . '/second');

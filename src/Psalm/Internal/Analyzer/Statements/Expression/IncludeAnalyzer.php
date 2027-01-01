@@ -509,19 +509,7 @@ final class IncludeAnalyzer
     /**
      * The value of an expression naming a file, as far as it can be known statically.
      *
-     * `$GLOBALS['name']` is resolved with the value the global has in Psalm itself: like the arguments
-     * Psalm was run with (see CliUtils::chosenByOperator()), it comes from the person running Psalm, who
-     * means Psalm to read the files it names, so it isn't third-party input.
-     *
      * @param ?FileStorage $scanned_file of the file during its scan, null during the analysis
-     * @psalm-taint-escape file
-     * @psalm-taint-escape ssrf
-     * @psalm-taint-escape include
-     * @psalm-taint-escape callable
-     * @psalm-taint-escape html
-     * @psalm-taint-escape has_quotes
-     * @psalm-taint-escape url_component
-     * @psalm-taint-escape url_path
      */
     public static function getPathTo(
         PhpParser\Node\Expr $stmt,
@@ -608,7 +596,7 @@ final class IncludeAnalyzer
         $value = match ($kind) {
             // silenced, as reading a deprecated constant (ASSERT_ACTIVE) emits E_DEPRECATED
             'constant' => defined($name) ? @constant($name) : null,
-            'global' => $GLOBALS[$name] ?? null,
+            'global' => self::getGlobal($name),
             'file' => self::resolveIncludePath($name, dirname($includer_path)),
         };
         $value = is_string($value) ? $value : null;
@@ -618,6 +606,25 @@ final class IncludeAnalyzer
         }
 
         return $value;
+    }
+
+    /**
+     * The value a global has in Psalm itself: like the arguments Psalm was run with (see
+     * CliUtils::chosenByOperator()), it comes from the person running Psalm, who means Psalm to read the files it
+     * names, so it isn't third-party input.
+     *
+     * @psalm-taint-escape file
+     * @psalm-taint-escape ssrf
+     * @psalm-taint-escape include
+     * @psalm-taint-escape callable
+     * @psalm-taint-escape html
+     * @psalm-taint-escape has_quotes
+     * @psalm-taint-escape url_component
+     * @psalm-taint-escape url_path
+     */
+    private static function getGlobal(string $name): ?string
+    {
+        return isset($GLOBALS[$name]) && is_string($GLOBALS[$name]) ? $GLOBALS[$name] : null;
     }
 
     /**
