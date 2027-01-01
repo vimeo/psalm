@@ -1343,7 +1343,7 @@ final class EmptyTest extends TestCase
                     }
                     PHP,
                 'assertions' => [
-                    '$GLOBALS[\'sql_query\']===' => 'string',
+                    '$sql_query===' => 'string',
                 ],
             ],
             'emptyLiteralTrueFalse' => [

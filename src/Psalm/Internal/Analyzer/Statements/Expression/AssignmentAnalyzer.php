@@ -103,6 +103,7 @@ use Psalm\Node\Expr\BinaryOp\VirtualShiftLeft;
 use Psalm\Node\Expr\BinaryOp\VirtualShiftRight;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualAssign;
+use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
@@ -148,7 +149,6 @@ use function reset;
 use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
-use function strlen;
 use function strpos;
 use function strtolower;
 use function substr;
@@ -619,6 +619,28 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * The target with `$GLOBALS['x']` written as `$x`, which it is in the global scope
+     */
+    public static function getWrittenGlobalVariable(StatementsAnalyzer $statements_analyzer, Expr $target): Expr
+    {
+        if ($target instanceof ArrayDimFetch
+            && ExpressionIdentifier::getGlobalVarId($target, $statements_analyzer) !== null
+            && $target->dim instanceof PhpParser\Node\Scalar\String_
+        ) {
+            return new VirtualVariable($target->dim->value, $target->getAttributes());
+        }
+
+        if (($target instanceof ArrayDimFetch || $target instanceof PropertyFetch)
+            && ($var = self::getWrittenGlobalVariable($statements_analyzer, $target->var)) !== $target->var
+        ) {
+            $target = clone $target;
+            $target->var = $var;
+        }
+
+        return $target;
+    }
+
+    /**
      * @psalm-capabilities read-props
      */
     public static function isGlobals(Expr $expr): bool
@@ -648,134 +670,10 @@ final class AssignmentAnalyzer
         ?array $destructuring_var_comments = null,
         bool $destructuring_adds_null = false,
     ): ?Union {
-        // outside functions, `$x` and `$GLOBALS['x']` are the same variable
-        $global_alias = $context->is_global ? self::getGlobalAlias($assign_var) : null;
-        $alias_is_set = $global_alias !== null && isset($context->vars_in_scope[$global_alias[1]]);
-
-        if ($global_alias !== null && $global_alias[2]) {
-            // what an item written through `$GLOBALS['x']` is added to is what `$x` holds
-            self::copyVarType($context, $global_alias[1], $global_alias[0]);
-        }
-
-        $assigned_type = self::analyzeTarget(
-            $statements_analyzer,
-            $assign_var,
-            $assign_value,
-            $assign_value_type,
-            $context,
-            $doc_comment,
-            $not_ignored_docblock_var_ids,
-            $assign_expr,
-            $destructuring_var_comments,
-            $destructuring_adds_null,
-        );
-
-        // `$GLOBALS['x']['k'] = 1` creates `$x`, which Psalm would take for an array of anything
-        if ($global_alias !== null && ($global_alias[3] || $alias_is_set)) {
-            self::copyVarType($context, $global_alias[0], $global_alias[1]);
-        }
-
-        return $assigned_type;
-    }
-
-    /**
-     * The variable that $assign_var writes and the item of `$GLOBALS` it is, or the other way round: the one written
-     * first, whether it writes an item of `$x` through `$GLOBALS['x']` and whether it writes `$GLOBALS['x']` itself
-     *
-     * @return array{string, string, bool, bool}|null
-     * @psalm-capabilities read-props
-     */
-    private static function getGlobalAlias(PhpParser\Node\Expr $assign_var): ?array
-    {
-        $depth = 0;
-
-        for ($var = $assign_var; $var instanceof ArrayDimFetch; $var = $var->var) {
-            if (self::isGlobals($var->var)) {
-                if (!$var->dim instanceof PhpParser\Node\Scalar\String_
-                    || $var->dim->value === 'GLOBALS'
-                    || preg_match('/^[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/', $var->dim->value) !== 1
-                ) {
-                    return null;
-                }
-
-                $item_id = '$GLOBALS[\'' . $var->dim->value . '\']';
-
-                return [$item_id, '$' . $var->dim->value, $depth > 0, $depth === 0];
-            }
-
-            $depth++;
-        }
-
-        if (!$var instanceof PhpParser\Node\Expr\Variable
-            || !is_string($var->name)
-            || $var->name === 'GLOBALS'
-            || $var->name === 'this'
-        ) {
-            return null;
-        }
-
-        return ['$' . $var->name, '$GLOBALS[\'' . $var->name . '\']', false, false];
-    }
-
-    /**
-     * Outside functions, `$GLOBALS['x']` read where `$x` is known is what `$x` holds
-     */
-    public static function readGlobalAlias(Context $context, ArrayDimFetch $stmt): void
-    {
-        if (!$context->is_global || !self::isGlobals($stmt->var)) {
-            return;
-        }
-
-        $global_alias = self::getGlobalAlias($stmt);
-
-        if ($global_alias !== null) {
-            self::copyVarType($context, $global_alias[1], $global_alias[0]);
-        }
-    }
-
-    /**
-     * Gives $to_var_id, and the items and properties under it, the types $from_var_id and those under it have
-     */
-    private static function copyVarType(Context $context, string $from_var_id, string $to_var_id): void
-    {
-        if (!isset($context->vars_in_scope[$from_var_id])) {
-            return;
-        }
-
-        foreach ($context->vars_in_scope as $var_id => $_) {
-            if (str_starts_with($var_id, $to_var_id . '[') || str_starts_with($var_id, $to_var_id . '->')) {
-                unset($context->vars_in_scope[$var_id]);
-            }
-        }
-
-        foreach ($context->vars_in_scope as $var_id => $type) {
-            if ($var_id === $from_var_id
-                || str_starts_with($var_id, $from_var_id . '[')
-                || str_starts_with($var_id, $from_var_id . '->')
-            ) {
-                $context->vars_in_scope[$to_var_id . substr($var_id, strlen($from_var_id))] = $type;
-            }
-        }
-    }
-
-    /**
-     * @param ?array<string, true> $not_ignored_docblock_var_ids
-     * @param ?list<VarDocblockComment> $destructuring_var_comments
-     */
-    private static function analyzeTarget(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr $assign_var,
-        ?PhpParser\Node\Expr $assign_value,
-        ?Union $assign_value_type,
-        Context $context,
-        ?PhpParser\Comment\Doc $doc_comment,
-        ?array $not_ignored_docblock_var_ids,
-        ?PhpParser\Node\Expr $assign_expr,
-        ?array $destructuring_var_comments,
-        bool $destructuring_adds_null,
-    ): ?Union {
         self::checkConstantObjectWrite($statements_analyzer, $assign_var);
         self::checkGlobalsWrite($statements_analyzer, $assign_var);
+
+        $assign_var = self::getWrittenGlobalVariable($statements_analyzer, $assign_var);
 
         $was_in_assignment = $context->inside_assignment;
 
@@ -3178,6 +3076,8 @@ final class AssignmentAnalyzer
         // a condition holding the call is then known to assign the argument (see FormulaGenerator::getAssignedVarIds())
         $statements_analyzer->node_data->markWrittenByReference($stmt);
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt);
+
+        $stmt = self::getWrittenGlobalVariable($statements_analyzer, $stmt);
 
         $source = $statements_analyzer->getSource();
 

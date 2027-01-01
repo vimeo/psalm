@@ -28,7 +28,7 @@ BypassFinals::allowPaths(array_map(
 // Psalm's config reads the paths to check from the command line (see CliUtils::getPathsToCheck()).
 // The command line of a ParaTest worker holds ParaTest's own options, with paths to files it hasn't
 // written yet: drop them, as the worker has read them already.
-if (getenv('PARATEST') !== false && isset($GLOBALS['argv']) && is_array($GLOBALS['argv'])) {
+if (getenv('PARATEST') !== false && isset($GLOBALS['argv'])) {
     $GLOBALS['argv'] = array_slice($GLOBALS['argv'], 0, 1);
     $_SERVER['argv'] = $GLOBALS['argv'];
 }

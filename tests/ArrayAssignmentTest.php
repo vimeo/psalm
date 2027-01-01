@@ -6112,6 +6112,48 @@ final class ArrayAssignmentTest extends TestCase
                     '$created===' => '5',
                 ],
             ],
+            'globalsItemKeepsWhatIsKnownOfItOutsideFunctions' => [
+                'code' => '<?php
+                    $GLOBALS["name"] = rand(0, 1) ? "hi" : null;
+                    if ($GLOBALS["name"] !== null) {
+                        echo strlen($GLOBALS["name"]);
+                    }
+
+                    $GLOBALS["state"] = ["keep" => 1, "drop" => 2];
+                    unset($GLOBALS["state"]["drop"]);
+                    $after = $GLOBALS["state"];
+
+                    final class Record {
+                        public ?string $value = null;
+                    }
+                    $GLOBALS["rec"] = new Record();
+                    $GLOBALS["rec"]->value = "a";
+                    echo strlen($GLOBALS["rec"]->value);',
+                'assertions' => [
+                    '$after===' => 'array{keep: 1}',
+                ],
+            ],
+            'globalsItemWrittenByReferenceForeachOrDestructuringIsTheGlobalVariable' => [
+                'code' => '<?php
+                    $matched = null;
+                    preg_match("/a/", "a", $GLOBALS["matched"]);
+
+                    $item = null;
+                    foreach ([1, 2] as $GLOBALS["item"]) {}
+
+                    $first = null;
+                    [$GLOBALS["first"]] = ["z"];
+
+                    $bound = "r";
+                    $ref = &$GLOBALS["bound"];
+                    $ref = 5;',
+                'assertions' => [
+                    '$matched===' => 'array<array-key, string>',
+                    '$item===' => '1|2',
+                    '$first===' => "'z'",
+                    '$bound===' => '5',
+                ],
+            ],
             'implementsArrayAccessInheritingDocblock' => [
                 'code' => '<?php
                     /**
@@ -10598,6 +10640,21 @@ final class ArrayAssignmentTest extends TestCase
                         return $payload;
                     }',
                 'error_message' => 'MixedArrayAssignment',
+            ],
+            'globalsItemWrittenInABranchIsAPossiblyUndefinedGlobalVariable' => [
+                'code' => '<?php
+                    if (rand(0, 1)) {
+                        $GLOBALS["label"] = "ready";
+                    }
+                    echo $label;',
+                'error_message' => 'PossiblyUndefinedGlobalVariable',
+            ],
+            'unsetGlobalsItemUnsetsTheGlobalVariable' => [
+                'code' => '<?php
+                    $name = "a";
+                    unset($GLOBALS["name"]);
+                    echo $name;',
+                'error_message' => 'UndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26',
             ],
             'itemWrittenThroughGlobalsIsCheckedInTheGlobalVariable' => [
                 'code' => '<?php

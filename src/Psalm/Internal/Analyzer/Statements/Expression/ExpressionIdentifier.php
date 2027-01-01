@@ -243,10 +243,32 @@ final class ExpressionIdentifier
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-            return self::getRootVarId($stmt->var, $this_class_name, $source);
+            return self::getGlobalVarId($stmt, $source) ?? self::getRootVarId($stmt->var, $this_class_name, $source);
         }
 
         return null;
+    }
+
+    /**
+     * In the global scope, `$GLOBALS['x']` is the variable `$x`
+     *
+     * @return non-falsy-string|null
+     * @psalm-capabilities read-props
+     */
+    public static function getGlobalVarId(PhpParser\Node\Expr\ArrayDimFetch $stmt, ?FileSource $source): ?string
+    {
+        if (!$source instanceof StatementsAnalyzer
+            || !$source->in_global_scope
+            || !$stmt->var instanceof PhpParser\Node\Expr\Variable
+            || $stmt->var->name !== 'GLOBALS'
+            || !$stmt->dim instanceof PhpParser\Node\Scalar\String_
+            || in_array($stmt->dim->value, ['GLOBALS', 'this'], true)
+            || preg_match('/^[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/D', $stmt->dim->value) !== 1
+        ) {
+            return null;
+        }
+
+        return '$' . $stmt->dim->value;
     }
 
     /**
@@ -361,6 +383,12 @@ final class ExpressionIdentifier
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $global_var_id = self::getGlobalVarId($stmt, $source);
+
+            if ($global_var_id !== null) {
+                return $global_var_id;
+            }
+
             $array_id = self::getExtendedVarId($stmt->var, $this_class_name, $source);
 
             if ($array_id === null || $stmt->dim === null) {

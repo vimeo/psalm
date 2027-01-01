@@ -11,7 +11,6 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
@@ -260,7 +259,6 @@ final class ArrayFetchAnalyzer
         Context $context,
     ): bool {
         NullsafeChainState::reset($stmt);
-        AssignmentAnalyzer::readGlobalAlias($context, $stmt);
 
         $extended_var_id = ExpressionIdentifier::getExtendedVarId(
             $stmt->var,
