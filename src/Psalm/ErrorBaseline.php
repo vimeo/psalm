@@ -202,9 +202,9 @@ final class ErrorBaseline
     /**
      * Moves the code samples of a type the issues now have under another type (see BaselineMatcher::FORMER_TYPES)
      *
-     * @param array<string, array{o: int, s: array<int, string>}> $existing the entries of a file
+     * @param array<string, array{o: int, s: list<string>}> $existing the entries of a file
      * @param array<string, array{o: int, s: array<int, string>}> $new the issues of the file
-     * @return array<string, array{o: int, s: array<int, string>}>
+     * @return array<string, array{o: int, s: list<string>}>
      * @psalm-pure
      */
     private static function renameFormerTypes(array $existing, array $new): array
