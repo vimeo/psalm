@@ -15070,7 +15070,7 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UninitializedProperty',
-                'error_levels' => [],
+                'error_levels' => ['PossiblyInvalidArrayAssignment'],
                 'php_version' => '8.0',
             ],
             'offsetWriteToAPropertyOfAUnionAssignedItsOtherTypeInABranch' => [

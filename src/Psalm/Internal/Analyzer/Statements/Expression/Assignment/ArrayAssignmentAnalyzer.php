@@ -1619,6 +1619,10 @@ final class ArrayAssignmentAnalyzer
         bool $is_nested_write,
         bool $is_string_offset_write,
     ): Union {
+        if ($current_dim === null && $root_type->isString()) {
+            return $root_type;
+        }
+
         if ($root_type->isString()) {
             return self::writeCharacterAtAnUnknownOffset($root_type, $current_type);
         }
@@ -3933,6 +3937,10 @@ final class ArrayAssignmentAnalyzer
 
         $array_before_item_writes = self::getArrayBeforeItemWrites($context, $item_var_id, $child_stmt_type);
         $array_type = $array_before_item_writes ?? $child_stmt_type;
+
+        if ($current_dim === null && $array_type->isString()) {
+            return $array_type;
+        }
 
         if ($array_before_item_writes !== null && $item_var_id !== null) {
             $offset_existed = $offset_existed && !$context->arrays_before_item_writes[$item_var_id][4];
