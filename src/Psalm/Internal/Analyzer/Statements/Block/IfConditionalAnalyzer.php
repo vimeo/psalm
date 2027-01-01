@@ -63,8 +63,6 @@ use function spl_object_id;
 use function str_contains;
 use function str_starts_with;
 
-use const ARRAY_FILTER_USE_KEY;
-
 /**
  * @internal
  */
@@ -271,20 +269,6 @@ final class IfConditionalAnalyzer
 
         // where a negated condition about a class holds, the class is missing
         $if_context->demoteNegatedPhantomClasses($negated_phantom_classes_before_cond);
-
-        // and so is a method that exists only where the condition is false; a function may be declared by the body
-        $if_context->phantom_functions = array_diff_key(
-            $if_context->phantom_functions,
-            array_filter(
-                array_diff_key(
-                    GuardedClasses::functionsWhenResult($statements_analyzer, $cond, false),
-                    GuardedClasses::functionsWhenResult($statements_analyzer, $cond, true),
-                    $phantom_functions_before_cond,
-                ),
-                static fn(string $function_id): bool => str_starts_with($function_id, '::'),
-                ARRAY_FILTER_USE_KEY,
-            ),
-        );
 
         $cond_referenced_var_ids = $first_cond_referenced_var_ids;
         $assigned_in_conditional_var_ids = $first_cond_assigned_var_ids;
