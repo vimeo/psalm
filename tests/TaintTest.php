@@ -7038,6 +7038,130 @@ final class TaintTest extends TestCase
 
                 (new A())->run();
                 (new B())->run();',
+            'a property one of the classes declares again' => '<?php
+                class Base {
+                    protected string $text = "";
+                    public function run(): void { $this->show(); }
+                    private function show(): void { echo $this->text; } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class A extends Base {
+                    protected string $text = "";
+                    public function __construct() { $this->text = (string) $_GET["text"]; }
+                }
+
+                (new A())->run();',
+            'a property a class declares again in its constructor' => '<?php
+                class Base {
+                    protected string $text = "";
+                    public function run(): void { echo $this->text; } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class A extends Base {
+                    public function __construct(protected string $text) {}
+                }
+
+                (new A((string) $_GET["text"]))->run();',
+            'a property that is a source in one of the classes' => '<?php
+                class Base {
+                    protected string $text = "";
+                    public function run(): void { echo $this->text; } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class A extends Base {
+                    /** @psalm-taint-source input */
+                    protected string $text = "";
+                }
+
+                (new A())->run();',
+            'a property only one of the classes has' => '<?php
+                class Base {
+                    public function run(): void { echo $this->text; } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class A extends Base {
+                    public string $text = "";
+                }
+
+                $a = new A();
+                $a->text = (string) $_GET["text"];
+                $a->run();',
+            'a property one of the classes gives by __get()' => '<?php
+                class Base {
+                    public function run(): void { echo $this->text; } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class A extends Base {
+                    public function __get(string $name): string { return (string) $_GET[$name]; }
+                }
+
+                (new A())->run();',
+            'a method only one of the classes has' => '<?php
+                class Base {
+                    public function run(): void { $this->show(); }
+                    protected function show(): void { echo $this->text(); } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class A extends Base {
+                    public function text(): string { return (string) $_GET["text"]; }
+                }
+
+                (new A())->run();',
+            'a method one of the classes has by __call()' => '<?php
+                class Base {
+                    public function run(): void { echo $this->text(); } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class A extends Base {
+                    public function __call(string $name, array $arguments): string { return (string) $_GET[$name]; }
+                }
+
+                (new A())->run();',
+            'an object only one of the classes casts to a string' => '<?php
+                class Base {
+                    public function run(): void { echo $this; } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class A extends Base {
+                    public function __toString(): string { return (string) $_GET["text"]; }
+                }
+
+                (new A())->run();',
+            'the type one of the classes gives to a property' => '<?php
+                final class Input {
+                    public function read(): string { return (string) $_GET["text"]; }
+                }
+                class Base {
+                    /** @var object */
+                    protected $input;
+                    public function __construct(object $input) { $this->input = $input; }
+                    public function run(): void { echo $this->input->read(); } // TaintedHtml, TaintedTextWithQuotes
+                }
+                final class A extends Base {
+                    /** @var Input */
+                    protected $input;
+                }
+
+                (new A(new Input()))->run();',
+            'the type one of the classes returns' => '<?php
+                final class Input {
+                    public function read(): string { return (string) $_GET["text"]; }
+                }
+                abstract class Base {
+                    public function run(): void { echo $this->input()->read(); } // TaintedHtml, TaintedTextWithQuotes
+                    abstract protected function input(): object;
+                }
+                final class A extends Base {
+                    protected function input(): Input { return new Input(); }
+                }
+
+                (new A())->run();',
+            'the template one of the classes binds' => '<?php
+                final class Input {
+                    public function read(): string { return (string) $_GET["text"]; }
+                }
+                /** @template T of object */
+                class Base {
+                    /** @param T $input */
+                    public function __construct(protected object $input) {}
+                    public function run(): void { echo $this->input->read(); } // TaintedHtml, TaintedTextWithQuotes
+                }
+                /** @extends Base<Input> */
+                final class A extends Base {}
+
+                (new A(new Input()))->run();',
             'a source each class is called for at a place of its own' => '<?php
                 abstract class Base {
                     /** @psalm-taint-source input */

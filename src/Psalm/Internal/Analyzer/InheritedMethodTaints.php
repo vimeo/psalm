@@ -13,17 +13,24 @@ use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_key_exists;
+use function array_keys;
+use function preg_match_all;
 use function spl_object_id;
 use function strtolower;
+use function substr;
 
 /**
- * The taints of an inherited method run on an object of a class inheriting it: its body is analyzed again for that
- * class, with nodes of its own, so that what the method sets on the properties of the object, and what it returns
- * of them, is that class's, rather than shared by every class inheriting it.
+ * The taints of an inherited method run on an object of a class inheriting it. Its body is analyzed once: what it
+ * sets, reads and calls on the object is linked to the members of every class inheriting it (see
+ * InstancePropertyAssignmentAnalyzer::taintInheritedProperty() and ArgumentAnalyzer::addDispatch()). It is analyzed
+ * again for a class, with nodes of its own, if the run doesn't analyze the file declaring the method, or if that class
+ * tells of what the body names something the class declaring the method doesn't (see tellsMoreOfMethod()).
  *
  * @internal
  */
@@ -37,6 +44,12 @@ final class InheritedMethodTaints
 
     /** @var array<string, string|null> class (lowercase) and declaring method id => suffix of its nodes, if any */
     private static array $bodies = [];
+
+    /** @var array<string, bool> same keys as $bodies => see tellsMoreOfMethod() */
+    private static array $tells_more = [];
+
+    /** @var array<string, list<string>> declaring method id => the members its body names on its object */
+    private static array $named_members = [];
 
     /** The graph the bodies analyzed are in */
     private static ?int $graph_id = null;
@@ -63,8 +76,8 @@ final class InheritedMethodTaints
         }
 
         if (self::$graph_id !== spl_object_id($codebase->taint_flow_graph)) {
+            self::clearCache();
             self::$graph_id = spl_object_id($codebase->taint_flow_graph);
-            self::$bodies = [];
         }
 
         $class_storage = $codebase->classlike_storage_provider->get($class);
@@ -96,6 +109,8 @@ final class InheritedMethodTaints
             || $class_storage->is_trait
             || $class_storage->is_interface
             || !$codebase->config->isInProjectDirs($method_storage->location->file_path)
+            || ($codebase->analyzer->canReportIssues($method_storage->location->file_path)
+                && !self::tellsMoreOfMethod($codebase, $class_storage, $declaring_method_id))
             // only a deep scan queues the classes a body names: a full run deep-scans every project file, and a
             // partial one the files declaring the methods the classes it names inherit (see
             // Scanner::queueFilesOfInheritedMethods()), but the body of a file only shallow-scanned (e.g. through a
@@ -127,6 +142,147 @@ final class InheritedMethodTaints
         );
 
         return $suffix;
+    }
+
+    /**
+     * Whether analyzing the body of $method_id as one of $class may find flows that analyzing it in the class
+     * declaring it doesn't: $class has a member that class doesn't have, gives a type to what it leaves unknown, the
+     * strings a method returns included, or binds its templates.
+     */
+    private static function tellsMoreOfMethod(
+        Codebase $codebase,
+        ClassLikeStorage $class,
+        MethodIdentifier $method_id,
+    ): bool {
+        $key = strtolower($class->name) . ' ' . (string) $method_id;
+
+        if (isset(self::$tells_more[$key])) {
+            return self::$tells_more[$key];
+        }
+
+        self::$tells_more[$key] = false;
+        $declaring_class = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+
+        return self::$tells_more[$key] = self::bindsTemplatesOf($class, $declaring_class)
+            || array_any(
+                self::getNamedMembers($codebase, $method_id),
+                static fn(string $name): bool => self::tellsMoreOfProperty($codebase, $class, $declaring_class, $name)
+                    || self::tellsMoreOfCall($codebase, $class, $declaring_class, strtolower($name)),
+            );
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function bindsTemplatesOf(ClassLikeStorage $class, ClassLikeStorage $declaring_class): bool
+    {
+        return $declaring_class->template_types !== null && array_any(
+            $class->template_extended_params[$declaring_class->name] ?? [],
+            static fn(Union $type): bool => !self::isUnknown($type) && !$type->hasTemplate(),
+        );
+    }
+
+    private static function tellsMoreOfProperty(
+        Codebase $codebase,
+        ClassLikeStorage $class,
+        ClassLikeStorage $declaring_class,
+        string $name,
+    ): bool {
+        $property_class = $class->declaring_property_ids[$name] ?? null;
+        $known_class = $declaring_class->declaring_property_ids[$name] ?? null;
+
+        if ($property_class === null || $known_class === null) {
+            return $known_class === null
+                && !isset($declaring_class->pseudo_property_get_types['$' . $name])
+                && ($property_class !== null || isset($class->pseudo_property_get_types['$' . $name]));
+        }
+
+        if ($property_class === $known_class) {
+            return false;
+        }
+
+        $storages = $codebase->classlike_storage_provider;
+        $type = $storages->get($property_class)->properties[$name]->type ?? null;
+        $known_type = $storages->get($known_class)->properties[$name]->type ?? null;
+
+        return isset($class->property_taint_sources[$name])
+            || ($type !== null && $type->getId() !== $known_type?->getId());
+    }
+
+    /**
+     * @param lowercase-string $name
+     */
+    private static function tellsMoreOfCall(
+        Codebase $codebase,
+        ClassLikeStorage $class,
+        ClassLikeStorage $declaring_class,
+        string $name,
+    ): bool {
+        $method_id = $class->declaring_method_ids[$name] ?? null;
+        $known_method_id = $declaring_class->declaring_method_ids[$name] ?? null;
+
+        if ($method_id === null) {
+            return false;
+        }
+
+        if ($known_method_id === null) {
+            return !isset($declaring_class->pseudo_methods[$name]);
+        }
+
+        if ((string) $method_id === (string) $known_method_id) {
+            return $method_id->fq_class_name !== $class->name
+                && self::tellsMoreOfMethod($codebase, $class, $method_id);
+        }
+
+        $type = $codebase->methods->getStorage($method_id)->return_type;
+        $known_type = $codebase->methods->getStorage($known_method_id)->return_type;
+
+        return (self::isUnknown($known_type) && !self::isUnknown($type))
+            // the body may call the method it names: $this->{$this->getName()}()
+            || ($type !== null && $type->allStringLiterals() && $known_type?->allStringLiterals() !== true);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function isUnknown(?Union $type): bool
+    {
+        return $type === null || $type->isMixed() || $type->getId() === 'object';
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function getNamedMembers(Codebase $codebase, MethodIdentifier $method_id): array
+    {
+        $id = (string) $method_id;
+
+        if (isset(self::$named_members[$id])) {
+            return self::$named_members[$id];
+        }
+
+        $location = $codebase->methods->getStorage($method_id)->stmt_location;
+
+        if ($location === null) {
+            return self::$named_members[$id] = [];
+        }
+
+        $code = substr(
+            $codebase->file_provider->getContents($location->file_path),
+            $location->raw_file_start,
+            $location->raw_file_end - $location->raw_file_start + 1,
+        );
+        preg_match_all('/(?:\$this\s*\??->|\b(?:static|self)\s*::)\s*(\w+)|\$this\b(?!\s*\??->)/i', $code, $matches);
+        $names = [];
+
+        foreach ($matches[1] as $name) {
+            // the object itself may be called, or cast to a string
+            foreach ($name === '' ? ['__toString', '__invoke'] : [$name, '__get', '__call'] as $member) {
+                $names[$member] = true;
+            }
+        }
+
+        return self::$named_members[$id] = array_keys($names);
     }
 
     private static function analyzeBody(
@@ -301,6 +457,8 @@ final class InheritedMethodTaints
     public static function clearCache(): void
     {
         self::$bodies = [];
+        self::$tells_more = [];
+        self::$named_members = [];
         self::$graph_id = null;
     }
 }
