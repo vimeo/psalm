@@ -9245,6 +9245,87 @@ final class TypeVariableTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'newObjectInAnArrayIsNotWidenedWithTheObjectItsMethodReturns' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /** @var Box<T> */
+                        private readonly Box $box;
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->box = new Box($value);
+                        }
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+                    }
+
+                    /** @param Box<string> $box */
+                    function clear(Box $box): void {
+                        $box->value = "";
+                    }
+
+                    /** @param non-empty-string $name */
+                    function clearHeld(string $name): void {
+                        $holders = ["a" => new Holder($name)];
+                        clear($holders["a"]->box());
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectInAPropertyIsNotWidenedWithTheObjectItsMethodReturns' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /** @var Box<T> */
+                        private readonly Box $box;
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->box = new Box($value);
+                        }
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+                    }
+
+                    /** @param Box<string> $box */
+                    function clear(Box $box): void {
+                        $box->value = "";
+                    }
+
+                    final class Names {
+                        /** @var Holder<non-empty-string>|null */
+                        private ?Holder $holder = null;
+
+                        /** @param non-empty-string $name */
+                        public function clear(string $name): void {
+                            $this->holder = new Holder($name);
+                            clear($this->holder->box());
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'newObjectGivenAnInvariantArgumentIsNotWidened' => [
                 'code' => '<?php
                     /** @template T */

@@ -180,8 +180,9 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $called_type = $class_type;
 
-        // another receiver may be known elsewhere (`$decks[$i]`), where its type would not be widened
-        $opened_types = ($scope_type || $stmt->var instanceof PhpParser\Node\Expr\CallLike)
+        // the array of `$decks[0]` or the declared type of `$this->deck` would not be widened with the receiver
+        $opened_types = (($scope_type && $stmt->var instanceof PhpParser\Node\Expr\Variable)
+                || $stmt->var instanceof PhpParser\Node\Expr\CallLike)
             && $called_method_names !== null
             && !$stmt->isFirstClassCallable()
             ? ReturnTypeVariables::openReceiver($statements_analyzer, $stmt, $class_type, $called_method_names)
