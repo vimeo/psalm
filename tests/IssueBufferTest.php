@@ -599,7 +599,7 @@ final class IssueBufferTest extends TestCase
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|read-globals|write-globals
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     private static function addIssuesOfTwoWorkers(bool $reverse): void
     {

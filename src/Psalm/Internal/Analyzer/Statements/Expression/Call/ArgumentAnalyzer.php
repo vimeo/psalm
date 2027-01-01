@@ -279,7 +279,12 @@ final class ArgumentAnalyzer
                 IssueBuffer::maybeAdd(
                     new MixedArgument(
                         'Argument ' . ($argument_offset + 1) . ' of ' . $cased_method_id
-                            . ' cannot be mixed, expecting ' . $expected_type->getId(),
+                            . ' cannot be mixed, expecting '
+                            . TypeVariableResolver::resolveForMessage(
+                                $expected_type,
+                                $codebase,
+                                from_call: null,
+                            )->getId(),
                         new CodeLocation($statements_analyzer, $arg->value),
                         $cased_method_id,
                     ),
@@ -1641,7 +1646,7 @@ final class ArgumentAnalyzer
                 new MixedArgument(
                     'Argument ' . ($argument_offset + 1) . $method_identifier
                         . ' cannot be ' . $input_type->getId() . ', expecting '
-                        . $param_type->getId(),
+                        . TypeVariableResolver::resolveForMessage($param_type, $codebase, from_call: null)->getId(),
                     $arg_location,
                     $cased_method_id,
                     $statements_analyzer->variable_use_graph?->getOriginLocation($input_type, $arg_location),

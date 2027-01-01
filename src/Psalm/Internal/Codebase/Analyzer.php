@@ -43,6 +43,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
+use Psalm\Internal\Provider\ReturnTypeProvider\ArrayMapReturnTypeProvider;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\IssueBuffer;
@@ -2069,6 +2070,7 @@ final class Analyzer
         unset($file_analyzer);
         CoalesceAnalyzer::clearOperands();
         NullsafeAnalyzer::clearReceivers();
+        ArrayMapReturnTypeProvider::clearArrays();
         ExpressionIdentifier::clearMethodNames();
 
         // the statements and contents of the file are only needed again by the few analyses of other files that look

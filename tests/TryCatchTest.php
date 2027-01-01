@@ -277,6 +277,461 @@ final class TryCatchTest extends TestCase
         );
     }
 
+    public function testAPropertyACallInAFinallyMayWriteIsForgottenAfterTheTry(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->remember_property_assignments_after_call = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Box {
+                    public ?string $p = "s";
+
+                    public function clear(): void {
+                        $this->p = null;
+                    }
+                }
+
+                function mayThrow(): void {
+                    if (random_int(0, 1)) {
+                        throw new Exception();
+                    }
+                }
+
+                function takesString(string $s): void {
+                    echo $s;
+                }
+
+                function inFinally(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        $o->clear();
+                    }
+                    takesString($o->p);
+                }
+
+                function inLoop(Box $o): void {
+                    while (random_int(0, 1)) {
+                        if ($o->p === null) {
+                            return;
+                        }
+                        try {
+                            echo "x";
+                        } finally {
+                            $o->clear();
+                        }
+                        takesString($o->p);
+                    }
+                }
+
+                function aroundLoop(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    foreach ([1, 2] as $_) {
+                        try {
+                            echo "x";
+                        } finally {
+                            $o->clear();
+                        }
+                    }
+                    takesString($o->p);
+                }
+
+                function inBranch(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    if (random_int(0, 1)) {
+                        try {
+                            echo "x";
+                        } finally {
+                            $o->clear();
+                        }
+                    }
+                    takesString($o->p);
+                }
+
+                function beforeBreakOutOfSwitch(Box $o, int $i): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    switch ($i) {
+                        case 1:
+                            try {
+                                echo "x";
+                            } finally {
+                                $o->clear();
+                            }
+                            break;
+                    }
+                    takesString($o->p);
+                }
+
+                function onBreakOutOfSwitch(Box $o, int $i): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    switch ($i) {
+                        case 1:
+                            try {
+                                echo "x";
+                                break;
+                            } finally {
+                                $o->clear();
+                            }
+                    }
+                    takesString($o->p);
+                }
+
+                function afterCatch(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    try {
+                        mayThrow();
+                    } catch (Exception) {
+                        echo "c";
+                    } finally {
+                        $o->clear();
+                    }
+                    takesString($o->p);
+                }
+
+                function inNestedFinally(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    try {
+                        mayThrow();
+                    } finally {
+                        try {
+                            mayThrow();
+                        } finally {
+                            $o->clear();
+                        }
+                    }
+                    takesString($o->p);
+                }
+
+                function inBranchOfFinally(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        if (random_int(0, 1)) {
+                            $o->clear();
+                        }
+                    }
+                    takesString($o->p);
+                }
+
+                function narrowedInTry(Box $o): void {
+                    try {
+                        if ($o->p === null) {
+                            return;
+                        }
+                    } finally {
+                        $o->clear();
+                    }
+                    takesString($o->p);
+                }
+
+                function finallyAssignsToo(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        $o->clear();
+                        $z = 1;
+                    }
+                    takesString($o->p);
+                    echo $z;
+                }
+
+                function reportedOnceInFinally(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        $o->clear();
+                        takesString($o->p);
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'PossiblyNullArgument 29:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 42:37 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 57:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 71:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 87:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 103:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 117:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 133:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 147:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 158:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 171:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 183:37 Argument 1 of takesString cannot be null, possibly null value provided',
+            ],
+            array_map(
+                static fn(IssueData $issue): string
+                    => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testAStaticPropertyACallInAFinallyWritesIsForgottenAfterTheTry(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->remember_property_assignments_after_call = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Box {
+                    public static ?string $p = "s";
+                }
+
+                function clearBox(): void {
+                    Box::$p = null;
+                }
+
+                function takesString(string $s): void {
+                    echo $s;
+                }
+
+                function known(): void {
+                    if (Box::$p === null) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        clearBox();
+                    }
+                    takesString(Box::$p);
+                }
+
+                function narrowedInTry(): void {
+                    try {
+                        if (Box::$p === null) {
+                            return;
+                        }
+                    } finally {
+                        clearBox();
+                    }
+                    takesString(Box::$p);
+                }
+
+                /** @psalm-capabilities read-globals|write-globals */
+                function clearSession(): void {
+                    $_SESSION["k"] = null;
+                }
+
+                function knownSuperglobal(): void {
+                    if (!isset($_SESSION["k"]) || !is_string($_SESSION["k"])) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        clearSession();
+                    }
+                    takesString($_SESSION["k"]);
+                }
+
+                function superglobalNarrowedInTry(): void {
+                    try {
+                        if (!is_string($_SESSION["k"])) {
+                            return;
+                        }
+                    } finally {
+                        clearSession();
+                    }
+                    takesString($_SESSION["k"]);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'PossiblyNullArgument 23:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'PossiblyNullArgument 34:33 Argument 1 of takesString cannot be null, possibly null value provided',
+                'MixedArgument 51:33 Argument 1 of takesString cannot be mixed, expecting string',
+                'MixedArgument 62:33 Argument 1 of takesString cannot be mixed, expecting string',
+            ],
+            array_map(
+                static fn(IssueData $issue): string
+                    => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testAPropertyACallInAFinallyCannotWriteStaysNarrowedAfterTheTry(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->remember_property_assignments_after_call = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Box {
+                    public ?string $p = "s";
+
+                    public function clear(): void {
+                        $this->p = null;
+                    }
+
+                    /** @psalm-mutation-free */
+                    public function get(): int {
+                        return 1;
+                    }
+                }
+
+                function takesString(string $s): void {
+                    echo $s;
+                }
+
+                function mutationFreeCall(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        echo $o->get();
+                    }
+                    takesString($o->p);
+                }
+
+                function variable(Box $o, ?string $s): void {
+                    if ($s === null) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        $o->clear();
+                    }
+                    takesString($s);
+                }
+
+                function assignedAfterTheCall(Box $o): void {
+                    try {
+                        echo "x";
+                    } finally {
+                        $o->clear();
+                        $o->p = "x";
+                    }
+                    takesString($o->p);
+                }
+
+                function checkedAfterTheCall(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        $o->clear();
+                        if ($o->p === null) {
+                            throw new Exception();
+                        }
+                    }
+                    takesString($o->p);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [],
+            array_map(
+                static fn(IssueData $issue): string
+                    => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testAPropertyCheckedInAFinallyAfterACallHoldsThatTypeAfterTheTry(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->remember_property_assignments_after_call = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Box {
+                    public ?string $p = "s";
+
+                    public function clear(): void {
+                        $this->p = null;
+                    }
+                }
+
+                function f(Box $o): void {
+                    if ($o->p === null) {
+                        return;
+                    }
+                    try {
+                        echo "x";
+                    } finally {
+                        $o->clear();
+                        if ($o->p !== null) {
+                            throw new Exception();
+                        }
+                    }
+                    $p = $o->p;
+                    /** @psalm-trace $p */
+                    echo gettype($p);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'Trace 24:21 $p: null',
+            ],
+            array_map(
+                static fn(IssueData $issue): string
+                    => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from . ' ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testAConditionOnAPureCallInTheTryBodyDoesNotNarrowACallWhoseArgumentIsReassignedInTheBody(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -4358,6 +4813,32 @@ final class TryCatchTest extends TestCase
                         /** @psalm-check-type-exact $t = 1 */;
                     }',
             ],
+            'propertyStaysNarrowedAfterAFinallyCallingAMethodOfAnotherObject' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?string $p = "s";
+
+                        public function clear(): void {
+                            $this->p = null;
+                        }
+                    }
+
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(Box $o, Box $other): void {
+                        if ($o->p === null) {
+                            return;
+                        }
+                        try {
+                            echo "x";
+                        } finally {
+                            $other->clear();
+                        }
+                        takesString($o->p);
+                    }',
+            ],
             'breakThroughFinallyKeepsOnlyWhatTheBreakHolds' => [
                 'code' => '<?php
                     function f(int $i): void {
@@ -5568,6 +6049,59 @@ final class TryCatchTest extends TestCase
                         echo $u;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'propertyAFunctionCalledInAFinallyWritesIsForgottenAfterTheTry' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?string $p = "s";
+                    }
+
+                    function clearBox(Box $box): void {
+                        $box->p = null;
+                    }
+
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(Box $o): void {
+                        if ($o->p === null) {
+                            return;
+                        }
+                        try {
+                            echo "x";
+                        } finally {
+                            clearBox($o);
+                        }
+                        takesString($o->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'staticPropertyNarrowedInATryAndWrittenByACallInItsFinallyIsForgottenAfterTheTry' => [
+                'code' => '<?php
+                    final class Box {
+                        public static ?string $p = "s";
+
+                        public static function clear(): void {
+                            self::$p = null;
+                        }
+                    }
+
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(): void {
+                        try {
+                            if (Box::$p === null) {
+                                return;
+                            }
+                        } finally {
+                            Box::clear();
+                        }
+                        takesString(Box::$p);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
             ],
             'finallyDoesNotSeeAVariableAfterABreakThatLeavesTheTryLoopsToo' => [
                 'code' => '<?php
