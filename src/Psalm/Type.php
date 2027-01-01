@@ -33,6 +33,7 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
@@ -62,7 +63,6 @@ use Psalm\Type\Atomic\TSingleLetter;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
-use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TValueOf;
@@ -1698,9 +1698,9 @@ abstract class Type
 
     /**
      * Whether two value types intersectUnionTypes() could not intersect have no value in common. null can also mean
-     * that they could not be intersected, so only types whose atomics are known to intersect exactly (scalars, null
-     * and named objects) are taken as disjoint: canExpressionTypesBeIdentical() can't tell arrays that overlap
-     * without one containing the other apart, nor values that depend on a template.
+     * that they could not be intersected, so only types whose atomics are known to intersect exactly (null, scalars
+     * but class-strings, named objects but closures and generic ones) are taken as disjoint:
+     * canExpressionTypesBeIdentical() says false of other types that overlap without one containing the other.
      */
     private static function haveNoValueInCommon(
         Codebase $codebase,
@@ -1709,9 +1709,13 @@ abstract class Type
         bool $allow_interface_equality,
     ): bool {
         foreach ([...$type_1->getAtomicTypes(), ...$type_2->getAtomicTypes()] as $atomic) {
-            if (!($atomic instanceof Scalar || $atomic instanceof TNull || $atomic instanceof TNamedObject)
-                || $atomic instanceof TTemplateParamClass
-            ) {
+            $intersects_exactly = match (true) {
+                $atomic instanceof Scalar => !$atomic instanceof TClassString,
+                $atomic instanceof TNamedObject => !$atomic instanceof TClosure && !$atomic instanceof TGenericObject,
+                default => $atomic instanceof TNull,
+            };
+
+            if (!$intersects_exactly) {
                 return false;
             }
         }

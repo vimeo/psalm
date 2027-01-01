@@ -1812,6 +1812,73 @@ final class TypeTest extends TestCase
                         }
                     }',
             ],
+            'identicalListsOfClosuresOfDifferentParams' => [
+                'code' => '<?php
+                    /**
+                     * @param list<Closure(int):void> $a
+                     * @param ?list<Closure(string):void> $b
+                     */
+                    function closures(array $a, ?array $b): int {
+                        if ($a === $b && $a !== []) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'identicalListsOfClassStringsOfTwoInterfaces' => [
+                'code' => '<?php
+                    interface I1 {}
+                    interface I2 {}
+
+                    /**
+                     * @param list<class-string<I1>> $a
+                     * @param ?list<class-string<I2>> $b
+                     */
+                    function classStrings(array $a, ?array $b): int {
+                        if ($a === $b && $a !== []) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'identicalListsOfGenericObjectsOfDifferentParams' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {}
+
+                    /**
+                     * @param list<Box<int>> $a
+                     * @param ?list<Box<string>> $b
+                     */
+                    function genericObjects(array $a, ?array $b): int {
+                        if ($a === $b && $a !== []) {
+                            return 1;
+                        }
+                        return 0;
+                    }',
+            ],
+            'identicalListsOfOverlappingStringsAndInts' => [
+                'code' => '<?php
+                    /**
+                     * @param list<numeric-string> $a
+                     * @param ?list<lowercase-string> $b
+                     * @param list<callable-string> $c
+                     * @param list<int<0, 5>> $d
+                     * @param ?list<int<3, 9>> $e
+                     */
+                    function scalars(array $a, ?array $b, array $c, array $d, ?array $e): int {
+                        if ($a === $b && $a !== []) {
+                            return 1;
+                        }
+                        if ($c === $b && $c !== []) {
+                            return 2;
+                        }
+                        if ($d === $e && $d !== []) {
+                            return 3;
+                        }
+                        return 0;
+                    }',
+            ],
             'identicalShapesWithOptionalKey' => [
                 'code' => '<?php
                     /**
