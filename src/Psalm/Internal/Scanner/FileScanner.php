@@ -76,7 +76,7 @@ class FileScanner implements FileSource
             }
         }
 
-        $file_storage->only_includes = self::getOnlyIncludes($stmts, $file_storage->file_path, $codebase->config);
+        $file_storage->only_includes = self::getOnlyIncludes($stmts, $file_storage, $codebase->config);
 
         if ($this->will_analyze) {
             $progress->debug('Deep scanning ' . $file_storage->file_path . "\n");
@@ -133,13 +133,13 @@ class FileScanner implements FileSource
      * @param array<PhpParser\Node\Stmt> $stmts
      * @return list<string>|null
      */
-    private static function getOnlyIncludes(array $stmts, string $file_path, Config $config): ?array
+    private static function getOnlyIncludes(array $stmts, FileStorage $file_storage, Config $config): ?array
     {
         $included_files = [];
 
         foreach ($stmts as $stmt) {
             if ($stmt instanceof PhpParser\Node\Stmt\Namespace_) {
-                $included_in_namespace = self::getOnlyIncludes($stmt->stmts, $file_path, $config);
+                $included_in_namespace = self::getOnlyIncludes($stmt->stmts, $file_storage, $config);
 
                 if ($included_in_namespace === null) {
                     return null;
@@ -149,8 +149,13 @@ class FileScanner implements FileSource
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Expression
                 && $stmt->expr instanceof PhpParser\Node\Expr\Include_
             ) {
-                $included_files[] = IncludeAnalyzer::getIncludedFilePath($stmt->expr->expr, null, $file_path, $config)
-                    ?? '';
+                $included_files[] = IncludeAnalyzer::getIncludedFilePath(
+                    $stmt->expr->expr,
+                    null,
+                    $file_storage->file_path,
+                    $config,
+                    scanned_file: $file_storage,
+                ) ?? '';
             } elseif (!$stmt instanceof PhpParser\Node\Stmt\ClassLike
                 && !$stmt instanceof PhpParser\Node\Stmt\Function_
                 && !$stmt instanceof PhpParser\Node\Stmt\Use_

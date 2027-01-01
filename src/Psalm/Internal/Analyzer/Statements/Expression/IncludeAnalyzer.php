@@ -26,6 +26,7 @@ use Psalm\Issue\UnresolvableInclude;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualInclude;
 use Psalm\Node\Expr\VirtualTernary;
+use Psalm\Storage\FileStorage;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TaintKind;
@@ -463,6 +464,7 @@ final class IncludeAnalyzer
      *
      * @param ?NodeDataProvider $type_provider null during the scan, which knows no type
      * @param ?FileAnalyzer $file_analyzer null during the scan, which doesn't know the entry script
+     * @param ?FileStorage $scanned_file of the includer during the scan, null during the analysis
      */
     public static function getIncludedFilePath(
         PhpParser\Node\Expr $path_expr,
@@ -470,15 +472,16 @@ final class IncludeAnalyzer
         string $includer_path,
         Config $config,
         ?FileAnalyzer $file_analyzer = null,
+        ?FileStorage $scanned_file = null,
     ): ?string {
-        $path_to_file = self::getPathTo($path_expr, $type_provider, $includer_path);
+        $path_to_file = self::getPathTo($path_expr, $type_provider, $includer_path, $scanned_file);
 
         if ($path_to_file === null) {
             return null;
         }
 
         if (Path::isRelative($path_to_file)) {
-            $found_file = self::resolveIncludePath($path_to_file, dirname($includer_path));
+            $found_file = self::lookUp('file', $path_to_file, $includer_path, $scanned_file);
 
             if ($found_file === null
                 && $file_analyzer !== null
@@ -510,7 +513,7 @@ final class IncludeAnalyzer
      * Psalm was run with (see CliUtils::chosenByOperator()), it comes from the person running Psalm, who
      * means Psalm to read the files it names, so it isn't third-party input.
      *
-     * @psalm-suppress MixedAssignment
+     * @param ?FileStorage $scanned_file of the file during its scan, null during the analysis
      * @psalm-taint-escape file
      * @psalm-taint-escape ssrf
      * @psalm-taint-escape include
@@ -524,6 +527,7 @@ final class IncludeAnalyzer
         PhpParser\Node\Expr $stmt,
         ?NodeDataProvider $type_provider,
         string $file_path,
+        ?FileStorage $scanned_file = null,
     ): ?string {
         if ($stmt instanceof PhpParser\Node\Scalar\String_) {
             return str_replace('/', DIRECTORY_SEPARATOR, $stmt->value);
@@ -540,14 +544,11 @@ final class IncludeAnalyzer
                 && $stmt->var->name === 'GLOBALS'
                 && $stmt->dim instanceof PhpParser\Node\Scalar\String_
             ) {
-                if (isset($GLOBALS[$stmt->dim->value]) && is_string($GLOBALS[$stmt->dim->value])) {
-                    /** @var string */
-                    return $GLOBALS[$stmt->dim->value];
-                }
+                return self::lookUp('global', $stmt->dim->value, $file_path, $scanned_file);
             }
         } elseif ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
-            $left_string = self::getPathTo($stmt->left, $type_provider, $file_path);
-            $right_string = self::getPathTo($stmt->right, $type_provider, $file_path);
+            $left_string = self::getPathTo($stmt->left, $type_provider, $file_path, $scanned_file);
+            $right_string = self::getPathTo($stmt->right, $type_provider, $file_path, $scanned_file);
 
             if ($left_string !== null && $right_string !== null) {
                 return $left_string . $right_string;
@@ -576,20 +577,11 @@ final class IncludeAnalyzer
                 }
             }
 
-            $path = self::getPathTo($args[0]->value, $type_provider, $file_path);
+            $path = self::getPathTo($args[0]->value, $type_provider, $file_path, $scanned_file);
 
             return $path !== null && $dir_level >= 1 ? dirname($path, $dir_level) : null;
         } elseif ($stmt instanceof PhpParser\Node\Expr\ConstFetch) {
-            $const_name = $stmt->name->toString();
-
-            if (defined($const_name)) {
-                // silenced, as reading a deprecated constant (ASSERT_ACTIVE) emits E_DEPRECATED
-                $constant_value = @constant($const_name);
-
-                if (is_string($constant_value)) {
-                    return $constant_value;
-                }
-            }
+            return self::lookUp('constant', $stmt->name->toString(), $file_path, $scanned_file);
         } elseif ($stmt instanceof PhpParser\Node\Scalar\MagicConst\Dir) {
             return dirname($file_path);
         } elseif ($stmt instanceof PhpParser\Node\Scalar\MagicConst\File) {
@@ -597,6 +589,51 @@ final class IncludeAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * What an include path depends on besides the contents of the file: the value of a constant or of a global of this
+     * process, null unless it is a string, or the file a relative path names, null if there is none
+     *
+     * @param 'constant'|'global'|'file' $kind
+     * @param ?FileStorage $scanned_file keeps the result, for hasCurrentIncludePaths()
+     */
+    private static function lookUp(
+        string $kind,
+        string $name,
+        string $includer_path,
+        ?FileStorage $scanned_file,
+    ): ?string {
+        /** @var mixed */
+        $value = match ($kind) {
+            // silenced, as reading a deprecated constant (ASSERT_ACTIVE) emits E_DEPRECATED
+            'constant' => defined($name) ? @constant($name) : null,
+            'global' => $GLOBALS[$name] ?? null,
+            'file' => self::resolveIncludePath($name, dirname($includer_path)),
+        };
+        $value = is_string($value) ? $value : null;
+
+        if ($scanned_file !== null) {
+            $scanned_file->include_path_lookups[$kind][$name] = $value;
+        }
+
+        return $value;
+    }
+
+    /**
+     * Whether a scan would resolve the include paths of the file as the scan that made its storage did
+     */
+    public static function hasCurrentIncludePaths(FileStorage $file_storage): bool
+    {
+        foreach ($file_storage->include_path_lookups as $kind => $values) {
+            foreach ($values as $name => $value) {
+                if (self::lookUp($kind, (string) $name, $file_storage->file_path, null) !== $value) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
