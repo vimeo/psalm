@@ -520,7 +520,7 @@ final class PropertyAccessAnalyzer
     /**
      * Reports a deprecated or experimental property by its declaring class, whichever class it is reached through
      */
-    public static function checkDeprecation(
+    public static function checkDeprecatedOrExperimentalUse(
         StatementsAnalyzer $statements_analyzer,
         PropertyFetch|StaticPropertyFetch $stmt,
         string $prop_name,
@@ -529,13 +529,20 @@ final class PropertyAccessAnalyzer
     ): void {
         $declaring_property_id = $declaring_class_storage->name . '::$' . $prop_name;
 
+        $code_location = new CodeLocation($statements_analyzer, $stmt);
+
         if (($declaring_class_storage->properties[$prop_name] ?? null)?->experimental === true
-            && ExperimentalCodeUse::isReported($statements_analyzer, $context->self, $declaring_class_storage->name)
+            && ExperimentalCodeUse::isReported(
+                $statements_analyzer,
+                $context->self,
+                $declaring_class_storage->name,
+                $code_location,
+            )
         ) {
             IssueBuffer::maybeAdd(
                 new ExperimentalProperty(
                     $declaring_property_id . ' is marked experimental',
-                    new CodeLocation($statements_analyzer, $stmt),
+                    $code_location,
                     $declaring_property_id,
                 ),
                 $statements_analyzer->getSuppressedIssues(),

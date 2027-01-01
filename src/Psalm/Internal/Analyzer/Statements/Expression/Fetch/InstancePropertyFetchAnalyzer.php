@@ -1086,7 +1086,7 @@ final class InstancePropertyFetchAnalyzer
                 $class_storage,
             );
 
-            PropertyAccessAnalyzer::checkDeprecation(
+            PropertyAccessAnalyzer::checkDeprecatedOrExperimentalUse(
                 $statements_analyzer,
                 $stmt,
                 $prop_name,

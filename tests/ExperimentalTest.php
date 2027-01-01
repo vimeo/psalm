@@ -10,6 +10,8 @@ use Psalm\Context;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class ExperimentalTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
@@ -134,6 +136,99 @@ final class ExperimentalTest extends TestCase
                             $this->stream();
                             return $this->timeout;
                         }
+                    }
+                    PHP,
+            ],
+            'experimentalCodeUsedInTheDeclarationOfAnExperimentalPropertyOrConstant' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @experimental */
+                    final class Client {
+                        public const SIZE = 1;
+                    }
+
+                    final class Service {
+                        /** @experimental */
+                        public ?Client $client = null;
+
+                        /**
+                         * @experimental
+                         * @var Client|null
+                         */
+                        public $documented = null;
+
+                        /** @experimental */
+                        public const SIZE = Client::SIZE;
+
+                        public function __construct(
+                            /** @experimental */
+                            public ?Client $promoted = null,
+                        ) {}
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'experimentalCodeUsedInAnAnonymousClassCreatedInExperimentalCode' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @experimental */
+                    final class Client {
+                        public const SIZE = 1;
+                    }
+
+                    final class Service {
+                        /** @experimental */
+                        public function make(): object {
+                            return new class {
+                                public function client(): Client {
+                                    return new Client();
+                                }
+                            };
+                        }
+                    }
+
+                    /** @experimental */
+                    function make(): object {
+                        return new class {
+                            public function size(): int {
+                                return Client::SIZE;
+                            }
+                        };
+                    }
+
+                    /** @experimental */
+                    final class Factory {
+                        public function make(): object {
+                            return new class {
+                                public function size(): int {
+                                    return Client::SIZE;
+                                }
+                            };
+                        }
+                    }
+                    PHP,
+            ],
+            'implementationOfAnExperimentalInterfaceOrAbstractMethod' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface Stream {
+                        /** @experimental */
+                        public function open(): void;
+                    }
+
+                    abstract class Job {
+                        /** @experimental */
+                        abstract public function run(): void;
+                    }
+
+                    final class FileStream implements Stream {
+                        public function open(): void {}
+                    }
+
+                    final class SendJob extends Job {
+                        public function run(): void {}
                     }
                     PHP,
             ],
@@ -418,6 +513,52 @@ final class ExperimentalTest extends TestCase
                 'error_message' => 'Constant Client::SIZE is marked as experimental',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'experimentalClassInADocblockType' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @experimental */
+                    final class Client {}
+
+                    /** @param Client $client */
+                    function send($client): void {
+                        echo get_class($client);
+                    }
+                    PHP,
+                'error_message' => 'ExperimentalClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:12',
+            ],
+            'experimentalClassInTheTypeOfAnOrdinaryPropertyNextToAnExperimentalOne' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @experimental */
+                    final class Client {}
+
+                    final class Service {
+                        /** @experimental */
+                        public ?Client $client = null;
+
+                        public ?Client $other = null;
+                    }
+                    PHP,
+                'error_message' => 'ExperimentalClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:12',
+            ],
+            'experimentalCodeUsedInAnAnonymousClassCreatedInOrdinaryCode' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @experimental */
+                    final class Client {
+                        public const SIZE = 1;
+                    }
+
+                    function make(): object {
+                        return new class {
+                            public function size(): int {
+                                return Client::SIZE;
+                            }
+                        };
+                    }
+                    PHP,
+                'error_message' => 'ExperimentalClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:20',
             ],
             'fetchOfAnExperimentalEnumCase' => [
                 'code' => <<<'PHP'

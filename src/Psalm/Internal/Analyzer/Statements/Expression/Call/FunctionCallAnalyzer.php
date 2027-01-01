@@ -2901,7 +2901,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             if ($function_storage->experimental
                 && $function_call_info->function_id !== null
-                && ExperimentalCodeUse::isReported($statements_analyzer, $context->self, null)
+                && ExperimentalCodeUse::isReported($statements_analyzer, $context->self, null, $code_location)
             ) {
                 IssueBuffer::maybeAdd(
                     new ExperimentalFunction(

@@ -3411,6 +3411,38 @@ final class StubTest extends DeferredAnalyzerTestCase
                     new \Lib\Client();',
                 'expected_issues' => ['2 DeprecatedClass'],
             ],
+            'keepsExperimental' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    /** @experimental */
+                    class Client {
+                        /** @experimental */
+                        public function stream(): void {}
+                    }
+
+                    class Pool {
+                        /** @experimental */
+                        public function get(): void {}
+                    }',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    /** @method int total() */
+                    class Client {
+                        /** @return void */
+                        public function stream() {}
+                    }
+
+                    class Pool {
+                        /** @return void */
+                        public function get() {}
+                    }'],
+                'code' => '<?php
+                    new \Lib\Client();
+                    (new \Lib\Pool())->get();',
+                'expected_issues' => ['2 ExperimentalClass', '3 ExperimentalMethod'],
+            ],
             'keepsSealed' => [
                 'library' => '<?php
                     namespace Lib;
@@ -3671,7 +3703,7 @@ final class StubTest extends DeferredAnalyzerTestCase
             TestConfig::loadFromXML(
                 dirname(__DIR__),
                 '<?xml version="1.0"?>
-                <psalm errorLevel="1">
+                <psalm errorLevel="1" reportExperimentalUsage="true">
                     <projectFiles>
                         <directory name="src" />
                     </projectFiles>

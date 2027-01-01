@@ -815,7 +815,12 @@ final class ClassConstAnalyzer
             if ($case !== null
                 && $case->experimental
                 && !$const_class_storage->experimental
-                && ExperimentalCodeUse::isReported($statements_analyzer, $context->self, $const_class_storage->name)
+                && ExperimentalCodeUse::isReported(
+                    $statements_analyzer,
+                    $context->self,
+                    $const_class_storage->name,
+                    new CodeLocation($statements_analyzer, $stmt),
+                )
             ) {
                 IssueBuffer::maybeAdd(
                     new ExperimentalConstant(
@@ -996,6 +1001,7 @@ final class ClassConstAnalyzer
                 $statements_analyzer,
                 $context->self,
                 $codebase->classlikes->getConstantDeclaringStorage($const_class_storage, $const_name)->name,
+                new CodeLocation($statements_analyzer, $stmt),
             )
         ) {
             IssueBuffer::maybeAdd(

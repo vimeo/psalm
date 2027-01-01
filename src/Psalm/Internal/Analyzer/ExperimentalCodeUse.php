@@ -20,11 +20,15 @@ use function strtolower;
 final class ExperimentalCodeUse
 {
     /**
-     * Whether a use of experimental code that $declaring_class declares is reported: not inside that class or a class
-     * using it as a trait, nor inside code that is itself experimental
+     * Whether a use of experimental code that $declaring_class declares, at $location, is reported: not inside that
+     * class or a class using it as a trait, nor inside code that is itself experimental
      */
-    public static function isReported(StatementsSource $source, ?string $context_self, ?string $declaring_class): bool
-    {
+    public static function isReported(
+        StatementsSource $source,
+        ?string $context_self,
+        ?string $declaring_class,
+        CodeLocation $location,
+    ): bool {
         $codebase = $source->getCodebase();
 
         if (!$codebase->config->report_experimental_usage) {
@@ -50,6 +54,7 @@ final class ExperimentalCodeUse
             if ($class_storage->experimental
                 || ($declaring_class !== null
                     && MethodComparator::usesTrait($codebase, $class_storage, $declaring_class))
+                || self::isInExperimentalMember($class_storage, $location)
             ) {
                 return false;
             }
@@ -61,10 +66,12 @@ final class ExperimentalCodeUse
         }
 
         if ($source instanceof MethodAnalyzer) {
-            return !$source->getFunctionLikeStorage()->experimental;
-        }
+            if ($source->getFunctionLikeStorage()->experimental) {
+                return false;
+            }
 
-        if ($source instanceof FunctionAnalyzer) {
+            $source = $source->getSource();
+        } elseif ($source instanceof FunctionAnalyzer) {
             return !$codebase->functions->getStorage(
                 null,
                 $source->getFunctionId(),
@@ -73,7 +80,38 @@ final class ExperimentalCodeUse
             )->experimental;
         }
 
+        // an anonymous class is part of the function-like that creates it
+        if ($source instanceof ClassAnalyzer && $source->getSource() instanceof FunctionLikeAnalyzer) {
+            return self::isReported($source->getSource(), null, $declaring_class, $location);
+        }
+
         return true;
+    }
+
+    /**
+     * Whether the location is in the declaration of a property or a constant of the class marked experimental
+     *
+     * @psalm-mutation-free
+     */
+    private static function isInExperimentalMember(ClassLikeStorage $class_storage, CodeLocation $location): bool
+    {
+        foreach ([$class_storage->properties, $class_storage->constants] as $members) {
+            foreach ($members as $member) {
+                $member_location = $member->stmt_location;
+
+                if ($member->experimental
+                    && $member_location !== null
+                    && $member_location->file_path === $location->file_path
+                    && ($member_location->docblock_start ?? $member_location->raw_file_start)
+                        <= $location->raw_file_start
+                    && $location->raw_file_start <= $member_location->raw_file_end
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -88,7 +126,7 @@ final class ExperimentalCodeUse
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        if ($storage->experimental && self::isReported($source, $context_self, $storage->name)) {
+        if ($storage->experimental && self::isReported($source, $context_self, $storage->name, $code_location)) {
             IssueBuffer::maybeAdd(self::getClassIssue($storage, $code_location), $suppressed_issues);
         }
     }

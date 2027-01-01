@@ -1621,10 +1621,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
         }
 
-        if ($guide_property_storage->deprecated
+        // overriding the property of the parent class is a use of it, implementing an abstract one is not
+        if (($guide_property_storage->deprecated || $guide_property_storage->experimental)
             && !$guide_property_storage->is_abstract
-            && !$property_storage->deprecated
-            && !$storage->deprecated
             && $appears_in_class
             && $property_storage->location
             && $storage->parent_class !== null
@@ -1633,41 +1632,35 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     ->declaring_property_ids[$property_name] ?? '',
             )
         ) {
-            IssueBuffer::maybeAdd(
-                new DeprecatedProperty(
-                    'Property ' . $fq_class_name . '::$' . $property_name
-                        . ' overrides the deprecated property '
-                        . $guide_class_name . '::$' . $property_name,
-                    $property_storage->location,
-                    $guide_class_name . '::$' . $property_name,
-                ),
-                $suppressed_issues,
-            );
-        }
+            if ($guide_property_storage->deprecated && !$property_storage->deprecated && !$storage->deprecated) {
+                IssueBuffer::maybeAdd(
+                    new DeprecatedProperty(
+                        'Property ' . $fq_class_name . '::$' . $property_name
+                            . ' overrides the deprecated property '
+                            . $guide_class_name . '::$' . $property_name,
+                        $property_storage->location,
+                        $guide_class_name . '::$' . $property_name,
+                    ),
+                    $suppressed_issues,
+                );
+            }
 
-        if ($guide_property_storage->experimental
-            && !$guide_property_storage->is_abstract
-            && !$property_storage->experimental
-            && !$storage->experimental
-            && $appears_in_class
-            && $property_storage->location
-            && $storage->parent_class !== null
-            && $codebase->config->report_experimental_usage
-            && strtolower($guide_class_name) === strtolower(
-                $codebase->classlike_storage_provider->get($storage->parent_class)
-                    ->declaring_property_ids[$property_name] ?? '',
-            )
-        ) {
-            IssueBuffer::maybeAdd(
-                new ExperimentalProperty(
-                    'Property ' . $fq_class_name . '::$' . $property_name
-                        . ' overrides the experimental property '
-                        . $guide_class_name . '::$' . $property_name,
-                    $property_storage->location,
-                    $guide_class_name . '::$' . $property_name,
-                ),
-                $suppressed_issues,
-            );
+            if ($guide_property_storage->experimental
+                && !$property_storage->experimental
+                && !$storage->experimental
+                && $codebase->config->report_experimental_usage
+            ) {
+                IssueBuffer::maybeAdd(
+                    new ExperimentalProperty(
+                        'Property ' . $fq_class_name . '::$' . $property_name
+                            . ' overrides the experimental property '
+                            . $guide_class_name . '::$' . $property_name,
+                        $property_storage->location,
+                        $guide_class_name . '::$' . $property_name,
+                    ),
+                    $suppressed_issues,
+                );
+            }
         }
 
         // a readonly property may implement an abstract (get-only hooked) one
@@ -3081,7 +3074,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             // the use of the trait is what makes it part of the class
             if ($trait_storage->experimental
-                && ExperimentalCodeUse::isReported($previous_trait_analyzer ?? $this, $this->getFQCLN(), null)
+                && ExperimentalCodeUse::isReported(
+                    $previous_trait_analyzer ?? $this,
+                    $this->getFQCLN(),
+                    null,
+                    new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
+                )
             ) {
                 IssueBuffer::maybeAdd(
                     ExperimentalCodeUse::getClassIssue(

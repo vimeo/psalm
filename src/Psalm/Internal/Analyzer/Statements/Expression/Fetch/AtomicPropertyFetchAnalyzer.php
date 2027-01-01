@@ -632,7 +632,7 @@ final class AtomicPropertyFetchAnalyzer
                 $class_storage,
             );
 
-            PropertyAccessAnalyzer::checkDeprecation(
+            PropertyAccessAnalyzer::checkDeprecatedOrExperimentalUse(
                 $statements_analyzer,
                 $stmt,
                 $prop_name,

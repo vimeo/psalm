@@ -185,45 +185,44 @@ final class MethodComparator
     private function compareMethods(string $guide_method_name_lc, int $implementer_visibility): void
     {
         // a method that has to be implemented is not a choice of the class implementing it
-        if ($this->guide_method_storage->deprecated
+        if (($this->guide_method_storage->deprecated || $this->guide_method_storage->experimental)
             && !$this->guide_method_storage->abstract
             && !$this->guide_classlike_storage->is_interface
-            && !$this->implementer_method_storage->deprecated
-            && !$this->implementer_classlike_storage->deprecated
-            && !$this->implementer_class_storage->deprecated
             && $this->guide_method_storage->cased_name !== '__construct'
             && $this->isClosestOverriddenMethod()
         ) {
-            IssueBuffer::maybeAdd(
-                new DeprecatedMethod(
-                    'Method ' . $this->cased_implementer_method_id . ' overrides the deprecated method '
-                        . $this->cased_guide_method_id,
-                    $this->code_location,
-                    strtolower($this->cased_guide_method_id),
-                ),
-                $this->suppressed_issues + $this->implementer_class_storage->suppressed_issues,
-            );
-        }
+            if ($this->guide_method_storage->deprecated
+                && !$this->implementer_method_storage->deprecated
+                && !$this->implementer_classlike_storage->deprecated
+                && !$this->implementer_class_storage->deprecated
+            ) {
+                IssueBuffer::maybeAdd(
+                    new DeprecatedMethod(
+                        'Method ' . $this->cased_implementer_method_id . ' overrides the deprecated method '
+                            . $this->cased_guide_method_id,
+                        $this->code_location,
+                        strtolower($this->cased_guide_method_id),
+                    ),
+                    $this->suppressed_issues + $this->implementer_class_storage->suppressed_issues,
+                );
+            }
 
-        if ($this->guide_method_storage->experimental
-            && !$this->guide_method_storage->abstract
-            && !$this->guide_classlike_storage->is_interface
-            && !$this->implementer_method_storage->experimental
-            && !$this->implementer_classlike_storage->experimental
-            && !$this->implementer_class_storage->experimental
-            && $this->guide_method_storage->cased_name !== '__construct'
-            && $this->codebase->config->report_experimental_usage
-            && $this->isClosestOverriddenMethod()
-        ) {
-            IssueBuffer::maybeAdd(
-                new ExperimentalMethod(
-                    'Method ' . $this->cased_implementer_method_id . ' overrides the experimental method '
-                        . $this->cased_guide_method_id,
-                    $this->code_location,
-                    strtolower($this->cased_guide_method_id),
-                ),
-                $this->suppressed_issues + $this->implementer_class_storage->suppressed_issues,
-            );
+            if ($this->guide_method_storage->experimental
+                && !$this->implementer_method_storage->experimental
+                && !$this->implementer_classlike_storage->experimental
+                && !$this->implementer_class_storage->experimental
+                && $this->codebase->config->report_experimental_usage
+            ) {
+                IssueBuffer::maybeAdd(
+                    new ExperimentalMethod(
+                        'Method ' . $this->cased_implementer_method_id . ' overrides the experimental method '
+                            . $this->cased_guide_method_id,
+                        $this->code_location,
+                        strtolower($this->cased_guide_method_id),
+                    ),
+                    $this->suppressed_issues + $this->implementer_class_storage->suppressed_issues,
+                );
+            }
         }
 
         $this->checkForObviousMethodMismatches($implementer_visibility);

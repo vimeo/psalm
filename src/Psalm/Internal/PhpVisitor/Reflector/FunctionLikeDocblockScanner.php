@@ -425,7 +425,9 @@ final class FunctionLikeDocblockScanner
             $storage->deprecated = true;
         }
 
-        $storage->experimental = $docblock_info->experimental;
+        if ($docblock_info->experimental) {
+            $storage->experimental = true;
+        }
 
         self::applyInternalAndNamedArgumentTags($docblock_info, $storage, $aliases, $classlike_storage, $config);
 

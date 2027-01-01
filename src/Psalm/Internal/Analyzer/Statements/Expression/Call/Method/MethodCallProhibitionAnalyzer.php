@@ -133,6 +133,7 @@ final class MethodCallProhibitionAnalyzer
                 $statements_analyzer,
                 $context->self,
                 $declaring_method_id->fq_class_name,
+                $code_location,
             )
         ) {
             IssueBuffer::maybeAdd(

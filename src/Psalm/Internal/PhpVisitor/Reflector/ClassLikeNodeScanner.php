@@ -709,7 +709,7 @@ final class ClassLikeNodeScanner
             }
 
             $storage->deprecated = $docblock_info->deprecated || $storage->deprecated;
-            $storage->experimental = $docblock_info->experimental;
+            $storage->experimental = $docblock_info->experimental || $storage->experimental;
             $storage->named_arguments = $docblock_info->named_arguments ?? $storage->named_arguments;
 
             if (count($docblock_info->psalm_internal) !== 0) {
