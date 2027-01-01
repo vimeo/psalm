@@ -267,6 +267,7 @@ final class Populator
 
         ClassLikeStorageProvider::populated();
         FileStorageProvider::populated();
+        TypeExpander::startGeneration();
     }
 
     /**

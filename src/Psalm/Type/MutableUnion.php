@@ -123,6 +123,13 @@ final class MutableUnion implements TypeNode
      */
     public bool $checked = false;
 
+    /**
+     * Always 0, as the types may change
+     *
+     * @internal
+     */
+    public int $expanded_generation = 0;
+
     public bool $failed_reconciliation = false;
 
     /**

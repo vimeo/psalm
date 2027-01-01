@@ -29,7 +29,9 @@ use ReflectionClass;
 use ReflectionNamedType;
 use ReflectionProperty;
 
+use function get_object_vars;
 use function hash;
+use function serialize;
 use function str_repeat;
 
 final class UnionTest extends TestCase
@@ -392,8 +394,12 @@ final class UnionTest extends TestCase
         $builder = $union->getBuilder();
         $frozen = $builder->freeze();
 
-        // the cache of the type is not carried over
-        $expected = $flag === 'checked' ? false : $value;
+        // the caches of the type are not carried over
+        $expected = match ($flag) {
+            'checked' => false,
+            'expanded_generation' => 0,
+            default => $value,
+        };
         self::assertSame($expected, $builder->{$flag});
         self::assertSame($expected, $frozen->{$flag});
     }
@@ -404,6 +410,26 @@ final class UnionTest extends TestCase
 
         self::assertFalse($union->checked);
         self::assertTrue($union->from_property);
+    }
+
+    public function testUnionMadeOfThePropertiesOfAnExpandedOneIsNotExpanded(): void
+    {
+        $expanded = new Union([new TInt()]);
+        $expanded->expanded_generation = 1;
+
+        /** @psalm-suppress InvalidArgument Plugins do it */
+        $union = new Union([new TNamedObject('self')], get_object_vars($expanded));
+
+        self::assertSame(0, $union->expanded_generation);
+    }
+
+    public function testSerializedUnionIsNotExpanded(): void
+    {
+        $union = new Union([new TInt()]);
+        $serialized = serialize($union);
+        $union->expanded_generation = 1;
+
+        self::assertSame($serialized, serialize($union));
     }
 
     public function testConstructorIsFromDocblockWhenOneTypeIs(): void

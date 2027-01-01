@@ -103,8 +103,9 @@ trait UnionTrait
             foreach ($properties as $key => $value) {
                 $this->{$key} = $value;
             }
-            // a new union is always unchecked, whatever $properties say
+            // a new union is always unchecked and never expanded, whatever $properties say
             $this->checked = false;
+            $this->expanded_generation = 0;
         }
 
         $keyed_types = [];

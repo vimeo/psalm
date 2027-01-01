@@ -56,6 +56,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
+use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -111,6 +112,19 @@ final class TypeExpander
      * @var ?WeakMap<Union, Union|true>
      */
     private static ?WeakMap $combined = null;
+
+    /** The names of classes that depend on where the type is read */
+    private const RELATIVE_NAMES = ['self' => true, 'static' => true, 'parent' => true, '$this' => true];
+
+    /**
+     * The number of the last generation of the classes (see startGeneration())
+     */
+    private static int $last_generation = 0;
+
+    /**
+     * The generation of the classes, -1 while some of them may not be populated
+     */
+    private static int $generation = -1;
 
     /**
      * The constants whose types are being expanded around this one
@@ -211,11 +225,127 @@ final class TypeExpander
     public static function clearCache(): void
     {
         self::$combined = null;
+        self::$generation = -1;
         self::$recursive_aliases = [];
         self::$unfolded = [];
         self::$unfolded_by_union = null;
         self::$unfolded_not_from_docblock = null;
         self::$computed_from_themselves = [];
+    }
+
+    /**
+     * Every class is populated, or a plugin may just have changed some: what expanding a type gave before may not hold
+     *
+     * @psalm-capabilities write-globals
+     */
+    public static function startGeneration(): void
+    {
+        self::clearCache();
+        self::$generation = ++self::$last_generation;
+    }
+
+    /**
+     * Whether the type is known to hold no template, and to be kept by an expansion but for its flags
+     *
+     * @psalm-mutation-free
+     * @psalm-suppress ImpureStaticProperty Used for caching
+     */
+    public static function isKnownToBeKept(Union $type): bool
+    {
+        return $type->expanded_generation === self::$generation;
+    }
+
+    /**
+     * Whether a type that was just expanded to itself is, wherever it is read, and holds no template. The types
+     * inside it were expanded before it.
+     *
+     * @psalm-mutation-free
+     */
+    private static function isAlwaysKept(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if (isset(LeafTypes::LEAF_CLASSES[$atomic::class]) || $atomic::class === TEnumCase::class) {
+                continue;
+            }
+
+            if ($atomic::class === TNamedObject::class || $atomic::class === TGenericObject::class) {
+                if ($atomic->is_static
+                    || $atomic->extra_types !== []
+                    || isset(self::RELATIVE_NAMES[strtolower($atomic->value)])
+                ) {
+                    return false;
+                }
+
+                if (!$atomic instanceof TGenericObject) {
+                    continue;
+                }
+
+                if ($atomic->getProjections() !== []) {
+                    return false;
+                }
+
+                $inner_types = $atomic->type_params;
+            } elseif ($atomic::class === TArray::class || $atomic::class === TNonEmptyArray::class) {
+                // replacing templates makes a mixed key an array-key
+                if ($atomic->type_params[0]->hasMixed()) {
+                    return false;
+                }
+
+                $inner_types = $atomic->type_params;
+            } elseif ($atomic instanceof TKeyedArray) {
+                // `self::class` keys are only replaced where the class is known
+                if ($atomic->hasDisjointMembers()
+                    || isset($atomic->class_strings['self'])
+                    || isset($atomic->class_strings['parent'])
+                ) {
+                    return false;
+                }
+
+                $inner_types = [...array_values($atomic->properties), ...($atomic->fallback_params ?? [])];
+            } else {
+                return false;
+            }
+
+            foreach ($inner_types as $inner_type) {
+                if (!self::isKnownToBeKept($inner_type)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether expanding the type, but for the type arguments left out, gives it back with the same flags
+     *
+     * @psalm-mutation-free
+     */
+    private static function isKeptAsIs(Union $type): bool
+    {
+        return self::isKnownToBeKept($type)
+            && $type->int_mask_bits === null
+            && self::hasFlagsOfExpandedType($type);
+    }
+
+    /**
+     * Whether the type has the flags an expanded type has: see expand(), which sets them
+     *
+     * @psalm-mutation-free
+     */
+    private static function hasFlagsOfExpandedType(Union $type): bool
+    {
+        return !$type->from_calculation
+            && $type->initialized_class === null
+            && !$type->failed_reconciliation
+            && !$type->ignore_isset
+            && !$type->from_template_default
+            && !$type->reference_free
+            && !$type->closure_state
+            && $type->allow_mutations
+            && $type->has_mutations
+            && !$type->propagate_parent_nodes
+            && !$type->different;
     }
 
     /**
@@ -426,6 +556,11 @@ final class TypeExpander
         bool $expand_templates = false,
         bool $throw_on_unresolvable_constant = false,
     ): Union {
+        // expand() checks it too: this saves creating the expander
+        if (!$expand_generic && self::isKeptAsIs($return_type)) {
+            return $return_type;
+        }
+
         return (new self(
             $codebase,
             $self_class,
@@ -491,6 +626,10 @@ final class TypeExpander
      */
     private function expand(Union $return_type): Union
     {
+        if (!$this->expand_generic && self::isKeptAsIs($return_type)) {
+            return $return_type;
+        }
+
         // the aliases are expanded when it is unfolded, the types next to them here, like `static`
         if ($return_type instanceof RecursiveUnion) {
             $recursive_parts = $return_type->getRecursiveParts();
@@ -581,20 +720,14 @@ final class TypeExpander
 
         // keeps the type, its cached ids and the types that hold it, with what a rebuilt type would reset
         if (!$changed) {
+            // without evaluating the constants, a name that is one is left as it is
+            if ($this->evaluate_class_constants && self::$generation > 0 && self::isAlwaysKept($return_type)) {
+                $return_type->expanded_generation = self::$generation;
+            }
+
             // the usual case, where the type already has the values set below, without the dynamic reads of
             // setProperties(): keep both lists in sync
-            if (!$return_type->from_calculation
-                && $return_type->initialized_class === null
-                && !$return_type->failed_reconciliation
-                && !$return_type->ignore_isset
-                && !$return_type->from_template_default
-                && !$return_type->reference_free
-                && !$return_type->closure_state
-                && $return_type->allow_mutations
-                && $return_type->has_mutations
-                && !$return_type->propagate_parent_nodes
-                && !$return_type->different
-            ) {
+            if (self::hasFlagsOfExpandedType($return_type)) {
                 return $return_type;
             }
 

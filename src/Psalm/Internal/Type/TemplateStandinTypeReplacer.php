@@ -680,6 +680,10 @@ final class TemplateStandinTypeReplacer
         int $depth = 1,
         bool $by_ref = false,
     ): Union {
+        if (TypeExpander::isKnownToBeKept($union_type)) {
+            return $union_type;
+        }
+
         if ($union_type->getRecursiveParts() !== null) {
             return $union_type;
         }

@@ -63,7 +63,9 @@ use function ksort;
 class Union implements TypeNode
 {
     use UnionTrait;
-    use UnserializeMemoryUsageSuppressionTrait;
+    use UnserializeMemoryUsageSuppressionTrait {
+        __serialize as private serializeProperties;
+    }
 
     /**
      * A union of recursive aliases, and possibly other types, that is unfolded when its atomic types are read. With a
@@ -129,6 +131,19 @@ class Union implements TypeNode
      */
     protected function __clone()
     {
+    }
+
+    /**
+     * Another run has other classes, so the generation is left out
+     *
+     * @psalm-mutation-free
+     */
+    public function __serialize(): array
+    {
+        $properties = $this->serializeProperties();
+        unset($properties['expanded_generation']);
+
+        return $properties;
     }
 
     /**
@@ -234,6 +249,15 @@ class Union implements TypeNode
      * Whether or not the type has been checked yet
      */
     public bool $checked = false;
+
+    /**
+     * The generation of the classes (see TypeExpander::startGeneration()) for which expanding the type gives it back
+     * whatever the class it is read in, and for which it holds no template, however deeply: a cache of TypeExpander,
+     * about the atomic types only
+     *
+     * @internal
+     */
+    public int $expanded_generation = 0;
 
     public bool $failed_reconciliation = false;
 
