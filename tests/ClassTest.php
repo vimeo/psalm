@@ -926,8 +926,8 @@ final class ClassTest extends TestCase
                     use function version_compare as compare;
 
                     if (version_compare(PHP_VERSION, "8.0", ">=")
-                        && compare(PHP_VERSION, "8.0", ">=")
-                        && version_compare(PHP_VERSION, "8.0.0") >= 0
+                        && compare(PHP_VERSION, "8.1", ">=")
+                        && version_compare(PHP_VERSION, "8.2.0") >= 0
                         && 0 >= \VERSION_COMPARE("8.3.0", PHP_VERSION)
                     ) {
                         final class A {
