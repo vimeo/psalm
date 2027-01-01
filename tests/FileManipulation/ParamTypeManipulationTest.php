@@ -1142,7 +1142,7 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'input' => '<?php
                     final class Pager
                     {
-                        /** @var number */
+                        /** @var Missing */
                         private $size = 10;
 
                         /** @var Return */
@@ -1166,7 +1166,7 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'output' => '<?php
                     final class Pager
                     {
-                        /** @var number */
+                        /** @var Missing */
                         private $size = 10;
 
                         /** @var Return */
@@ -1178,7 +1178,7 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                         }
 
                         /**
-                         * @param number $number
+                         * @param Missing $number
                          */
                         private function page($number): int
                         {

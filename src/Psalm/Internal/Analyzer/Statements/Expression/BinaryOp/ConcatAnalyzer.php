@@ -256,6 +256,61 @@ final class ConcatAnalyzer
     }
 
     /**
+     * Whether $right, appended to $left, only adds URL-encoded values to a query: `$url . '?q=' . urlencode($value)`.
+     * Whatever $url is, they can't change the server, unlike a raw value: `/resource=http://evil.example` does after
+     * `php://filter/read=x?`. They can still choose a local file: libxml decodes its path.
+     */
+    public static function isEncodedQuery(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $left,
+        PhpParser\Node\Expr $right,
+    ): bool {
+        return self::getContextAfterEncodedQuery(
+            $statements_analyzer,
+            StringContext::getForExpression($statements_analyzer, $left),
+            $right,
+        ) !== null;
+    }
+
+    /**
+     * Where $expr embedded at $context ends, null if it has anything else than literals and URL-encoded values of a
+     * query
+     */
+    private static function getContextAfterEncodedQuery(
+        StatementsAnalyzer $statements_analyzer,
+        StringContext $context,
+        PhpParser\Node\Expr $expr,
+    ): ?StringContext {
+        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
+            $context = self::getContextAfterEncodedQuery($statements_analyzer, $context, $expr->left);
+
+            return $context === null
+                ? null
+                : self::getContextAfterEncodedQuery($statements_analyzer, $context, $expr->right);
+        }
+
+        if ($expr instanceof PhpParser\Node\Scalar\String_) {
+            return $context->afterLiterals([$expr->value]);
+        }
+
+        return $context->isUrlQueryValue() && self::isUrlEncoded($statements_analyzer, $expr)
+            ? $context->afterValue()
+            : null;
+    }
+
+    public static function isUrlEncoded(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $value): bool
+    {
+        return $value instanceof PhpParser\Node\Expr\FuncCall
+            && $value->name instanceof PhpParser\Node\Name
+            && !$value->isFirstClassCallable()
+            && $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                $value->name,
+                $statements_analyzer,
+                ['urlencode', 'rawurlencode'],
+            ) !== null;
+    }
+
+    /**
      * The literal ints a small bounded int range stands for, so it concatenates like them.
      *
      * @psalm-pure
