@@ -3740,13 +3740,14 @@ final class ClassLikes
      */
     public function getStorageFor(string $fq_class_name): ?ClassLikeStorage
     {
-        $fq_class_name = $this->getUnAliasedName($fq_class_name);
+        $fq_class_name_lc = strtolower($fq_class_name);
 
-        try {
-            return $this->classlike_storage_provider->get($fq_class_name);
-        } catch (InvalidArgumentException) {
-            return null;
+        if (isset($this->classlike_aliases_map[$fq_class_name_lc])) {
+            $fq_class_name_lc = strtolower($this->getUnAliasedName($fq_class_name));
         }
+
+        /** @psalm-suppress ImpureStaticProperty Used only for caching */
+        return ClassLikeStorageProvider::$storage[$fq_class_name_lc] ?? null;
     }
 
     /**
