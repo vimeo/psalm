@@ -6136,6 +6136,51 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'openObjectOfACallInALoopHasNoValueOfTheLastPass' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    final class Coll {
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /**
+                         * @param TKey $key
+                         * @param TValue $value
+                         */
+                        public function put(int|string $key, mixed $value): void { $this->items[$key] = $value; }
+
+                        /** @return TValue|null */
+                        public function first(): mixed { return array_values($this->items)[0] ?? null; }
+
+                        /** @return array<TKey, TValue> */
+                        public function all(): array { return $this->items; }
+                    }
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @param array<K, V> $items
+                     * @return Coll<K, V>
+                     */
+                    function collect(array $items = []): Coll { return new Coll($items); }
+
+                    function take(?int $value): void {}
+
+                    /** @param list<int> $values */
+                    function test(array $values): void {
+                        foreach ($values as $value) {
+                            $names = collect();
+                            $names->put(1, $value);
+                            take($names->first());
+                            $names->put(2, "a");
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'openObjectOfACallNeverFilledIsReadAsEmpty' => [
                 'code' => '<?php
                     /**
@@ -9516,6 +9561,34 @@ final class TypeVariableTest extends TestCase
                     function query(array $models = []): Query { return new Query(); }
 
                     query()->add("a");',
+                'error_message' => 'IncompatibleTypeParameters',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'openObjectOfAStaticCallTakesNoValueOutsideTheBoundOfTheSubclass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Coll {
+                        /** @param T $item */
+                        public function add(mixed $item): void {}
+
+                        /**
+                         * @template V
+                         * @param array<V> $items
+                         * @return static<V>
+                         */
+                        public static function make(array $items = []): static { throw new Exception(); }
+                    }
+
+                    interface Model {}
+
+                    /**
+                     * @template TModel of Model
+                     * @extends Coll<TModel>
+                     */
+                    final class Models extends Coll {}
+
+                    Models::make()->add("a");',
                 'error_message' => 'IncompatibleTypeParameters',
                 'error_levels' => [],
                 'php_version' => '8.1',
