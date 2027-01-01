@@ -2009,6 +2009,183 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['LessSpecificReturnType'],
                 'safe_types' => false,
             ],
+            'addMissingGetClassReturnTypeInNamespace' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    class Composer
+                    {
+                        public function getName()
+                        {
+                            return get_class($this);
+                        }
+                    }
+
+                    echo (new Composer())->getName();',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    class Composer
+                    {
+                        /**
+                         * @return class-string<static>
+                         */
+                        public function getName(): string
+                        {
+                            return get_class($this);
+                        }
+                    }
+
+                    echo (new Composer())->getName();',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeForForeignClass' => [
+                'input' => '<?php
+                    namespace External {
+                        class Foreign {}
+                    }
+
+                    namespace App\Mail {
+                        function foreignName(\External\Foreign $a) {
+                            return get_class($a);
+                        }
+                    }',
+                'output' => '<?php
+                    namespace External {
+                        class Foreign {}
+                    }
+
+                    namespace App\Mail {
+                        /**
+                         * @return class-string<\External\Foreign>
+                         */
+                        function foreignName(\External\Foreign $a): string {
+                            return get_class($a);
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeForUnion' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    class Foo {}
+                    class Bar {}
+
+                    function unionName(Foo|Bar $a) {
+                        return get_class($a);
+                    }',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    class Foo {}
+                    class Bar {}
+
+                    /**
+                     * @return class-string<\App\Mail\Bar|\App\Mail\Foo>
+                     */
+                    function unionName(Foo|Bar $a): string {
+                        return get_class($a);
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeForCallableObject' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    /**
+                     * @param callable-object $a
+                     */
+                    function callableName(object $a) {
+                        return get_class($a);
+                    }',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    /**
+                     * @param callable-object $a
+                     *
+                     * @return class-string<callable-object>
+                     */
+                    function callableName(object $a): string {
+                        return get_class($a);
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeInAnonymousClass' => [
+                'input' => '<?php
+                    namespace App\Mail;
+
+                    function create(): object {
+                        return new class {
+                            public function getName() {
+                                return get_class($this);
+                            }
+                        };
+                    }',
+                'output' => '<?php
+                    namespace App\Mail;
+
+                    function create(): object {
+                        return new class {
+                            /**
+                             * @return class-string<static>
+                             */
+                            public function getName(): string {
+                                return get_class($this);
+                            }
+                        };
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingGetClassReturnTypeForAClassAnAliasHides' => [
+                'input' => '<?php
+                    namespace Vendor {
+                        class User {}
+                    }
+
+                    namespace App {
+                        use Vendor\User;
+
+                        /** @psalm-type User = array{id: int} */
+                        class UserMapper {
+                            public function className(User $user) {
+                                return get_class($user);
+                            }
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Vendor {
+                        class User {}
+                    }
+
+                    namespace App {
+                        use Vendor\User;
+
+                        /** @psalm-type User = array{id: int} */
+                        class UserMapper {
+                            /**
+                             * @return class-string<\Vendor\User>
+                             */
+                            public function className(User $user): string {
+                                return get_class($user);
+                            }
+                        }
+                    }',
+                'php_version' => '8.2',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
             'fixInvalidReturnTypePreserveNotes' => [
                 'input' => '<?php
                     namespace Foo;

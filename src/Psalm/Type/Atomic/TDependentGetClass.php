@@ -7,6 +7,8 @@ namespace Psalm\Type\Atomic;
 use Override;
 use Psalm\Type\Union;
 
+use function implode;
+
 /**
  * Represents a string whose value is a fully-qualified class found by get_class($var)
  *
@@ -38,6 +40,34 @@ final class TDependentGetClass extends TString implements DependentType
         return 'get-class-of<' . $this->typeof
             . (!$this->as_type->isMixed() && !$this->as_type->hasObject() ? ', ' . $this->as_type->getId() : '')
             . '>';
+    }
+
+    /**
+     * @param array<lowercase-string, string> $aliased_classes
+     */
+    #[Override]
+    public function toNamespacedString(
+        ?string $namespace,
+        array $aliased_classes,
+        ?string $this_class,
+        bool $use_phpdoc_format,
+    ): string {
+        $class_names = [];
+
+        foreach ($this->as_type->getAtomicTypes() as $type) {
+            if ($type::class !== TNamedObject::class || $type->getIntersectionTypes()) {
+                return parent::toNamespacedString($namespace, $aliased_classes, $this_class, $use_phpdoc_format);
+            }
+
+            if ($type->value === 'static' || ($type->is_static && $type->value === $this_class)) {
+                $class_names[] = 'static';
+            } else {
+                // the full name, which no import or type alias of the file can change
+                $class_names[] = '\\' . $type->value . ($type->is_static && !$use_phpdoc_format ? '&static' : '');
+            }
+        }
+
+        return 'class-string<' . implode('|', $class_names) . '>';
     }
 
     #[Override]
