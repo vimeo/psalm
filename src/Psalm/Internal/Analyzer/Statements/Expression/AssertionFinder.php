@@ -6347,7 +6347,7 @@ final class AssertionFinder
     /**
      * That a variable is found among the keys of a global constant, or of an array written in the condition: it is one
      * of them, or a value that PHP casts to one of them. Code that Psalm doesn't follow may write any other array. The
-     * offset of a class constant has an id, so that Reconciler::narrowKeysOfConstants() does it
+     * taints of a key of a class constant are removed by Reconciler::narrowKeysOfConstants()
      */
     private static function getKeyOfWrittenArrayAssertion(
         PhpParser\Node\Expr\ArrayDimFetch $dim_fetch,
@@ -6367,6 +6367,7 @@ final class AssertionFinder
         if (!$dim_fetch->dim instanceof PhpParser\Node\Expr\Variable
             || (!$root instanceof PhpParser\Node\Expr\ConstFetch && !self::hasWrittenKeys($dim_fetch->var))
             || $root_type === null
+            || $root_type->from_docblock
             || $root_type->isFromTypeVariable()
         ) {
             return null;
@@ -6410,7 +6411,8 @@ final class AssertionFinder
 
     /**
      * Whether the values of a type only find the keys they are identical to, once '1' is added to 1 and null to ''.
-     * A bool, a float or a resource finds an int key, and a class-string can be a name that no known class has
+     * A bool, a float or a resource finds an int key, and the type of the key may already be that int. A class-string
+     * can be a name that no known class has, and a template would be lost
      *
      * @param non-empty-list<Atomic> $known_keys
      * @psalm-pure
@@ -6420,18 +6422,14 @@ final class AssertionFinder
         $has_int_key = array_any($known_keys, static fn(Atomic $known_key): bool => $known_key instanceof TInt);
 
         return !self::canBeClassString($type)
-            && array_all(
+            && !$type->hasTemplate()
+            && (!$has_int_key || array_all(
                 $type->getAtomicTypes(),
-                static fn(Atomic $atomic_type): bool => !$has_int_key
-                    || $atomic_type instanceof TInt
-                    || $atomic_type instanceof TString
-                    || $atomic_type instanceof TArrayKey
+                static fn(Atomic $atomic_type): bool => $atomic_type instanceof TString
                     || $atomic_type instanceof TNull
                     || $atomic_type instanceof TArray
-                    || $atomic_type instanceof TKeyedArray
-                    || ($atomic_type instanceof TTemplateParam
-                        && self::findsOnlyKeysOfItsType($atomic_type->as, $known_keys)),
-            );
+                    || $atomic_type instanceof TKeyedArray,
+            ));
     }
 
     /**

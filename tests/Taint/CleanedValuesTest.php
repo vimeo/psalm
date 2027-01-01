@@ -292,11 +292,15 @@ final class CleanedValuesTest extends TestCase
         yield 'isset() on the keys of a global constant that Psalm does not know' => ['<?php
             define("FROM_INPUT", [(string) $_GET["k"] => 1]);
             define("SPREAD", ["a" => 1, ...$_GET]);
+            /** @var array{a: int} $decoded */
+            $decoded = json_decode((string) $_GET["json"], true);
+            define("DECODED", $decoded);
             if (rand(0, 1)) { define("TWICE", ["a" => 1]); } else { define("TWICE", [(string) $_GET["k"] => 1]); }
             $a = (string) $_GET["a"];
             if (isset(TWICE[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             if (isset(FROM_INPUT[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             if (isset(SPREAD[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset(DECODED[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
         '];
 
         yield 'isset() on the keys of an array written in the condition' => ['<?php

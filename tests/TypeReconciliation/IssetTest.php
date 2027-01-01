@@ -2897,19 +2897,47 @@ final class IssetTest extends TestCase
                         }
                     }
 
-                    function ints(int $x, int $y): void {
-                        if (isset(INTS[$x])) {
-                            /** @psalm-check-type-exact $x = 1|5 */;
+                    function intsMayComeFromAnotherType(int|string $x, float $y, bool $z): void {
+                        if (isset(BOTH[$x])) {
+                            /** @psalm-check-type-exact $x = int|string */;
                         }
-                        if (isset(LETTERS[$y])) {
-                            /** @psalm-check-type-exact $y = int<0, 2> */;
+                        if (isset(INTS[$y])) {
+                            /** @psalm-check-type-exact $y = float */;
+                        }
+                        if (isset(INTS[$z])) {
+                            /** @psalm-check-type-exact $z = bool */;
                         }
                     }
 
-                    function intsAndStrings(int|string $x): void {
-                        if (isset(BOTH[$x])) {
-                            /** @psalm-check-type-exact $x = 1|"1"|"x" */;
+                    /** @param resource $x */
+                    function resourceFindsAnInt($x): void {
+                        if (isset(INTS[$x])) {
+                            /** @psalm-check-type-exact $x = resource */;
                         }
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param T $x
+                     * @return T
+                     */
+                    function keepsTheTemplate(string $x): string {
+                        if (!isset(MAP[$x])) {
+                            throw new Exception("unknown");
+                        }
+                        return $x;
+                    }
+
+                    /**
+                     * @template T of array-key
+                     * @param T $x
+                     * @return T
+                     */
+                    function keepsTheTemplateOfAKey(int|string $x): int|string {
+                        if (!isset(MAP[$x])) {
+                            throw new Exception("unknown");
+                        }
+                        return $x;
                     }
 
                     function nullFindsTheEmptyKey(?string $x, ?string $y): void {
