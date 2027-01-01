@@ -3595,6 +3595,30 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * Forgets the items of an object that a call of its offsetSet() or offsetUnset() with the key of `$object[$key]`
+     * may write, as `$object[$key] = ...` does; a null key appends
+     */
+    public static function forgetItemsWrittenByOffsetCall(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $object_var_id,
+        PhpParser\Node\Expr\ArrayDimFetch $item,
+        Union $key_type,
+    ): void {
+        self::removeAliasedOffsets(
+            $statements_analyzer->codebase,
+            $context,
+            $object_var_id,
+            [
+                $key_type->isNull() ? null : [
+                    self::getArrayAssignmentOffsetType($statements_analyzer, $item, $key_type)[1],
+                    self::getStringOffsetsOfKeyType(self::getArrayKeysOfOffsetType($key_type)),
+                ],
+            ],
+        );
+    }
+
+    /**
      * The property holding the written array may be one of an object another variable holds (`$other->p['k'] = 1`
      * where `$other` may be `$this`): its items on the way to the written one hold what they held or what they hold
      * after the write, and the others the write may overwrite aren't known any more

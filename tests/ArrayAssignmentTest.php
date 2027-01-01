@@ -5304,6 +5304,131 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => ['ImmutableDependency'],
                 'php_version' => '8.0',
             ],
+            'explicitOffsetReadOfAnotherItemKeepsWhatWasKnownOfTheItems' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, int|string> $d */
+                    function viaOffsetGet(ArrayAccess $d): void {
+                        if (is_string($d["a"])) {
+                            echo $d->offsetGet("b");
+                            echo strlen($d["a"]);
+                        }
+                    }
+
+                    /** @param ArrayAccess<string, int|string> $d */
+                    function viaOffsetExists(ArrayAccess $d): void {
+                        if (is_string($d["a"])) {
+                            echo $d->offsetExists("b") ? 1 : 0;
+                            echo strlen($d["a"]);
+                        }
+                    }
+
+                    /** @param ArrayObject<string, int|string> $d */
+                    function viaOffsetGetOfTheObject(ArrayObject $d): void {
+                        if (is_string($d["a"])) {
+                            echo $d->offsetGet("b");
+                            echo strlen($d["a"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ImmutableDependency'],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteOfAnotherLiteralItemKeepsWhatWasKnownOfTheOthers' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, int|string> $d */
+                    function viaOffsetSet(ArrayAccess $d): void {
+                        if (is_string($d["a"])) {
+                            $d->offsetSet("b", 1);
+                            echo strlen($d["a"]);
+                        }
+                    }
+
+                    /** @param ArrayObject<string, int|string> $d */
+                    function viaOffsetUnset(ArrayObject $d): void {
+                        if (is_string($d["a"])) {
+                            $d->offsetUnset("b");
+                            echo strlen($d["a"]);
+                        }
+                    }
+
+                    /** @param ArrayObject<string, int|string> $d */
+                    function viaOffsetSetOfTheObject(ArrayObject $d): void {
+                        if (is_string($d["a"])) {
+                            $d->offsetSet("b", 1);
+                            echo strlen($d["a"]);
+                        }
+                    }
+
+                    /** @param ArrayObject<string, int|string> $d */
+                    function aComputedKeyForgetsTheItems(ArrayObject $d, string $k): void {
+                        if (is_string($d["a"])) {
+                            $d->offsetSet($k, 1);
+                            if (is_int($d["a"])) {
+                                echo "overwritten";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ImmutableDependency'],
+                'php_version' => '8.0',
+            ],
+            'callInTheConditionForgetsTheItemsForTheRestOfTheCondition' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, ?string> */
+                    final class Bag implements ArrayAccess {
+                        /** @var array<string, ?string> */
+                        private array $items = [];
+
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($this->items[$offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): ?string {
+                            return $this->items[$offset] ?? null;
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            if (is_string($offset)) {
+                                $this->items[$offset] = $value;
+                            }
+                        }
+
+                        public function offsetUnset(mixed $offset): void {
+                            unset($this->items[$offset]);
+                        }
+
+                        public function clear(): bool {
+                            $this->items = [];
+
+                            return true;
+                        }
+                    }
+
+                    function f(Bag $d): void {
+                        if ($d["a"] !== null && $d->clear() && $d["a"] === null) {
+                            echo "cleared";
+                        }
+                    }
+
+                    function inABranchOfATernary(Bag $d): void {
+                        if (($d["a"] !== null ? $d->clear() : false) && $d["a"] === null) {
+                            echo "cleared";
+                        }
+                    }
+
+                    function afterAnOr(Bag $d): void {
+                        if ($d["a"] === null || !$d->clear()) {
+                            return;
+                        }
+
+                        if ($d["a"] === null) {
+                            echo "cleared";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'unknownKeyAssignmentReadsTheQuotesAndBracketsOfLiteralKeys' => [
                 'code' => '<?php
                     /** @var array<string, array<string, int|string>> $d */
@@ -14254,6 +14379,21 @@ final class ArrayAssignmentTest extends TestCase
                 'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:12'
                     . ' - Possibly undefined array key $hooks[$def[\'a\']][\'path\'] on array',
                 'error_levels' => ['PossiblyNullArrayOffset'],
+            ],
+            'offsetWriteOfAComputedKeyForgetsWhatWasKnownOfTheItems' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param ArrayAccess<string, int|string> $d */
+                    function f(ArrayAccess $d, string $k): void {
+                        if (is_string($d["a"])) {
+                            $d->offsetSet($k, 1);
+                            echo strlen($d["a"]);
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:21',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'assignmentUnderAKeyTakenFromTheSameArrayMayChangeThatKey' => [
                 'code' => <<<'PHP'

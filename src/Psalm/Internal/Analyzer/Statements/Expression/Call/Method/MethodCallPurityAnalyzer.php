@@ -12,6 +12,7 @@ use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
+use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer as AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
@@ -36,6 +37,7 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\UnusedMethodCall;
 use Psalm\IssueBuffer;
+use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Storage\Capabilities;
@@ -681,14 +683,14 @@ final class MethodCallPurityAnalyzer
             $context->removeMutableObjectVars(false, $method_capabilities);
 
             if (Capabilities::mayWriteProperties($method_capabilities)) {
-                self::forgetItemsOfReceiver($context, self::getItemsReceiverId($stmt, $lhs_var_id));
+                self::forgetItemsOfReceiver($statements_analyzer, $context, $lhs_var_id, $stmt);
             }
         }
 
         if ($config->remember_property_assignments_after_call
             || !Capabilities::mayWriteProperties($method_capabilities)
         ) {
-            self::forgetMemoizedCalls(
+            if (self::forgetMemoizedCalls(
                 $codebase,
                 $context,
                 $lhs_var_id,
@@ -696,8 +698,9 @@ final class MethodCallPurityAnalyzer
                 $class_storage,
                 $this_property_mutations,
                 $callee_capabilities,
-                items_receiver_id: self::getItemsReceiverId($stmt, $lhs_var_id),
-            );
+            )) {
+                self::forgetItemsOfReceiver($statements_analyzer, $context, $lhs_var_id, $stmt);
+            }
 
             // a builtin given `$this` changes what the methods return, not the properties user code declares
             unset($this_property_mutations[ParamPropertyMutationResolver::UNKNOWN_PROPERTY]);
@@ -758,7 +761,7 @@ final class MethodCallPurityAnalyzer
             $method_storage,
         ) ?? self::getBuiltinPropertyMutations($method_storage, $ancestor_storage, $method_storage->capabilities);
 
-        self::forgetMemoizedCalls(
+        if (self::forgetMemoizedCalls(
             $codebase,
             $context,
             '$this',
@@ -767,8 +770,9 @@ final class MethodCallPurityAnalyzer
             $this_property_mutations,
             $method_storage->capabilities,
             false,
-            '$this',
-        );
+        )) {
+            self::forgetItemsOfReceiver($statements_analyzer, $context, '$this', null);
+        }
 
         // the initialization pass follows the writes to the properties of `$this` itself
         if ($context->collect_initializations) {
@@ -925,7 +929,7 @@ final class MethodCallPurityAnalyzer
             Capabilities::allowsAnyOf(Capabilities::MUTATION_FREE, $method_capabilities),
         );
 
-        self::forgetMemoizedCalls(
+        if (self::forgetMemoizedCalls(
             $codebase,
             $context,
             $lhs_var_id,
@@ -934,8 +938,9 @@ final class MethodCallPurityAnalyzer
             ParamPropertyMutationResolver::getThisPropertyMutations($statements_analyzer, $method_storage)
                 ?? self::getBuiltinPropertyMutations($method_storage, $class_storage, $callee_capabilities),
             $callee_capabilities,
-            items_receiver_id: self::getItemsReceiverId($stmt, $lhs_var_id),
-        );
+        )) {
+            self::forgetItemsOfReceiver($statements_analyzer, $context, $lhs_var_id, $stmt);
+        }
     }
 
     /**
@@ -1063,7 +1068,8 @@ final class MethodCallPurityAnalyzer
     }
 
     /**
-     * Forgets what the methods of an object returned before a call that may have changed it
+     * Forgets what the methods of an object returned before a call that may have changed it, and tells whether the
+     * call may have changed the object
      *
      * @param array<string, bool>|null $this_property_mutations
      * @param CapabilitySet $callee_capabilities
@@ -1078,8 +1084,7 @@ final class MethodCallPurityAnalyzer
         ?array $this_property_mutations,
         int $callee_capabilities,
         bool $runs_override = true,
-        ?string $items_receiver_id = null,
-    ): void {
+    ): bool {
         // an override may do anything
         $writes_only_this_properties = $method_storage->writes_only_this_properties
             && !($runs_override && $method_storage->overridden_downstream);
@@ -1099,9 +1104,8 @@ final class MethodCallPurityAnalyzer
                     )
                     : [],
             );
-            self::forgetItemsOfReceiver($context, $items_receiver_id);
 
-            return;
+            return true;
         }
 
         if ((Capabilities::mayWriteProperties($callee_capabilities)
@@ -1114,36 +1118,61 @@ final class MethodCallPurityAnalyzer
             // of an iterator): what its receiver's methods returned before may have changed, even
             // when the receiver is fresh and the caller is not charged
             $context->removeMutableObjectVars(true);
-            self::forgetItemsOfReceiver($context, $items_receiver_id);
-        }
-    }
 
-    /**
-     * The receiver whose items a call may change, null for the calls Psalm makes for `$a[...]`: the analysis of the
-     * offset access itself tells what happens to the items
-     *
-     * @psalm-pure
-     */
-    private static function getItemsReceiverId(PhpParser\Node\Expr\MethodCall $stmt, ?string $lhs_var_id): ?string
-    {
-        return $stmt->getAttribute(ArrayFetchAnalyzer::OFFSET_CALL_ATTRIBUTE) === true ? null : $lhs_var_id;
+            return true;
+        }
+
+        return false;
     }
 
     /**
      * Forgets what the items of the receiver held: they are what its offsetGet() returns, which a call that may write
-     * its properties may change, as a write with `[]` does
+     * its properties may change, as a write with `[]` does. offsetGet() and offsetExists() read them, as `$a[...]` and
+     * isset() do, and offsetSet() and offsetUnset() write the items their key may be.
      */
-    private static function forgetItemsOfReceiver(Context $context, ?string $lhs_var_id): void
-    {
-        if ($lhs_var_id === null) {
+    private static function forgetItemsOfReceiver(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        ?string $lhs_var_id,
+        ?PhpParser\Node\Expr\MethodCall $stmt,
+    ): void {
+        // the calls Psalm makes for `$a[...]`: the analysis of the offset access itself tells what happens to the items
+        if ($lhs_var_id === null || $stmt?->getAttribute(ArrayFetchAnalyzer::OFFSET_CALL_ATTRIBUTE) === true) {
             return;
         }
 
-        foreach ($context->vars_in_scope as $var_id => $type) {
-            if ($type->has_mutations && str_starts_with($var_id, $lhs_var_id . '[')) {
-                $context->remove($var_id, false);
-                $context->removeVarFromConflictingClauses($var_id);
-                $context->vars_possibly_in_scope[$var_id] = true;
+        $method_name = $stmt?->name instanceof PhpParser\Node\Identifier ? $stmt->name->toLowerString() : null;
+
+        if ($method_name === 'offsetget' || $method_name === 'offsetexists') {
+            return;
+        }
+
+        $key_arg = $stmt !== null && !$stmt->isFirstClassCallable() ? $stmt->getArgs()[0] ?? null : null;
+        $key_type = $key_arg !== null
+            && !$key_arg->unpack
+            && ($key_arg->name === null || $key_arg->name->name === 'offset')
+                ? $statements_analyzer->node_data->getType($key_arg->value)
+                : null;
+
+        if ($stmt !== null
+            && $key_arg !== null
+            && $key_type !== null
+            && ($method_name === 'offsetset' || $method_name === 'offsetunset')
+        ) {
+            ArrayAssignmentAnalyzer::forgetItemsWrittenByOffsetCall(
+                $statements_analyzer,
+                $context,
+                $lhs_var_id,
+                new VirtualArrayDimFetch($stmt->var, $key_arg->value, $key_arg->value->getAttributes()),
+                $key_type,
+            );
+        } else {
+            foreach ($context->vars_in_scope as $var_id => $type) {
+                if ($type->has_mutations && str_starts_with($var_id, $lhs_var_id . '[')) {
+                    $context->remove($var_id, false);
+                    $context->removeVarFromConflictingClauses($var_id);
+                    $context->vars_possibly_in_scope[$var_id] = true;
+                }
             }
         }
     }

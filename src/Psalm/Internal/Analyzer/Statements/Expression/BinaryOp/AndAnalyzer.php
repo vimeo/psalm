@@ -515,9 +515,9 @@ final class AndAnalyzer
     }
 
     /**
-     * Records the properties whose narrowed type the calls of a right operand or of a branch of a ternary, analysed in
-     * $context, made Psalm forget: what the left operand or the condition tested of them is about their old value (see
-     * FormulaGenerator::combineAndedClauses())
+     * Records the properties and items whose narrowed type the calls of a right operand or of a branch of a ternary,
+     * analysed in $context, made Psalm forget: what the left operand or the condition tested of them is about their
+     * old value (see FormulaGenerator::combineAndedClauses())
      *
      * @param array<string, Union> $pre_vars_in_scope
      * @param array<string, int> $pre_remove_vars
@@ -536,7 +536,7 @@ final class AndAnalyzer
             // a property still holding the object a call only changed keeps its type
             if (isset($pre_vars_in_scope[$var_id])
                 && ($context->vars_in_scope[$var_id] ?? null) !== $pre_vars_in_scope[$var_id]
-                && (str_contains($var_id, '->') || str_contains($var_id, '::'))
+                && (str_contains($var_id, '->') || str_contains($var_id, '::') || str_contains($var_id, '['))
             ) {
                 $forgotten[$var_id] = true;
             }
