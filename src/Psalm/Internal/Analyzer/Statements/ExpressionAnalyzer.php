@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\CallableStringResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\NamedFunctionCallHandler;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\PartialApplicationAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
@@ -77,6 +78,7 @@ use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualNode;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeExpressionAnalysisEvent;
+use Psalm\Storage\Assertion;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -86,10 +88,12 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_all;
 use function array_filter;
+use function array_map;
 use function count;
 use function in_array;
 use function is_string;
@@ -241,10 +245,15 @@ final class ExpressionAnalyzer
         if (!$context->inside_conditional
             && (AssertionFinder::isComparison($stmt)
                 || $stmt instanceof PhpParser\Node\Expr\Instanceof_
-                || $stmt instanceof PhpParser\Node\Expr\FuncCall)
+                || $stmt instanceof PhpParser\Node\Expr\FuncCall
+                || (($stmt instanceof PhpParser\Node\Expr\MethodCall
+                        || $stmt instanceof PhpParser\Node\Expr\NullsafeMethodCall
+                        || $stmt instanceof PhpParser\Node\Expr\StaticCall)
+                    && ($statements_analyzer->node_data->getIfTrueAssertions($stmt) !== null
+                        || $statements_analyzer->node_data->getIfFalseAssertions($stmt) !== null)))
             && $statements_analyzer->node_data->getAssertions($stmt) === null
         ) {
-            AssertionFinder::scrapeAssertions(
+            $anded_assertions = AssertionFinder::scrapeAssertions(
                 $stmt,
                 $context->self,
                 $statements_analyzer,
@@ -253,6 +262,8 @@ final class ExpressionAnalyzer
                 true,
                 false,
             );
+
+            self::reconcileCheckOutsideConditional($statements_analyzer, $stmt, $context, $anded_assertions);
         }
 
         if ($event_dispatcher->after_expression_checks !== []
@@ -264,6 +275,49 @@ final class ExpressionAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Reports an `instanceof` or a call with assertions (`in_array()`, `$o->isFoo()`) that always or never holds where
+     * it is not a condition (`return $a instanceof A;`), as in an `if`. A comparison is reported where its assertions
+     * are found, and the `is_*()` calls NamedFunctionCallHandler reconciles where they are analysed.
+     *
+     * @param list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>> $anded_assertions
+     */
+    private static function reconcileCheckOutsideConditional(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $stmt,
+        Context $context,
+        array $anded_assertions,
+    ): void {
+        if ($anded_assertions === []
+            || $context->inside_negation
+            || $context->inside_assert
+            || !($stmt instanceof PhpParser\Node\Expr\Instanceof_ || $stmt instanceof PhpParser\Node\Expr\CallLike)
+            || $stmt->getAttribute(NamedFunctionCallHandler::RECONCILED_HERE) === true
+            // what a call that gives a value, such as `strlen($s)`, asserts holds only when it is a condition
+            || ($stmt instanceof PhpParser\Node\Expr\CallLike
+                && !($statements_analyzer->node_data->getType($stmt)?->isBool() ?? false))
+        ) {
+            return;
+        }
+
+        foreach ($anded_assertions as $assertions) {
+            $changed_var_ids = [];
+
+            Reconciler::reconcileKeyedTypes(
+                $assertions,
+                $assertions,
+                $context->vars_in_scope,
+                $context->references_in_scope,
+                $changed_var_ids,
+                array_map(static fn(array $_): bool => true, $assertions),
+                $statements_analyzer,
+                [],
+                $context->inside_loop,
+                new CodeLocation($statements_analyzer, $stmt),
+            );
+        }
     }
 
     /**

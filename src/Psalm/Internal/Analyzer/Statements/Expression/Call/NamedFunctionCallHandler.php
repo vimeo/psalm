@@ -93,6 +93,11 @@ use const PREG_SPLIT_NO_EMPTY;
  */
 final class NamedFunctionCallHandler
 {
+    /**
+     * On the call of an `is_*()` or `is_a()` function, set once it is reconciled or reported here
+     */
+    public const RECONCILED_HERE = 'psalmIsCallReconciledHere';
+
     /** the stream filters whose parameters can't be an object */
     private const ARRAY_PARAMETER_FILTERS = ['zlib.deflate', 'zlib.inflate', 'bzip2.compress', 'bzip2.decompress'];
 
@@ -416,6 +421,7 @@ final class NamedFunctionCallHandler
             && !$context->inside_negation
             && !$context->inside_assert
         ) {
+            $stmt->setAttribute(self::RECONCILED_HERE, true);
             $stmt_assertions = $statements_analyzer->node_data->getAssertions($stmt);
 
             $anded_assertions = $stmt_assertions ?? AssertionFinder::processFunctionCall(
@@ -543,6 +549,7 @@ final class NamedFunctionCallHandler
                     : Type::getFalse();
 
                 if ($third_arg_type?->isFalse()) {
+                    $stmt->setAttribute(self::RECONCILED_HERE, true);
                     $message = 'Call to is_a always return false when first argument is string '
                         . 'unless third argument is true';
 

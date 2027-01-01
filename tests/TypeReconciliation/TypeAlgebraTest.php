@@ -9288,7 +9288,7 @@ final class TypeAlgebraTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'NoValue',
-                'error_levels' => ['DocblockTypeContradiction'],
+                'error_levels' => ['DocblockTypeContradiction', 'RedundantCondition'],
                 'php_version' => '8.0',
             ],
             'identityWithTrueOfTrueVarReportsTheIdentity' => [
