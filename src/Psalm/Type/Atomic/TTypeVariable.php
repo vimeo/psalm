@@ -144,7 +144,7 @@ final class TTypeVariable extends Atomic
             )
             : $this->bounds->lower_bounds;
 
-        if ($lower_bounds) {
+        if ($lower_bounds !== []) {
             return self::widenMixedToConstraint(
                 TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
                     $lower_bounds,
@@ -185,9 +185,9 @@ final class TTypeVariable extends Atomic
     }
 
     /**
-     * Whether the construction site inferred `never` for this variable: it was
-     * minted for an empty construction (e.g. `new Collection([])`), so until
-     * something binds it from below it stands for no value at all.
+     * Whether this variable stands for no value at all: it was minted for an
+     * empty construction (e.g. `new Collection([])`), and nothing has bound it
+     * from below since.
      */
     public function isNeverBound(): bool
     {
@@ -213,7 +213,7 @@ final class TTypeVariable extends Atomic
         $checking[$this->name] = true;
 
         try {
-            foreach (array_slice($this->bounds->lower_bounds, 0, $this->bounds->initial_lower_bound_count) as $bound) {
+            foreach ($this->bounds->lower_bounds as $bound) {
                 foreach ($bound->type->getAtomicTypes() as $atomic_type) {
                     if (!$atomic_type instanceof TNever
                         && !($atomic_type instanceof TTypeVariable && $atomic_type->isNeverBound())
@@ -227,29 +227,6 @@ final class TTypeVariable extends Atomic
         }
 
         return true;
-    }
-
-    /**
-     * @param array<lowercase-string, string> $aliased_classes
-     * @psalm-pure
-     */
-    #[Override]
-    public function toPhpString(
-        ?string $namespace,
-        array $aliased_classes,
-        ?string $this_class,
-        int $analysis_php_version_id,
-    ): ?string {
-        return null;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
-    {
-        return false;
     }
 
     /**

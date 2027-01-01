@@ -40,7 +40,41 @@ final class TemplateBound
          */
         public ?CodeLocation $pos = null,
     ) {
+        // an object that holds a number typed `mixed` may be given any other value
+        $this->type = $type->forgetMixedNumber();
     }
+
+    /**
+     * Whether the bound is a value an argument gave, which leaves the template open to any wider type: an invariant
+     * argument (`Box<T>`) pins it, and one that didn't bind it says nothing about it
+     *
+     * @psalm-mutation-free
+     */
+    public function isFromValue(): bool
+    {
+        return $this->arg_offset !== null
+            && $this->equality_bound_classlike === null
+            && !$this->from_constraint_fallback;
+    }
+
+    /**
+     * Records where the bound was put on a type variable, for the issues raised against it
+     *
+     * @param array<string> $suppressed_issues
+     * @psalm-external-mutation-free
+     */
+    public function recordAt(?CodeLocation $pos, array $suppressed_issues, int $recorded_order): void
+    {
+        $this->pos = $pos;
+        $this->suppressed_issues = $suppressed_issues;
+        $this->recorded_order = $recorded_order;
+    }
+
+    /**
+     * True for a lower bound that another alternative of the same union binds deeper (the `list{1}` a bare `T` takes
+     * beside the `1` of `iterable<T>`): it only counts if the deeper one says nothing
+     */
+    public bool $has_deeper_alternative = false;
 
     /**
      * True for a lower bound that only mirrors an invariant argument's upper
@@ -48,6 +82,27 @@ final class TemplateBound
      * value the variable holds, so reconciliation ignores it as content.
      */
     public bool $from_invariant_argument_mirror = false;
+
+    /**
+     * True for an upper bound on a type that is only a part of a union
+     * (`T|null` given as a `Dog|null`): the bound leaves open which of the
+     * parts hold what, so it never says exactly what the type is.
+     */
+    public bool $from_union_part = false;
+
+    /**
+     * True for an upper bound imposed by an invariant type argument: the
+     * variable is required to be that type (`Box<`_0>` passed to
+     * `Box<string>`), not just to fit it.
+     */
+    public bool $from_invariant_argument = false;
+
+    /**
+     * True for an upper bound the construction or the call imposed on the type
+     * variable of its object: the parameter of a callback, a class-string, the
+     * constraint of the template of the called function.
+     */
+    public bool $from_constructor_argument = false;
 
     /**
      * True for an upper bound imposed by an argument position. Failures against
@@ -60,6 +115,11 @@ final class TemplateBound
      * (`$storage[$o] = $v` passes `$v` to offsetSet()).
      */
     public bool $from_argument_value = false;
+
+    /**
+     * Whether the type holds a type variable, once it is known
+     */
+    public ?bool $has_type_variable = null;
 
     /**
      * The id of the property (`Box::$value`) whose assignment recorded this
@@ -83,11 +143,24 @@ final class TemplateBound
     public bool $from_constraint_fallback = false;
 
     /**
+     * The default as declared, for the constraint fallback that is the default of a template the call did not infer.
+     * Unlike another fallback, the template may take this type: a default contains the template's lower bound. One
+     * naming other templates (`@template U = T`) is resolved again once the call joins their lower bounds.
+     */
+    public ?Union $default = null;
+
+    /**
      * True for a constraint fallback for an argument that only matched parts of the parameter type not naming the
      * template (`null` for `(callable(): T)|null`): it says nothing about the template, unlike a bare `callable` or
-     * generic object, which infers the constraint. A template with a default and only such lower bounds takes it.
+     * generic object, which infers the constraint. A template with only such lower bounds is unbound.
      */
     public bool $from_template_free_argument = false;
+
+    /**
+     * True for a lower bound that is what a by-reference argument held before the call, if the other types of the
+     * parameter take it (`null` for `T|null`): it only counts if the other bounds say nothing
+     */
+    public bool $from_replaceable_value = false;
 
     /**
      * True for an upper bound imposed by a declared return type on a returned

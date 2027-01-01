@@ -50,14 +50,14 @@ final class StrvalReturnTypeProvider implements FunctionReturnTypeProviderInterf
         }
 
         $codebase = $statements_source->getCodebase();
-        $atomic_types = $value_type->getAtomicTypes();
+        $atomic_types = CastAnalyzer::resolveOperandType($value_type, $codebase)->getAtomicTypes();
         $strings = [];
 
         while ($atomic_types) {
             $atomic_type = array_pop($atomic_types);
 
             if ($atomic_type instanceof TTemplateParam) {
-                $atomic_types = [...$atomic_types, ...$atomic_type->as->getAtomicTypes()];
+                $atomic_types = [...$atomic_types, ...CastAnalyzer::getTemplateBoundAtomics($atomic_type)];
 
                 continue;
             }

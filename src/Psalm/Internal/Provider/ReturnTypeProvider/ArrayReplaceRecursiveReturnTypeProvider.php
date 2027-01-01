@@ -7,6 +7,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
@@ -32,6 +33,9 @@ use function assert;
  */
 final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTypeProviderInterface
 {
+    /** @var array<string, true> */
+    private static array $replacing = [];
+
     /**
      * How many more arrays of an unpacked argument are tried before giving up on a result they all fit
      */
@@ -136,7 +140,7 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
 
         if ($replaced === null) {
             $result = $value_type;
-        } elseif (self::isNonEmpty($unpacked)) {
+        } elseif (ArrayType::isNonEmpty($unpacked)) {
             $result = self::replaceArrays($replaced, $value_type, $codebase);
         } else {
             $result = $replaced;
@@ -197,7 +201,7 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
             if (isset($properties[$key])) {
                 $replaced_value = $properties[$key];
                 $value_type = self::replaceValue($replaced_value, $defined_value, $codebase);
-            } elseif ($replaced_fallback !== null) {
+            } elseif ($replaced_fallback !== null && MergedArray::canHoldKey($replaced_fallback[0], $key)) {
                 // the replaced array may have the key, with a value of its other keys
                 $replaced_value = $replaced_fallback[1]->setPossiblyUndefined(true);
                 $value_type = Type::combineUnionTypes(
@@ -220,7 +224,9 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
         if ($replacement_fallback !== null) {
             // the replacement may have the keys only the replaced array is known to have, with a value of its others
             foreach ($replaced_properties as $key => $value) {
-                if (!isset($replacement_properties[$key])) {
+                if (!isset($replacement_properties[$key])
+                    && MergedArray::canHoldKey($replacement_fallback[0], $key)
+                ) {
                     $properties[$key] = Type::combineUnionTypes(
                         $value,
                         self::replaceValue($value, $replacement_fallback[1], $codebase),
@@ -248,7 +254,7 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
             // neither array is a shape, so both have generic params (empty arrays are handled above)
             assert($fallback !== null);
 
-            return self::isNonEmpty($replaced) || self::isNonEmpty($replacement)
+            return ArrayType::isNonEmpty($replaced) || ArrayType::isNonEmpty($replacement)
                 ? new TNonEmptyArray($fallback)
                 : new TArray($fallback);
         }
@@ -265,6 +271,7 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
      * The keys an array is known to have, and the key and value types of its others (null if it has no others)
      *
      * @return array{array<array-key, Union>, ?array{Union, Union}}
+     * @psalm-capabilities read-props
      */
     private static function getShape(Atomic $array): array
     {
@@ -287,6 +294,27 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
      * What replacing a value that can be $replaced with one that is $replacement gives: an array of both is merged
      */
     private static function replaceValue(Union $replaced, Union $replacement, Codebase $codebase): Union
+    {
+        if ($replaced->getRecursiveParts() === null && $replacement->getRecursiveParts() === null) {
+            return self::replaceUnfoldedValue($replaced, $replacement, $codebase);
+        }
+
+        $pair = $replaced->getId() . ' ' . $replacement->getId();
+
+        if (isset(self::$replacing[$pair])) {
+            return Type::getMixed();
+        }
+
+        self::$replacing[$pair] = true;
+
+        try {
+            return self::replaceUnfoldedValue($replaced, $replacement, $codebase);
+        } finally {
+            unset(self::$replacing[$pair]);
+        }
+    }
+
+    private static function replaceUnfoldedValue(Union $replaced, Union $replacement, Codebase $codebase): Union
     {
         $replaced_arrays = [];
         // a key the replaced array may not have, or a value that may not be an array, just takes the replacement
@@ -330,8 +358,21 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
      * $value_type, with the arrays it can be as any array of their keys and values (merged the same way): two arrays
      * under the same key are merged into one holding the keys of both
      */
-    private static function getMergedValueType(Union $value_type, Codebase $codebase): Union
-    {
+    private static function getMergedValueType(
+        Union $value_type,
+        Codebase $codebase,
+        array $seen = [],
+        bool $is_generic = true,
+    ): Union {
+        if ($value_type->getRecursiveParts() !== null) {
+            // merging arrays whose keys and values are the same at every depth gives them back
+            if (isset($seen[$value_type->getId()])) {
+                return $is_generic ? $value_type : Type::getMixed();
+            }
+
+            $seen[$value_type->getId()] = true;
+        }
+
         $key_types = [];
         $value_types = [];
         $other_atomics = [];
@@ -340,6 +381,7 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
         foreach ($value_type->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TArray || $atomic instanceof TKeyedArray) {
                 if (!self::isEmptyArray($atomic)) {
+                    $is_generic = $is_generic && $atomic instanceof TArray;
                     [$key_types[], $value_types[]] = self::getGenericParams($atomic);
                     $all_lists = $all_lists && self::isList($atomic);
                 }
@@ -360,7 +402,12 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
             return $value_type;
         }
 
-        $merged_value_type = self::getMergedValueType(Type::combineUnionTypeArray($value_types, $codebase), $codebase);
+        $merged_value_type = self::getMergedValueType(
+            Type::combineUnionTypeArray($value_types, $codebase),
+            $codebase,
+            $seen,
+            $is_generic,
+        );
 
         // lists merged by their indexes are a list
         $other_atomics[] = $all_lists
@@ -383,18 +430,13 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
 
     /**
      * @return array{Union, Union}
+     * @psalm-capabilities read-props
      */
     private static function getGenericParams(Atomic $array): array
     {
-        if ($array instanceof TKeyedArray) {
-            return [$array->getGenericKeyType(), $array->getGenericValueType()];
-        }
+        $inferred = ArrayType::infer($array);
 
-        if ($array instanceof TArray) {
-            return $array->type_params;
-        }
-
-        return [Type::getArrayKey(), Type::getMixed()];
+        return $inferred ? [$inferred->key, $inferred->value] : [Type::getArrayKey(), Type::getMixed()];
     }
 
     /**
@@ -403,13 +445,5 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
     private static function isEmptyArray(Atomic $array): bool
     {
         return $array instanceof TArray && $array->isEmptyArray();
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    private static function isNonEmpty(Atomic $array): bool
-    {
-        return $array instanceof TNonEmptyArray || ($array instanceof TKeyedArray && $array->isNonEmpty());
     }
 }

@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace Psalm\Internal;
 
+use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Internal\Crash\CrashContext;
+use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
+use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Plugin\EventHandler\AddCallTaintsInterface;
 use Psalm\Plugin\EventHandler\AddTaintsInterface;
 use Psalm\Plugin\EventHandler\AfterAnalysisInterface;
@@ -47,9 +51,10 @@ use Psalm\Plugin\EventHandler\RemoveCallTaintsInterface;
 use Psalm\Plugin\EventHandler\RemoveTaintsInterface;
 use Psalm\Plugin\EventHandler\StringInterpreterInterface;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Union;
 use Throwable;
 
-use function count;
+use function file_exists;
 use function is_bool;
 use function is_subclass_of;
 
@@ -70,7 +75,7 @@ final class EventDispatcher
      *
      * Called after function calls to functions defined in the project.
      *
-     * Allows influencing the return type and adding of modifications.
+     * Allows adding of modifications, but not influencing the return type.
      *
      * @var list<class-string<AfterFunctionCallAnalysisInterface>>
      */
@@ -116,7 +121,7 @@ final class EventDispatcher
     public array $after_statement_checks = [];
 
     /**
-     * Static methods to be called after method checks have completed
+     * Static methods to be called to get the type of a literal string
      *
      * @var list<class-string<StringInterpreterInterface>>
      */
@@ -134,7 +139,7 @@ final class EventDispatcher
      *
      * @var list<class-string<AfterClassLikeAnalysisInterface>>
      */
-    public array $after_classlike_checks = [];
+    private array $after_classlike_checks = [];
 
     /**
      * Static methods to be called after classlikes have been scanned
@@ -156,7 +161,7 @@ final class EventDispatcher
     private array $before_add_issue = [];
 
     /**
-     * Static methods to be called after codebase has been populated
+     * Static methods to be called after the analysis has completed
      *
      * @var list<class-string<AfterAnalysisInterface>>
      */
@@ -177,13 +182,13 @@ final class EventDispatcher
     public array $before_file_checks = [];
 
     /**
-     * Static methods to be called to determine the file path a of a class
+     * Static methods to be called to determine the file path of a class
      * not autoloadable using composer, but autoloadable through another autoloader
      * (to avoid actually autoloading and parsing the class).
      *
      * @var list<class-string<ClassFilePathProviderInterface>>
      */
-    public array $file_path_provider_interface = [];
+    private array $file_path_provider_interface = [];
 
     /**
      * Static methods to be called after functionlike checks have completed
@@ -197,28 +202,34 @@ final class EventDispatcher
      *
      * @var list<class-string<AddTaintsInterface>>
      */
-    public array $add_taints_checks = [];
+    private array $add_taints_checks = [];
 
     /**
      * Static methods to be called to see if taints should be removed
      *
      * @var list<class-string<RemoveTaintsInterface>>
      */
-    public array $remove_taints_checks = [];
+    private array $remove_taints_checks = [];
+
+    /**
+     * Whether $add_taints_checks or $remove_taints_checks has the handler of a plugin: those Psalm registers only
+     * change the taints of the calls of their FUNCTION_IDS (see StatementsAnalyzer::getHandlerTaints())
+     */
+    public bool $plugins_change_taints = false;
 
     /**
      * Static methods to be called to see what taints the values going into and coming out of a call take
      *
      * @var list<class-string<AddCallTaintsInterface>>
      */
-    public array $add_call_taints_checks = [];
+    private array $add_call_taints_checks = [];
 
     /**
      * Static methods to be called to see what taints the values going into and coming out of a call lose
      *
      * @var list<class-string<RemoveCallTaintsInterface>>
      */
-    public array $remove_call_taints_checks = [];
+    private array $remove_call_taints_checks = [];
 
     /**
      * @param class-string $class
@@ -296,10 +307,15 @@ final class EventDispatcher
 
         if (is_subclass_of($class, AddTaintsInterface::class)) {
             $this->add_taints_checks[] = $class;
+            $this->plugins_change_taints = true;
         }
 
         if (is_subclass_of($class, RemoveTaintsInterface::class)) {
             $this->remove_taints_checks[] = $class;
+
+            if ($class !== HtmlFunctionTainter::class && $class !== JsonFunctionTainter::class) {
+                $this->plugins_change_taints = true;
+            }
         }
 
         if (is_subclass_of($class, AddCallTaintsInterface::class)) {
@@ -316,11 +332,24 @@ final class EventDispatcher
     }
 
     /**
+     * Whether scanning a file may call a handler
+     *
+     * @psalm-mutation-free
+     */
+    public function hasScanHandlers(): bool
+    {
+        return $this->after_visit_classlikes !== []
+            || $this->string_interpreters !== []
+            || $this->before_add_issue !== []
+            || $this->file_path_provider_interface !== [];
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function hasAfterMethodCallAnalysisHandlers(): bool
     {
-        return count($this->after_method_checks) > 0;
+        return $this->after_method_checks !== [];
     }
 
     public function dispatchAfterMethodCallAnalysis(AfterMethodCallAnalysisEvent $event): void
@@ -386,7 +415,7 @@ final class EventDispatcher
         }
     }
 
-    public function dispatchBeforeExpressionAnalysis(BeforeExpressionAnalysisEvent $event): ?bool
+    public function dispatchBeforeExpressionAnalysis(BeforeExpressionAnalysisEvent $event): ?false
     {
         foreach ($this->before_expression_checks as $handler) {
             try {
@@ -410,7 +439,7 @@ final class EventDispatcher
         return null;
     }
 
-    public function dispatchAfterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+    public function dispatchAfterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?false
     {
         foreach ($this->after_expression_checks as $handler) {
             try {
@@ -434,7 +463,7 @@ final class EventDispatcher
         return null;
     }
 
-    public function dispatchBeforeStatementAnalysis(BeforeStatementAnalysisEvent $event): ?bool
+    public function dispatchBeforeStatementAnalysis(BeforeStatementAnalysisEvent $event): ?false
     {
         foreach ($this->before_statement_checks as $handler) {
             try {
@@ -457,7 +486,7 @@ final class EventDispatcher
         return null;
     }
 
-    public function dispatchAfterStatementAnalysis(AfterStatementAnalysisEvent $event): ?bool
+    public function dispatchAfterStatementAnalysis(AfterStatementAnalysisEvent $event): ?false
     {
         foreach ($this->after_statement_checks as $handler) {
             try {
@@ -521,7 +550,7 @@ final class EventDispatcher
         }
     }
 
-    public function dispatchAfterClassLikeAnalysis(AfterClassLikeAnalysisEvent $event): ?bool
+    public function dispatchAfterClassLikeAnalysis(AfterClassLikeAnalysisEvent $event): void
     {
         foreach ($this->after_classlike_checks as $handler) {
             try {
@@ -534,15 +563,13 @@ final class EventDispatcher
                     )
                     : $handler::afterStatementAnalysis($event)) === false
                 ) {
-                    return false;
+                    return;
                 }
             } catch (Throwable $e) {
                 CrashContext::recordHook($e, AfterClassLikeAnalysisInterface::class, $handler);
                 throw $e;
             }
         }
-
-        return null;
     }
 
     public function dispatchAfterClassLikeVisit(AfterClassLikeVisitEvent $event): void
@@ -580,6 +607,12 @@ final class EventDispatcher
                 throw $e;
             }
         }
+    }
+
+    /** @psalm-mutation-free */
+    public function hasBeforeAddIssueHandlers(): bool
+    {
+        return $this->before_add_issue !== [];
     }
 
     public function dispatchBeforeAddIssue(BeforeAddIssueEvent $event): ?bool
@@ -648,7 +681,31 @@ final class EventDispatcher
         }
     }
 
-    public function dispatchAfterFunctionLikeAnalysis(AfterFunctionLikeAnalysisEvent $event): ?bool
+    /**
+     * The first existing file a handler gives for a class
+     */
+    public function dispatchClassFilePath(string $class): ?string
+    {
+        foreach ($this->file_path_provider_interface as $handler) {
+            try {
+                /** @psalm-suppress ArgumentTypeCoercion */
+                $file_path = Perf\Collector::$enabled
+                    ? Perf\Collector::timed([$handler, 'getClassFilePath'], $class, $handler, 'ClassFilePathProvider')
+                    : $handler::getClassFilePath($class);
+            } catch (Throwable $e) {
+                CrashContext::recordHook($e, ClassFilePathProviderInterface::class, $handler);
+                throw $e;
+            }
+
+            if ($file_path !== null && file_exists($file_path)) {
+                return $file_path;
+            }
+        }
+
+        return null;
+    }
+
+    public function dispatchAfterFunctionLikeAnalysis(AfterFunctionLikeAnalysisEvent $event): ?false
     {
         foreach ($this->after_functionlike_checks as $handler) {
             try {
@@ -709,8 +766,33 @@ final class EventDispatcher
     }
 
     /**
+     * @psalm-mutation-free
+     */
+    public function hasCallTaintsHandlers(): bool
+    {
+        return $this->add_call_taints_checks !== [] || $this->remove_call_taints_checks !== [];
+    }
+
+    /**
      * The taints the handlers add to and remove from a value going into or coming out of a call
      *
+     * @return array{int, int} added, removed
+     */
+    public function getCallTaints(
+        Codebase $codebase,
+        string $function_id,
+        ?int $argument_offset,
+        ?Union $argument_type,
+        CodeLocation $location,
+    ): array {
+        return $this->hasCallTaintsHandlers()
+            ? $this->dispatchAddRemoveCallTaints(
+                new AddRemoveCallTaintsEvent($codebase, $function_id, $argument_offset, $argument_type, $location),
+            )
+            : [0, 0];
+    }
+
+    /**
      * @return array{int, int} added, removed
      */
     public function dispatchAddRemoveCallTaints(AddRemoveCallTaintsEvent $event): array
@@ -718,7 +800,9 @@ final class EventDispatcher
         $added_taints = 0;
         foreach ($this->add_call_taints_checks as $handler) {
             try {
-                $added_taints |= $handler::addCallTaints($event);
+                $added_taints |= Perf\Collector::$enabled
+                    ? Perf\Collector::timed([$handler, 'addCallTaints'], $event, $handler, 'AddCallTaints')
+                    : $handler::addCallTaints($event);
             } catch (Throwable $e) {
                 CrashContext::recordHook($e, AddCallTaintsInterface::class, $handler);
                 throw $e;
@@ -728,7 +812,9 @@ final class EventDispatcher
         $removed_taints = 0;
         foreach ($this->remove_call_taints_checks as $handler) {
             try {
-                $removed_taints |= $handler::removeCallTaints($event);
+                $removed_taints |= Perf\Collector::$enabled
+                    ? Perf\Collector::timed([$handler, 'removeCallTaints'], $event, $handler, 'RemoveCallTaints')
+                    : $handler::removeCallTaints($event);
             } catch (Throwable $e) {
                 CrashContext::recordHook($e, RemoveCallTaintsInterface::class, $handler);
                 throw $e;

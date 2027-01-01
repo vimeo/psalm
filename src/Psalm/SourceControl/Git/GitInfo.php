@@ -43,12 +43,12 @@ final class GitInfo extends SourceControlInfo
      * @psalm-mutation-free
      */
     public function __construct(
-        protected string $branch,
-        protected CommitInfo $head,
+        private string $branch,
+        private CommitInfo $head,
         /**
          * Remote.
          */
-        protected array $remotes,
+        private array $remotes,
     ) {
     }
 

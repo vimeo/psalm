@@ -13,7 +13,10 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNull;
 use Throwable;
+use Webmozart\Assert\Assert;
 
+use function array_diff_assoc;
+use function array_diff_key;
 use function array_intersect_key;
 use function array_key_first;
 use function array_slice;
@@ -21,12 +24,17 @@ use function array_values;
 use function count;
 use function explode;
 use function file_put_contents;
+use function in_array;
 use function is_array;
 use function is_int;
 use function json_encode;
 use function ksort;
+use function preg_match;
 use function str_contains;
-use function strncmp;
+use function str_ends_with;
+use function str_replace;
+use function str_starts_with;
+use function strpos;
 use function strtolower;
 use function substr;
 use function uksort;
@@ -41,7 +49,9 @@ function normalizeCallMapEntry(array $entry): array
     foreach ($entry as $key => $type) {
         // -2 says whether the reflected return type is tentative or absent: it isn't a type
         if ($key !== -2) {
-            $entry[$key] = Type::parseString($type === '' ? 'mixed' : $type)->getId(true);
+            $id = Type::parseString($type === '' ? 'mixed' : $type)->getId(true);
+            // the id of a stringable-object isn't a type that can be parsed again
+            $entry[$key] = str_replace('object{__tostring()}', 'stringable-object', $id);
         }
     }
 
@@ -118,13 +128,13 @@ function normalizeParameters(string $func, array $parameters): array
         $byRef = false;
 
         do {
-            if (strncmp($normalizedKey, '...', 3) === 0) {
+            if (str_starts_with($normalizedKey, '...')) {
                 $variadic = true;
                 $normalizedKey = substr($normalizedKey, 3);
                 continue;
             }
 
-            if (strncmp($normalizedKey, '&', 1) === 0) {
+            if (str_starts_with($normalizedKey, '&')) {
                 $byRef = true;
                 $normalizedKey = substr($normalizedKey, 1);
                 continue;
@@ -143,7 +153,7 @@ function normalizeParameters(string $func, array $parameters): array
         if ($byRef) {
             $parts = explode(' ', $normalizedKey, 2);
             if (count($parts) === 2) {
-                if (!($parts[0] === 'rw' || $parts[0] === 'w' || $parts[0] === 'r')) {
+                if (!in_array($parts[0], ['rw', 'w', 'r'], true)) {
                     $normalizedEntry['refMode'] = 'rw';
                 } else {
                     $normalizedEntry['refMode'] = $parts[0];
@@ -172,8 +182,12 @@ function normalizeParameters(string $func, array $parameters): array
  * @param array<int|string, string> $customParameters
  * @return array<int|string, string>
  */
-function assertEntryParameters(string $func, array $baseParameters, array $customParameters): array
-{
+function assertEntryParameters(
+    string $func,
+    array $baseParameters,
+    array $customParameters,
+    bool $hasOverload = false,
+): array {
     if ($func === 'max' || $func === 'min') {
         return $customParameters;
     }
@@ -201,6 +215,10 @@ function assertEntryParameters(string $func, array $baseParameters, array $custo
             break;
         }
         $positional = $customByPosition[$idx] ?? null;
+        // the signature for the calls without the variadic arguments, which an overload takes
+        if ($hasOverload && $parameter['variadic'] && $positional === null) {
+            break;
+        }
         // a name reflection lacks renames the parameter at this position, so a later one may share this name
         if ($positional !== null && !isset($base[$positional['name']])) {
             $final[$name] = assertParameter($func, $positional, $parameter);
@@ -240,7 +258,11 @@ function assertEntryParameters(string $func, array $baseParameters, array $custo
  */
 function assertParameter(string $func, array $custom, array $base): array
 {
-    if ($func !== 'version_compare') {
+    // reflection makes optional what only the calls taking another signature leave out: pg_query($query) takes the one
+    // without the connection
+    if ($func !== 'version_compare'
+        && !preg_match('/^pg_(exec|execute|prepare|put_line|query|query_params)$/', $func)
+    ) {
         $custom['optional'] = $base['optional'];
     }
     $custom['variadic'] = $base['variadic'];
@@ -321,7 +343,12 @@ function writeCallMapIntroductions(string $file, array $callMaps): void
                 continue;
             }
             foreach ($callMap as $key => $_) {
-                if (!isset($callMaps[$oldest][$key])) {
+                // the oldest callmaps list some constructors under their PHP 4 name (`finfo::finfo`)
+                $class = str_ends_with($key, '::__construct') ? substr($key, 0, -13) : null;
+                $old_style_constructor = $class !== null ? $class . '::' . $class : null;
+                if (!isset($callMaps[$oldest][$key])
+                    && ($old_style_constructor === null || !isset($callMaps[$oldest][$old_style_constructor]))
+                ) {
                     $introductions[$key] ??= $version;
                 }
             }
@@ -332,6 +359,41 @@ function writeCallMapIntroductions(string $file, array $callMaps): void
     file_put_contents($file, '<?php // phpcs:ignoreFile
 
 return '.var_export($introductions, true).';');
+}
+
+/**
+ * The extension of each function (`strlen`) and class (`pdo::`) by the callmap version it applies from, null from one
+ * that lacks the symbol.
+ *
+ * @param array<int, array<string, string>> $extensions the extension of each function and method, by version
+ * @return array<string, array<int, string|null>>
+ * @psalm-pure
+ */
+function getExtensionChanges(array $extensions): array
+{
+    $changes = [];
+    /** @var array<string, string> $previous */
+    $previous = [];
+    foreach ($extensions as $version => $version_extensions) {
+        $current = [];
+        foreach ($version_extensions as $id => $extension) {
+            $separator = strpos($id, '::');
+            $symbol = $separator === false ? $id : substr($id, 0, $separator + 2);
+            Assert::same($current[$symbol] ?? $extension, $extension, "The methods of $symbol have several extensions");
+            $current[$symbol] = $extension;
+        }
+
+        foreach (array_diff_assoc($current, $previous) as $symbol => $extension) {
+            $changes[$symbol][$version] = $extension;
+        }
+        foreach (array_diff_key($previous, $current) as $symbol => $_) {
+            $changes[$symbol][$version] = null;
+        }
+        $previous = $current;
+    }
+    ksort($changes);
+
+    return $changes;
 }
 
 /**

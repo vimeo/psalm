@@ -13,7 +13,7 @@ use Psalm\StatementsSource;
  * @psalm-immutable
  * @api
  */
-final class FunctionParamsProviderEvent
+final readonly class FunctionParamsProviderEvent
 {
     /**
      * @param list<PhpParser\Node\Arg>    $call_args
@@ -21,11 +21,11 @@ final class FunctionParamsProviderEvent
      * @psalm-mutation-free
      */
     public function __construct(
-        private readonly StatementsSource $statements_source,
-        private readonly string $function_id,
-        private readonly array $call_args,
-        private readonly ?Context $context = null,
-        private readonly ?CodeLocation $code_location = null,
+        private StatementsSource $statements_source,
+        private string $function_id,
+        private array $call_args,
+        private ?Context $context = null,
+        private ?CodeLocation $code_location = null,
     ) {
     }
 
