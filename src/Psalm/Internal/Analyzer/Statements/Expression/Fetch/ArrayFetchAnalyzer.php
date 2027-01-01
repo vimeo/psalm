@@ -1199,7 +1199,7 @@ final class ArrayFetchAnalyzer
                 $expected_offset_types[] = 'array-key';
             } elseif ($in_assignment
                 ? self::hasOffsetTypeThatIsNotAKey($offset_type, $codebase)
-                : self::hasScalarOffsetType($offset_type)
+                : self::hasScalarOffsetType($offset_type, $codebase)
             ) {
                 $expected_offset_types[] = 'array-key';
 
@@ -4042,7 +4042,7 @@ final class ArrayFetchAnalyzer
                 continue;
             }
 
-            if (self::isScalarOffsetType($atomic_offset_type)
+            if (self::isScalarOffsetType($atomic_offset_type, $codebase)
                 || !self::canBeAnArrayKey([$atomic_offset_type], $codebase)
             ) {
                 return true;
@@ -4054,24 +4054,31 @@ final class ArrayFetchAnalyzer
 
     /**
      * Whether some part of the offset is a scalar, which may be a key, a float or a bool
-     *
-     * @psalm-pure
      */
-    private static function hasScalarOffsetType(Union $offset_type): bool
+    private static function hasScalarOffsetType(Union $offset_type, Codebase $codebase): bool
     {
-        return array_any($offset_type->getAtomicTypes(), self::isScalarOffsetType(...));
+        return array_any(
+            $offset_type->getAtomicTypes(),
+            static fn(Atomic $atomic_type): bool => self::isScalarOffsetType($atomic_type, $codebase),
+        );
     }
 
     /**
-     * Whether the offset is a scalar, or a template that may be one
-     *
-     * @psalm-pure
+     * Whether the offset is a scalar, or a template or a type derived from one that may be one
      */
-    public static function isScalarOffsetType(Atomic $offset_type): bool
+    public static function isScalarOffsetType(Atomic $offset_type, Codebase $codebase): bool
     {
-        return $offset_type instanceof TScalar
-            || ($offset_type instanceof TTemplateParam
-                && array_any($offset_type->as->getAtomicTypes(), self::isScalarOffsetType(...)));
+        if ($offset_type instanceof TScalar) {
+            return true;
+        }
+
+        $held_types = self::getHeldOffsetTypes($offset_type, $codebase);
+
+        return $held_types !== null
+            && array_any(
+                $held_types,
+                static fn(Atomic $held_type): bool => self::isScalarOffsetType($held_type, $codebase),
+            );
     }
 
     /**
@@ -4092,51 +4099,64 @@ final class ArrayFetchAnalyzer
                 return true;
             }
 
-            if ($offset_type instanceof TClassConstant) {
-                // a constant that doesn't exist is left as it is
-                $held_types = array_filter(
-                    TypeExpander::expandAtomic(
-                        $codebase,
-                        $offset_type,
-                        $offset_type->fq_classlike_name,
-                        $offset_type->fq_classlike_name,
-                        null,
-                        true,
-                        true,
-                    ),
-                    static fn(Atomic $held_type): bool => !$held_type instanceof TClassConstant,
-                );
-            } elseif ($offset_type instanceof TTemplateParam) {
-                $held_types = $offset_type->as->getAtomicTypes();
-            } elseif ($offset_type instanceof TTemplateKeyOf
-                || $offset_type instanceof TTemplateValueOf
-                || $offset_type instanceof TTemplateIndexedAccess
-            ) {
-                $offset_union = new Union([$offset_type]);
-                $expanded_offset_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $offset_union);
+            $held_types = self::getHeldOffsetTypes($offset_type, $codebase);
 
-                if ($expanded_offset_type === $offset_union) {
-                    // a key of a bound that can't be resolved is still an array key
-                    if ($offset_type instanceof TTemplateKeyOf) {
-                        return true;
-                    }
-
-                    continue;
-                }
-
-                $held_types = $expanded_offset_type->getAtomicTypes();
-            } elseif (TemplateKeyOrValueOf::isOfPropertiesOfATemplate($offset_type)) {
-                $held_types = TemplateKeyOrValueOf::getBound($offset_type, $codebase)?->getAtomicTypes() ?? [];
-            } else {
-                continue;
-            }
-
-            if (self::canBeAnArrayKey($held_types, $codebase)) {
+            if ($held_types !== null && self::canBeAnArrayKey($held_types, $codebase)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * The types a constant, a template or a type derived from a template used as an offset stands for: null for
+     * another type
+     *
+     * @return ?array<Atomic>
+     */
+    private static function getHeldOffsetTypes(Atomic $offset_type, Codebase $codebase): ?array
+    {
+        if ($offset_type instanceof TClassConstant) {
+            // a constant that doesn't exist is left as it is
+            return array_filter(
+                TypeExpander::expandAtomic(
+                    $codebase,
+                    $offset_type,
+                    $offset_type->fq_classlike_name,
+                    $offset_type->fq_classlike_name,
+                    null,
+                    true,
+                    true,
+                ),
+                static fn(Atomic $held_type): bool => !$held_type instanceof TClassConstant,
+            );
+        }
+
+        if ($offset_type instanceof TTemplateParam) {
+            return $offset_type->as->getAtomicTypes();
+        }
+
+        if ($offset_type instanceof TTemplateKeyOf
+            || $offset_type instanceof TTemplateValueOf
+            || $offset_type instanceof TTemplateIndexedAccess
+        ) {
+            $offset_union = new Union([$offset_type]);
+            $expanded_offset_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $offset_union);
+
+            if ($expanded_offset_type === $offset_union) {
+                // a key of a bound that can't be resolved is still an array key
+                return $offset_type instanceof TTemplateKeyOf ? [new TArrayKey()] : null;
+            }
+
+            return $expanded_offset_type->getAtomicTypes();
+        }
+
+        if (TemplateKeyOrValueOf::isOfPropertiesOfATemplate($offset_type)) {
+            return TemplateKeyOrValueOf::getBound($offset_type, $codebase)?->getAtomicTypes() ?? [];
+        }
+
+        return null;
     }
 
     /**
