@@ -154,7 +154,7 @@ final class FileStorageProvider
     }
 
     /**
-     * Marks a file scanned by another process like one whose scan found an issue: it is not analysed, nor cached
+     * Marks a file that is already scanned like one whose scan found an issue: it is not analysed
      */
     public function setHasVisitorIssues(string $file_path): void
     {

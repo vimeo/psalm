@@ -228,7 +228,7 @@ final class PsalmThreadsEndToEndTest extends PsalmEndToEndTestCase
         // names the native classes before the files of the project are scanned
         file_put_contents(
             self::$tmpDir . '/bootstrap.php',
-            "<?php\n/**\n * @throws JsonException\n * @throws Random\\RandomException\n */\nfunction boot(): void {}\n",
+            "<?php\n/**\n * @throws JsonException\n * @throws Random\\RandomException\n * @param StreamBucket \$b\n */\nfunction boot(\$b): void {}\n",
         );
         file_put_contents(
             self::$tmpDir . '/src/JsonException.php',
@@ -238,9 +238,10 @@ final class PsalmThreadsEndToEndTest extends PsalmEndToEndTestCase
             self::$tmpDir . '/src/RandomException.php',
             "<?php\nnamespace Random;\n\nfinal class RandomException extends \\Exception {}\n",
         );
+        file_put_contents(self::$tmpDir . '/src/StreamBucket.php', "<?php\nfinal class StreamBucket {}\n");
         file_put_contents(
             self::$tmpDir . '/src/use.php',
-            "<?php\nthrow new Random\\RandomException('a');\n",
+            "<?php\nthrow new Random\\RandomException(StreamBucket::class);\n",
         );
         for ($i = 0; $i < 520; $i++) {
             file_put_contents(self::$tmpDir . "/src/f$i.php", "<?php\n\nfunction f$i(): void {}\n");

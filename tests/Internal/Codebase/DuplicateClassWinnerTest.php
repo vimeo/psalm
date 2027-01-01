@@ -78,6 +78,7 @@ if (!class_exists(Lazy::class, false)) {
         foreach ($arrival as $process) {
             [$file_path, $classlike_storages] = $processes[$process];
             $codebase = $this->project_analyzer->getCodebase();
+            $codebase->file_storage_provider->create($file_path);
             $codebase->classlike_storage_provider->addMore(
                 $classlike_storages,
                 [],
@@ -88,6 +89,11 @@ if (!class_exists(Lazy::class, false)) {
 
         $winner_file = $this->dir . 'a.php';
         $loser_file = $this->dir . 'b.php';
+
+        // the file of the dropped declaration is not analysed, as in a single process
+        $file_storage_provider = $this->project_analyzer->getCodebase()->file_storage_provider;
+        self::assertFalse($file_storage_provider->get($winner_file)->has_visitor_issues);
+        self::assertTrue($file_storage_provider->get($loser_file)->has_visitor_issues);
 
         self::assertSame($processes['w1'][1]['lib\lazy'], ClassLikeStorageProvider::getAll()['lib\lazy']);
         self::assertSame(
@@ -330,8 +336,9 @@ if (!class_exists(Lazy::class, false)) {
         bool $in_pool,
         bool $replaced,
         array $expected_issues,
+        string $php_version = '8.1',
     ): void {
-        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
         $codebase = $this->project_analyzer->getCodebase();
         $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . $dir . DIRECTORY_SEPARATOR . 'native.php';
         $class_lc = strtolower($class);
@@ -392,7 +399,7 @@ if (!class_exists(Lazy::class, false)) {
     }
 
     /**
-     * @return iterable<string, array{string, string, bool, bool, list<string>}>
+     * @return iterable<string, array{0: string, 1: string, 2: bool, 3: bool, 4: list<string>, 5?: string}>
      * @psalm-pure
      */
     public static function providerRedeclaredNativeClass(): iterable
@@ -414,6 +421,30 @@ if (!class_exists(Lazy::class, false)) {
                 ['DuplicateClass: Class DOMElement has already been defined'],
             ];
             yield "$name, class of PHP 8.2" => ['Random\RandomException', 'src', $in_pool, true, []];
+            yield "$name, class of PHP 8.0 without methods" => [
+                'OpenSSLCertificate',
+                'src',
+                $in_pool,
+                true,
+                [],
+                '7.4',
+            ];
+            yield "$name, class without methods in the version that has it" => [
+                'OpenSSLCertificate',
+                'src',
+                $in_pool,
+                false,
+                ['DuplicateClass: Class OpenSSLCertificate has already been defined'],
+                '8.0',
+            ];
+            yield "$name, class older than its only methods" => [
+                'DOMNameSpaceNode',
+                'src',
+                $in_pool,
+                false,
+                ['DuplicateClass: Class DOMNameSpaceNode has already been defined'],
+                '8.0',
+            ];
             yield "$name, class of PHP 8.2 in a dependency" => [
                 'Random\RandomException',
                 'vendor',

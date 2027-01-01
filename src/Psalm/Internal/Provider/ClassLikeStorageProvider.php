@@ -22,6 +22,27 @@ use function strtolower;
 final class ClassLikeStorageProvider
 {
     /**
+     * The PHP version of the classes that replaced a resource: they have no method the callmaps would date, and no stub
+     */
+    private const VERSIONS_OF_CLASSES_WITHOUT_METHODS = [
+        'addressinfo' => 8_00_00,
+        'deflatecontext' => 8_00_00,
+        'enchantbroker' => 8_00_00,
+        'enchantdictionary' => 8_00_00,
+        'gdfont' => 8_01_00,
+        'gdimage' => 8_00_00,
+        'inflatecontext' => 8_00_00,
+        'opensslasymmetrickey' => 8_00_00,
+        'opensslcertificate' => 8_00_00,
+        'opensslcertificatesigningrequest' => 8_00_00,
+        'shmop' => 8_00_00,
+        'sysvmessagequeue' => 8_00_00,
+        'sysvsemaphore' => 8_00_00,
+        'sysvsharedmemory' => 8_00_00,
+        'xmlparser' => 8_00_00,
+    ];
+
+    /**
      * Storing this statically is much faster (at least in PHP 7.2.1)
      *
      * Only this class may write it: the lookups done for each call read it without calling get().
@@ -185,6 +206,8 @@ final class ClassLikeStorageProvider
                         $kept->has_visitor_issues = true;
                     }
 
+                    $codebase->file_storage_provider->setHasVisitorIssues($dropped_location->file_path);
+
                     if (!$new_is_kept) {
                         continue;
                     }
@@ -214,7 +237,8 @@ final class ClassLikeStorageProvider
                 && $analysis_php_version_id < $storage->since_php_version_id;
         }
 
-        $is_later = false;
+        $is_later = $analysis_php_version_id
+            < (self::VERSIONS_OF_CLASSES_WITHOUT_METHODS[strtolower($storage->name)] ?? 0);
 
         foreach ($storage->declaring_method_ids as $method_name_lc => $_) {
             $method_id = $storage->name . '::' . $method_name_lc;
@@ -224,7 +248,11 @@ final class ClassLikeStorageProvider
                 return false;
             }
 
-            $is_later = $is_later || InternalCallMapHandler::getIntroducingPhpVersionId($method_id) !== null;
+            // DOMNameSpaceNode is older than these methods, its only ones
+            $is_later = $is_later
+                || ($method_name_lc !== '__sleep'
+                    && $method_name_lc !== '__wakeup'
+                    && InternalCallMapHandler::getIntroducingPhpVersionId($method_id) !== null);
         }
 
         return $is_later;
