@@ -6379,7 +6379,7 @@ final class AssertionFinder
         if (!$dim_fetch->dim instanceof PhpParser\Node\Expr\Variable
             || (!$root instanceof PhpParser\Node\Expr\ConstFetch && !self::hasWrittenKeys($dim_fetch->var))
             || $root_type === null
-            || $root_type->from_docblock
+            || $array_type->from_docblock
             || $root_type->isFromTypeVariable()
         ) {
             return null;

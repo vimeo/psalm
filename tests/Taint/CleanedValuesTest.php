@@ -310,12 +310,14 @@ final class CleanedValuesTest extends TestCase
             /** @var array{a: int} $decoded */
             $decoded = json_decode((string) $_GET["json"], true);
             define("DECODED", $decoded);
+            define("NESTED", ["x" => $decoded]);
             if (rand(0, 1)) { define("TWICE", ["a" => 1]); } else { define("TWICE", [(string) $_GET["k"] => 1]); }
             $a = (string) $_GET["a"];
             if (isset(TWICE[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             if (isset(FROM_INPUT[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             if (isset(SPREAD[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
             if (isset(DECODED[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset(NESTED["x"][$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
         '];
 
         yield 'isset() on the keys of an array written in the condition' => ['<?php
