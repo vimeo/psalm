@@ -115,6 +115,7 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_any;
+use function array_column;
 use function array_diff_key;
 use function array_filter;
 use function array_find_key;
@@ -133,6 +134,7 @@ use function ltrim;
 use function max;
 use function preg_match;
 use function preg_split;
+use function reset;
 use function sort;
 use function str_contains;
 use function str_ends_with;
@@ -530,6 +532,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             ($storage instanceof MethodStorage ? $storage->defining_fqcln . '::' : '') . $storage->cased_name,
             $this->getSuppressedIssues(),
         );
+
+        if (!$context->collect_initializations) {
+            $this->checkIntMasksOutsideSignature($storage);
+        }
 
         $function_information = $this->getFunctionInformation(
             $context,
@@ -2652,6 +2658,38 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         return $is_valid;
+    }
+
+    /**
+     * Checks the int masks of the template bounds and the `@param-out` types the function-like declares itself
+     */
+    private function checkIntMasksOutsideSignature(FunctionLikeStorage $storage): void
+    {
+        if ($storage->location === null) {
+            return;
+        }
+
+        $suppressed_issues = $storage->suppressed_issues + $this->getSuppressedIssues();
+        $declared = $storage instanceof MethodStorage ? $storage->own_signature ?? $storage : $storage;
+
+        $used_templates = $declared->return_type?->getTemplateTypes() ?? [];
+
+        foreach ($declared->params as $param) {
+            $used_templates = [...$used_templates, ...($param->type?->getTemplateTypes() ?? [])];
+
+            if ($param->out_type !== null) {
+                $used_templates = [...$used_templates, ...$param->out_type->getTemplateTypes()];
+                $location = $param->type_location ?? $param->location ?? $storage->location;
+                TypeChecker::checkIntMasks($param->out_type, $this, $location, $suppressed_issues);
+            }
+        }
+
+        // the bound of a template the signature uses is checked there
+        $used_templates = array_column($used_templates, 'param_name', 'param_name');
+
+        foreach (array_diff_key($declared->template_types ?? [], $used_templates) as $bounds) {
+            TypeChecker::checkIntMasks(reset($bounds), $this, $storage->location, $suppressed_issues);
+        }
     }
 
     /**
