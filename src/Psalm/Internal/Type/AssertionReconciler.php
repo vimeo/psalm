@@ -1690,6 +1690,7 @@ final class AssertionReconciler extends Reconciler
                 $assertion instanceof IsIdentical,
                 $assertion instanceof IsLooselyEqual,
             );
+
             // a key or a value of the bound of T can be one of key-of<T> or value-of<T>, and the same for
             // key-of<properties-of<T>> and value-of<properties-of<T>>
             if (!$intersection_type
