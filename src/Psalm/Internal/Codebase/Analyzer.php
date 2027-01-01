@@ -2003,11 +2003,15 @@ final class Analyzer
         // packed after the scan: the analysis of the file reads them again and again
         $codebase->statements_provider->unpackStatements($file_path);
 
+        IssueBuffer::setAnalyzedFile($file_path);
+
         try {
             $file_analyzer->analyze();
         } catch (Throwable $e) {
             CrashContext::recordFile($e, 'analysing', $file_path);
             throw $e;
+        } finally {
+            IssueBuffer::setAnalyzedFile(null);
         }
         $file_analyzer->context = null;
         $file_analyzer->clearSourceBeforeDestruction();
