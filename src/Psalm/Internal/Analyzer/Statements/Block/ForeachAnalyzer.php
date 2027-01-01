@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnal
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\StaticPropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
@@ -34,6 +35,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\FileManipulation\PropertyWrites;
@@ -362,11 +364,9 @@ final class ForeachAnalyzer
             $context,
             $foreach_context,
             $doc_comment,
+            $var_comments,
+            $iterator_type,
         );
-
-        self::applyVarCommentsOfAssignedVars($statements_analyzer, $var_comments, $foreach_context);
-
-        self::rememberItemAtKey($statements_analyzer, $stmt, $var_id, $iterator_type, $value_type, $foreach_context);
 
         self::trackKeyAndValueNodes(
             $stmt,
@@ -436,6 +436,9 @@ final class ForeachAnalyzer
         return null;
     }
 
+    /**
+     * @param list<VarDocblockComment> $var_comments
+     */
     private static function assignIterationVariables(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Foreach_ $stmt,
@@ -445,6 +448,8 @@ final class ForeachAnalyzer
         Context $context,
         Context $foreach_context,
         ?PhpParser\Comment\Doc $doc_comment,
+        array $var_comments,
+        ?Union $iterator_type,
     ): void {
         self::releaseValueVariable($statements_analyzer, $stmt, $value_type, $context, $foreach_context);
 
@@ -482,6 +487,10 @@ final class ForeachAnalyzer
                 AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar),
             );
         }
+
+        self::applyVarCommentsOfAssignedVars($statements_analyzer, $var_comments, $foreach_context);
+
+        self::rememberItemAtKey($statements_analyzer, $stmt, $var_id, $iterator_type, $value_type, $foreach_context);
     }
 
     /**
@@ -751,44 +760,49 @@ final class ForeachAnalyzer
             return;
         }
 
+        $written_exprs = [
+            ...FormulaGenerator::getWrittenExprs($stmt->stmts, false),
+            ...self::getArgumentsPossiblyWritten($statements_analyzer, $stmt->stmts),
+        ];
+        $written_var_ids = FormulaGenerator::getRootVarIds($written_exprs, $statements_analyzer->getFQCLN());
         $target_var_ids = AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar)
             + [$key_var_id => true];
 
-        // `foreach ($a as $k => $a)`
-        if (isset($target_var_ids['$' . (self::getRootVariableName($stmt->expr) ?? '')])) {
+        // `foreach ($a as $k => $a)`, or `$i++` in a loop over `$a[$i]`: the id names another array afterwards
+        if (FormulaGenerator::isChangedByAnyAssigned($array_var_id, $target_var_ids)
+            || array_any(
+                $written_var_ids,
+                static fn(bool $_, string $var_id): bool => ExpressionIdentifier::dependsOnVar($array_var_id, $var_id)
+                    && !str_starts_with($array_var_id, $var_id),
+            )
+            || self::namesAVariableSharedByReference($statements_analyzer, $stmt, $foreach_context)
+        ) {
             return;
         }
 
         $item_var_id = $array_var_id . '[' . $key_var_id . ']';
 
-        $writes_key = isset(FormulaGenerator::getRootVarIds(
-            FormulaGenerator::getWrittenExprs($stmt->stmts, false),
-            $statements_analyzer->getFQCLN(),
-        )[$key_var_id]);
-
         // what an iteration does to its own item leaves the ones of the next iterations as they are
-        $written_exprs = array_values(array_filter(
-            FormulaGenerator::getWrittenExprs($stmt->stmts, true),
-            static function (PhpParser\Node\Expr|string $target) use (
-                $statements_analyzer,
-                $item_var_id,
-                $writes_key,
-            ): bool {
-                while (!$writes_key && $target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-                    if (ExpressionIdentifier::getExtendedVarId(
-                        $target,
-                        $statements_analyzer->getFQCLN(),
-                        $statements_analyzer,
-                    ) === $item_var_id) {
-                        return false;
+        if (!isset($written_var_ids[$key_var_id])) {
+            $written_exprs = array_values(array_filter(
+                $written_exprs,
+                static function (PhpParser\Node\Expr|string $target) use ($statements_analyzer, $item_var_id): bool {
+                    while ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                        if (ExpressionIdentifier::getExtendedVarId(
+                            $target,
+                            $statements_analyzer->getFQCLN(),
+                            $statements_analyzer,
+                        ) === $item_var_id) {
+                            return false;
+                        }
+
+                        $target = $target->var;
                     }
 
-                    $target = $target->var;
-                }
-
-                return true;
-            },
-        ));
+                    return true;
+                },
+            ));
+        }
 
         if (self::mayWriteTheArrayOtherwise(
             $statements_analyzer,
@@ -811,6 +825,77 @@ final class ForeachAnalyzer
             // so that checking it is not reported as redundant
             'possibly_missing_offset' => true,
         ]);
+    }
+
+    /**
+     * The arguments of the calls that the called function may take by reference, as far as is known before the calls
+     * are analysed
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @return list<PhpParser\Node\Expr>
+     */
+    private static function getArgumentsPossiblyWritten(StatementsAnalyzer $statements_analyzer, array $stmts): array
+    {
+        $functions = $statements_analyzer->codebase->functions;
+        $written = [];
+
+        foreach ((new NodeFinder())->findInstanceOf($stmts, PhpParser\Node\Expr\CallLike::class) as $call) {
+            if ($call->isPartialFunctionApplication()) {
+                continue;
+            }
+
+            $params = null;
+
+            if ($call instanceof PhpParser\Node\Expr\FuncCall && $call->name instanceof PhpParser\Node\Name) {
+                $function_id = strtolower($functions->getCalledFunctionName($call->name, $statements_analyzer));
+                $params = $functions->findStorage($statements_analyzer, $function_id)->params
+                    ?? InternalCallMapHandler::getCallablesFromCallMap($function_id)[0]->params
+                    ?? null;
+            }
+
+            foreach ($call->getArgs() as $offset => $arg) {
+                if ($params === null || ArgumentsAnalyzer::passesByReference($params, [$offset => $arg])) {
+                    $written[] = $arg->value;
+                }
+            }
+        }
+
+        return $written;
+    }
+
+    /**
+     * Whether a write to another variable may change the key or value variable, or an offset of the iterated array
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function namesAVariableSharedByReference(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+        Context $context,
+    ): bool {
+        $array_root = self::getRootVariableName($stmt->expr);
+
+        return (new NodeFinder())->findFirst(
+            array_values(array_filter([$stmt->expr, $stmt->keyVar, $stmt->valueVar])),
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Variable
+                && is_string($node->name)
+                && $node->name !== $array_root
+                && self::isSharedByReference($statements_analyzer, $context, '$' . $node->name),
+        ) !== null;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isSharedByReference(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $var_id,
+    ): bool {
+        return $statements_analyzer->isCapturedByReference($var_id)
+            || isset($context->references_in_scope[$var_id])
+            || isset($context->references_to_external_scope[$var_id])
+            || ($context->referenced_counts[$var_id] ?? 0) > 0;
     }
 
     /**
@@ -1093,10 +1178,7 @@ final class ForeachAnalyzer
 
         // what the body writes or a reference shares
         $may_change = static fn(string $var_id): bool => isset($written_var_ids[$var_id])
-            || $statements_analyzer->isCapturedByReference($var_id)
-            || isset($context->references_in_scope[$var_id])
-            || isset($context->references_to_external_scope[$var_id])
-            || ($context->referenced_counts[$var_id] ?? 0) > 0;
+            || self::isSharedByReference($statements_analyzer, $context, $var_id);
 
         $codebase = $statements_analyzer->codebase;
 
@@ -1540,7 +1622,13 @@ final class ForeachAnalyzer
         $any_call_writes = $is_reference || str_contains($array_var_id, '->') || str_contains($array_var_id, '::');
 
         if ($any_call_writes
-            && (new NodeFinder())->findFirstInstanceOf($stmt->stmts, PhpParser\Node\Expr\CallLike::class) !== null
+            && (new NodeFinder())->findFirst(
+                $stmt->stmts,
+                // the code that resumes a generator may write it too
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\CallLike
+                    || $node instanceof PhpParser\Node\Expr\Yield_
+                    || $node instanceof PhpParser\Node\Expr\YieldFrom,
+            ) !== null
         ) {
             return true;
         }
@@ -1556,6 +1644,8 @@ final class ForeachAnalyzer
 
                 return $root === null
                     || $root === $array_root
+                    // `self::$a` may be `static::$a`
+                    || (str_starts_with($array_root, '::') && str_starts_with($root, '::'))
                     || ($is_reference && $root !== '' && $root !== $value_var_name);
             },
         );
