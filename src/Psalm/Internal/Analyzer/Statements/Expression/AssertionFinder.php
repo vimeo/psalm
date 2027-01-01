@@ -341,8 +341,9 @@ final class AssertionFinder
     /**
      * Leaves out what was asserted of the previous value of the assigned variable, also in a chained assignment
      *
-     * @param array<string, list<list<Assertion>>> $types
-     * @return array<string, list<list<Assertion>>>
+     * @template TAndedTypes of list<list<Assertion>>
+     * @param array<string, TAndedTypes> $types
+     * @return array<string, TAndedTypes|non-empty-list<non-empty-list<Assertion>>>
      * @psalm-pure
      */
     private static function withoutAssertionsOnOverwritten(array $types, string $assigned_var_id): array
