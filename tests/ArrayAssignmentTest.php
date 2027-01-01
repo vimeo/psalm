@@ -4935,6 +4935,10 @@ final class ArrayAssignmentTest extends TestCase
                             }
                         }
 
+                        if ($served === []) {
+                            return "nothing";
+                        }
+
                         return isset($served["cake"]) ? "dessert" : "no dessert";
                     }
 
@@ -4945,6 +4949,10 @@ final class ArrayAssignmentTest extends TestCase
                             foreach ($numbers as $number) {
                                 $served[$dish] = $number;
                             }
+                        }
+
+                        if ($served === []) {
+                            return "nothing";
                         }
 
                         return isset($served["cake"]) ? "dessert" : "no dessert";
