@@ -6,7 +6,8 @@ Full reference: `docs/annotating_code/supported_annotations.md` and `docs/annota
 
 Write the plain tag wherever Psalm reads it with the same meaning: `@param`, `@return`, `@var`,
 `@template`, `@template-covariant`, `@extends`, `@implements`, `@use`, `@param-out`, `@property`,
-`@method`, `@mixin`, `@readonly`, `@api`, `@pure` (on functions), `@seal-properties`, `@seal-methods`.
+`@method`, `@mixin`, `@readonly`, `@api`, `@pure` (on functions), `@inheritors`, `@seal-properties`,
+`@seal-methods`.
 Other tools (IDEs, PHPStan, phpDocumentor) read them too.
 
 The `@psalm-` prefix is for:
