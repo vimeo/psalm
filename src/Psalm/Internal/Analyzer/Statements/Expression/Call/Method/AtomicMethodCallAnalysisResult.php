@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call\Method;
 
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Union;
 
 /**
+ * @psalm-import-type CapabilitySet from Capabilities
  * @internal
  */
 final class AtomicMethodCallAnalysisResult
@@ -31,10 +33,12 @@ final class AtomicMethodCallAnalysisResult
     public bool $has_mixed_method_call = false;
 
     /**
-     * Whether a target of the call may run code whose effects Psalm hasn't charged: a method of a value of unknown
-     * type, of a missing or mock class, or one called by an unknown name
+     * What the targets of the call may do whose effects Psalm hasn't charged: a method of a value of unknown type, of
+     * a missing or mock class, or one called by an unknown name, which a contract of its class may limit
+     *
+     * @var CapabilitySet
      */
-    public bool $has_unresolved_target = false;
+    public int $unresolved_target_capabilities = Capabilities::NONE;
 
     /**
      * Whether a call that found no method analysed the arguments: they are evaluated once

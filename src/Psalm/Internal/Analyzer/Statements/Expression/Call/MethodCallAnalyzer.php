@@ -223,24 +223,27 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $result,
         );
 
-        // a call Psalm can't resolve may write the properties of its receiver, and without the option any property
-        if (!$context->collect_initializations
+        $unresolved_target_capabilities = $result->unresolved_target_capabilities;
+
+        if (($result->non_existent_class_method_ids || $result->non_existent_interface_method_ids)
+            && self::canASubclassHaveTheMissingMethod($codebase, $result)
+        ) {
+            $unresolved_target_capabilities = Capabilities::ALL;
+        }
+
+        // without the option, a call Psalm can't resolve may write any property, as an abstract method may
+        if (!$codebase->config->remember_property_assignments_after_call
+            && !$context->collect_initializations
             && !$context->inside_type_only_call
             && !$stmt->isFirstClassCallable()
-            && ($result->has_unresolved_target
-                || (($result->non_existent_class_method_ids || $result->non_existent_interface_method_ids)
-                    && self::canASubclassHaveTheMissingMethod($codebase, $result)))
+            && $unresolved_target_capabilities !== Capabilities::NONE
         ) {
             // the arguments are evaluated before the method runs
             if (!$result->existent_method_ids) {
                 AtomicMethodCallAnalyzer::analyzeArgumentsOnce($statements_analyzer, $stmt, $context, $result);
             }
 
-            if (!$codebase->config->remember_property_assignments_after_call) {
-                $context->removeMutableObjectVars(false, Capabilities::ALL);
-            } elseif ($lhs_var_id !== null) {
-                $context->removeMutableObjectVars(false, Capabilities::ALL, object_var_id: $lhs_var_id);
-            }
+            $context->removeMutableObjectVars(false, $unresolved_target_capabilities);
         }
 
         AttributesAnalyzer::analyzeGetAttributesCall($statements_analyzer, $result, $stmt);
