@@ -857,7 +857,7 @@ final class ExpressionIdentifier
                 || array_any(
                     $args,
                     static fn(PhpParser\Node\Arg $arg, int $offset): bool => $arg->name !== null
-                        && $function_params[$offset]->is_variadic,
+                        && $function_params[$offset]->hasFlag(FunctionLikeParameter::IS_VARIADIC),
                 )
             ) {
                 return null;

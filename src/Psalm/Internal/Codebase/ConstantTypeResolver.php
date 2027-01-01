@@ -124,15 +124,15 @@ final class ConstantTypeResolver
             $types = [];
 
             foreach (FileStorageProvider::getAll() as $file_storage) {
-                if (isset($file_storage->unresolved_constants[$name])) {
+                if (isset($file_storage->details?->unresolved_constants[$name])) {
                     $types = [...$types, ...array_values(self::resolveUnion(
                         $classlikes,
-                        $file_storage->unresolved_constants[$name],
+                        $file_storage->details?->unresolved_constants[$name],
                         null,
                         $visited_constant_ids,
                     )->getAtomicTypes())];
-                } elseif (isset($file_storage->constants[$name])) {
-                    $types = [...$types, ...array_values($file_storage->constants[$name]->getAtomicTypes())];
+                } elseif (isset($file_storage->details?->constants[$name])) {
+                    $types = [...$types, ...array_values($file_storage->details?->constants[$name]->getAtomicTypes())];
                 }
             }
 
@@ -337,7 +337,7 @@ final class ConstantTypeResolver
         }
 
         if ($c instanceof EnumPropertyFetch && $classlikes->enumExists($c->fqcln)) {
-            $enum_case = $classlikes->getStorageFor($c->fqcln)?->enum_cases[$c->case] ?? null;
+            $enum_case = $classlikes->getStorageFor($c->fqcln)?->details?->enum_cases[$c->case] ?? null;
 
             if ($enum_case === null) {
                 return Type::getMixed();

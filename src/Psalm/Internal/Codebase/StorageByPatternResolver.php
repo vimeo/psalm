@@ -38,7 +38,7 @@ final class StorageByPatternResolver
         ClassLikeStorage $class_like_storage,
         string $pattern,
     ): array {
-        return self::filterByPattern($class_like_storage->enum_cases, $pattern);
+        return self::filterByPattern($class_like_storage->details?->enum_cases ?? [], $pattern);
     }
 
     /**

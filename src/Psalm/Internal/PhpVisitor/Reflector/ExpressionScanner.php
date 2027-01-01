@@ -265,7 +265,7 @@ final class ExpressionScanner
             );
         } elseif ($node instanceof PhpParser\Node\Expr\Yield_ || $node instanceof PhpParser\Node\Expr\YieldFrom) {
             if ($functionlike_storage) {
-                $functionlike_storage->has_yield = true;
+                $functionlike_storage->setFlag(FunctionLikeStorage::HAS_YIELD, true);
             }
         } elseif ($node instanceof PhpParser\Node\Expr\Cast\Object_) {
             $codebase->scanner->queueClassLikeForScanning('stdClass', false, false);
@@ -439,12 +439,12 @@ final class ExpressionScanner
      */
     public static function addWritesOfClosure(FunctionStorage $closure_storage, FunctionLikeStorage $storage): void
     {
-        $storage->global_variables += $closure_storage->global_variables;
+        $storage->setDetail('global_variables', ($storage->details?->global_variables ?? []) + ($closure_storage->details?->global_variables ?? []));
 
         if ($storage instanceof MethodStorage || $storage instanceof FunctionStorage) {
-            foreach ($closure_storage->static_property_mutations ?? [] as $id => $writes_property) {
-                $storage->static_property_mutations[$id] = $writes_property
-                    || ($storage->static_property_mutations[$id] ?? false);
+            foreach ($closure_storage->details?->static_property_mutations ?? [] as $id => $writes_property) {
+                $storage->ownDetails()->static_property_mutations[$id] = $writes_property
+                    || ($storage->details?->static_property_mutations[$id] ?? false);
             }
         }
 
@@ -467,9 +467,9 @@ final class ExpressionScanner
         }
 
         foreach ($shared_vars as $var_name => $_) {
-            foreach ($closure_storage->param_property_mutations[$var_name] ?? [] as $name => $writes_property) {
-                $storage->param_property_mutations[$var_name][$name] = $writes_property
-                    || ($storage->param_property_mutations[$var_name][$name] ?? false);
+            foreach ($closure_storage->details?->param_property_mutations[$var_name] ?? [] as $name => $writes_property) {
+                $storage->ownDetails()->param_property_mutations[$var_name][$name] = $writes_property
+                    || ($storage->details?->param_property_mutations[$var_name][$name] ?? false);
             }
         }
 
@@ -513,7 +513,7 @@ final class ExpressionScanner
     private static function addReferencedExtensions(FileStorage $file_storage, array $extensions): void
     {
         foreach ($extensions as $extension) {
-            $file_storage->referenced_extensions[$extension] = true;
+            $file_storage->ownDetails()->referenced_extensions[$extension] = true;
         }
     }
 
@@ -543,7 +543,7 @@ final class ExpressionScanner
             return;
         }
 
-        $functionlike_storage->hands_over_objects = true;
+        $functionlike_storage->setFlag(FunctionLikeStorage::HANDS_OVER_OBJECTS, true);
 
         $variables = (new PhpParser\NodeFinder())->findInstanceOf(
             $node->getArgs(),
@@ -555,7 +555,7 @@ final class ExpressionScanner
                 $functionlike_storage->params,
                 static fn(FunctionLikeParameter $param): bool => $param->name === $variable->name,
             )) {
-                $functionlike_storage->hands_over_this = true;
+                $functionlike_storage->setFlag(FunctionLikeStorage::HANDS_OVER_THIS, true);
             }
         }
     }
@@ -902,7 +902,7 @@ final class ExpressionScanner
         }
 
         foreach ($storage->params as $param) {
-            if ($param->name === $name && !$param->is_variadic) {
+            if ($param->name === $name && !$param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                 return true;
             }
         }
@@ -1009,10 +1009,10 @@ final class ExpressionScanner
 
             if ($class_name !== null && $alias_name !== null && !$skip_if_descendants) {
                 $codebase->classlikes->addClassAlias($class_name, $alias_name);
-                $file_storage->classlike_aliases[$alias_name] = $class_name;
+                $file_storage->ownDetails()->classlike_aliases[$alias_name] = $class_name;
             }
         } elseif ($functionlike_storage && in_array($function_id, FuncGetArgsVisitor::FUNCTIONS, true)) {
-            $functionlike_storage->variadic = true;
+            $functionlike_storage->setFlag(FunctionLikeStorage::VARIADIC, true);
         }
     }
 
@@ -1076,8 +1076,8 @@ final class ExpressionScanner
         // defined in several branches, the constant has the value of one of the definitions
         $stored_const_type = Type::combineUnionTypes(
             $defined_in_file
-                ? $file_storage->constants[$const_name] ?? null
-                : $functionlike_storage->defined_constants[$const_name] ?? null,
+                ? $file_storage->details?->constants[$const_name] ?? null
+                : $functionlike_storage->details?->defined_constants[$const_name] ?? null,
             $const_type,
         );
 
@@ -1087,17 +1087,17 @@ final class ExpressionScanner
 
         if ($defined_in_file) {
             if ($functionlike_storage !== null) {
-                $file_storage->has_function_like_constants = true;
+                $file_storage->setFlag(FileStorage::HAS_FUNCTION_LIKE_CONSTANTS, true);
             }
 
-            $file_storage->constants[$const_name] = $stored_const_type;
+            $file_storage->ownDetails()->constants[$const_name] = $stored_const_type;
             $file_storage->declaring_constants[$const_name] = $file_storage->file_path;
 
             if ($deprecated) {
-                $file_storage->deprecated_constants[$const_name] = true;
+                $file_storage->ownDetails()->deprecated_constants[$const_name] = true;
             }
         } else {
-            $functionlike_storage->defined_constants[$const_name] = $stored_const_type;
+            $functionlike_storage->ownDetails()->defined_constants[$const_name] = $stored_const_type;
         }
 
         $codebase->scanner->registerConstant($file_storage, $const_name, $const_type, $stored_const_type);
@@ -1195,7 +1195,7 @@ final class ExpressionScanner
                 $codebase->scanner->addFileToShallowScan($path_to_file);
             }
 
-            $file_storage->required_file_paths[strtolower($path_to_file)] = $path_to_file;
+            $file_storage->ownDetails()->required_file_paths[strtolower($path_to_file)] = $path_to_file;
         }
     }
 

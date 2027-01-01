@@ -148,9 +148,9 @@ final class MethodVisibilityAnalyzer
 
         // a `use` adaptation (`foo as private`) changes the visibility of a trait method in the class using it
         if ($appearing_method_name
-            && isset($appearing_class_storage->trait_visibility_map[$appearing_method_name])
+            && isset($appearing_class_storage->details?->trait_visibility_map[$appearing_method_name])
         ) {
-            $visibility = $appearing_class_storage->trait_visibility_map[$appearing_method_name];
+            $visibility = $appearing_class_storage->details?->trait_visibility_map[$appearing_method_name];
         }
 
         switch ($visibility) {

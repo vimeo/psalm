@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
 use Psalm\PluginRegistrationSocket;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\InvalidCodeAnalysisWithIssuesTestTrait;
@@ -440,8 +441,8 @@ final class MagicMethodAnnotationTest extends TestCase
             {
                 $storage = $event->getStorage();
                 if ($storage->name === 'Child') {
-                    $storage->sealed_methods = null;
-                    $storage->sealed_properties = null;
+                    $storage->setMagic('sealed_methods', null);
+                    $storage->setMagic('sealed_properties', null);
                 }
             }
         };
@@ -475,7 +476,7 @@ final class MagicMethodAnnotationTest extends TestCase
         $codebase->scanFiles();
 
         $storage = $codebase->classlike_storage_provider->get('Child');
-        self::assertSame([false, false], [$storage->sealed_methods, $storage->sealed_properties]);
+        self::assertSame([false, false], [$storage->magic?->sealed_methods, $storage->magic?->sealed_properties]);
     }
 
     public function testPseudoMethodAPluginAddsWithoutDeclaringIdIsInherited(): void
@@ -495,7 +496,7 @@ final class MagicMethodAnnotationTest extends TestCase
                     $method_storage->cased_name = 'foo';
                     $method_storage->visibility = ClassLikeAnalyzer::VISIBILITY_PUBLIC;
                     $method_storage->return_type = Type::getString();
-                    $storage->pseudo_methods['foo'] = $method_storage;
+                    $storage->ownMagic()->pseudo_methods['foo'] = $method_storage;
                 }
             }
         };
@@ -549,12 +550,12 @@ final class MagicMethodAnnotationTest extends TestCase
                     $method_storage->cased_name = 'foo';
                     $method_storage->visibility = ClassLikeAnalyzer::VISIBILITY_PUBLIC;
                     $method_storage->return_type = Type::getInt();
-                    $storage->pseudo_methods['foo'] = $method_storage;
+                    $storage->ownMagic()->pseudo_methods['foo'] = $method_storage;
 
                     $static_method_storage = clone $method_storage;
                     $static_method_storage->cased_name = 'bar';
-                    $static_method_storage->is_static = true;
-                    $storage->pseudo_static_methods['bar'] = $static_method_storage;
+                    $static_method_storage->setFlag(FunctionLikeStorage::IS_STATIC, true);
+                    $storage->ownMagic()->pseudo_static_methods['bar'] = $static_method_storage;
                 }
             }
         };
@@ -611,7 +612,7 @@ final class MagicMethodAnnotationTest extends TestCase
                     $method_storage->cased_name = 'product';
                     $method_storage->visibility = ClassLikeAnalyzer::VISIBILITY_PUBLIC;
                     $method_storage->return_type = Type::getInt();
-                    $storage->pseudo_methods['product'] = $method_storage;
+                    $storage->ownMagic()->pseudo_methods['product'] = $method_storage;
                 }
             }
         };

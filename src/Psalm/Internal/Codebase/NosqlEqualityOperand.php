@@ -102,8 +102,8 @@ final class NosqlEqualityOperand
      */
     private static function isNosqlSink(FunctionLikeParameter $param): bool
     {
-        $sinks = $param->sinks | $param->value_sinks;
-        foreach ($param->key_sinks as $key_sinks) {
+        $sinks = ($param->details?->sinks ?? 0) | ($param->details?->value_sinks ?? 0);
+        foreach ($param->details?->key_sinks ?? [] as $key_sinks) {
             $sinks |= $key_sinks;
         }
 

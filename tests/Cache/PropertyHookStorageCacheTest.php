@@ -55,7 +55,7 @@ final class PropertyHookStorageCacheTest extends TestCase
             $code = '<?php interface Contract { public string $value { set(string|array $value); } }';
             $storage = new ClassLikeStorage('Contract');
             $property = new PropertyStorage();
-            $property->hook_set = new PropertyHookStorage(false, false, false, null);
+            $property->setDetail('hook_set', new PropertyHookStorage(false, false, false, null));
             $storage->properties['value'] = $property;
             $file_storage = new FileStorage($path);
 
@@ -73,13 +73,13 @@ final class PropertyHookStorageCacheTest extends TestCase
             self::assertNull($classes->getLatestFromCache('contract', $path, $code));
             self::assertNull($files->getLatestFromCache($path, $code));
 
-            $property->hook_set = new PropertyHookStorage(
+            $property->setDetail('hook_set', new PropertyHookStorage(
                 false,
                 false,
                 false,
                 null,
                 Type::parseString('string|array'),
-            );
+            ));
             $classes->writeToCache($storage, $path, $code);
             $files->writeToCache($file_storage, $code);
             unset($classes, $files);
@@ -88,7 +88,7 @@ final class PropertyHookStorageCacheTest extends TestCase
             $files = new FileStorageCacheProvider($config, '');
             self::assertSame(
                 'array<array-key, mixed>|string',
-                $classes->getLatestFromCache('contract', $path, $code)?->properties['value']->hook_set?->param_type?->getId(),
+                $classes->getLatestFromCache('contract', $path, $code)?->properties['value']->details?->hook_set?->param_type?->getId(),
             );
             self::assertInstanceOf(FileStorage::class, $files->getLatestFromCache($path, $code));
         } finally {

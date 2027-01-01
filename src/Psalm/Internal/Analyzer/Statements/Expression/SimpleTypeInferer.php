@@ -695,8 +695,8 @@ final class SimpleTypeInferer
     private static function isNamespaceConstantDeclared(string $fq_const_name): bool
     {
         foreach (FileStorageProvider::getAll() as $file_storage) {
-            if (isset($file_storage->constants[$fq_const_name])
-                || isset($file_storage->unresolved_constants[$fq_const_name])
+            if (isset($file_storage->details?->constants[$fq_const_name])
+                || isset($file_storage->details?->unresolved_constants[$fq_const_name])
             ) {
                 return true;
             }

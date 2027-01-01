@@ -26,6 +26,7 @@ use Psalm\Internal\TypeVisitor\TypeAliasCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
@@ -746,7 +747,7 @@ final class TypeExpander
         $atomic = self::getDeclaredAlias($codebase, $atomic);
         $class_storage = self::getStorageOfAlias($codebase, $atomic);
 
-        return $class_storage?->type_aliases[$atomic->alias_name] ?? null;
+        return $class_storage?->details?->type_aliases[$atomic->alias_name] ?? null;
     }
 
     /**
@@ -802,7 +803,7 @@ final class TypeExpander
         while (!isset($visited[$alias->getId()])) {
             $visited[$alias->getId()] = true;
             $storage = self::getStorageOfAlias($codebase, $alias);
-            $import = $storage?->type_aliases[$alias->alias_name]->import ?? null;
+            $import = $storage?->details?->type_aliases[$alias->alias_name]->import ?? null;
 
             if ($import === null) {
                 break;
@@ -848,7 +849,7 @@ final class TypeExpander
             [$declaring_classlike, $name] = array_pop($to_visit);
 
             $storage = $codebase->classlikes->getStorageFor($declaring_classlike);
-            $replacement_atomic_types = $storage->type_aliases[$name]->replacement_atomic_types ?? [];
+            $replacement_atomic_types = $storage->details?->type_aliases[$name]->replacement_atomic_types ?? [];
 
             if ($replacement_atomic_types === []) {
                 continue;
@@ -895,7 +896,7 @@ final class TypeExpander
         // its unfolded type would be kept without its arguments: `Node<T>` imports `Branch<T>`, which names `Node<T>`
         $storage = $codebase->classlikes->getStorageFor($fq_classlike_name);
 
-        if (($storage->type_aliases[$alias_name]->template_params ?? []) !== []) {
+        if (($storage->details?->type_aliases[$alias_name]->template_params ?? []) !== []) {
             return 'it has templates, so it cannot refer to itself';
         }
 
@@ -931,7 +932,7 @@ final class TypeExpander
 
             $visited[$id] = true;
             $storage = $codebase->classlikes->getStorageFor($classlike);
-            $types = $storage->type_aliases[$alias->alias_name]->replacement_atomic_types ?? [];
+            $types = $storage->details?->type_aliases[$alias->alias_name]->replacement_atomic_types ?? [];
 
             if ($types === []) {
                 continue;
@@ -1505,8 +1506,8 @@ final class TypeExpander
                         $param = $param->setType($this->expand($param->type));
                     }
 
-                    if ($param->out_type) {
-                        $param = $param->setOutType($this->expand($param->out_type));
+                    if ($param->details?->out_type) {
+                        $param = $param->setOutType($this->expand($param->details?->out_type));
                     }
                 }
                 unset($param);
@@ -1642,7 +1643,7 @@ final class TypeExpander
                         : null;
 
                     // a template bound by a final class can only be that class
-                    if ($generic_receiver !== $this->static_class_type && $receiver_storage?->final) {
+                    if ($generic_receiver !== $this->static_class_type && $receiver_storage?->hasFlag(ClassLikeStorage::FINAL) === true) {
                         $is_static = $return_type->is_static;
                         $is_static_resolved = null;
                     }
@@ -2449,8 +2450,8 @@ final class TypeExpander
         $storage = $this->codebase->classlikes->getStorageFor($static_class);
 
         return self::isExactClass($this->static_class_type, $this->final)
-            || $storage?->final
-            || ($storage?->constants[$constant->const_name]->final ?? false)
+            || $storage?->hasFlag(ClassLikeStorage::FINAL) === true
+            || (($storage?->constants[$constant->const_name] ?? null)?->hasFlag(ClassConstantStorage::FINAL) === true)
                 ? $constant->replaceClassLike('static', $static_class)
                 : $constant;
     }
@@ -2490,7 +2491,7 @@ final class TypeExpander
         }
 
         $type_alias_name = $return_type->alias_name;
-        $type_alias = $class_storage->type_aliases[$type_alias_name] ?? null;
+        $type_alias = $class_storage->details?->type_aliases[$type_alias_name] ?? null;
         $replacement_atomic_types = $type_alias === null
             ? []
             : self::getTypesOfAlias(
@@ -2613,7 +2614,7 @@ final class TypeExpander
             // the object a method of a mixin is called on is not of the class of the method
             if ($static_class_type instanceof TNamedObject
                 && $this->self_class !== null
-                && $this->codebase->classlikes->getStorageFor($this->self_class)?->is_trait === false
+                && $this->codebase->classlikes->getStorageFor($this->self_class)?->hasFlag(ClassLikeStorage::IS_TRAIT) === false
                 && !self::isOrExtends($this->codebase, $static_class_type->value, $this->self_class)
             ) {
                 $static_class_type = null;
@@ -2644,7 +2645,7 @@ final class TypeExpander
         }
 
         // a class that exists but is not scanned (or populated) yet
-        if (!$class_storage?->populated) {
+        if ($class_storage?->hasFlag(ClassLikeStorage::POPULATED) !== true) {
             return [$return_type];
         }
 
@@ -2695,7 +2696,7 @@ final class TypeExpander
         ?TGenericObject $object_type,
     ): Atomic {
         // only a subclass of this class could add properties
-        $all_sealed = $class_storage->final;
+        $all_sealed = $class_storage->hasFlag(ClassLikeStorage::FINAL);
         $properties = [];
         foreach ([$class_storage->name, ...array_values($class_storage->parent_classes)] as $class) {
             if (!$this->codebase->classExists($class)) {
@@ -2715,7 +2716,7 @@ final class TypeExpander
                 $storage->parent_class,
                 $this->evaluate_class_constants,
                 $this->evaluate_conditional_types,
-                $class_storage->final,
+                $class_storage->hasFlag(ClassLikeStorage::FINAL),
                 $this->expand_generic,
                 $this->expand_templates,
             );

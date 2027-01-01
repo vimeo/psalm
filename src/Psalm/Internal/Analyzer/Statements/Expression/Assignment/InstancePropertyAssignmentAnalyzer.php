@@ -819,7 +819,7 @@ final class InstancePropertyAssignmentAnalyzer
                 if (strtolower($bound->value) === strtolower($class_string->value)) {
                     // a final bound (or an enum) has no subclass: the template can only be the bound itself
                     if ($codebase->classlike_storage_provider->has($bound->value)
-                        && $codebase->classlike_storage_provider->get($bound->value)->final
+                        && $codebase->classlike_storage_provider->get($bound->value)->hasFlag(ClassLikeStorage::FINAL)
                     ) {
                         continue;
                     }
@@ -1245,8 +1245,8 @@ final class InstancePropertyAssignmentAnalyzer
         // PHP lets the readonly properties of a copy be set again, where they can be set at all
         if ($stmt->getAttribute(self::CLONE_WITH) === true) {
             if ($appearing_property_class !== null
-                && $property_storage->native_readonly
-                && !$property_storage->readonly_public_set
+                && $property_storage->hasFlag(PropertyStorage::NATIVE_READONLY)
+                && !$property_storage->hasFlag(PropertyStorage::READONLY_PUBLIC_SET)
                 && $property_storage->set_visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC
                 && $appearing_property_class !== $context->self
                 && ($context->self === null
@@ -1281,14 +1281,14 @@ final class InstancePropertyAssignmentAnalyzer
                     || str_ends_with($context->calling_method_id, '::__unserialize')
                     || str_ends_with($context->calling_method_id, '::__wakeup')
                     || str_ends_with($context->calling_method_id, '::__clone')
-                    || $property_storage->allow_private_mutation
+                    || $property_storage->hasFlag(PropertyStorage::ALLOW_PRIVATE_MUTATION)
                     || $property_var_pure_compatible);
 
             if (!$can_set_readonly_property
-                && $property_storage->readonly
+                && $property_storage->hasFlag(PropertyStorage::READONLY)
                 // `public(set)` only lets any scope initialise it: a promoted one is already initialised, and
                 // a modification needs it initialised
-                && ($modifies_value || !$property_storage->readonly_public_set || $property_storage->is_promoted)
+                && ($modifies_value || !$property_storage->hasFlag(PropertyStorage::READONLY_PUBLIC_SET) || $property_storage->hasFlag(PropertyStorage::IS_PROMOTED))
             ) {
                 IssueBuffer::maybeAdd(
                     new InaccessibleProperty(
@@ -1297,7 +1297,7 @@ final class InstancePropertyAssignmentAnalyzer
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
-            } elseif ($property_storage->readonly_default
+            } elseif ($property_storage->hasFlag(PropertyStorage::READONLY_DEFAULT)
                 && $codebase->analysis_php_version_id >= 8_06_00
                 && !str_ends_with((string) $context->calling_method_id, '::unserialize')
                 && !str_ends_with((string) $context->calling_method_id, '::__unserialize')
@@ -1312,7 +1312,7 @@ final class InstancePropertyAssignmentAnalyzer
                     $statements_analyzer->getSuppressedIssues(),
                 );
             } elseif ($can_set_readonly_property
-                && $property_storage->native_readonly
+                && $property_storage->hasFlag(PropertyStorage::NATIVE_READONLY)
                 && self::isInitializedInConstructor($statements_analyzer, $stmt, $declaring_class_storage, $context)
             ) {
                 IssueBuffer::maybeAdd(
@@ -1344,7 +1344,7 @@ final class InstancePropertyAssignmentAnalyzer
             // the assignment of a promoted parameter is what initialises its property
             || $stmt->getAttribute('promoted_parameter') === true
             // the constructor of a stubbed class is only assumed to initialise its properties
-            || $declaring_class_storage->stubbed
+            || $declaring_class_storage->hasFlag(ClassLikeStorage::STUBBED)
             || !$stmt->var instanceof PhpParser\Node\Expr\Variable
             || $stmt->var->name !== 'this'
             // a name that can be one of several may be that of a property not initialised yet
@@ -1471,7 +1471,7 @@ final class InstancePropertyAssignmentAnalyzer
             ? $property_id
             : ExpressionIdentifier::getExtendedVarId($stmt, null, $statements_analyzer);
 
-        if (!$class_storage->specialize_instance) {
+        if (!$class_storage->hasFlag(ClassLikeStorage::SPECIALIZE_INSTANCE)) {
             self::taintUnspecializedProperty(
                 $statements_analyzer,
                 $graph,
@@ -1723,7 +1723,7 @@ final class InstancePropertyAssignmentAnalyzer
         }
 
         if ($codebase->classlike_storage_provider->has($fq_class_name)
-            && !$codebase->classlike_storage_provider->get($fq_class_name)->final
+            && !$codebase->classlike_storage_provider->get($fq_class_name)->hasFlag(ClassLikeStorage::FINAL)
         ) {
             $inherited_property_node = DataFlowNode::getForInheritedProperty(
                 $codebase->classlike_storage_provider->get($fq_class_name)->name . '::$' . $prop_name,
@@ -2146,7 +2146,7 @@ final class InstancePropertyAssignmentAnalyzer
             $class_exists = true;
 
             if ($intersection_types !== []
-                && !$codebase->classlike_storage_provider->get($lhs_type_part->value)->final
+                && !$codebase->classlike_storage_provider->get($lhs_type_part->value)->hasFlag(ClassLikeStorage::FINAL)
                 && ($codebase->propertyExists(
                     $lhs_type_part->value . '::$' . $prop_name,
                     false,
@@ -2183,7 +2183,7 @@ final class InstancePropertyAssignmentAnalyzer
                 strtolower($lhs_type_part->value),
             );
 
-            $override_property_visibility = $interface_storage->override_property_visibility;
+            $override_property_visibility = $interface_storage->hasFlag(ClassLikeStorage::OVERRIDE_PROPERTY_VISIBILITY);
 
             $declaring_part = PropertyAccessAnalyzer::findPartDeclaringProperty(
                 $codebase,
@@ -2309,7 +2309,7 @@ final class InstancePropertyAssignmentAnalyzer
             && !$has_pseudo_property_without_magic_setter
             && PropertyAccessAnalyzer::intersectsWithPhantomClass($context, $intersection_types)
             && !$is_recovered_by_self($fq_class_name)
-            && !(isset($class_storage->pseudo_property_set_types['$' . $prop_name])
+            && !(isset($class_storage->magic?->pseudo_property_set_types['$' . $prop_name])
                 && $codebase->methodExists($set_method_id))
         ) {
             // a read of the property goes through the node of the known class
@@ -2349,7 +2349,7 @@ final class InstancePropertyAssignmentAnalyzer
             $mixin = null;
             $object_storage = $class_storage;
 
-            if (!isset($class_storage->pseudo_property_set_types['$' . $prop_name])) {
+            if (!isset($class_storage->magic?->pseudo_property_set_types['$' . $prop_name])) {
                 if ($assignment_value) {
                     self::analyzeSetCall(
                         $var_id,
@@ -2380,7 +2380,7 @@ final class InstancePropertyAssignmentAnalyzer
 
                 // the `__set()` of the class writes the property its mixin documents, unless the class documents it as
                 // one to read only
-                $mixin = $class_exists && !isset($class_storage->pseudo_property_get_types['$' . $prop_name])
+                $mixin = $class_exists && !isset($class_storage->magic?->pseudo_property_get_types['$' . $prop_name])
                     ? PropertyAccessAnalyzer::findMixinWithProperty($codebase, $lhs_type_part, $prop_name, true)
                     : null;
 
@@ -2401,7 +2401,7 @@ final class InstancePropertyAssignmentAnalyzer
                 }
             }
 
-            if (isset($class_storage->pseudo_property_set_types['$' . $prop_name])) {
+            if (isset($class_storage->magic?->pseudo_property_set_types['$' . $prop_name])) {
                 $has_regular_setter = true;
 
                 if ($tracks_taints) {
@@ -2423,7 +2423,7 @@ final class InstancePropertyAssignmentAnalyzer
                     $prop_name,
                     $class_storage,
                     $object_storage,
-                    $class_storage->pseudo_property_set_types['$' . $prop_name],
+                    $class_storage->magic?->pseudo_property_set_types['$' . $prop_name],
                     $assignment_value_type,
                     $lhs_var_id,
                     $lhs_type_part,
@@ -2629,7 +2629,7 @@ final class InstancePropertyAssignmentAnalyzer
         }
 
         // the set hook may be the one of another interface than the get hook
-        $set_hook_interface = $property_storage !== null && $property_storage->hook_set === null
+        $set_hook_interface = $property_storage !== null && $property_storage->details?->hook_set === null
             ? PropertyAccessAnalyzer::findInterfaceWithInheritedHook($codebase, $class_storage, $prop_name, true)
             : null;
 
@@ -2662,7 +2662,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $declaring_class_storage,
                 $property_id,
                 $lhs_type_part,
-                $class_storage->final,
+                $class_storage->hasFlag(ClassLikeStorage::FINAL),
             );
 
             $class_property_type = Methods::localizeType(
@@ -2719,17 +2719,17 @@ final class InstancePropertyAssignmentAnalyzer
         // outside the hooks of a property, a write goes through its set hook and a read through its get hook: the
         // property is not the value assigned
         $uses_hooks = $property_storage !== null
-            && ($property_storage->hook_set !== null || $property_storage->hook_get !== null)
+            && ($property_storage->details?->hook_set !== null || $property_storage->details?->hook_get !== null)
             && !Properties::isInHookOf($statements_analyzer, $declaring_property_class, $prop_name);
         $set_hook_write = $interface_setter
             || $set_hook_interface !== null
-            || ($uses_hooks && $property_storage->hook_set !== null);
-        $get_hook_read = $uses_hooks && $property_storage->hook_get !== null;
+            || ($uses_hooks && $property_storage->details?->hook_set !== null);
+        $get_hook_read = $uses_hooks && $property_storage->details?->hook_get !== null;
 
         $read_type = null;
         if (($set_hook_write || $get_hook_read)
             && $property_storage !== null
-            && ($property_storage->hook_get !== null || !$interface_setter)
+            && ($property_storage->details?->hook_get !== null || !$interface_setter)
         ) {
             $read_type = $codebase->properties->getPropertyType($property_id, false, $statements_analyzer, $context)
                 ?? Type::getMixed();
@@ -2739,7 +2739,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $declaring_class_storage,
                 $property_id,
                 $lhs_type_part,
-                $class_storage->final,
+                $class_storage->hasFlag(ClassLikeStorage::FINAL),
             );
             $read_type = Methods::localizeType($codebase, $read_type, $fq_class_name, $declaring_property_class);
             $read_type_part = self::withTypeArguments($lhs_type_part, $class_storage);
@@ -2775,11 +2775,11 @@ final class InstancePropertyAssignmentAnalyzer
         PropertyStorage $property_storage,
         ClassLikeStorage $class_storage,
     ): bool {
-        return $property_storage->is_virtual
-            && $property_storage->hook_get !== null
-            && $property_storage->hook_set === null
-            && !$property_storage->is_abstract
-            && !$class_storage->is_interface;
+        return $property_storage->hasFlag(PropertyStorage::IS_VIRTUAL)
+            && $property_storage->details?->hook_get !== null
+            && $property_storage->details?->hook_set === null
+            && !$property_storage->hasFlag(PropertyStorage::IS_ABSTRACT)
+            && !$class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE);
     }
 
     /**
@@ -2793,7 +2793,7 @@ final class InstancePropertyAssignmentAnalyzer
         ClassLikeStorage $mixin_storage,
         string $prop_name,
     ): bool {
-        if (isset($mixin_storage->pseudo_property_set_types['$' . $prop_name])) {
+        if (isset($mixin_storage->magic?->pseudo_property_set_types['$' . $prop_name])) {
             return true;
         }
 
@@ -2808,7 +2808,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         return ($property_storage === null
                 || (!$property_storage->is_static
-                    && !$property_storage->readonly
+                    && !$property_storage->hasFlag(PropertyStorage::READONLY)
                     && !self::isReadOnlyVirtualProperty($property_storage, $mixin_storage)))
             && ClassLikeAnalyzer::checkPropertyVisibility(
                 $property_id,
@@ -2932,7 +2932,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         // a value the property can't be read as isn't what a read gives: `__set()` stored something else
         $read_type = null;
-        if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])) {
+        if (isset($class_storage->magic?->pseudo_property_get_types['$' . $prop_name])) {
             $declared_read_type = AtomicPropertyFetchAnalyzer::getPseudoPropertyReadType(
                 $codebase,
                 $class_storage,
@@ -3108,7 +3108,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $property_class_storage,
                 $fq_class_name . '::$' . $property_name,
                 $fq_class_name,
-                $storage->final,
+                $storage->hasFlag(ClassLikeStorage::FINAL),
             )
             : $property_type;
 
@@ -3191,10 +3191,10 @@ final class InstancePropertyAssignmentAnalyzer
         if ($lhs_var_id === '$this' && $source instanceof MethodAnalyzer) {
             $method_storage = $source->getFunctionLikeStorage($statements_analyzer);
 
-            if ($method_storage instanceof MethodStorage && $method_storage->self_out_type !== null) {
+            if ($method_storage instanceof MethodStorage && $method_storage->method_details?->self_out_type !== null) {
                 $self_out_type = TypeExpander::expandUnion(
                     $statements_analyzer->codebase,
-                    $method_storage->self_out_type,
+                    $method_storage->method_details?->self_out_type,
                     $context->self,
                     $context->self,
                     $context->parent,
@@ -3242,7 +3242,7 @@ final class InstancePropertyAssignmentAnalyzer
         ClassLikeStorage $class_storage,
         string $prop_name,
     ): bool {
-        return isset($class_storage->pseudo_property_set_types['$' . $prop_name])
+        return isset($class_storage->magic?->pseudo_property_set_types['$' . $prop_name])
             && PropertyAccessAnalyzer::hasPseudoPropertiesWithoutMagicMethod($codebase, $class_storage);
     }
 

@@ -81,6 +81,7 @@ use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Plugin\EventHandler\Event\AfterEveryFunctionCallAnalysisEvent;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
@@ -416,7 +417,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         // a function requiring an instance of a class with @psalm-cli-only-instances is called with one: from the
         // command line
         if ($function_storage !== null
-            && $function_storage->cli_only
+            && $function_storage->hasFlag(FunctionLikeStorage::CLI_ONLY)
             && $function_call_info->function_id !== null
             && !CliOutput::requiresCliOnlyInstance($codebase, $function_storage)
         ) {
@@ -674,8 +675,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $arguments_analyzed,
             );
 
-            if ($function_call_info->function_storage?->has_yield
-                || $function_call_info->function_storage?->returns_fresh
+            if ($function_call_info->function_storage?->hasFlag(FunctionLikeStorage::HAS_YIELD) === true
+                || $function_call_info->function_storage?->hasFlag(FunctionLikeStorage::RETURNS_FRESH) === true
             ) {
                 // a generator function always returns a new generator, and `@psalm-return-fresh` a new object:
                 // nothing else holds it
@@ -1014,14 +1015,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             // the conditions holding the call look these assertions up by the call written in them
             $written_stmt = $stmt->name === $real_stmt->name ? $real_stmt : $stmt;
 
-            if ($function_storage->assertions && $function_name instanceof PhpParser\Node\Name) {
+            if (($function_storage->details?->assertions ?? []) && $function_name instanceof PhpParser\Node\Name) {
                 self::applyAssertionsToContext(
                     $function_name,
                     null,
                     self::resolveStaticPropertyAssertionClasses(
                         self::getAssertionsOnArgs(
                             self::markUnknownClasses(
-                                $function_storage->assertions,
+                                $function_storage->details?->assertions ?? [],
                                 $template_result,
                                 $written_stmt,
                                 $function_storage,
@@ -1045,7 +1046,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            if ($function_storage->if_true_assertions) {
+            if (($function_storage->details?->if_true_assertions ?? [])) {
                 $statements_analyzer->node_data->setIfTrueAssertions(
                     $written_stmt,
                     self::getConditionalAssertions(
@@ -1053,13 +1054,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         $context,
                         $written_stmt,
                         $function_storage,
-                        $function_storage->if_true_assertions,
+                        $function_storage->details?->if_true_assertions ?? [],
                         $template_result,
                     ),
                 );
             }
 
-            if ($function_storage->if_false_assertions) {
+            if (($function_storage->details?->if_false_assertions ?? [])) {
                 $statements_analyzer->node_data->setIfFalseAssertions(
                     $written_stmt,
                     self::getConditionalAssertions(
@@ -1067,7 +1068,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         $context,
                         $written_stmt,
                         $function_storage,
-                        $function_storage->if_false_assertions,
+                        $function_storage->details?->if_false_assertions ?? [],
                         $template_result,
                     ),
                 );
@@ -1862,7 +1863,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         if ($dynamic_function_storage) {
             $function_call_info->function_storage = $dynamic_function_storage;
             $function_call_info->function_params = $dynamic_function_storage->params;
-            $function_call_info->defined_constants = $dynamic_function_storage->defined_constants;
+            $function_call_info->defined_constants = $dynamic_function_storage->details?->defined_constants ?? [];
         } elseif (!$function_call_info->in_call_map || $function_call_info->is_stubbed) {
             try {
                 $function_call_info->function_storage = $codebase_functions->getStorage(
@@ -1871,14 +1872,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
                 $function_storage = $function_call_info->function_storage;
 
-                if ($function_storage->overloads !== [] && !$is_first_class_callable) {
+                if (($function_storage->details?->overloads ?? []) !== [] && !$is_first_class_callable) {
                     // when no overload accepts the arguments but the real signature does, the call is the real one
                     $selected_overload = OverloadSelector::selectOrReal(
                         $statements_analyzer,
                         $codebase,
                         $args,
                         $context,
-                        $function_storage->overloads,
+                        $function_storage->details?->overloads ?? [],
                         $function_storage,
                     );
 
@@ -1907,7 +1908,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 }
 
                 if (!$is_predefined) {
-                    $function_call_info->defined_constants = $function_storage->defined_constants;
+                    $function_call_info->defined_constants = $function_storage->details?->defined_constants ?? [];
                 }
             } catch (UnexpectedValueException) {
                 $function_call_info->function_params = [
@@ -2229,9 +2230,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         // the first-class callable of an instance method expands generic types, that of a static method doesn't,
         // and `static` is the class itself when the method was called on an object that is no `static`
-        $variants = [[true, $class_storage->final], [false, $class_storage->final]];
+        $variants = [[true, $class_storage->hasFlag(ClassLikeStorage::FINAL)], [false, $class_storage->hasFlag(ClassLikeStorage::FINAL)]];
 
-        if (!$class_storage->final) {
+        if (!$class_storage->hasFlag(ClassLikeStorage::FINAL)) {
             $variants = [...$variants, [true, true], [false, true]];
         }
 
@@ -2489,7 +2490,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             }
 
             foreach ($params as $offset => $param) {
-                if (!$param->is_variadic && $param->name === $arg->name->name) {
+                if (!$param->hasFlag(FunctionLikeParameter::IS_VARIADIC) && $param->name === $arg->name->name) {
                     $count = max($count, $offset + 1);
                 }
             }
@@ -2935,7 +2936,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      */
     private static function isStaticClosure(StatementsAnalyzer $statements_analyzer, TClosure $closure): bool
     {
-        return self::getStorageOfClosureOfScope($statements_analyzer, $closure)?->is_static === true;
+        return self::getStorageOfClosureOfScope($statements_analyzer, $closure)?->hasFlag(FunctionLikeStorage::IS_STATIC) === true;
     }
 
     /**
@@ -3610,7 +3611,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $purity_from_stub = $function_call_info->in_call_map
                 && $function_call_info->is_stubbed
                 && $function_call_info->function_storage
-                && $function_call_info->function_storage->purity_from_templates !== [];
+                && ($function_call_info->function_storage->details?->purity_from_templates ?? []) !== [];
 
             if ($function_call_info->function_id && $function_call_info->in_call_map && !$purity_from_stub) {
                 $mutations = $codebase->functions->getCallMapFunctionCapabilities(
@@ -3698,7 +3699,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 // another callee of the union may have an effect
                 && !$has_other_callees
                 && $mutations === Capabilities::NONE
-                && !$function_call_info->function_storage?->assertions
+                && !($function_call_info->function_storage?->details?->assertions ?? [])
                 && !self::isGivenAClosureWritingByReference($stmt->getArgs())
                 && !ArgumentsAnalyzer::passesByReference(
                     $function_call_info->function_params ?? [],
@@ -3709,14 +3710,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 && !$function_call_info->function_storage?->signature_return_type?->isNever()
             ) {
                 // it may be called to check its arguments
-                $may_have_effect = (bool) $function_call_info->function_storage?->throws;
+                $may_have_effect = (bool) ($function_call_info->function_storage?->thrown?->throws ?? []);
 
                 if ($is_unused) {
                     IssueBuffer::maybeAdd(
                         new UnusedFunctionCall(
                             'The call to ' . $function_call_info->function_id . (
                                 // the #[NoDiscard] check reports the same text, so that both reports are one
-                                $function_call_info->function_storage?->no_discard
+                                $function_call_info->function_storage?->hasFlag(FunctionLikeStorage::NO_DISCARD) === true
                                     ? ' is not used'
                                     : ' seems to have no effect, its result is not used'
                             ),
@@ -3829,7 +3830,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         foreach ($args as $offset => $arg) {
-            if (!$arg->byRef || ArgumentsAnalyzer::getParamOfArg($params ?? [], $arg, $offset)?->by_ref) {
+            if (!$arg->byRef || ArgumentsAnalyzer::getParamOfArg($params ?? [], $arg, $offset)?->hasFlag(FunctionLikeParameter::BY_REF) === true) {
                 continue;
             }
 

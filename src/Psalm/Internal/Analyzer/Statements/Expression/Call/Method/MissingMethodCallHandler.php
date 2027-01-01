@@ -28,6 +28,7 @@ use Psalm\Node\VirtualArrayItem;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -266,7 +267,7 @@ final class MissingMethodCallHandler
             // whatever `__call()` is said to return; the `$this` of the `@method` of a mixin is the mixin
             $returns_this = $mixin === null
                 && !$runs_on_mixin
-                && $pseudo_method_storage->returns_this
+                && $pseudo_method_storage->hasFlag(FunctionLikeStorage::RETURNS_THIS)
                 && ReturnsThisAnalyzer::mayReturnThis($stmt);
 
             self::analyzePseudoMethodPurity(
@@ -489,7 +490,7 @@ final class MissingMethodCallHandler
                         $pseudo_method_class_storage,
                     ),
                     $mixin_type,
-                    $pseudo_method_class_storage->final,
+                    $pseudo_method_class_storage->hasFlag(ClassLikeStorage::FINAL),
                     false,
                 );
             }
@@ -504,7 +505,7 @@ final class MissingMethodCallHandler
                     $pseudo_method_storage->params,
                     $pseudo_method_storage->return_type,
                     // calling the closure runs `__call`, and what the purity templates of the `@method` stand for
-                    $call_storage === null || $pseudo_method_storage->purity_from_templates !== []
+                    $call_storage === null || ($pseudo_method_storage->details?->purity_from_templates ?? []) !== []
                         ? $pseudo_method_storage->capabilities
                         : $call_storage->capabilities,
                 ),
@@ -597,7 +598,7 @@ final class MissingMethodCallHandler
                 $lhs_type_part,
                 $lhs_var_id === '$this',
             ),
-            $pseudo_method_storage->purity_from_templates,
+            $pseudo_method_storage->details?->purity_from_templates ?? [],
             $runs_on_mixin,
         );
     }
@@ -636,7 +637,7 @@ final class MissingMethodCallHandler
 
         $call_storage = clone $codebase->methods->getStorage($magic_method_id);
         $call_storage->setParams($params);
-        $call_storage->purity_from_templates = $purity_from_templates;
+        $call_storage->setDetail('purity_from_templates', $purity_from_templates);
 
         MethodCallPurityAnalyzer::analyze(
             $statements_analyzer,
@@ -692,14 +693,14 @@ final class MissingMethodCallHandler
             $codebase,
             $stmt->getArgs(),
             $context,
-            $defining_class_storage->pseudo_method_overloads[$method_name_lc] ?? null,
+            $defining_class_storage->magic?->pseudo_method_overloads[$method_name_lc] ?? null,
             $pseudo_method_storage,
             static fn(MethodStorage $storage): MethodStorage => self::resolveStaticInParams(
                 $codebase,
                 $storage,
                 $self_class_storage,
                 $static_type,
-                $pseudo_method_class_storage->final,
+                $pseudo_method_class_storage->hasFlag(ClassLikeStorage::FINAL),
                 // expanded once its templates are replaced
                 false,
             ),
@@ -784,7 +785,7 @@ final class MissingMethodCallHandler
             $self_class_storage->parent_class,
             true,
             false,
-            $class_storage->final || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
+            $class_storage->hasFlag(ClassLikeStorage::FINAL) || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
         );
     }
 
@@ -1062,7 +1063,7 @@ final class MissingMethodCallHandler
             $self_class_storage->name,
             $static_type,
             $self_class_storage->parent_class,
-            $class_storage->final || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
+            $class_storage->hasFlag(ClassLikeStorage::FINAL) || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
         );
     }
 
@@ -1147,15 +1148,15 @@ final class MissingMethodCallHandler
         ClassLikeStorage $class_storage,
         string $method_name_lc,
     ): ?array {
-        $declaring_method_id = $class_storage->declaring_pseudo_method_ids[$method_name_lc] ?? null;
+        $declaring_method_id = $class_storage->magic?->declaring_pseudo_method_ids[$method_name_lc] ?? null;
         $declaring_class_storage = $declaring_method_id !== null
             ? $codebase->classlikes->getStorageFor($declaring_method_id->fq_class_name)
             : null;
 
         // a plugin can add a `@method` without its declaring id
         foreach ([$declaring_class_storage, $class_storage] as $storage) {
-            if (isset($storage->pseudo_methods[$method_name_lc])) {
-                return [$storage->pseudo_methods[$method_name_lc], $storage];
+            if (isset($storage->magic?->pseudo_methods[$method_name_lc])) {
+                return [$storage->magic?->pseudo_methods[$method_name_lc], $storage];
             }
         }
 

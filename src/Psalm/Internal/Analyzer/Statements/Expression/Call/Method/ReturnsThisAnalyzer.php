@@ -16,6 +16,7 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type\Atomic\TCallable;
@@ -294,7 +295,7 @@ final class ReturnsThisAnalyzer
     {
         foreach ($callable->params ?? [] as $callable_param) {
             if ($callable_param->type
-                && ($callable_param->by_ref || !self::isTemplate($callable_param->type, $template))
+                && ($callable_param->hasFlag(FunctionLikeParameter::BY_REF) || !self::isTemplate($callable_param->type, $template))
                 && self::containsTemplate($callable_param->type, $template)
             ) {
                 return true;
@@ -336,7 +337,7 @@ final class ReturnsThisAnalyzer
         ?TemplateResult $template_result,
     ): bool {
         // a method without a docblock return type returns what the method documenting it declares
-        if (!$storage->has_docblock_return_type
+        if (!$storage->hasFlag(FunctionLikeStorage::HAS_DOCBLOCK_RETURN_TYPE)
             && ($appearing_method_id = $codebase->methods->getAppearingMethodId($method_id)) !== null
         ) {
             $documenting_method_id = $codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name)
@@ -347,7 +348,7 @@ final class ReturnsThisAnalyzer
             }
         }
 
-        $conditional_this_return_type = $storage->conditional_this_return_type;
+        $conditional_this_return_type = $storage->method_details?->conditional_this_return_type;
 
         // the method only has to return its receiver for an object no other branch accepts
         if ($template_result === null

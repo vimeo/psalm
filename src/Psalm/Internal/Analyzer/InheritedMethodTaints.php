@@ -13,6 +13,8 @@ use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
@@ -85,16 +87,16 @@ final class InheritedMethodTaints
         $declaring_class_storage = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name);
 
         // the taints of an object of a class specialized per instance already travel with the object
-        if ($method_storage->is_static
-            || $declaring_class_storage->specialize_instance
-            || $class_storage->specialize_instance
-            || $method_storage->abstract
+        if ($method_storage->hasFlag(FunctionLikeStorage::IS_STATIC)
+            || $declaring_class_storage->hasFlag(ClassLikeStorage::SPECIALIZE_INSTANCE)
+            || $class_storage->hasFlag(ClassLikeStorage::SPECIALIZE_INSTANCE)
+            || $method_storage->hasFlag(FunctionLikeStorage::ABSTRACT)
             || $method_storage->location === null
-            || !$declaring_class_storage->user_defined
-            || $declaring_class_storage->is_trait
-            || $declaring_class_storage->is_interface
-            || $class_storage->is_trait
-            || $class_storage->is_interface
+            || !$declaring_class_storage->hasFlag(ClassLikeStorage::USER_DEFINED)
+            || $declaring_class_storage->hasFlag(ClassLikeStorage::IS_TRAIT)
+            || $declaring_class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE)
+            || $class_storage->hasFlag(ClassLikeStorage::IS_TRAIT)
+            || $class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE)
             || !$codebase->config->isInProjectDirs($method_storage->location->file_path)
             // only a deep scan queues the classes a body names: a full run deep-scans every project file, and a
             // partial one the files declaring the methods the classes it names inherit (see

@@ -12,6 +12,7 @@ use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
@@ -190,7 +191,7 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
 
         $storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
-        return !$storage->is_interface && !$storage->is_trait && !$storage->is_enum;
+        return !$storage->hasFlag(ClassLikeStorage::IS_INTERFACE) && !$storage->hasFlag(ClassLikeStorage::IS_TRAIT) && !$storage->hasFlag(ClassLikeStorage::IS_ENUM);
     }
 
     /**
@@ -218,7 +219,7 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
             $users_of_traits = [];
 
             foreach ($codebase->classlike_storage_provider::getAll() as $storage) {
-                if ($storage->is_trait) {
+                if ($storage->hasFlag(ClassLikeStorage::IS_TRAIT)) {
                     continue;
                 }
 
@@ -274,7 +275,7 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
 
         ClassLikeAnalyzer::registerDocblockSuppressions($storage, $statements_analyzer->getFilePath(), $codebase);
 
-        $suppressed_issues = $storage->suppressed_issues + $statements_analyzer->getSuppressedIssues();
+        $suppressed_issues = ($storage->details?->suppressed_issues ?? []) + $statements_analyzer->getSuppressedIssues();
 
         if (!self::checkClassLikeName(
             $statements_analyzer,

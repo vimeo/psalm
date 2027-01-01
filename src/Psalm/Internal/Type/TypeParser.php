@@ -35,6 +35,7 @@ use Psalm\Internal\TypeVisitor\ContainsUnresolvedReferenceVisitor;
 use Psalm\Internal\TypeVisitor\IntersectedTemplateNarrower;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -3623,7 +3624,7 @@ final class TypeParser
     private static function isUnpopulated(Codebase $codebase, TNamedObject $class): bool
     {
         return $codebase->classOrInterfaceOrEnumExists($class->value)
-            && !$codebase->classlikes->getStorageFor($class->value)?->populated;
+            && $codebase->classlikes->getStorageFor($class->value)?->hasFlag(ClassLikeStorage::POPULATED) !== true;
     }
 
     /**
@@ -3645,7 +3646,7 @@ final class TypeParser
 
             $visited[$type->getId()] = true;
             $declaring_storage = $codebase->classlikes->getStorageFor($type->declaring_fq_classlike_name);
-            $alias = $declaring_storage->type_aliases[$type->alias_name] ?? null;
+            $alias = $declaring_storage->details?->type_aliases[$type->alias_name] ?? null;
 
             // the types of an alias with templates depend on its arguments: TypeExpander puts them in
             if ($alias === null || $alias->template_params !== []) {

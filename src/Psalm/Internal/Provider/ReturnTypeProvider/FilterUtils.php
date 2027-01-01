@@ -20,6 +20,7 @@ use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\RedundantFlag;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
@@ -933,7 +934,7 @@ final class FilterUtils
                 return true;
             }
 
-            $may_be_stringable = $may_be_stringable || !$codebase->classlike_storage_provider->get($type->value)->final;
+            $may_be_stringable = $may_be_stringable || !$codebase->classlike_storage_provider->get($type->value)->hasFlag(ClassLikeStorage::FINAL);
         }
 
         return $may_be_stringable ? null : false;

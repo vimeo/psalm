@@ -12,6 +12,8 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ImpureFunctionsList;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
@@ -122,7 +124,7 @@ final class ParamPropertyMutationResolver
         MethodStorage|FunctionStorage $storage,
     ): array {
         return self::mergeWrites(
-            $storage->static_property_mutations ?? [],
+            $storage->details?->static_property_mutations ?? [],
             self::getParamPropertyMutations($statements_analyzer, $storage)['::'] ?? [],
         );
     }
@@ -214,8 +216,8 @@ final class ParamPropertyMutationResolver
 
     private static function writesUnknownProperty(Codebase $codebase, MethodStorage $storage): bool
     {
-        return ($storage->builtin || self::hasUnknownBody($codebase, $storage))
-            && !$storage->is_static
+        return ($storage->hasFlag(FunctionLikeStorage::BUILTIN) || self::hasUnknownBody($codebase, $storage))
+            && !$storage->hasFlag(FunctionLikeStorage::IS_STATIC)
             && ($storage->capabilities & Capabilities::WRITE_THIS_PROPS) !== 0;
     }
 
@@ -228,10 +230,10 @@ final class ParamPropertyMutationResolver
     private static function getOwnParamPropertyMutations(Codebase $codebase, FunctionLikeStorage $storage): array
     {
         if (($storage->capabilities & Capabilities::WRITE_PROPS) === 0 || !self::hasUnknownBody($codebase, $storage)) {
-            return $storage->param_property_mutations;
+            return $storage->details?->param_property_mutations ?? [];
         }
 
-        $mutations = $storage->param_property_mutations;
+        $mutations = $storage->details?->param_property_mutations ?? [];
 
         foreach ($storage->params as $param) {
             $mutations[$param->name][self::UNKNOWN_PROPERTY] = true;
@@ -247,11 +249,11 @@ final class ParamPropertyMutationResolver
     private static function hasUnknownBody(Codebase $codebase, FunctionLikeStorage $storage): bool
     {
         if ($storage instanceof MethodStorage
-            && ($storage->abstract
-                || $storage->stubbed
+            && ($storage->hasFlag(FunctionLikeStorage::ABSTRACT)
+                || $storage->hasFlag(FunctionLikeStorage::STUBBED)
                 || ($storage->defining_fqcln !== null
                     && $codebase->classlike_storage_provider->has($storage->defining_fqcln)
-                    && $codebase->classlike_storage_provider->get($storage->defining_fqcln)->is_interface))
+                    && $codebase->classlike_storage_provider->get($storage->defining_fqcln)->hasFlag(ClassLikeStorage::IS_INTERFACE)))
         ) {
             return true;
         }
@@ -260,7 +262,7 @@ final class ParamPropertyMutationResolver
 
         return $file_path !== null
             && $codebase->file_storage_provider->has($file_path)
-            && !$codebase->file_storage_provider->get($file_path)->deep_scan;
+            && !$codebase->file_storage_provider->get($file_path)->hasFlag(FileStorage::DEEP_SCAN);
     }
 
     /**
@@ -396,9 +398,9 @@ final class ParamPropertyMutationResolver
     public static function writesArgumentByReference(array $params, int|string $arg): ?bool
     {
         foreach ($params as $offset => $param) {
-            if ($arg === $offset || $arg === $param->name || $param->is_variadic) {
-                return $param->by_ref
-                    ? !$param->type?->isArray() || ($param->out_type !== null && !$param->out_type->isArray())
+            if ($arg === $offset || $arg === $param->name || $param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
+                return $param->hasFlag(FunctionLikeParameter::BY_REF)
+                    ? !$param->type?->isArray() || ($param->details?->out_type !== null && !$param->details?->out_type->isArray())
                     : null;
             }
         }
@@ -436,7 +438,7 @@ final class ParamPropertyMutationResolver
 
         foreach ($callee_storage->params as $offset => $callee_param) {
             if (is_int($arg) ? $offset === $arg : $callee_param->name === $arg) {
-                return $callee_param->is_variadic ? null : $callee_param->name;
+                return $callee_param->hasFlag(FunctionLikeParameter::IS_VARIADIC) ? null : $callee_param->name;
             }
         }
 

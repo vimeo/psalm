@@ -22,7 +22,13 @@ use Psalm\Type\Atomic\TString;
  */
 final class EnumCaseStorage implements HasAttributesInterface
 {
+    use PackedPropertiesCompat;
     use UnserializeMemoryUsageSuppressionTrait;
+
+    public const DEPRECATED = 1 << 0;
+
+    /** The constants above that hold */
+    public int $flags;
 
     /**
      * @param list<AttributeStorage> $attributes
@@ -31,7 +37,7 @@ final class EnumCaseStorage implements HasAttributesInterface
     public function __construct(
         public TLiteralString|TLiteralInt|UnresolvedConstantComponent|null $value,
         public CodeLocation $stmt_location,
-        public bool $deprecated = false,
+        bool $deprecated = false,
         public array $attributes = [],
         /**
          * The taints of its value (`@psalm-taint-source`)
@@ -44,6 +50,7 @@ final class EnumCaseStorage implements HasAttributesInterface
          */
         public ?string $non_literal_value_type = null,
     ) {
+        $this->flags = $deprecated ? self::DEPRECATED : 0;
     }
 
     public function getValue(ClassLikes $classlikes): TLiteralInt|TLiteralString|null
@@ -112,5 +119,23 @@ final class EnumCaseStorage implements HasAttributesInterface
     public function getAttributeStorages(): array
     {
         return $this->attributes;
+    }
+
+    /**
+     * @param int $flag one of the constants of this class
+     * @psalm-mutation-free
+     */
+    public function hasFlag(int $flag): bool
+    {
+        return ($this->flags & $flag) !== 0;
+    }
+
+    /**
+     * @param int $flag one of the constants of this class
+     * @psalm-external-mutation-free
+     */
+    public function setFlag(int $flag, bool $value): void
+    {
+        $this->flags = $value ? $this->flags | $flag : $this->flags & ~$flag;
     }
 }

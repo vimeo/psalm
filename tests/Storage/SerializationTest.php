@@ -25,6 +25,7 @@ use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Tests\TestCase;
@@ -65,7 +66,7 @@ final class SerializationTest extends TestCase
             $storage->cased_name = 'foo';
             $storage->defining_fqcln = 'Foo';
             $storage->visibility = ClassLikeAnalyzer::VISIBILITY_PROTECTED;
-            $storage->is_static = true;
+            $storage->setFlag(FunctionLikeStorage::IS_STATIC, true);
             $storage->setParams([new FunctionLikeParameter('a', true)]);
             return $storage;
         }];

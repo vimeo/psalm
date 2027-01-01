@@ -53,7 +53,7 @@ class FileScanner implements FileSource
             $progress = new VoidProgress();
         }
 
-        if ((!$this->will_analyze || $file_storage->deep_scan)
+        if ((!$this->will_analyze || $file_storage->hasFlag(FileStorage::DEEP_SCAN))
             && $storage_from_cache
             && !$codebase->register_stub_files
         ) {
@@ -71,7 +71,7 @@ class FileScanner implements FileSource
                 && !($stmt instanceof PhpParser\Node\Stmt\Expression
                     && $stmt->expr instanceof PhpParser\Node\Expr\Include_)
             ) {
-                $file_storage->has_extra_statements = true;
+                $file_storage->setFlag(FileStorage::HAS_EXTRA_STATEMENTS, true);
                 break;
             }
         }
@@ -95,7 +95,7 @@ class FileScanner implements FileSource
         $traverser->traverse($stmts);
 
         // a file scanned with the stubs is scanned even if its storage comes from the cache, with its constants
-        $file_storage->declared_constants = [];
+        $file_storage->setDetail('declared_constants', []);
 
         // the scan skips the bodies of the function-likes of the files it doesn't analyze, and the code of the
         // conditions it decides are false
@@ -111,7 +111,7 @@ class FileScanner implements FileSource
             preg_match('~\bglobal\s*[$/#]|\$\{?GLOBALS\b~i', $contents) === 1,
         );
 
-        $file_storage->deep_scan = $this->will_analyze;
+        $file_storage->setFlag(FileStorage::DEEP_SCAN, $this->will_analyze);
 
         if (!$codebase->diff_methods && !$codebase->language_server && !$codebase->server_mode) {
             if ($codebase->scanner->isStubFile($file_storage->file_path)) {
@@ -299,7 +299,7 @@ class FileScanner implements FileSource
             $alias = self::getArgument($node, 1, 'alias');
 
             if ($alias === false) {
-                $file_storage->has_dynamic_class_alias = true;
+                $file_storage->setFlag(FileStorage::HAS_DYNAMIC_CLASS_ALIAS, true);
 
                 continue;
             }
@@ -321,9 +321,9 @@ class FileScanner implements FileSource
             }
 
             if ($alias_name !== '') {
-                $file_storage->possible_class_aliases[strtolower(ltrim($alias_name, '\\'))] = true;
+                $file_storage->ownDetails()->possible_class_aliases[strtolower(ltrim($alias_name, '\\'))] = true;
             } else {
-                $file_storage->has_dynamic_class_alias = true;
+                $file_storage->setFlag(FileStorage::HAS_DYNAMIC_CLASS_ALIAS, true);
             }
         }
     }
@@ -378,7 +378,7 @@ class FileScanner implements FileSource
             $constant_name = self::getArgument($node, 0, 'constant_name');
 
             if ($constant_name === false) {
-                $file_storage->has_dynamic_define = true;
+                $file_storage->setFlag(FileStorage::HAS_DYNAMIC_DEFINE, true);
 
                 continue;
             }
@@ -386,7 +386,7 @@ class FileScanner implements FileSource
             if ($constant_name instanceof PhpParser\Node\Scalar\String_) {
                 self::addDeclaredConstant($file_storage, ltrim($constant_name->value, '\\'));
             } elseif ($constant_name !== null) {
-                $file_storage->has_dynamic_define = true;
+                $file_storage->setFlag(FileStorage::HAS_DYNAMIC_DEFINE, true);
             }
         }
     }
@@ -408,25 +408,25 @@ class FileScanner implements FileSource
         foreach ($global_stmts as $global) {
             foreach ($global->vars as $var) {
                 if ($var instanceof PhpParser\Node\Expr\Variable && is_string($var->name)) {
-                    $file_storage->global_variables[$var->name] = true;
+                    $file_storage->ownDetails()->global_variables[$var->name] = true;
                 } else {
-                    $file_storage->has_dynamic_global = true;
+                    $file_storage->setFlag(FileStorage::HAS_DYNAMIC_GLOBAL, true);
                 }
             }
         }
 
         // `$GLOBALS` other than one of its items: `foreach ($GLOBALS as &$value)`, `extract($GLOBALS)`...
         if (count($fetches) < $globals_count) {
-            $file_storage->has_dynamic_global = true;
+            $file_storage->setFlag(FileStorage::HAS_DYNAMIC_GLOBAL, true);
         }
 
         foreach ($fetches as $fetch) {
             $dim = $fetch->dim;
 
             if ($dim instanceof PhpParser\Node\Scalar\String_) {
-                $file_storage->global_variables[$dim->value] = true;
+                $file_storage->ownDetails()->global_variables[$dim->value] = true;
             } else {
-                $file_storage->has_dynamic_global = true;
+                $file_storage->setFlag(FileStorage::HAS_DYNAMIC_GLOBAL, true);
             }
         }
     }
@@ -434,7 +434,7 @@ class FileScanner implements FileSource
     private static function addDeclaredConstant(FileStorage $file_storage, string $name): void
     {
         $name = CodeUseGraph::constantMemberId($name);
-        $file_storage->declared_constants[$name] = ($file_storage->declared_constants[$name] ?? 0) + 1;
+        $file_storage->ownDetails()->declared_constants[$name] = ($file_storage->details?->declared_constants[$name] ?? 0) + 1;
     }
 
     /** @psalm-mutation-free */

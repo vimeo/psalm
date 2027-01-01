@@ -48,6 +48,7 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\AttributeStorage;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\EnumCaseStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClassString;
@@ -109,7 +110,7 @@ final class ClassConstAnalyzer
                 }
 
                 // `self` is never a trait: it is a class using the trait that uses this one
-                if ($user_storage->is_trait) {
+                if ($user_storage->hasFlag(ClassLikeStorage::IS_TRAIT)) {
                     $user_trait_lc = strtolower($user_storage->name);
 
                     if (!in_array($user_trait_lc, $traits, true)) {
@@ -120,7 +121,7 @@ final class ClassConstAnalyzer
                 }
 
                 $user_constant = $user_storage->constants[$constant_name] ?? null;
-                $binds_late = $late_static_binding && !$user_storage->final && !$user_constant?->final;
+                $binds_late = $late_static_binding && !$user_storage->hasFlag(ClassLikeStorage::FINAL) && $user_constant?->hasFlag(ClassConstantStorage::FINAL) !== true;
 
                 $type = $codebase->classlikes->getClassConstantType(
                     $user_storage->name,
@@ -190,14 +191,14 @@ final class ClassConstAnalyzer
     ): ?Union {
         $class_storage = $codebase->classlikes->getStorageFor($fq_class_name);
 
-        if ($class_storage === null || $class_storage->final) {
+        if ($class_storage === null || $class_storage->hasFlag(ClassLikeStorage::FINAL)) {
             return null;
         }
 
         $constant_storage = $class_storage->constants[$constant_name] ?? null;
 
         if ($constant_storage === null
-            || $constant_storage->final
+            || $constant_storage->hasFlag(ClassConstantStorage::FINAL)
             || !self::hasDeclaredType($constant_storage)
         ) {
             return null;
@@ -228,7 +229,7 @@ final class ClassConstAnalyzer
     public static function hasDeclaredType(?ClassConstantStorage $constant): bool
     {
         return $constant !== null
-            && ($constant->signature_type !== null || $constant->type?->from_docblock === true);
+            && ($constant->details?->signature_type !== null || $constant->type?->from_docblock === true);
     }
 
     /**
@@ -302,7 +303,7 @@ final class ClassConstAnalyzer
             );
 
             // the literal keeps the spelling of an alias of an interface or an enum
-            if (!$const_class_storage->is_interface && !$const_class_storage->is_enum) {
+            if (!$const_class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE) && !$const_class_storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
                 $fq_class_name = $const_class_storage->name;
             }
         }
@@ -797,9 +798,9 @@ final class ClassConstAnalyzer
         $const_class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
         $const_storage = $const_class_storage->constants[$const_name] ?? null;
 
-        if ($const_class_storage->is_enum) {
-            $case = $const_class_storage->enum_cases[$const_name] ?? null;
-            if ($case && $case->deprecated) {
+        if ($const_class_storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
+            $case = $const_class_storage->details?->enum_cases[$const_name] ?? null;
+            if ($case && $case->hasFlag(EnumCaseStorage::DEPRECATED)) {
                 IssueBuffer::maybeAdd(
                     new DeprecatedConstant(
                         "Enum Case $const_id is marked as deprecated",
@@ -827,8 +828,8 @@ final class ClassConstAnalyzer
         }
 
         $late_static_binding = $may_be_a_subclass
-            && !$const_class_storage->final
-            && !$const_storage?->final;
+            && !$const_class_storage->hasFlag(ClassLikeStorage::FINAL)
+            && $const_storage?->hasFlag(ClassConstantStorage::FINAL) !== true;
 
         try {
             $class_constant_type = $codebase->classlikes->getClassConstantType(
@@ -942,7 +943,7 @@ final class ClassConstAnalyzer
             $stmt->class,
             new CodeLocation($statements_analyzer, $stmt),
         )) {
-            if ($const_storage?->deprecated) {
+            if ($const_storage?->hasFlag(ClassConstantStorage::DEPRECATED) === true) {
                 IssueBuffer::maybeAdd(
                     new DeprecatedConstant(
                         'Constant ' . $const_id . ' is deprecated',
@@ -950,7 +951,7 @@ final class ClassConstAnalyzer
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
-            } elseif (!$const_class_storage->user_defined) {
+            } elseif (!$const_class_storage->hasFlag(ClassLikeStorage::USER_DEFINED)) {
                 $builtin_message = PhpDeprecations::getClassConstantMessage(
                     [
                         $const_class_storage->name,
@@ -1138,9 +1139,9 @@ final class ClassConstAnalyzer
      */
     private static function getTaints(Codebase $codebase, ClassConstantStorage $const_storage, array $visited): int
     {
-        $taints = $const_storage->taint_source_types;
+        $taints = $const_storage->details?->taint_source_types ?? 0;
 
-        foreach ($const_storage->value_constants as [$class, $name]) {
+        foreach ($const_storage->details?->value_constants ?? [] as [$class, $name]) {
             $id = $class . '::' . $name;
 
             if (isset($visited[$id])) {
@@ -1166,7 +1167,7 @@ final class ClassConstAnalyzer
         assert($context->self !== null);
         $class_storage = $statements_analyzer->codebase->classlike_storage_provider->get($context->self);
 
-        if ($class_storage->has_visitor_issues) {
+        if ($class_storage->hasFlag(ClassLikeStorage::HAS_VISITOR_ISSUES)) {
             return;
         }
 
@@ -1180,10 +1181,10 @@ final class ClassConstAnalyzer
             AttributesAnalyzer::analyze(
                 $statements_analyzer,
                 $context,
-                $first_const_storage ?? $class_storage->enum_cases[$first_const->name->name],
+                $first_const_storage ?? $class_storage->details?->enum_cases[$first_const->name->name],
                 $stmt->attrGroups,
                 Attribute::TARGET_CLASS_CONSTANT,
-                ($first_const_storage->suppressed_issues ?? []) + $statements_analyzer->getSuppressedIssues(),
+                ($first_const_storage->details?->suppressed_issues ?? []) + $statements_analyzer->getSuppressedIssues(),
             );
         }
 
@@ -1215,7 +1216,7 @@ final class ClassConstAnalyzer
                             $const_storage_type,
                             $class_storage,
                             $const->name->name,
-                            $class_storage->final,
+                            $class_storage->hasFlag(ClassLikeStorage::FINAL),
                         ),
                     )
                 ) {
@@ -1226,7 +1227,7 @@ final class ClassConstAnalyzer
                             $const_storage->stmt_location,
                             "{$class_storage->name}::{$const->name->name}",
                         ),
-                        $const_storage->suppressed_issues,
+                        $const_storage->details?->suppressed_issues ?? [],
                     );
                 }
             }
@@ -1269,7 +1270,7 @@ final class ClassConstAnalyzer
                     $type_location,
                 );
 
-                if ($parent_const_storage->final) {
+                if ($parent_const_storage->hasFlag(ClassConstantStorage::FINAL)) {
                     IssueBuffer::maybeAdd(
                         new OverriddenFinalConstant(
                             "{$const_name} cannot be overridden because it is marked as final in "
@@ -1277,13 +1278,13 @@ final class ClassConstAnalyzer
                             $type_location,
                             "{$class_storage->name}::{$const_name}",
                         ),
-                        $const_storage->suppressed_issues,
+                        $const_storage->details?->suppressed_issues ?? [],
                     );
                 }
             }
 
             if ($const_storage->stmt_location !== null
-                && $const_storage->final
+                && $const_storage->hasFlag(ClassConstantStorage::FINAL)
                 && StatementsProvider::getPhpVersionIdOfFile($codebase, $const_storage->stmt_location->file_path)
                     < 8_01_00
             ) {
@@ -1292,7 +1293,7 @@ final class ClassConstAnalyzer
                         "Class constants cannot be marked final before PHP 8.1",
                         $const_storage->stmt_location,
                     ),
-                    $const_storage->suppressed_issues,
+                    $const_storage->details?->suppressed_issues ?? [],
                 );
             }
         }
@@ -1322,7 +1323,7 @@ final class ClassConstAnalyzer
         }
 
         // without a docblock type, the type the parent constant declares natively is what overrides must keep
-        $parent_signature_type = $parent_const_storage->signature_type;
+        $parent_signature_type = $parent_const_storage->details?->signature_type;
         $parent_type = $parent_const_storage->type_location === null && $parent_signature_type !== null
             ? $parent_signature_type
             : $parent_const_storage->type;
@@ -1364,7 +1365,7 @@ final class ClassConstAnalyzer
                             $type_location,
                             $const_id,
                         ),
-                    $const_storage->suppressed_issues,
+                    $const_storage->details?->suppressed_issues ?? [],
                 );
 
                 return;
@@ -1372,7 +1373,7 @@ final class ClassConstAnalyzer
         }
 
         // PHP requires an override of a natively typed constant to declare a native type the parent's contains
-        $signature_type = $const_storage->signature_type;
+        $signature_type = $const_storage->details?->signature_type;
 
         if ($parent_signature_type !== null
             && ($signature_type === null
@@ -1387,7 +1388,7 @@ final class ClassConstAnalyzer
                     $type_location,
                     $const_id,
                 ),
-                $const_storage->suppressed_issues,
+                $const_storage->details?->suppressed_issues ?? [],
             );
         }
     }
@@ -1401,12 +1402,12 @@ final class ClassConstAnalyzer
     {
         $constants = [];
         foreach ($class_storage->constants as $const_name => $const_storage) {
-            if ($const_storage->attributes) {
-                $constants[$const_name] = [$const_storage, $const_storage->attributes];
+            if ($const_storage->details?->attributes ?? []) {
+                $constants[$const_name] = [$const_storage, $const_storage->details?->attributes ?? []];
             }
         }
 
-        foreach ($class_storage->enum_cases as $case_name => $case_storage) {
+        foreach ($class_storage->details?->enum_cases ?? [] as $case_name => $case_storage) {
             if ($case_storage->attributes) {
                 $constants[$case_name] = [null, $case_storage->attributes];
             }
@@ -1426,7 +1427,7 @@ final class ClassConstAnalyzer
                             . "{$class_storage->name}::{$const_name} does not match any parent constant",
                         $attribute->name_location,
                     ),
-                    $const_storage->suppressed_issues ?? $class_storage->suppressed_issues,
+                    $const_storage->details?->suppressed_issues ?? ($class_storage->details?->suppressed_issues ?? []),
                 );
             }
         }
@@ -1445,7 +1446,7 @@ final class ClassConstAnalyzer
 
         foreach ($class_storage->constants as $const_name => $const_storage) {
             if ($const_storage->location === null
-                || self::hasOverrideAttribute($const_storage->attributes)
+                || self::hasOverrideAttribute($const_storage->details?->attributes ?? [])
                 || !self::redeclaresConstant($class_storage, $const_name, $const_storage, $codebase)
             ) {
                 continue;
@@ -1467,12 +1468,12 @@ final class ClassConstAnalyzer
                 $const_storage->location,
                 // the location of a constant is its item, not the statement the attribute goes before
                 null,
-                $const_storage->suppressed_issues,
+                $const_storage->details?->suppressed_issues ?? [],
                 $codebase,
             );
         }
 
-        foreach ($class_storage->enum_cases as $case_name => $case_storage) {
+        foreach ($class_storage->details?->enum_cases ?? [] as $case_name => $case_storage) {
             if (!self::hasOverrideAttribute($case_storage->attributes)
                 && self::redeclaresConstant($class_storage, $case_name, null, $codebase)
             ) {
@@ -1480,7 +1481,7 @@ final class ClassConstAnalyzer
                     'Enum case ' . $class_storage->name . '::' . $case_name,
                     $case_storage->stmt_location,
                     $case_storage->stmt_location,
-                    $class_storage->suppressed_issues,
+                    $class_storage->details?->suppressed_issues ?? [],
                     $codebase,
                 );
             }
@@ -1601,7 +1602,7 @@ final class ClassConstAnalyzer
         $overridden = null;
         $interface_overrides = [];
 
-        foreach ($class_storage->class_implements ?: $class_storage->direct_interface_parents as $interface) {
+        foreach ($class_storage->class_implements ?: $class_storage->details?->direct_interface_parents ?? [] as $interface) {
             $interface_storage = $codebase->classlikes->getStorageFor($interface);
             $interface_const_storage = $interface_storage->constants[$const_name] ?? null;
 
@@ -1677,7 +1678,7 @@ final class ClassConstAnalyzer
         }
 
         foreach ($interface_overrides as $issue) {
-            IssueBuffer::maybeAdd($issue, $const_storage->suppressed_issues);
+            IssueBuffer::maybeAdd($issue, $const_storage->details?->suppressed_issues ?? []);
         }
 
         return $overridden;
@@ -1705,7 +1706,7 @@ final class ClassConstAnalyzer
                 $const_storage->location,
                 "{$class_storage->name}::{$const_name}",
             ),
-            $const_storage->suppressed_issues,
+            $const_storage->details?->suppressed_issues ?? [],
         );
     }
 
@@ -1765,7 +1766,7 @@ final class ClassConstAnalyzer
                 && $storage !== null
                 && (!$name instanceof PhpParser\Node\Identifier
                     || isset($storage->constants[$name->name])
-                    || isset($storage->enum_cases[$name->name]))
+                    || isset($storage->details?->enum_cases[$name->name]))
             ) {
                 return $part;
             }

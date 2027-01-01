@@ -9,6 +9,7 @@ use PhpParser\Comment\Doc;
 use Psalm\Internal\PhpVisitor\Reflector\ClassLikeDocblockParser;
 use Psalm\Internal\Scanner\TemplateTag;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\TemplateVariance;
 
 use function array_column;
@@ -431,14 +432,14 @@ final class ClassLikeDocblockParserTest extends TestCase
 
         $class_storage = $codebase->classlike_storage_provider->get('MyClass');
         $methods = $expected['is_static']
-            ? $class_storage->pseudo_static_methods
-            : $class_storage->pseudo_methods;
+            ? $class_storage->magic?->pseudo_static_methods ?? []
+            : $class_storage->magic?->pseudo_methods ?? [];
         $method = array_values($methods)[0];
 
         $actual = [
             'name' => $method->cased_name,
             'returnType' => (string) $method->return_type,
-            'is_static' => $method->is_static,
+            'is_static' => $method->hasFlag(FunctionLikeStorage::IS_STATIC),
             'params' => [],
         ];
         foreach ($method->params as $param) {

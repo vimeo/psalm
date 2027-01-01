@@ -122,7 +122,7 @@ final readonly class SymbolIndex
                     );
                 }
 
-                foreach ($storage->enum_cases as $name => $case) {
+                foreach ($storage->details?->enum_cases ?? [] as $name => $case) {
                     $this->add(
                         $found,
                         $storage->name . '::' . $name,
@@ -241,14 +241,14 @@ final readonly class SymbolIndex
         $sections = ['Constants' => [], 'Properties' => [], 'Methods' => []];
         $matches = static fn(string $name): bool => $filter === '' || str_contains(strtolower($name), $filter);
 
-        foreach ($class->enum_cases as $name => $_) {
+        foreach ($class->details?->enum_cases ?? [] as $name => $_) {
             if ($matches($name)) {
                 $sections['Constants'][] = 'case ' . $name;
             }
         }
 
         foreach ($class->constants as $name => $constant) {
-            if (!$matches($name) || isset($class->enum_cases[$name])) {
+            if (!$matches($name) || isset($class->details?->enum_cases[$name])) {
                 continue;
             }
 
@@ -272,22 +272,22 @@ final readonly class SymbolIndex
             $property_type = $property->type ?? $property->signature_type;
             $sections['Properties'][] = PropertyStorage::getVisibilityText($property->visibility)
                 . ($property->is_static === true ? ' static' : '')
-                . ($property->readonly ? ' readonly' : '')
+                . ($property->hasFlag(PropertyStorage::READONLY) ? ' readonly' : '')
                 . ($property_type === null ? '' : ' ' . $this->resolve($property_type, $declaring_storage, $type, null))
                 . ' $' . $name . $this->describeOrigin($declaring_storage, $class, $property->location);
         }
 
-        foreach ($class->pseudo_property_get_types as $name => $property_type) {
+        foreach ($class->magic?->pseudo_property_get_types ?? [] as $name => $property_type) {
             if ($matches($name)) {
-                $sections['Properties'][] = (isset($class->pseudo_property_set_types[$name])
+                $sections['Properties'][] = (isset($class->magic?->pseudo_property_set_types[$name])
                     ? '@property '
                     : '@property-read ')
                     . $this->resolve($property_type, $class, $type, null) . ' ' . $name;
             }
         }
 
-        foreach ($class->pseudo_property_set_types as $name => $property_type) {
-            if ($matches($name) && !isset($class->pseudo_property_get_types[$name])) {
+        foreach ($class->magic?->pseudo_property_set_types ?? [] as $name => $property_type) {
+            if ($matches($name) && !isset($class->magic?->pseudo_property_get_types[$name])) {
                 $sections['Properties'][] = '@property-write ' . $this->resolve($property_type, $class, $type, null)
                     . ' ' . $name;
             }
@@ -309,7 +309,7 @@ final readonly class SymbolIndex
                 . $this->describeOrigin($declaring_storage, $class, $method->location);
         }
 
-        foreach ([...$class->pseudo_methods, ...$class->pseudo_static_methods] as $method_name => $method) {
+        foreach ([...($class->magic?->pseudo_methods ?? []), ...($class->magic?->pseudo_static_methods ?? [])] as $method_name => $method) {
             if ($matches($method_name)) {
                 $declaring_storage = $class;
 
@@ -321,8 +321,8 @@ final readonly class SymbolIndex
 
                     $parent_storage = $this->getClass($parent_class);
 
-                    if (($parent_storage->pseudo_methods[$method_name] ?? null) === $method
-                        || ($parent_storage->pseudo_static_methods[$method_name] ?? null) === $method
+                    if (($parent_storage->magic?->pseudo_methods[$method_name] ?? null) === $method
+                        || ($parent_storage->magic?->pseudo_static_methods[$method_name] ?? null) === $method
                     ) {
                         $declaring_storage = $parent_storage;
                     }
@@ -375,7 +375,7 @@ final readonly class SymbolIndex
                 continue;
             }
 
-            $lines[] = $storage->name . ' (' . ($storage->abstract && !$storage->is_interface ? 'abstract ' : '')
+            $lines[] = $storage->name . ' (' . ($storage->hasFlag(ClassLikeStorage::ABSTRACT) && !$storage->hasFlag(ClassLikeStorage::IS_INTERFACE) ? 'abstract ' : '')
                 . $storage->getKind() . ', ' . $relation . ' it'
                 . $this->formatLocation($storage->stmt_location, ', ') . ')';
         }
@@ -449,7 +449,7 @@ final readonly class SymbolIndex
         $method = $class->methods[$method_id->method_name] ?? null;
 
         return $class->name . '::' . ($method->cased_name ?? $method_id->method_name)
-            . ($method !== null && $method->abstract ? ' (abstract' : ' (' . $class->getKind())
+            . ($method !== null && $method->hasFlag(FunctionLikeStorage::ABSTRACT) ? ' (abstract' : ' (' . $class->getKind())
             . $this->formatLocation($method?->location, ', ') . ')';
     }
 
@@ -461,8 +461,8 @@ final readonly class SymbolIndex
             $parent = $this->getClass($parent)->name;
         }
 
-        return $class->name . ' (' . ($class->abstract && !$class->is_interface ? 'abstract ' : '')
-            . ($class->final && !$class->is_enum ? 'final ' : '') . $class->getKind()
+        return $class->name . ' (' . ($class->hasFlag(ClassLikeStorage::ABSTRACT) && !$class->hasFlag(ClassLikeStorage::IS_INTERFACE) ? 'abstract ' : '')
+            . ($class->hasFlag(ClassLikeStorage::FINAL) && !$class->hasFlag(ClassLikeStorage::IS_ENUM) ? 'final ' : '') . $class->getKind()
             . $this->formatLocation($class->stmt_location, ', ') . ')'
             . ($parent === null ? '' : ' extends ' . $parent)
             . ($class->class_implements === [] ? '' : ' implements ' . implode(', ', $class->class_implements));
@@ -477,10 +477,10 @@ final readonly class SymbolIndex
         $method_name = strtolower($name);
         $return_type = $method->return_type ?? $method->signature_return_type;
 
-        return ($method->abstract ? 'abstract ' : '')
-            . ($method->final ? 'final ' : '')
+        return ($method->hasFlag(FunctionLikeStorage::ABSTRACT) ? 'abstract ' : '')
+            . ($method->hasFlag(FunctionLikeStorage::FINAL) ? 'final ' : '')
             . PropertyStorage::getVisibilityText($method->visibility)
-            . ($method->is_static ? ' static' : '')
+            . ($method->hasFlag(FunctionLikeStorage::IS_STATIC) ? ' static' : '')
             . ' function ' . ($method->cased_name ?? $name)
             . '(' . implode(', ', $this->formatParams($method, $declaring_class, $type, $method_name)) . ')'
             . ($return_type === null ? '' : ': ' . $this->resolve($return_type, $declaring_class, $type, $method_name));
@@ -503,7 +503,7 @@ final readonly class SymbolIndex
             $params[] = ($param_type === null
                 ? ''
                 : $this->resolve($param_type, $declaring_class, $type, $method_name) . ' ')
-                . ($param->by_ref ? '&' : '') . ($param->is_variadic ? '...' : '') . '$' . $param->name
+                . ($param->hasFlag(FunctionLikeParameter::BY_REF) ? '&' : '') . ($param->hasFlag(FunctionLikeParameter::IS_VARIADIC) ? '...' : '') . '$' . $param->name
                 . self::formatDefault($param);
         }
 
@@ -513,7 +513,7 @@ final readonly class SymbolIndex
     /** @psalm-capabilities read-props */
     private static function formatDefault(FunctionLikeParameter $param): string
     {
-        if (!$param->is_optional || $param->is_variadic) {
+        if (!$param->hasFlag(FunctionLikeParameter::IS_OPTIONAL) || $param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
             return '';
         }
 
@@ -552,7 +552,7 @@ final readonly class SymbolIndex
         return TypeExpander::expandUnion(
             $this->codebase,
             $member_type,
-            $declaring_class->is_trait ? $class->name : $declaring_class->name,
+            $declaring_class->hasFlag(ClassLikeStorage::IS_TRAIT) ? $class->name : $declaring_class->name,
             $class->name,
             $class->parent_class,
         )->getId();
@@ -566,7 +566,7 @@ final readonly class SymbolIndex
     ): bool {
         return $visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
             && $declaring_class !== $class
-            && !$declaring_class->is_trait;
+            && !$declaring_class->hasFlag(ClassLikeStorage::IS_TRAIT);
     }
 
     /** @psalm-capabilities read-props */

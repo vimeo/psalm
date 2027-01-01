@@ -43,6 +43,7 @@ use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use ReflectionProperty;
 
@@ -202,7 +203,7 @@ final class StringStartScanner
             }
         }
 
-        $storage->string_starts = $encoded;
+        $storage->setDetail('string_starts', $encoded);
     }
 
     /**
@@ -224,10 +225,10 @@ final class StringStartScanner
             : null;
 
         // a start of nothing known is the same as none recorded
-        $storage->return_string_start = $return_start === null
+        $storage->setDetail('return_string_start', $return_start === null
             || in_array(self::MORE, explode(self::START_SEPARATOR, $return_start), true)
             ? null
-            : $return_start;
+            : $return_start);
     }
 
     /**
@@ -242,8 +243,8 @@ final class StringStartScanner
 
         $key = 'new:' . $target;
         $arguments = self::getNewArguments($aliases, '', $call);
-        $storage->string_starts[$key] = isset($storage->string_starts[$key])
-            ? $storage->string_starts[$key] . self::START_SEPARATOR . $arguments
+        $storage->ownDetails()->string_starts[$key] = isset($storage->details?->string_starts[$key])
+            ? $storage->details?->string_starts[$key] . self::START_SEPARATOR . $arguments
             : $arguments;
     }
 
@@ -253,7 +254,7 @@ final class StringStartScanner
     public static function getMethodStart(Codebase $codebase, string $class, string $method): ?string
     {
         $storage = self::getStorage($codebase, $class);
-        $encoded = $storage->string_starts['m:' . strtolower($method)] ?? null;
+        $encoded = $storage->details?->string_starts['m:' . strtolower($method)] ?? null;
         if ($storage === null || $encoded === null) {
             return null;
         }
@@ -276,9 +277,9 @@ final class StringStartScanner
      */
     public static function getFunctionStart(Codebase $codebase, FunctionStorage $storage): ?string
     {
-        return $storage->return_string_start === null
+        return $storage->details?->return_string_start === null
             ? null
-            : self::getCommonStartOf($codebase, explode(self::START_SEPARATOR, $storage->return_string_start), '');
+            : self::getCommonStartOf($codebase, explode(self::START_SEPARATOR, $storage->details?->return_string_start), '');
     }
 
     /**
@@ -292,7 +293,7 @@ final class StringStartScanner
         }
 
         $storage = self::getStorage($codebase, $class);
-        $encoded = $storage->string_starts['a:' . strtolower($method) . ':' . $offset] ?? null;
+        $encoded = $storage->details?->string_starts['a:' . strtolower($method) . ':' . $offset] ?? null;
 
         return $storage === null || $encoded === null
             ? null
@@ -305,7 +306,7 @@ final class StringStartScanner
     public static function getPropertyStart(Codebase $codebase, string $class, string $property): ?string
     {
         $storage = self::getStorage($codebase, $class);
-        $encoded = $storage->string_starts['p:' . $property] ?? null;
+        $encoded = $storage->details?->string_starts['p:' . $property] ?? null;
         if ($storage === null || $encoded === null) {
             return null;
         }
@@ -354,7 +355,7 @@ final class StringStartScanner
 
         self::$resolving[$resolving_id] = true;
         try {
-            $default = $storage->string_starts['d:' . $offset] ?? '';
+            $default = $storage->details?->string_starts['d:' . $offset] ?? '';
             $param = $storage->methods['__construct']->params[$offset] ?? null;
             $common = null;
             foreach (self::getNews($codebase, $storage->name) as [$self, $call]) {
@@ -414,7 +415,7 @@ final class StringStartScanner
             $given = [];
             foreach ($classes as $storage) {
                 foreach (ClassAnalyzer::getWithUsedTraits($codebase, $storage) as $source) {
-                    foreach ($source->string_starts as $key => $calls) {
+                    foreach ($source->details?->string_starts ?? [] as $key => $calls) {
                         if (!str_starts_with($key, 'new:')) {
                             continue;
                         }
@@ -422,7 +423,7 @@ final class StringStartScanner
                         $name = substr($key, 4);
                         $target = match (true) {
                             $name !== 'self' && $name !== 'parent' => $source === $storage ? $name : null,
-                            $storage->is_trait => null,
+                            $storage->hasFlag(ClassLikeStorage::IS_TRAIT) => null,
                             $name === 'self' => $storage->name,
                             default => $storage->parent_class,
                         };
@@ -434,7 +435,7 @@ final class StringStartScanner
             }
 
             foreach (FileStorageProvider::getAll() as $file_storage) {
-                foreach ($file_storage->string_starts as $key => $calls) {
+                foreach ($file_storage->details?->string_starts ?? [] as $key => $calls) {
                     $given[] = [substr($key, 4), '', $calls];
                 }
             }
@@ -789,7 +790,7 @@ final class StringStartScanner
     {
         $properties = [];
         foreach ($class->getProperties() as $property) {
-            if ($storage->readonly || $property->isPrivate() || $property->isReadonly()) {
+            if ($storage->hasFlag(ClassLikeStorage::READONLY) || $property->isPrivate() || $property->isReadonly()) {
                 foreach ($property->props as $item) {
                     $properties[$item->name->toString()] = true;
                 }
@@ -797,7 +798,7 @@ final class StringStartScanner
         }
 
         foreach ($class->getMethod('__construct')->params ?? [] as $param) {
-            if (($param->isPrivate() || $param->isReadonly() || ($storage->readonly && $param->isPromoted()))
+            if (($param->isPrivate() || $param->isReadonly() || ($storage->hasFlag(ClassLikeStorage::READONLY) && $param->isPromoted()))
                 && $param->var instanceof Variable
                 && is_string($param->var->name)
             ) {
@@ -1055,8 +1056,8 @@ final class StringStartScanner
     ): bool {
         $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
-        return self::getStorage($codebase, $self)?->final === true
-            || $method_storage->final
+        return self::getStorage($codebase, $self)?->hasFlag(ClassLikeStorage::FINAL) === true
+            || $method_storage->hasFlag(FunctionLikeStorage::FINAL)
             || $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
     }
 

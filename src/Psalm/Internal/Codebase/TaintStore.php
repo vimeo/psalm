@@ -30,6 +30,8 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\Reflector\StringStartScanner;
+use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
@@ -126,7 +128,7 @@ final class TaintStore
                 }
             }
 
-            $storage->taint_store_reads[] = [
+            $storage->ownTaints()->taint_store_reads[] = [
                 'store' => $store,
                 'key' => $key,
                 'is_list' => $flow->store_key_is_list,
@@ -156,7 +158,7 @@ final class TaintStore
         }
 
         if ($params !== [] || $callable_params !== []) {
-            $storage->taint_store_writes[] = [
+            $storage->ownTaints()->taint_store_writes[] = [
                 'store' => $store,
                 'key' => $key,
                 'is_list' => $flow->store_key_is_list,
@@ -188,13 +190,13 @@ final class TaintStore
         ?MethodIdentifier $method_id = null,
         ?CodeLocation $specialization_location = null,
     ): Union {
-        if ($storage->taint_store_writes === [] && $storage->taint_store_reads === []) {
+        if (($storage->taints?->taint_store_writes ?? []) === [] && ($storage->taints?->taint_store_reads ?? []) === []) {
             return $return_type;
         }
 
         $args = self::getPossibleArgsByParam($storage, $args);
 
-        foreach ($storage->taint_store_writes as $index => $write) {
+        foreach ($storage->taints?->taint_store_writes ?? [] as $index => $write) {
             // a node for each flow of each method called (of the classes of a union): what `($a) -> Store::$data[$x]`
             // stores isn't under the key of another flow
             $write_node = DataFlowNode::getForAssignment(
@@ -265,7 +267,7 @@ final class TaintStore
             }
         }
 
-        foreach ($storage->taint_store_reads as $read) {
+        foreach ($storage->taints?->taint_store_reads ?? [] as $read) {
             if ($read['callable_param'] !== null) {
                 // into the arguments the callables given to the parameter are called with (see
                 // FunctionCallReturnTypeFetcher::getCallableArgumentSourceNodes()), when the call follows them
@@ -608,7 +610,7 @@ final class TaintStore
                 continue;
             }
 
-            if ($arg->name !== null && !$storage->params[$offset]->is_variadic) {
+            if ($arg->name !== null && !$storage->params[$offset]->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                 // an array unpacked before can't give the parameter too
                 $by_param[$offset] = [$arg];
                 continue;
@@ -646,19 +648,19 @@ final class TaintStore
         $param = $storage->params[$key];
 
         // an unpacked array may be too short to give the parameter anything else than its default
-        if ($param->is_optional && !$param->is_variadic && $args[$key][0]->unpack) {
+        if ($param->hasFlag(FunctionLikeParameter::IS_OPTIONAL) && !$param->hasFlag(FunctionLikeParameter::IS_VARIADIC) && $args[$key][0]->unpack) {
             return [[false, '']];
         }
 
         $names = [];
         foreach ($args[$key] as $arg) {
             // each argument of a variadic parameter is a key, or a list of keys
-            $is_key_list = $is_list && (!$param->is_variadic
+            $is_key_list = $is_list && (!$param->hasFlag(FunctionLikeParameter::IS_VARIADIC)
                 || $statements_analyzer->node_data->getType($arg->value)?->hasArray() === true);
 
             $arg_names = match (true) {
                 // a list of lists
-                $arg->unpack && $is_list && !$param->is_variadic => [[false, '']],
+                $arg->unpack && $is_list && !$param->hasFlag(FunctionLikeParameter::IS_VARIADIC) => [[false, '']],
                 $arg->unpack || $is_key_list => self::getItemNames($statements_analyzer, $arg->value),
                 default => self::getNames($statements_analyzer, $arg->value),
             };
@@ -1021,7 +1023,7 @@ final class TaintStore
 
         $storage = $codebase->classlike_storage_provider->get($class);
         $names = [$storage->name];
-        if ($is_exact || $storage->final) {
+        if ($is_exact || $storage->hasFlag(ClassLikeStorage::FINAL)) {
             return $names;
         }
 

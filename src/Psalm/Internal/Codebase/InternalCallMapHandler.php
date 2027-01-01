@@ -203,8 +203,8 @@ final class InternalCallMapHandler
                     $params = $callable->params ?? [];
 
                     return $params === []
-                        || $params[0]->is_optional
-                        || $params[count($params) - 1]->is_variadic;
+                        || $params[0]->hasFlag(FunctionLikeParameter::IS_OPTIONAL)
+                        || $params[count($params) - 1]->hasFlag(FunctionLikeParameter::IS_VARIADIC);
                 },
             ) ?? $callables[0];
         }
@@ -371,11 +371,11 @@ final class InternalCallMapHandler
             assert($params !== null);
 
             $last_param = $params[count($params) - 1] ?? null;
-            $variadic_param = $last_param?->is_variadic ? $last_param : null;
+            $variadic_param = $last_param?->hasFlag(FunctionLikeParameter::IS_VARIADIC) === true ? $last_param : null;
 
             $mandatory_param_count = 0;
             foreach ($params as $param) {
-                if ($param->is_optional || $param->is_variadic) {
+                if ($param->hasFlag(FunctionLikeParameter::IS_OPTIONAL) || $param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                     break;
                 }
                 $mandatory_param_count++;
@@ -407,7 +407,7 @@ final class InternalCallMapHandler
                 }
 
                 // an optional parameter takes a value that may be undefined
-                $param_type = $param->is_optional ? $param->type->setPossiblyUndefined(true) : $param->type;
+                $param_type = $param->hasFlag(FunctionLikeParameter::IS_OPTIONAL) ? $param->type->setPossiblyUndefined(true) : $param->type;
                 $comparison_result = new TypeComparisonResult();
 
                 if (UnionTypeComparator::isContainedBy(
@@ -569,10 +569,10 @@ final class InternalCallMapHandler
                 );
 
                 if ($arg_name === 'haystack') {
-                    $function_param->expect_variable = true;
+                    $function_param->setFlag(FunctionLikeParameter::EXPECT_VARIABLE, true);
                 }
 
-                $function_param->sinks = $sinks[count($function_params)] ?? 0;
+                $function_param->setDetail('sinks', $sinks[count($function_params)] ?? 0);
 
                 $function_params[] = $function_param;
             }
@@ -778,13 +778,13 @@ final class InternalCallMapHandler
     public static function addReturnTaintFlows(FunctionLikeStorage $storage, string $function_id): void
     {
         foreach (self::getReturnTaintFlows($function_id, $storage->params) as $offset => $path_type) {
-            $storage->return_source_params[$offset] = $path_type;
+            $storage->ownTaints()->return_source_params[$offset] = $path_type;
         }
 
         self::addTaintStoreFlows($storage, $function_id);
         self::addCallableTaintFlows($storage, $function_id);
 
-        $storage->removed_taints |= self::getReturnRemovedTaints($function_id);
+        $storage->setTaint('removed_taints', ($storage->taints?->removed_taints ?? 0) | self::getReturnRemovedTaints($function_id));
     }
 
     /**
@@ -861,14 +861,14 @@ final class InternalCallMapHandler
 
                 if ($callable_offset === null) {
                     if ($returns) {
-                        $storage->return_source_callable_params[$offset] = $flow->path_type;
+                        $storage->ownTaints()->return_source_callable_params[$offset] = $flow->path_type;
                     } else {
-                        $storage->return_source_params[$offset] = $flow->path_type;
+                        $storage->ownTaints()->return_source_params[$offset] = $flow->path_type;
                     }
                 } elseif ($returns) {
-                    $storage->callable_param_argument_callable_sources[$callable_offset][$offset] = $flow->path_type;
+                    $storage->ownTaints()->callable_param_argument_callable_sources[$callable_offset][$offset] = $flow->path_type;
                 } else {
-                    $storage->callable_param_argument_sources[$callable_offset][$offset] = $flow->path_type;
+                    $storage->ownTaints()->callable_param_argument_sources[$callable_offset][$offset] = $flow->path_type;
                 }
             }
         }

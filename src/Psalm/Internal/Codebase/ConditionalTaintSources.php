@@ -47,12 +47,12 @@ final class ConditionalTaintSources
     ): Union {
         $codebase = $statements_analyzer->codebase;
 
-        if ($storage->conditional_taint_sources !== []) {
+        if (($storage->taints?->conditional_taint_sources ?? []) !== []) {
             $source_storages = [$storage];
         } elseif ($method_id !== null) {
             $source_storages = array_filter(
                 MethodCallReturnTypeFetcher::getInheritedSources($codebase, $method_id, $storage),
-                static fn(MethodStorage $source): bool => $source->conditional_taint_sources !== [],
+                static fn(MethodStorage $source): bool => ($source->taints?->conditional_taint_sources ?? []) !== [],
             );
         } else {
             return $type;
@@ -68,7 +68,7 @@ final class ConditionalTaintSources
         foreach ($source_storages as $source_storage) {
             $template_result = ConditionalTaintSinks::getTemplateResult($source_storage, $types_by_param);
 
-            foreach ($source_storage->conditional_taint_sources as $source) {
+            foreach ($source_storage->taints?->conditional_taint_sources ?? [] as $source) {
                 $taints |= ConditionalTaintSinks::getTaints(
                     $codebase,
                     TypeExpander::expandUnion(
@@ -86,7 +86,7 @@ final class ConditionalTaintSources
         }
 
         // as for the sources of the whole return (see FunctionCallReturnTypeFetcher::taintUsingStorage())
-        $taints &= ~$storage->removed_taints
+        $taints &= ~($storage->taints?->removed_taints ?? 0)
             & ~($storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0);
 
         if ($taints === 0) {

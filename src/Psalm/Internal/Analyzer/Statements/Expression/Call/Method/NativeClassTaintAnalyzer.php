@@ -18,6 +18,7 @@ use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TaintKind;
@@ -320,8 +321,8 @@ final class NativeClassTaintAnalyzer
         $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
         // the object may be one of a subclass whose override uses it
-        if ($method_storage->only_this_properties_used === null
-            || $method_storage->overridden_downstream
+        if ($method_storage->method_details?->only_this_properties_used === null
+            || $method_storage->hasFlag(FunctionLikeStorage::OVERRIDDEN_DOWNSTREAM)
             || $method_storage->location === null
             || !$codebase->analyzer->canReportIssues($method_storage->location->file_path)
         ) {
@@ -329,7 +330,7 @@ final class NativeClassTaintAnalyzer
         }
 
         // a SimpleXMLElement reads its XML under the names of declared properties too
-        if ($method_storage->only_this_properties_used !== []
+        if ($method_storage->method_details?->only_this_properties_used !== []
             && isset($codebase->classlike_storage_provider->get($method_id->fq_class_name)
                 ->parent_classes['simplexmlelement'])
         ) {
@@ -341,7 +342,7 @@ final class NativeClassTaintAnalyzer
         $class_storage = $codebase->classlike_storage_provider->get($body_class);
 
         return array_all(
-            $method_storage->only_this_properties_used,
+            $method_storage->method_details?->only_this_properties_used,
             static function (string $property_name) use ($codebase, $class_storage): bool {
                 $declaring_class = $class_storage->declaring_property_ids[$property_name] ?? null;
 
@@ -352,11 +353,11 @@ final class NativeClassTaintAnalyzer
                 $declaring_storage = $codebase->classlike_storage_provider->get($declaring_class);
                 $property_storage = $declaring_storage->properties[$property_name] ?? null;
 
-                return $declaring_storage->user_defined
-                    && !$declaring_storage->stubbed
+                return $declaring_storage->hasFlag(ClassLikeStorage::USER_DEFINED)
+                    && !$declaring_storage->hasFlag(ClassLikeStorage::STUBBED)
                     && $property_storage !== null
-                    && $property_storage->hook_get === null
-                    && $property_storage->hook_set === null;
+                    && $property_storage->details?->hook_get === null
+                    && $property_storage->details?->hook_set === null;
             },
         );
     }
@@ -559,7 +560,7 @@ final class NativeClassTaintAnalyzer
             $class_storage = $codebase->classlike_storage_provider->get($class_name);
 
             // the objects held by a specialized instance are tracked through the variables holding it
-            if (!$class_storage->specialize_instance) {
+            if (!$class_storage->hasFlag(ClassLikeStorage::SPECIALIZE_INSTANCE)) {
                 $property_ids[$class_storage->name . '::$' . $object_expr->name->name] = $class_storage;
             }
         }

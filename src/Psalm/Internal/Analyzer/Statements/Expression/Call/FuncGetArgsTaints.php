@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type\Union;
@@ -56,7 +57,7 @@ final class FuncGetArgsTaints
             : [];
 
         // almost no function-like calls func_get_args(): what follows isn't computed for the calls of the others
-        if (!$storage->variadic && $overrides === []) {
+        if (!$storage->hasFlag(FunctionLikeStorage::VARIADIC) && $overrides === []) {
             return;
         }
 
@@ -66,7 +67,7 @@ final class FuncGetArgsTaints
             return;
         }
 
-        if ($storage->variadic) {
+        if ($storage->hasFlag(FunctionLikeStorage::VARIADIC)) {
             self::taintExtraArguments(
                 $statements_analyzer,
                 $graph,
@@ -99,7 +100,7 @@ final class FuncGetArgsTaints
     ): void {
         $param_count = count($storage->params);
 
-        if ($param_count > 0 && $storage->params[$param_count - 1]->is_variadic) {
+        if ($param_count > 0 && $storage->params[$param_count - 1]->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
             return;
         }
 
@@ -211,7 +212,7 @@ final class FuncGetArgsTaints
 
             $storage = $codebase->methods->getStorage($declaring_method_id);
 
-            if ($storage->variadic) {
+            if ($storage->hasFlag(FunctionLikeStorage::VARIADIC)) {
                 $overrides[FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id)] ??= $storage;
             }
         }
@@ -268,7 +269,7 @@ final class FuncGetArgsTaints
         $params = $position === null ? $storage->params : array_slice($storage->params, $position, 1, true);
 
         foreach ($params as $offset => $param) {
-            if ($param->is_variadic) {
+            if ($param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                 self::addVariadicArguments($graph, $source->body_taint_id, $storage, $offset, $node, $function_id);
 
                 continue;
@@ -294,7 +295,7 @@ final class FuncGetArgsTaints
 
             $last_offset = count($storage->params) - 1;
 
-            if ($position !== null && $last_offset >= 0 && $storage->params[$last_offset]->is_variadic) {
+            if ($position !== null && $last_offset >= 0 && $storage->params[$last_offset]->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                 self::addVariadicArguments(
                     $graph,
                     $source->body_taint_id,

@@ -263,7 +263,7 @@ final class FunctionCallReturnTypeFetcher
                             );
                         }
 
-                        $return_type = $return_type->setByRef($function_storage->returns_by_ref);
+                        $return_type = $return_type->setByRef($function_storage->hasFlag(FunctionLikeStorage::RETURNS_BY_REF));
                         $stmt_type = $return_type;
 
                         // only check the type locally if it's defined externally, reporting its issues at one call
@@ -862,7 +862,7 @@ final class FunctionCallReturnTypeFetcher
             $return_node,
             $stmt_type,
         );
-        $removed_taints |= $storage->removed_taints;
+        $removed_taints |= ($storage->taints?->removed_taints ?? 0);
 
         self::taintUsingCallableStorage(
             $statements_analyzer->codebase,
@@ -876,7 +876,7 @@ final class FunctionCallReturnTypeFetcher
         // per-function argument nodes taintUsingFlows() relies on are not created for a
         // callable-valued invocation, so wire the arguments to the return here.
         $restored_taints = self::getRestoredTaints($target_id, $args);
-        foreach ($storage->return_source_params as $i => $path_type) {
+        foreach ($storage->taints?->return_source_params ?? [] as $i => $path_type) {
             foreach (self::callableArgIndices($storage->params, $args, $i) as $arg_index) {
                 $arg_type = $statements_analyzer->node_data->getType($args[$arg_index]->value);
 
@@ -972,7 +972,7 @@ final class FunctionCallReturnTypeFetcher
         )->params ?? [];
 
         foreach ($params as $i => $param) {
-            if ($param->sinks === 0 || ($storage->params[$i] ?? null)?->location !== null) {
+            if (($param->details?->sinks ?? 0) === 0 || ($storage->params[$i] ?? null)?->location !== null) {
                 continue;
             }
 
@@ -981,7 +981,7 @@ final class FunctionCallReturnTypeFetcher
                 $sink_node = DataFlowNode::getForAssignment(
                     'call to ' . $callable_id . '#' . ($i + 1),
                     new CodeLocation($statements_analyzer, $arg),
-                )->setTaints($param->sinks);
+                )->setTaints($param->details?->sinks ?? 0);
                 $graph->addSink($sink_node);
 
                 foreach ($statements_analyzer->node_data->getType($arg)->parent_nodes ?? [] as $parent_node) {
@@ -1041,8 +1041,8 @@ final class FunctionCallReturnTypeFetcher
         CodeLocation $call_location,
     ): void {
         if (!$storage instanceof MethodStorage
-            || !$storage->specialize_call
-            || $storage->is_static
+            || !$storage->hasFlag(FunctionLikeStorage::SPECIALIZE_CALL)
+            || $storage->hasFlag(FunctionLikeStorage::IS_STATIC)
             || $storage->location === null
             || !$stmt->name instanceof PhpParser\Node\Expr
             || !($callable_type = $statements_analyzer->node_data->getType($stmt->name))
@@ -1261,7 +1261,7 @@ final class FunctionCallReturnTypeFetcher
     ): bool {
         $storage = self::getCallableTarget($statements_analyzer, $callable_id)[0] ?? null;
 
-        return $storage instanceof MethodStorage && $storage->specialize_call && !$storage->is_static;
+        return $storage instanceof MethodStorage && $storage->hasFlag(FunctionLikeStorage::SPECIALIZE_CALL) && !$storage->hasFlag(FunctionLikeStorage::IS_STATIC);
     }
 
     /**
@@ -1420,7 +1420,7 @@ final class FunctionCallReturnTypeFetcher
             new FunctionLikeParameter('callback', false, new Union([new TCallable()])),
             new FunctionLikeParameter('value', false),
         ]);
-        $storage->callable_param_argument_sources = [0 => [1 => '=']];
+        $storage->ownTaints()->callable_param_argument_sources = [0 => [1 => '=']];
         $id = strtolower($id) . ' ' . $location->getHash();
 
         $argument_node = DataFlowNode::getForMethodArgument($id, 1, $storage);
@@ -1582,7 +1582,7 @@ final class FunctionCallReturnTypeFetcher
         ?CodeLocation $specialization_location,
     ): array {
         $argument_source_nodes = [];
-        foreach ($storage->callable_param_argument_sources[$param_offset] ?? [] as $source_offset => $path_type) {
+        foreach ($storage->taints?->callable_param_argument_sources[$param_offset] ?? [] as $source_offset => $path_type) {
             $source_node = DataFlowNode::getForMethodArgument(
                 $cased_method_id,
                 $source_offset,
@@ -1594,7 +1594,7 @@ final class FunctionCallReturnTypeFetcher
         }
 
         // what the callables given to a parameter return: `@psalm-flow ($callback()) -> $callback()`
-        $callable_sources = $storage->callable_param_argument_callable_sources[$param_offset] ?? [];
+        $callable_sources = $storage->taints?->callable_param_argument_callable_sources[$param_offset] ?? [];
         foreach ($callable_sources as $source_offset => $path_type) {
             $source_node = DataFlowNode::getForCallableParamReturn(
                 $cased_method_id,
@@ -1607,7 +1607,7 @@ final class FunctionCallReturnTypeFetcher
         }
 
         // what a store holds: `@psalm-flow Store::$data[*] -> $callback()` (see TaintStore::taintCall())
-        foreach ($storage->taint_store_reads as $read) {
+        foreach ($storage->taints?->taint_store_reads ?? [] as $read) {
             if ($read['callable_param'] === $param_offset) {
                 $read_node = DataFlowNode::getForCallableParamStoreRead(
                     $cased_method_id,
@@ -1623,10 +1623,10 @@ final class FunctionCallReturnTypeFetcher
         }
 
         // the object the method is called on: `@psalm-flow ($this) -> $callback()`
-        if (isset($storage->callable_param_argument_this_sources[$param_offset])) {
+        if (isset($storage->taints?->callable_param_argument_this_sources[$param_offset])) {
             $receiver_node = DataFlowNode::getForCallReceiver($cased_method_id, $specialization_location);
             $graph->addNode($receiver_node);
-            $argument_source_nodes[] = [$receiver_node, $storage->callable_param_argument_this_sources[$param_offset]];
+            $argument_source_nodes[] = [$receiver_node, ($storage->taints?->callable_param_argument_this_sources ?? [])[$param_offset]];
         }
 
         return $argument_source_nodes;
@@ -1837,15 +1837,15 @@ final class FunctionCallReturnTypeFetcher
         FunctionLikeParameter $param,
         DataFlowNode $param_node,
     ): void {
-        if ($param->sinks) {
+        if (($param->details?->sinks ?? 0)) {
             $graph->addSink($param_node);
         }
 
-        if ($param->value_sinks) {
-            $graph->addArgumentValuesSink($param_node, $param->value_sinks);
+        if (($param->details?->value_sinks ?? 0)) {
+            $graph->addArgumentValuesSink($param_node, $param->details?->value_sinks ?? 0);
         }
 
-        $graph->addArgumentKeySinks($param_node, $param->key_sinks);
+        $graph->addArgumentKeySinks($param_node, $param->details?->key_sinks ?? []);
     }
 
     /**
@@ -1865,7 +1865,7 @@ final class FunctionCallReturnTypeFetcher
         ?CodeLocation $specialization_location,
     ): void {
         foreach ($storage->params as $i => $param) {
-            if (!$param->by_ref) {
+            if (!$param->hasFlag(FunctionLikeParameter::BY_REF)) {
                 continue;
             }
 
@@ -1925,14 +1925,14 @@ final class FunctionCallReturnTypeFetcher
         ?DataFlowNode $return_node,
         Context $context,
     ): void {
-        if ($function_storage->proxy_calls === null || $function_storage->proxy_calls === []) {
+        if (($function_storage->details?->proxy_calls ?? []) === null || ($function_storage->details?->proxy_calls ?? []) === []) {
             return;
         }
 
         $fake_call_factory = new BuilderFactory();
         $attributes = $stmt->getAttributes();
 
-        foreach ($function_storage->proxy_calls as $proxy_call) {
+        foreach ($function_storage->details?->proxy_calls ?? [] as $proxy_call) {
             $fake_call_arguments = self::proxyCallArguments(
                 $statements_analyzer,
                 $function_storage->params,
@@ -2022,10 +2022,10 @@ final class FunctionCallReturnTypeFetcher
 
             if ($arg_index === null) {
                 $param = $params[$offset];
-                if ($param->is_variadic) {
+                if ($param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                     continue;
                 }
-                if (!$param->is_optional) {
+                if (!$param->hasFlag(FunctionLikeParameter::IS_OPTIONAL)) {
                     return null;
                 }
 
@@ -2148,13 +2148,13 @@ final class FunctionCallReturnTypeFetcher
 
         foreach ($args as $arg_index => $arg) {
             if ($arg->unpack) {
-                $given = $arg_index <= $i || ($param !== null && $param->is_variadic);
+                $given = $arg_index <= $i || ($param !== null && $param->hasFlag(FunctionLikeParameter::IS_VARIADIC));
             } elseif ($param === null) {
                 $given = $arg->name === null && $arg_index === $i;
             } else {
                 $given = ArgumentsAnalyzer::getParamOffsetOfArg($params, $arg, $arg_index) === $i;
 
-                if ($given && $arg->name !== null && !$param->is_variadic) {
+                if ($given && $arg->name !== null && !$param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                     return [$arg_index];
                 }
             }
@@ -2185,7 +2185,7 @@ final class FunctionCallReturnTypeFetcher
         }
 
         $method = $codebase->methods->getDeclaringMethodId(new MethodIdentifier($class, $call->name->toLowerString()));
-        if ($method === null || $codebase->methods->getStorage($method)->is_static) {
+        if ($method === null || $codebase->methods->getStorage($method)->hasFlag(FunctionLikeStorage::IS_STATIC)) {
             return $call;
         }
 
@@ -2250,7 +2250,7 @@ final class FunctionCallReturnTypeFetcher
                 }
 
                 foreach ($storage->params as $i => $param) {
-                    if ($param->by_ref) {
+                    if ($param->hasFlag(FunctionLikeParameter::BY_REF)) {
                         $node = DataFlowNode::getForMethodArgumentOut($target_id, $i, $storage);
                         $nodes[$node->id] = $node;
                     }
@@ -2644,9 +2644,9 @@ final class FunctionCallReturnTypeFetcher
         $storage->setParams($params);
         InternalCallMapHandler::addCallableTaintFlows($storage, $function_id);
 
-        $callable_offsets = $storage->callable_param_argument_sources
-            + $storage->callable_param_argument_callable_sources
-            + $storage->return_source_callable_params;
+        $callable_offsets = ($storage->taints?->callable_param_argument_sources ?? [])
+            + ($storage->taints?->callable_param_argument_callable_sources ?? [])
+            + ($storage->taints?->return_source_callable_params ?? []);
         if ($callable_offsets === []) {
             return [];
         }
@@ -2657,7 +2657,7 @@ final class FunctionCallReturnTypeFetcher
 
         foreach ($callable_offsets as $callable_offset => $_) {
             $argument_source_nodes = [];
-            $sources = $storage->callable_param_argument_sources[$callable_offset] ?? [];
+            $sources = $storage->taints?->callable_param_argument_sources[$callable_offset] ?? [];
             foreach ($sources as $source_offset => $path_type) {
                 foreach (self::callableArgIndices($params, $args, $source_offset) as $arg_offset) {
                     foreach ($node_data->getType($args[$arg_offset]->value)->parent_nodes ?? [] as $parent_node) {
@@ -2666,7 +2666,7 @@ final class FunctionCallReturnTypeFetcher
                 }
             }
 
-            $callable_sources = $storage->callable_param_argument_callable_sources[$callable_offset] ?? [];
+            $callable_sources = $storage->taints?->callable_param_argument_callable_sources[$callable_offset] ?? [];
             foreach ($callable_sources as $source_offset => $path_type) {
                 $source_node = DataFlowNode::getForCallableParamReturn(
                     $function_id,
@@ -2699,7 +2699,7 @@ final class FunctionCallReturnTypeFetcher
         }
 
         $return_nodes = [];
-        foreach ($storage->return_source_callable_params as $offset => $path_type) {
+        foreach ($storage->taints?->return_source_callable_params ?? [] as $offset => $path_type) {
             $return_node = DataFlowNode::getForCallableParamReturn($function_id, $offset, $storage, $call_location);
             $graph->addNode($return_node);
             $return_nodes[] = [$return_node, $path_type];
@@ -2849,7 +2849,7 @@ final class FunctionCallReturnTypeFetcher
         TemplateResult $template_result,
         array $args = [],
     ): int {
-        if ($storage->conditionally_removed_taints === []) {
+        if (($storage->taints?->conditionally_removed_taints ?? []) === []) {
             return 0;
         }
 
@@ -2861,7 +2861,7 @@ final class FunctionCallReturnTypeFetcher
 
         $conditionally_removed_taints = 0;
 
-        foreach ($storage->conditionally_removed_taints as $conditionally_removed_taint) {
+        foreach ($storage->taints?->conditionally_removed_taints ?? [] as $conditionally_removed_taint) {
             $branches = [];
             $possible_branches = TypeExpander::expandUnion(
                 $codebase,
@@ -3093,9 +3093,9 @@ final class FunctionCallReturnTypeFetcher
         }
 
         $args = $stmt->getArgs();
-        $removed_taints |= $function_storage->removed_taints;
+        $removed_taints |= ($function_storage->taints?->removed_taints ?? 0);
 
-        if ($function_storage->return_source_params) {
+        if (($function_storage->taints?->return_source_params ?? [])) {
             $removed_taints |= ReplacedCharacters::getRemovedTaints($statements_analyzer, $function_id, $args);
 
             [
@@ -3408,7 +3408,7 @@ final class FunctionCallReturnTypeFetcher
             ),
             $function_call_node,
             'arg',
-            $added_taints | $function_storage->added_taints,
+            $added_taints | ($function_storage->taints?->added_taints ?? 0),
             ~$given_back_taints | $removed_taints,
         );
 
@@ -3851,11 +3851,11 @@ final class FunctionCallReturnTypeFetcher
         array $element_flows = [],
         ?string $call_path_type = null,
     ): void {
-        foreach ($function_storage->return_source_params as $i => $path_type) {
+        foreach ($function_storage->taints?->return_source_params ?? [] as $i => $path_type) {
             $arg_indices = self::callableArgIndices($function_storage->params, $args, $i);
 
             // the node of an argument is that of its parameter, unless it is one of those a variadic one is given
-            if (!$function_storage->params[$i]->is_variadic) {
+            if (!$function_storage->params[$i]->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                 $arg_indices = $arg_indices === [] ? [] : [$i];
             }
 
@@ -3942,7 +3942,7 @@ final class FunctionCallReturnTypeFetcher
         int $removed_taints,
         ?string $call_path_type = null,
     ): void {
-        foreach ($function_storage->return_source_params as $i => $path_type) {
+        foreach ($function_storage->taints?->return_source_params ?? [] as $i => $path_type) {
             if (in_array($i, $given_params, true)) {
                 self::addReturnFlow(
                     $function_storage,
@@ -4002,7 +4002,7 @@ final class FunctionCallReturnTypeFetcher
     ): void {
         $param_name = $function_storage->params[$param_offset]->name;
         $path_removed_taints = isset(self::UNESCAPED_RETURN_FLOWS[$function_id][$param_name])
-            ? $removed_taints & ~$function_storage->removed_taints
+            ? $removed_taints & ~($function_storage->taints?->removed_taints ?? 0)
             : $removed_taints;
 
         if (DecodingCalls::isHarmlessEncoder($function_id)) {
@@ -4014,7 +4014,7 @@ final class FunctionCallReturnTypeFetcher
             $argument_node,
             $function_call_node,
             $path_type,
-            $added_taints | $function_storage->added_taints,
+            $added_taints | ($function_storage->taints?->added_taints ?? 0),
             // what the native return type cannot hold, since PHP enforces it
             $path_removed_taints
                 | ($function_storage->signature_return_type?->getTaintsToRemove($input_taints) ?? 0)
@@ -4236,7 +4236,7 @@ final class FunctionCallReturnTypeFetcher
         int $removed_taints,
         int $added_taints = 0,
     ): void {
-        foreach ($function_storage->return_source_callable_params as $i => $path_type) {
+        foreach ($function_storage->taints?->return_source_callable_params ?? [] as $i => $path_type) {
             $callable_return_node = self::getCallableParamReturnNode(
                 $codebase,
                 $function_storage,
@@ -4251,7 +4251,7 @@ final class FunctionCallReturnTypeFetcher
                 $callable_return_node,
                 $function_call_node,
                 $path_type,
-                $added_taints | $function_storage->added_taints,
+                $added_taints | ($function_storage->taints?->added_taints ?? 0),
                 // what the native return type cannot hold, since PHP enforces it
                 $removed_taints
                     | ($function_storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0),
@@ -4323,14 +4323,14 @@ final class FunctionCallReturnTypeFetcher
     ): void {
         // Docblock-defined taints should override inherited; what `@psalm-taint-unescape` adds back only taints what
         // flows into the return
-        $added_taints = $function_storage->taint_source_types ?: $function_storage->returned_taints;
+        $added_taints = ($function_storage->taints?->taint_source_types ?? 0) ?: ($function_storage->taints?->returned_taints ?? 0);
 
-        if ($added_taints === 0 && $function_storage->taint_source_keys === []) {
+        if ($added_taints === 0 && ($function_storage->taints?->taint_source_keys ?? []) === []) {
             return;
         }
 
         // a source can only return taints its native return type can hold: a `string` is never a NoSQL query
-        $removed_taints = $function_storage->removed_taints
+        $removed_taints = ($function_storage->taints?->removed_taints ?? 0)
             | ($function_storage->signature_return_type?->getTaintsToRemove($input_taints) ?? 0);
         $taints = $added_taints & ~$removed_taints;
         if ($taints !== 0) {
@@ -4353,7 +4353,7 @@ final class FunctionCallReturnTypeFetcher
         DataFlowNode $return_node,
         int $removed_taints,
     ): void {
-        foreach ($function_storage->taint_source_keys as [$keys, $taints]) {
+        foreach ($function_storage->taints?->taint_source_keys ?? [] as [$keys, $taints]) {
             $taints &= ~$removed_taints;
             if ($taints === 0) {
                 continue;

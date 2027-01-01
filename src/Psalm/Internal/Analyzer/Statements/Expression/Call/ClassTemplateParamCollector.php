@@ -186,8 +186,8 @@ final class ClassTemplateParamCollector
             } else {
                 // a purity template left out (`Box<int>`) has its default
                 $own_template_params[$type_name][$class_storage->name]
-                    = isset($class_storage->purity_templates[$type_name])
-                        ? $class_storage->template_defaults[$type_name] ?? Type::getMixed()
+                    = isset($class_storage->details?->purity_templates[$type_name])
+                        ? $class_storage->details?->template_defaults[$type_name] ?? Type::getMixed()
                         : Type::getMixed();
             }
 
@@ -213,7 +213,7 @@ final class ClassTemplateParamCollector
         $candidate_class_storages = [$class_storage];
 
         if ($method_name !== null && ($static_class_storage->template_extended_params ?? []) !== []) {
-            $non_trait_class_storage = $class_storage->is_trait ? $static_class_storage : $class_storage;
+            $non_trait_class_storage = $class_storage->hasFlag(ClassLikeStorage::IS_TRAIT) ? $static_class_storage : $class_storage;
             $ancestor_method_ids = $non_trait_class_storage->overridden_method_ids[$method_name] ?? [];
 
             // a constructor overrides none: the one a class inherits is found where it is declared. A trait's method is
@@ -222,14 +222,14 @@ final class ClassTemplateParamCollector
 
             if ($declaring_method_id !== null
                 && strtolower($declaring_method_id->fq_class_name) !== strtolower($non_trait_class_storage->name)
-                && !$codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)->is_trait
+                && !$codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)->hasFlag(ClassLikeStorage::IS_TRAIT)
             ) {
                 $ancestor_method_ids[] = $declaring_method_id;
             }
 
             // the types of a `@method` that refines the method are written with the templates of its class
-            if (isset($static_class_storage->declaring_pseudo_method_ids[$method_name])) {
-                $ancestor_method_ids[] = $static_class_storage->declaring_pseudo_method_ids[$method_name];
+            if (isset($static_class_storage->magic?->declaring_pseudo_method_ids[$method_name])) {
+                $ancestor_method_ids[] = $static_class_storage->magic?->declaring_pseudo_method_ids[$method_name];
             }
 
             foreach ($ancestor_method_ids as $overridden_method_id) {
@@ -262,7 +262,7 @@ final class ClassTemplateParamCollector
         ClassLikeStorage $static_class_storage,
         ?string $method_name,
     ): ClassLikeStorage {
-        if (!$class_storage->is_trait || $class_storage === $static_class_storage || $method_name === null) {
+        if (!$class_storage->hasFlag(ClassLikeStorage::IS_TRAIT) || $class_storage === $static_class_storage || $method_name === null) {
             return $class_storage;
         }
 

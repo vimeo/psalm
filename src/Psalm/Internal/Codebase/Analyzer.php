@@ -49,6 +49,7 @@ use Psalm\IssueBuffer;
 use Psalm\Progress\Phase;
 use Psalm\Progress\Progress;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Reconciler;
@@ -1522,7 +1523,7 @@ final class Analyzer
                 continue;
             }
 
-            foreach ($this->file_storage_provider->get($file_path)->required_file_paths as $required_file_path) {
+            foreach ($this->file_storage_provider->get($file_path)->details?->required_file_paths ?? [] as $required_file_path) {
                 $all_deep_scanned_files[$required_file_path] = true;
             }
         }
@@ -1921,7 +1922,7 @@ final class Analyzer
 
         return $method_storage === null
             || ($method_storage->location !== null
-                && !$class_storage->is_trait
+                && !$class_storage->hasFlag(ClassLikeStorage::IS_TRAIT)
                 && $class_storage->location !== null
                 && $this->config->isInProjectDirs($class_storage->location->file_path));
     }

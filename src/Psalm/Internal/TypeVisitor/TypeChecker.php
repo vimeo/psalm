@@ -36,7 +36,9 @@ use Psalm\Issue\UndefinedConstant;
 use Psalm\IssueBuffer;
 use Psalm\StatementsSource;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
@@ -506,8 +508,8 @@ final class TypeChecker extends TypeVisitor
         ) {
             $class_storage = $codebase->classlike_storage_provider->get($fq_class_name_lc);
 
-            if ($class_storage->deprecated) {
-                if ($class_storage->is_interface) {
+            if ($class_storage->hasFlag(ClassLikeStorage::DEPRECATED)) {
+                if ($class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
                     IssueBuffer::maybeAdd(
                         new DeprecatedInterface(
                             'Interface ' . $fq_class_name . ' is marked as deprecated',
@@ -551,7 +553,7 @@ final class TypeChecker extends TypeVisitor
         }
 
         $declaring_storage = $codebase->classlike_storage_provider->get($declaring_class);
-        $type_alias = $declaring_storage->type_aliases[$atomic->alias_name] ?? null;
+        $type_alias = $declaring_storage->details?->type_aliases[$atomic->alias_name] ?? null;
 
         // still an import: classes import it from each other, which is reported on the import
         if ($type_alias === null || $type_alias->import !== null) {
@@ -673,7 +675,7 @@ final class TypeChecker extends TypeVisitor
 
         // an omitted purity template takes its default, also in the bounds of the type templates
         foreach (array_diff_key($template_offsets, array_flip($template_names)) as $expected_template_name => $_) {
-            $default = $class_storage->template_defaults[$expected_template_name] ?? null;
+            $default = $class_storage->details?->template_defaults[$expected_template_name] ?? null;
 
             if ($default === null || !Capabilities::isPurityType($default)) {
                 continue;
@@ -823,7 +825,7 @@ final class TypeChecker extends TypeVisitor
 
         // the constants of a trait are the ones of the class using it, which the trait does not know
         if ($is_relative
-            && $this->source->getCodebase()->classlike_storage_provider->get($fq_classlike_name)->is_trait
+            && $this->source->getCodebase()->classlike_storage_provider->get($fq_classlike_name)->hasFlag(ClassLikeStorage::IS_TRAIT)
         ) {
             return;
         }
@@ -854,7 +856,7 @@ final class TypeChecker extends TypeVisitor
         // the constants of `static::TYPE_*` may be those of the subclasses
         if ($is_wildcard
             && ($atomic->from_static || $atomic->fq_classlike_name === 'static')
-            && !$class_storage->final
+            && !$class_storage->hasFlag(ClassLikeStorage::FINAL)
         ) {
             return;
         }
@@ -1073,7 +1075,7 @@ final class TypeChecker extends TypeVisitor
             // a method that changes nothing may take a covariant template
             if ($method_storage instanceof MethodStorage
                 && $method_storage->isMutationFree()
-                && !$method_storage->mutation_free_assumed
+                && !$method_storage->hasFlag(FunctionLikeStorage::MUTATION_FREE_ASSUMED)
             ) {
                 return;
             }

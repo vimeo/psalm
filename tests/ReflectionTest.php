@@ -14,6 +14,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\Codebase\Reflection;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use ReflectionClass;
@@ -76,8 +77,8 @@ final class ReflectionTest extends TestCase
         $reflection->registerClass(new ReflectionClass(Directory::class));
         $property = $codebase->classlike_storage_provider->get(Directory::class)->properties['path'];
 
-        self::assertTrue($property->readonly);
-        self::assertTrue($property->native_readonly);
+        self::assertTrue($property->hasFlag(PropertyStorage::READONLY));
+        self::assertTrue($property->hasFlag(PropertyStorage::NATIVE_READONLY));
         self::assertFalse($property->is_static);
         // a write is reported once, as for a readonly property of the project
         self::assertSame(ClassLikeAnalyzer::VISIBILITY_PUBLIC, $property->set_visibility);

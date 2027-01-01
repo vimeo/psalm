@@ -15,7 +15,79 @@ use Psalm\Type\Union;
 final class PropertyStorage implements HasAttributesInterface
 {
     use CustomMetadataTrait;
+    use PackedPropertiesCompat;
     use UnserializeMemoryUsageSuppressionTrait;
+
+    /**
+     * Whether the property is declared `final`, either explicitly or implicitly
+     * (properties declared `private(set)` are implicitly final).
+     */
+    public const IS_FINAL = 1 << 0;
+
+    /**
+     * Whether the property is declared `abstract`
+     */
+    public const IS_ABSTRACT = 1 << 1;
+
+    /**
+     * Whether $type comes from the property's own docblock
+     *
+     * @internal
+     */
+    public const HAS_DOCBLOCK_TYPE = 1 << 2;
+
+    /**
+     * Whether $type is the docblock type of the overridden property, this one having none
+     *
+     * @internal
+     */
+    public const INHERITED_TYPE = 1 << 3;
+
+    public const HAS_DEFAULT = 1 << 4;
+
+    /**
+     * Whether the running PHP declares a native type of the property of a reflected builtin class that isn't recorded,
+     * as the PHP version analysed is older
+     */
+    public const HAS_UNRECORDED_SIGNATURE_TYPE = 1 << 5;
+
+    public const DEPRECATED = 1 << 6;
+
+    public const READONLY = 1 << 7;
+
+    /**
+     * Declared readonly, or in a readonly class
+     *
+     * @internal
+     */
+    public const NATIVE_READONLY = 1 << 8;
+
+    /** Natively readonly with a declared default: from PHP 8.6 the default is its initialising assignment */
+    public const READONLY_DEFAULT = 1 << 9;
+
+    /**
+     * Natively readonly and declared `public(set)`: any scope may initialise it
+     *
+     * @internal
+     */
+    public const READONLY_PUBLIC_SET = 1 << 10;
+
+    /**
+     * Whether or not to allow mutation by internal methods
+     */
+    public const ALLOW_PRIVATE_MUTATION = 1 << 11;
+
+    public const IS_PROMOTED = 1 << 12;
+
+    /**
+     * A hooked property with no value of its own: none of its hooks reads or writes it
+     */
+    public const IS_VIRTUAL = 1 << 13;
+
+    /** The constants above that hold */
+    public int $flags = 0;
+
+    public ?PropertyDetails $details = null;
 
     public ?bool $is_static = null;
 
@@ -34,17 +106,6 @@ final class PropertyStorage implements HasAttributesInterface
      */
     public int $set_visibility = ClassLikeAnalyzer::VISIBILITY_PUBLIC;
 
-    /**
-     * Whether the property is declared `final`, either explicitly or implicitly
-     * (properties declared `private(set)` are implicitly final).
-     */
-    public bool $is_final = false;
-
-    /**
-     * Whether the property is declared `abstract`
-     */
-    public bool $is_abstract = false;
-
     public ?CodeLocation $location = null;
 
     public ?CodeLocation $stmt_location = null;
@@ -58,81 +119,9 @@ final class PropertyStorage implements HasAttributesInterface
     public ?Union $signature_type = null;
 
     /**
-     * The taints a read of the property is a source of (`@psalm-taint-source`): null without the annotation, which
-     * leaves the sources of the property it overrides or implements, and 0 for `@psalm-taint-source none`
-     *
-     * @internal
-     */
-    public ?int $taint_source_types = null;
-
-    /**
-     * Whether $type comes from the property's own docblock
-     *
-     * @internal
-     */
-    public bool $has_docblock_type = false;
-
-    /**
-     * Whether $type is the docblock type of the overridden property, this one having none
-     *
-     * @internal
-     */
-    public bool $inherited_type = false;
-
-    /**
-     * The type the property has from its own declaration, when $type is inherited
-     *
-     * @internal
-     */
-    public ?Union $own_type = null;
-
-    public ?Union $suggested_type = null;
-
-    public bool $has_default = false;
-
-    /**
      * The default value when it is a literal, written the same way for the same value for PHP (`===`)
      */
     public ?string $literal_default = null;
-
-    /**
-     * Whether the running PHP declares a native type of the property of a reflected builtin class that isn't recorded,
-     * as the PHP version analysed is older
-     */
-    public bool $has_unrecorded_signature_type = false;
-
-    public bool $deprecated = false;
-
-    /**
-     * The `analysis_php_version_id` at which this property became available (from its own `@since`
-     * tag). Null unless explicitly versioned; the owning class's
-     * {@see ClassLikeStorage::$since_php_version_id} applies otherwise.
-     */
-    public ?int $since_php_version_id = null;
-
-    public bool $readonly = false;
-
-    /**
-     * Declared readonly, or in a readonly class
-     *
-     * @internal
-     */
-    public bool $native_readonly = false;
-
-    /** Natively readonly with a declared default: from PHP 8.6 the default is its initialising assignment */
-    public bool $readonly_default = false;
-
-    /**
-     * Natively readonly and declared `public(set)`: any scope may initialise it
-     *
-     * @internal
-     */
-    public bool $readonly_public_set = false;
-
-    /**
-     * Whether or not to allow mutation by internal methods
-     */
-    public bool $allow_private_mutation = false;
 
     /**
      * @var list<non-empty-string>
@@ -141,27 +130,7 @@ final class PropertyStorage implements HasAttributesInterface
 
     public ?string $getter_method = null;
 
-    public bool $is_promoted = false;
-
-    /**
-     * @var list<AttributeStorage>
-     */
-    public array $attributes = [];
-
-    /**
-     * @var array<int, string>
-     */
-    public array $suppressed_issues = [];
-
     public ?string $description = null;
-
-    public ?PropertyHookStorage $hook_get = null;
-    public ?PropertyHookStorage $hook_set = null;
-
-    /**
-     * A hooked property with no value of its own: none of its hooks reads or writes it
-     */
-    public bool $is_virtual = false;
 
     /**
      * @psalm-mutation-free
@@ -204,6 +173,60 @@ final class PropertyStorage implements HasAttributesInterface
     #[Override]
     public function getAttributeStorages(): array
     {
-        return $this->attributes;
+        return $this->details?->attributes ?? [];
+    }
+
+    /**
+     * @param int $flag one of the constants of this class
+     * @psalm-mutation-free
+     */
+    public function hasFlag(int $flag): bool
+    {
+        return ($this->flags & $flag) !== 0;
+    }
+
+    /**
+     * @param int $flag one of the constants of this class
+     * @psalm-external-mutation-free
+     */
+    public function setFlag(int $flag, bool $value): void
+    {
+        $this->flags = $value ? $this->flags | $flag : $this->flags & ~$flag;
+    }
+
+    /**
+     * $details, created if it isn't there yet: to write in it
+     *
+     * @psalm-external-mutation-free
+     */
+    public function ownDetails(): PropertyDetails
+    {
+        return $this->details ??= new PropertyDetails();
+    }
+
+    /**
+     * Writes a property of $details, which stays null as long as all of them hold their defaults
+     *
+     * @psalm-external-mutation-free
+     */
+    public function setDetail(string $name, mixed $value): void
+    {
+        if ($this->details === null) {
+            static $defaults = null;
+            $defaults ??= new PropertyDetails();
+
+            if ($defaults->{$name} === $value) {
+                return;
+            }
+        }
+
+        $this->ownDetails()->{$name} = $value;
+    }
+
+    public function __clone()
+    {
+        if ($this->details !== null) {
+            $this->details = clone $this->details;
+        }
     }
 }

@@ -69,6 +69,8 @@ use Psalm\Progress\VoidProgress;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use UnexpectedValueException;
 
@@ -885,7 +887,7 @@ final class ProjectAnalyzer
         $source_class_storage = $this->codebase->classlike_storage_provider->get($source);
 
         // the names in the code of a trait are resolved for the classes using it, not for its own namespace
-        if ($source_class_storage->is_trait) {
+        if ($source_class_storage->hasFlag(ClassLikeStorage::IS_TRAIT)) {
             throw new RefactorException(
                 'Cannot rename the trait ' . $source_class_storage->name . ' into ' . $destination
                     . ': only classes, interfaces and enums can be renamed',
@@ -949,7 +951,7 @@ final class ProjectAnalyzer
 
         $destination_class_storage->location = $source_class_storage->location;
         $destination_class_storage->stmt_location = $source_class_storage->stmt_location;
-        $destination_class_storage->populated = true;
+        $destination_class_storage->setFlag(ClassLikeStorage::POPULATED, true);
 
         $this->codebase->class_transforms[strtolower($source)] = $destination;
     }
@@ -1055,7 +1057,7 @@ final class ProjectAnalyzer
 
             $destination_class_storage = $this->codebase->classlike_storage_provider->get($destination_class);
 
-            if (!$this->codebase->methods->getStorage($source_method_id)->is_static
+            if (!$this->codebase->methods->getStorage($source_method_id)->hasFlag(FunctionLikeStorage::IS_STATIC)
                 && !isset($destination_class_storage->parent_classes[strtolower($source_class)])
             ) {
                 throw new RefactorException(
@@ -1155,14 +1157,14 @@ final class ProjectAnalyzer
             foreach ($class_storages as $class_name_lc => $class_storage) {
                 $property_id = $class_storage->name . '::' . $source_name;
 
-                if ($class_storage->is_trait) {
+                if ($class_storage->hasFlag(ClassLikeStorage::IS_TRAIT)) {
                     throw new RefactorException(
                         'Cannot rename ' . $source . ': the trait ' . $class_storage->name . ' declares it',
                     );
                 }
 
                 // the parameter, its uses in the constructor and the named arguments would have to be renamed too
-                if ($class_storage->properties[$property_name]->is_promoted) {
+                if ($class_storage->properties[$property_name]->hasFlag(PropertyStorage::IS_PROMOTED)) {
                     throw new RefactorException(
                         'Cannot rename promoted property ' . $property_id,
                     );
@@ -1199,7 +1201,7 @@ final class ProjectAnalyzer
         );
 
         // neither the declaration nor the uses of the constant of a trait are renamed
-        if ($declaring_storage->is_trait) {
+        if ($declaring_storage->hasFlag(ClassLikeStorage::IS_TRAIT)) {
             throw new RefactorException(
                 'Cannot refactor ' . $source . ': it is declared in the trait ' . $declaring_storage->name,
             );
@@ -1245,14 +1247,14 @@ final class ProjectAnalyzer
                     continue;
                 }
 
-                if (isset($class_storage->enum_cases[$source_name])) {
+                if (isset($class_storage->details?->enum_cases[$source_name])) {
                     throw new RefactorException(
                         'Cannot rename ' . $source . ': the enum ' . $class_storage->name . ' has a case of that name',
                     );
                 }
 
                 if (isset($class_storage->constants[$destination_name])
-                    || isset($class_storage->enum_cases[$destination_name])
+                    || isset($class_storage->details?->enum_cases[$destination_name])
                 ) {
                     throw new RefactorException(
                         'Destination constant ' . $class_storage->name . '::' . $destination_name . ' already exists',
@@ -1261,7 +1263,7 @@ final class ProjectAnalyzer
             }
 
             foreach ($class_storages as $class_name_lc => $class_storage) {
-                if ($class_storage->is_trait) {
+                if ($class_storage->hasFlag(ClassLikeStorage::IS_TRAIT)) {
                     throw new RefactorException(
                         'Cannot rename ' . $source . ': the trait ' . $class_storage->name . ' declares it',
                     );
@@ -1385,7 +1387,7 @@ final class ProjectAnalyzer
         $class_storages = $this->getRelatedClasses($method_id->fq_class_name, $method_name, $related);
 
         // a subclass may have its own method of the new name of a private one, but not a class using its trait
-        if ($class_storages[strtolower($method_id->fq_class_name)]->is_trait
+        if ($class_storages[strtolower($method_id->fq_class_name)]->hasFlag(ClassLikeStorage::IS_TRAIT)
             || $this->codebase->methods->getStorage($method_id)->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
         ) {
             foreach ($this->codebase->classlike_storage_provider->getAll() as $class_storage) {
@@ -1436,7 +1438,7 @@ final class ProjectAnalyzer
                 $property_storage = $this->codebase->classlikes->getStorageFor($inherited_class)
                     ->properties[$property_name] ?? null;
 
-                if ($inherited_storage->is_trait
+                if ($inherited_storage->hasFlag(ClassLikeStorage::IS_TRAIT)
                     || $property_storage?->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
                 ) {
                     $related[] = [$declaring_class, $inherited_class];
@@ -1468,7 +1470,7 @@ final class ProjectAnalyzer
                 $constant_storage = $inherited_storage->constants[$constant_name] ?? null;
 
                 if ($constant_storage !== null
-                    && ($inherited_storage->is_trait
+                    && ($inherited_storage->hasFlag(ClassLikeStorage::IS_TRAIT)
                         || $constant_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE)
                 ) {
                     $related[] = [
@@ -2183,7 +2185,7 @@ final class ProjectAnalyzer
 
         $appearing_class_storage = $this->classlike_storage_provider->get($appearing_fq_class_name);
 
-        if (!$appearing_class_storage->user_defined) {
+        if (!$appearing_class_storage->hasFlag(ClassLikeStorage::USER_DEFINED)) {
             return;
         }
 

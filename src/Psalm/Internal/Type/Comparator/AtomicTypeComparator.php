@@ -15,6 +15,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -1333,8 +1334,8 @@ final class AtomicTypeComparator
             || $iterable->extra_types
             || (($codebase->classExists($other->value) || $codebase->classlikes->enumExists($other->value))
                 && !$codebase->classImplements($other->value, 'Traversable')
-                && ($codebase->classlike_storage_provider->get($other->value)->final
-                    || $codebase->classlike_storage_provider->get($other->value)->is_enum))
+                && ($codebase->classlike_storage_provider->get($other->value)->hasFlag(ClassLikeStorage::FINAL)
+                    || $codebase->classlike_storage_provider->get($other->value)->hasFlag(ClassLikeStorage::IS_ENUM)))
         ) {
             return null;
         }
@@ -1885,9 +1886,9 @@ final class AtomicTypeComparator
         $second_ancestors = $second_storage->template_extended_params ?? [];
 
         if ($first_storage === $second_storage
-            || (!$first_storage->is_interface && !$second_storage->is_interface)
-            || $first_storage->final
-            || $second_storage->final
+            || (!$first_storage->hasFlag(ClassLikeStorage::IS_INTERFACE) && !$second_storage->hasFlag(ClassLikeStorage::IS_INTERFACE))
+            || $first_storage->hasFlag(ClassLikeStorage::FINAL)
+            || $second_storage->hasFlag(ClassLikeStorage::FINAL)
             || isset($first_ancestors[$second_storage->name])
             || isset($second_ancestors[$first_storage->name])
         ) {
@@ -1928,7 +1929,7 @@ final class AtomicTypeComparator
             && ($object instanceof TObjectWithProperties
                 || ($object instanceof TNamedObject
                     && $codebase->classlike_storage_provider->has($object->value)
-                    && !$codebase->classlike_storage_provider->get($object->value)->final));
+                    && !$codebase->classlike_storage_provider->get($object->value)->hasFlag(ClassLikeStorage::FINAL)));
     }
 
     /**
@@ -1940,7 +1941,7 @@ final class AtomicTypeComparator
         return $shape instanceof TObjectWithProperties
             && $object instanceof TNamedObject
             && $codebase->classlike_storage_provider->has($object->value)
-            && (!$codebase->classlike_storage_provider->get($object->value)->final
+            && (!$codebase->classlike_storage_provider->get($object->value)->hasFlag(ClassLikeStorage::FINAL)
                 || AssertionReconciler::getShapedObject($codebase, $shape, $object) !== null);
     }
 
@@ -2323,7 +2324,7 @@ final class AtomicTypeComparator
         }
 
         return $codebase->classlike_storage_provider->get($template->defining_class)
-            ->template_lower_bounds[$template->param_name] ?? Capabilities::NONE;
+            ->details?->template_lower_bounds[$template->param_name] ?? Capabilities::NONE;
     }
 
     /**

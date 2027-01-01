@@ -1176,7 +1176,7 @@ final class KeyedArrayComparator
         }
 
         // a `@property` is readable as the fetch of the property finds it
-        if (isset($class_storage->pseudo_property_get_types['$' . $property_name])
+        if (isset($class_storage->magic?->pseudo_property_get_types['$' . $property_name])
             && (isset($class_storage->declaring_method_ids['__get'])
                 || PropertyAccessAnalyzer::hasPseudoPropertiesWithoutMagicMethod($codebase, $class_storage))
         ) {

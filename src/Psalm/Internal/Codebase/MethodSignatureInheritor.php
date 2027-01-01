@@ -15,6 +15,7 @@ use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\OverriddenTemplateReplacer;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNull;
@@ -67,7 +68,7 @@ final class MethodSignatureInheritor
      */
     public static function reset(ClassLikeStorage $class_storage): void
     {
-        $class_storage->inheriting_trait_methods = [];
+        $class_storage->setDetail('inheriting_trait_methods', []);
 
         foreach ($class_storage->methods as $storage) {
             self::resetMethod($storage);
@@ -79,7 +80,7 @@ final class MethodSignatureInheritor
      */
     public static function resetMethod(MethodStorage $storage): void
     {
-        $own_signature = $storage->own_signature;
+        $own_signature = $storage->method_details?->own_signature;
 
         if ($own_signature === null) {
             return;
@@ -87,12 +88,12 @@ final class MethodSignatureInheritor
 
         $storage->setParams($own_signature->params);
         $storage->template_types = $own_signature->template_types;
-        $storage->template_defaults = $own_signature->template_defaults;
-        $storage->assertions = $own_signature->assertions;
-        $storage->if_true_assertions = $own_signature->if_true_assertions;
-        $storage->if_false_assertions = $own_signature->if_false_assertions;
-        $storage->inherited_return_types = [];
-        $storage->own_signature = null;
+        $storage->setDetail('template_defaults', $own_signature->details?->template_defaults ?? []);
+        $storage->setDetail('assertions', $own_signature->details?->assertions ?? []);
+        $storage->setDetail('if_true_assertions', $own_signature->details?->if_true_assertions ?? []);
+        $storage->setDetail('if_false_assertions', $own_signature->details?->if_false_assertions ?? []);
+        $storage->setMethodDetail('inherited_return_types', []);
+        $storage->setMethodDetail('own_signature', null);
     }
 
     public function inherit(ClassLikeStorage $class_storage): void
@@ -133,14 +134,14 @@ final class MethodSignatureInheritor
             if ($declaring_method_id !== null
                 && $appearing_method_id !== null
                 && strtolower($appearing_method_id->fq_class_name) === $class_name_lc
-                && $storage_provider->get($declaring_method_id->fq_class_name)->is_trait
+                && $storage_provider->get($declaring_method_id->fq_class_name)->hasFlag(ClassLikeStorage::IS_TRAIT)
                 && $this->codebase->methods->hasStorage($declaring_method_id)
             ) {
                 $storage = clone $this->codebase->methods->getStorage($declaring_method_id);
                 $this->inheritSignature($class_storage, $method_name, $storage);
 
-                if ($storage->own_signature !== null) {
-                    $class_storage->inheriting_trait_methods[$method_name] = $storage;
+                if ($storage->method_details?->own_signature !== null) {
+                    $class_storage->ownDetails()->inheriting_trait_methods[$method_name] = $storage;
                 }
             }
         }
@@ -164,7 +165,7 @@ final class MethodSignatureInheritor
         string $method_name,
         MethodStorage $storage,
     ): void {
-        if ($storage->own_signature !== null) {
+        if ($storage->method_details?->own_signature !== null) {
             return;
         }
 
@@ -175,14 +176,14 @@ final class MethodSignatureInheritor
 
         foreach ($class_storage->overridden_method_ids[$method_name] ?? [] as $overridden_method_id) {
             if ($methods->hasStorage($overridden_method_id)
-                && $methods->getStorage($overridden_method_id)->has_docblock_param_types
+                && $methods->getStorage($overridden_method_id)->hasFlag(FunctionLikeStorage::HAS_DOCBLOCK_PARAM_TYPES)
             ) {
                 $overridden_method_ids[] = $overridden_method_id;
             }
         }
 
         // the method that documents the whole signature of the others, as the Populator chose it
-        $documenting_method_id = !$storage->has_docblock_param_types
+        $documenting_method_id = !$storage->hasFlag(FunctionLikeStorage::HAS_DOCBLOCK_PARAM_TYPES)
             ? $class_storage->documenting_method_ids[$method_name] ?? null
             : null;
 
@@ -193,20 +194,20 @@ final class MethodSignatureInheritor
         // skips the clone and the work below for a method with nothing to inherit
         if ($overridden_method_ids === []
             && $documenting_method_id === null
-            && ($storage->has_docblock_return_type || ($storage->template_types ?? []) === [])
+            && ($storage->hasFlag(FunctionLikeStorage::HAS_DOCBLOCK_RETURN_TYPE) || ($storage->template_types ?? []) === [])
             && !array_any(
                 $storage->params,
-                static fn(FunctionLikeParameter $param): bool => $param->by_ref
-                    && !$param->has_docblock_type
-                    && $param->out_type === null,
+                static fn(FunctionLikeParameter $param): bool => $param->hasFlag(FunctionLikeParameter::BY_REF)
+                    && !$param->hasFlag(FunctionLikeParameter::HAS_DOCBLOCK_TYPE)
+                    && $param->details?->out_type === null,
             )
         ) {
             return;
         }
 
-        if (!$class_storage->user_defined
+        if (!$class_storage->hasFlag(ClassLikeStorage::USER_DEFINED)
             && InternalCallMapHandler::inCallMap((string) new MethodIdentifier($class_storage->name, $method_name))
-            && (!$class_storage->stubbed || !$storage->stubbed)
+            && (!$class_storage->hasFlag(ClassLikeStorage::STUBBED) || !$storage->hasFlag(FunctionLikeStorage::STUBBED))
         ) {
             return;
         }
@@ -218,7 +219,7 @@ final class MethodSignatureInheritor
         $params = $storage->params;
 
         foreach ($params as $i => $param) {
-            if ($param->has_docblock_type) {
+            if ($param->hasFlag(FunctionLikeParameter::HAS_DOCBLOCK_TYPE)) {
                 continue;
             }
 
@@ -251,10 +252,10 @@ final class MethodSignatureInheritor
                 $params[$i] = clone $param;
                 $params[$i]->type = $inherited_type;
                 $params[$i]->type_location = $type_location;
-                $params[$i]->has_docblock_type = true;
+                $params[$i]->setFlag(FunctionLikeParameter::HAS_DOCBLOCK_TYPE, true);
             }
 
-            $inherited_out = $param->by_ref && $param->out_type === null
+            $inherited_out = $param->hasFlag(FunctionLikeParameter::BY_REF) && $param->details?->out_type === null
                 ? $this->getInheritedOutType($class_storage, $method_name, $param, $i)
                 : null;
 
@@ -265,7 +266,7 @@ final class MethodSignatureInheritor
                     ??= $this->getReplacer($class_storage, $storage, $own_signature, $method_id);
 
                 $params[$i] = clone $params[$i];
-                $params[$i]->out_type = $replacer->replace($out_type);
+                $params[$i]->setDetail('out_type', $replacer->replace($out_type));
             }
         }
 
@@ -275,7 +276,7 @@ final class MethodSignatureInheritor
         foreach ($class_storage->overridden_method_ids[$method_name] ?? [] as $id) {
             $overridden_storage = $methods->hasStorage($id) ? $methods->getStorage($id) : null;
 
-            if (!$storage->has_docblock_return_type
+            if (!$storage->hasFlag(FunctionLikeStorage::HAS_DOCBLOCK_RETURN_TYPE)
                 && $overridden_storage?->return_type !== null
                 && array_intersect_key(
                     $own_signature->template_types ?? [],
@@ -292,17 +293,16 @@ final class MethodSignatureInheritor
             return;
         }
 
-        $storage->own_signature = $own_signature;
-        $storage->inherited_return_types = $inherited_return_types;
+        $storage->setMethodDetail('own_signature', $own_signature);
+        $storage->setMethodDetail('inherited_return_types', $inherited_return_types);
         $storage->setParams($params);
 
         // the assertions naming the templates it takes, as the ones it doesn't declare are taken anyway (see
         // AssertionsFromInheritanceResolver)
         foreach ($replacers as $replacer) {
-            $storage->assertions = $replacer->addAssertions($storage->assertions, 'assertions');
-            $storage->if_true_assertions = $replacer->addAssertions($storage->if_true_assertions, 'if_true_assertions');
-            $storage->if_false_assertions
-                = $replacer->addAssertions($storage->if_false_assertions, 'if_false_assertions');
+            $storage->setDetail('assertions', $replacer->addAssertions($storage->details?->assertions ?? [], 'assertions'));
+            $storage->setDetail('if_true_assertions', $replacer->addAssertions($storage->details?->if_true_assertions ?? [], 'if_true_assertions'));
+            $storage->setDetail('if_false_assertions', $replacer->addAssertions($storage->details?->if_false_assertions ?? [], 'if_false_assertions'));
         }
     }
 
@@ -369,7 +369,7 @@ final class MethodSignatureInheritor
                 $is_from_documenting_method
                     ? $documenting_params + array_filter(
                         $this->getDocumentingParams($param, $i, $overridden_method_ids),
-                        static fn(array $documenting_param): bool => $documenting_param[1]->has_docblock_type,
+                        static fn(array $documenting_param): bool => $documenting_param[1]->hasFlag(FunctionLikeParameter::HAS_DOCBLOCK_TYPE),
                     )
                     : $documenting_params,
             );
@@ -414,13 +414,13 @@ final class MethodSignatureInheritor
             // a method that documents the parameter without a `@param-out` doesn't take the one of its ancestors
             if (array_any(
                 $replaced_params,
-                static fn(FunctionLikeParameter $replaced_param): bool => $replaced_param->has_docblock_type
-                    || $replaced_param->out_type !== null,
+                static fn(FunctionLikeParameter $replaced_param): bool => $replaced_param->hasFlag(FunctionLikeParameter::HAS_DOCBLOCK_TYPE)
+                    || $replaced_param->details?->out_type !== null,
             )) {
                 $documented[$method_id->fq_class_name] = [
                     $method_id,
                     self::getSharedType(array_map(
-                        static fn(FunctionLikeParameter $replaced_param): ?Union => $replaced_param->out_type,
+                        static fn(FunctionLikeParameter $replaced_param): ?Union => $replaced_param->details?->out_type,
                         $replaced_params,
                     )),
                 ];
@@ -482,12 +482,12 @@ final class MethodSignatureInheritor
         $overridden_params = $overridden_storage->params;
 
         if (isset($overridden_params[$i])) {
-            return array_slice($overridden_params, $i, $param->is_variadic ? null : 1);
+            return array_slice($overridden_params, $i, $param->hasFlag(FunctionLikeParameter::IS_VARIADIC) ? null : 1);
         }
 
         $last_param = $overridden_params[array_key_last($overridden_params) ?? 0] ?? null;
 
-        return $last_param?->is_variadic ? [$last_param] : [];
+        return $last_param?->hasFlag(FunctionLikeParameter::IS_VARIADIC) === true ? [$last_param] : [];
     }
 
     /**
@@ -546,7 +546,7 @@ final class MethodSignatureInheritor
             if ($first_param !== null && array_any(
                 $replaced_params,
                 static fn(FunctionLikeParameter $replaced_param): bool => $replaced_param->type !== null
-                    && ($replaced_param->has_docblock_type || self::isGeneratedParamTemplate($replaced_param->type)),
+                    && ($replaced_param->hasFlag(FunctionLikeParameter::HAS_DOCBLOCK_TYPE) || self::isGeneratedParamTemplate($replaced_param->type)),
             )) {
                 $type = $first_param->type;
                 $binds_template = array_any(

@@ -81,7 +81,7 @@ final class UnusedAssignmentRemover
         ClassLikeStorage $class_storage,
         array $args,
     ): bool {
-        return $method_storage->throws !== []
+        return ($method_storage->thrown?->throws ?? []) !== []
             || $method_storage->return_type?->isNever()
             || $method_storage->signature_return_type?->isNever()
             || AssertionsFromInheritanceResolver::resolve($codebase, $method_storage, $class_storage)[0] !== []

@@ -25,6 +25,7 @@ use Psalm\Internal\Overlay\Worker;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\IssueBuffer;
 use Psalm\Report;
+use Psalm\Storage\ClassLikeStorage;
 use Symfony\Component\Filesystem\Path;
 
 use function array_any;
@@ -343,7 +344,7 @@ final class OverlayCommand
         if (getenv(Strategy::DEBUG_ENV) === '1') {
             $populated = 0;
             foreach (ClassLikeStorageProvider::getAll() as $storage) {
-                $populated += $storage->populated ? 1 : 0;
+                $populated += $storage->hasFlag(ClassLikeStorage::POPULATED) ? 1 : 0;
             }
             fwrite(STDERR, Protocol::encode(['populated_after_scan' => $populated]) . PHP_EOL);
         }

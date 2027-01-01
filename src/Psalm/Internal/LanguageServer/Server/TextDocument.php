@@ -439,7 +439,7 @@ final class TextDocument
                 continue;
             }
             $storage = $this->codebase->classlike_storage_provider->get($fq_classlike_name);
-            if ($storage->anonymous) {
+            if ($storage->hasFlag(ClassLikeStorage::ANONYMOUS)) {
                 continue;
             }
             $symbol = $this->getClassLikeSymbol($storage, $file_path);
@@ -493,7 +493,7 @@ final class TextDocument
             true,
         ) ? DocumentSymbol::KIND_ENUM_MEMBER : DocumentSymbol::KIND_CONSTANT;
 
-        foreach ($storage->enum_cases as $name => $case_storage) {
+        foreach ($storage->details?->enum_cases ?? [] as $name => $case_storage) {
             $children[] = self::getSymbol(
                 $name,
                 $case_kind,
@@ -537,9 +537,9 @@ final class TextDocument
             );
         }
 
-        if ($storage->is_interface) {
+        if ($storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
             $kind = DocumentSymbol::KIND_INTERFACE;
-        } elseif ($storage->is_enum) {
+        } elseif ($storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
             $kind = DocumentSymbol::KIND_ENUM;
         } else {
             $kind = DocumentSymbol::KIND_CLASS;

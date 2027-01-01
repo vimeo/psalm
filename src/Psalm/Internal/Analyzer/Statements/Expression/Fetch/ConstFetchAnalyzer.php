@@ -363,11 +363,11 @@ final class ConstFetchAnalyzer
         $location = $storage->stmt_location;
 
         // a class of a stub needs no constant of the analysed code
-        if (!$storage->user_defined || !$location) {
+        if (!$storage->hasFlag(ClassLikeStorage::USER_DEFINED) || !$location) {
             return;
         }
 
-        $const_name = $storage->is_enum ? null : $const_name;
+        $const_name = $storage->hasFlag(ClassLikeStorage::IS_ENUM) ? null : $const_name;
         $initializers = [];
 
         foreach (self::getInitializedMembers($codebase, $storage, $location) as $class_stmt) {
@@ -502,7 +502,7 @@ final class ConstFetchAnalyzer
             $file_storage = $codebase->file_storage_provider->get($statements_analyzer->getFilePath());
             $file_analyzer->declared_constants = [];
 
-            foreach ($file_storage->constants as $const_name => $_) {
+            foreach ($file_storage->details?->constants ?? [] as $const_name => $_) {
                 $file_analyzer->declared_constants[CodeUseGraph::constantMemberId($const_name)] = true;
             }
         }
@@ -534,7 +534,7 @@ final class ConstFetchAnalyzer
         $file_path = strtolower($file_path);
 
         foreach (FileStorageProvider::getAll() as $other_file_path => $file_storage) {
-            if ($other_file_path !== $file_path && isset($file_storage->constants[$const_name])) {
+            if ($other_file_path !== $file_path && isset($file_storage->details?->constants[$const_name])) {
                 return true;
             }
         }
@@ -648,7 +648,7 @@ final class ConstFetchAnalyzer
     public static function isDeclaredInCode(Codebase $codebase, string $const_name): bool
     {
         foreach (FileStorageProvider::getAll() as $file_path => $file_storage) {
-            if (isset($file_storage->constants[$const_name]) && !$codebase->scanner->isStubFile($file_path)) {
+            if (isset($file_storage->details?->constants[$const_name]) && !$codebase->scanner->isStubFile($file_path)) {
                 return true;
             }
         }
@@ -933,7 +933,7 @@ final class ConstFetchAnalyzer
             + array_fill_keys(array_keys($codebase->config->getPredefinedConstants()), true);
 
         foreach ($codebase->file_storage_provider->getAll() as $file_storage) {
-            foreach ($file_storage->constants as $const_name => $_) {
+            foreach ($file_storage->details?->constants ?? [] as $const_name => $_) {
                 $const_names[$const_name] = true;
             }
         }
@@ -976,10 +976,10 @@ final class ConstFetchAnalyzer
         $types = [];
 
         foreach ($codebase->file_storage_provider->getAll() as $file_storage) {
-            foreach ($file_storage->constants as $const_name => $const_type) {
+            foreach ($file_storage->details?->constants ?? [] as $const_name => $const_type) {
                 if (preg_match($regex, $const_name) === 1) {
-                    $types[$const_name] = isset($file_storage->unresolved_constants[$const_name])
-                        ? self::resolveConstType($codebase, $file_storage->unresolved_constants[$const_name])
+                    $types[$const_name] = isset($file_storage->details?->unresolved_constants[$const_name])
+                        ? self::resolveConstType($codebase, $file_storage->details?->unresolved_constants[$const_name])
                         : $const_type;
                 }
             }
@@ -1104,11 +1104,11 @@ final class ConstFetchAnalyzer
                     $file_storage = $file_path !== null ? $file_storage_provider->find($file_path) : null;
 
                     // the declaring file may have been scanned again without the constant, or deleted
-                    if (isset($file_storage->constants[$const_name])) {
+                    if (isset($file_storage->details?->constants[$const_name])) {
                         return [
-                            'type' => $file_storage->constants[$const_name],
-                            'unresolved' => $file_storage->unresolved_constants[$const_name] ?? null,
-                            'is_deprecated' => isset($file_storage->deprecated_constants[$const_name]),
+                            'type' => $file_storage->details?->constants[$const_name],
+                            'unresolved' => $file_storage->details?->unresolved_constants[$const_name] ?? null,
+                            'is_deprecated' => isset($file_storage->details?->deprecated_constants[$const_name]),
                         ];
                     }
                 }

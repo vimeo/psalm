@@ -91,6 +91,7 @@ use Psalm\Storage\Assertion\NonEmptyCountable;
 use Psalm\Storage\Assertion\NotNonEmptyCountable;
 use Psalm\Storage\Assertion\PassesCtype;
 use Psalm\Storage\Assertion\Truthy;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\Possibilities;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
@@ -1754,7 +1755,7 @@ final class AssertionFinder
                     $guarded_function_storage = $codebase->functions->findStorage($source, $guarded_function_id);
 
                     if ($guarded_function_storage !== null) {
-                        $since_php_version_id = $guarded_function_storage->since_php_version_id
+                        $since_php_version_id = $guarded_function_storage->details?->since_php_version_id
                             ?? InternalCallMapHandler::getIntroducingPhpVersionId($guarded_function_id);
                     }
                 }
@@ -1765,8 +1766,8 @@ final class AssertionFinder
             if ($guarded_class !== null && $codebase->classlike_storage_provider->has($guarded_class)) {
                 $class_storage = $codebase->classlike_storage_provider->get($guarded_class);
 
-                if (!$class_storage->user_defined && !$codebase->isClassLikePolyfilled($class_storage->name)) {
-                    $since_php_version_id = $class_storage->since_php_version_id;
+                if (!$class_storage->hasFlag(ClassLikeStorage::USER_DEFINED) && !$codebase->isClassLikePolyfilled($class_storage->name)) {
+                    $since_php_version_id = $class_storage->details?->since_php_version_id;
                 }
             }
         } elseif ($function_id === 'defined'
@@ -4825,7 +4826,7 @@ final class AssertionFinder
     {
         return $codebase !== null
             && $codebase->classlike_storage_provider->has($class_name)
-            && $codebase->classlike_storage_provider->get($class_name)->final;
+            && $codebase->classlike_storage_provider->get($class_name)->hasFlag(ClassLikeStorage::FINAL);
     }
 
     /**
@@ -7273,7 +7274,7 @@ final class AssertionFinder
             $property_definition = $class_definition->properties[$property] ?? null;
 
             if (!$property_definition instanceof PropertyStorage) {
-                $magic_type = $class_definition->pseudo_property_get_types['$' . $property] ?? null;
+                $magic_type = $class_definition->magic?->pseudo_property_get_types['$' . $property] ?? null;
                 if ($magic_type === null) {
                     return sprintf(
                         'Property %s is not defined on variable %s so the assertion cannot be applied',

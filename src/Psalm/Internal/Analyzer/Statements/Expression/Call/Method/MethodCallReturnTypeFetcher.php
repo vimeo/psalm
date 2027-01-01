@@ -81,7 +81,7 @@ final class MethodCallReturnTypeFetcher
             [$static_type, ...$static_type->extra_types],
             static fn(Atomic $receiver_part): bool => $receiver_part instanceof TNamedObject
                 && $codebase->classlike_storage_provider->has($receiver_part->value)
-                && $codebase->classlike_storage_provider->get($receiver_part->value)->final,
+                && $codebase->classlike_storage_provider->get($receiver_part->value)->hasFlag(ClassLikeStorage::FINAL),
         );
     }
 
@@ -213,7 +213,7 @@ final class MethodCallReturnTypeFetcher
         $parent_class = $codebase->methods->getParentClassInSignature($method_id);
         $final_receiver = self::bindsStaticToReceiverClass($codebase, $static_type);
 
-        if ($static_type instanceof TNamedObject && $method_storage !== null && $method_storage->is_static) {
+        if ($static_type instanceof TNamedObject && $method_storage !== null && $method_storage->hasFlag(FunctionLikeStorage::IS_STATIC)) {
             $static_type = self::getStaticMethodReceiver($static_type);
         }
 
@@ -270,14 +270,14 @@ final class MethodCallReturnTypeFetcher
             // Enum factories and cases() need value-dependent resolution, not the interface's generic static type.
             if (Methods::isInCallMap($codebase->classlike_storage_provider, $declaring_method_id ?? $method_id)
                 && !(in_array($method_name, ['cases', 'from', 'tryfrom'], true)
-                    && $codebase->classlike_storage_provider->get($method_id->fq_class_name)->is_enum)
+                    && $codebase->classlike_storage_provider->get($method_id->fq_class_name)->hasFlag(ClassLikeStorage::IS_ENUM))
             ) {
                 $return_type = self::getReturnTypeOfBuiltin(
                     $statements_analyzer,
                     $stmt,
                     $method_id,
                     $call_map_id,
-                    $template_result->lower_bounds || $class_storage->stubbed ? $method_storage?->return_type : null,
+                    $template_result->lower_bounds || $class_storage->hasFlag(ClassLikeStorage::STUBBED) ? $method_storage?->return_type : null,
                     $static_type,
                     $template_result,
                     $parent_class,
@@ -407,8 +407,8 @@ final class MethodCallReturnTypeFetcher
 
         // the closure holds the object, whose `$this` its call takes
         // (see FunctionCallReturnTypeFetcher::taintCallableReceiver())
-        if ($method_storage->specialize_call
-            && !$method_storage->is_static
+        if ($method_storage->hasFlag(FunctionLikeStorage::SPECIALIZE_CALL)
+            && !$method_storage->hasFlag(FunctionLikeStorage::IS_STATIC)
             && $statements_analyzer->getTaintFlowGraphWithSuppressed()
         ) {
             $closure_type = $closure_type->setParentNodes(
@@ -728,12 +728,12 @@ final class MethodCallReturnTypeFetcher
             return;
         }
 
-        $removed_taints = $method_storage->removed_taints
+        $removed_taints = ($method_storage->taints?->removed_taints ?? 0)
             | ($method_storage->signature_return_type?->getTaintsToRemove($input_taints) ?? 0);
         $inherited_taints = 0;
 
         foreach ($source_storages as $source_storage) {
-            $inherited_taints |= $source_storage->taint_source_types;
+            $inherited_taints |= ($source_storage->taints?->taint_source_types ?? 0);
 
             FunctionCallReturnTypeFetcher::addReturnKeySources(
                 $source_storage,
@@ -746,7 +746,7 @@ final class MethodCallReturnTypeFetcher
         // adds to the taints of the source added above for the node
         $taints = $inherited_taints === 0
             ? 0
-            : ($inherited_taints | $method_storage->added_taints) & ~$removed_taints;
+            : ($inherited_taints | ($method_storage->taints?->added_taints ?? 0)) & ~$removed_taints;
 
         if ($taints !== 0) {
             $graph->addSource($method_call_node->setTaints($taints));
@@ -758,9 +758,9 @@ final class MethodCallReturnTypeFetcher
      */
     private static function isSource(FunctionLikeStorage $method_storage): bool
     {
-        return $method_storage->taint_source_types !== 0
-            || $method_storage->taint_source_keys !== []
-            || $method_storage->conditional_taint_sources !== [];
+        return ($method_storage->taints?->taint_source_types ?? 0) !== 0
+            || ($method_storage->taints?->taint_source_keys ?? []) !== []
+            || ($method_storage->taints?->conditional_taint_sources ?? []) !== [];
     }
 
     /**
@@ -775,7 +775,7 @@ final class MethodCallReturnTypeFetcher
         MethodIdentifier $method_id,
         FunctionLikeStorage $method_storage,
     ): array {
-        return self::isSource($method_storage) || $method_storage->no_taint_source
+        return self::isSource($method_storage) || $method_storage->hasFlag(FunctionLikeStorage::NO_TAINT_SOURCE)
             ? []
             : self::getOverriddenSources($codebase, $method_id, []);
     }
@@ -846,7 +846,7 @@ final class MethodCallReturnTypeFetcher
 
             $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
 
-            if ($overridden_storage->no_taint_source) {
+            if ($overridden_storage->hasFlag(FunctionLikeStorage::NO_TAINT_SOURCE)) {
                 $visited[(string) $overridden_method_id] = true;
             } elseif (!self::isSource($overridden_storage)) {
                 continue;
@@ -992,7 +992,7 @@ final class MethodCallReturnTypeFetcher
         );
 
         // the receiver is only tracked through calls explicitly specialized: see FunctionLikeAnalyzer
-        if ($taint_flow_graph && $specialization_location && $method_storage->specialize_call) {
+        if ($taint_flow_graph && $specialization_location && $method_storage->hasFlag(FunctionLikeStorage::SPECIALIZE_CALL)) {
             self::taintSpecializedReceiver(
                 $statements_analyzer,
                 $graph,
@@ -1064,7 +1064,7 @@ final class MethodCallReturnTypeFetcher
         }
 
         // `@psalm-flow ($this) -> return`: what the method returns holds what the object it is called on holds
-        if ($method_storage->return_source_this !== null) {
+        if ($method_storage->taints?->return_source_this !== null) {
             // what the native return type cannot hold, since PHP enforces it
             $type_removed_taints = $method_storage->signature_return_type?->getTaintsToRemove(
                 $codebase->getInputTaints(),
@@ -1074,15 +1074,15 @@ final class MethodCallReturnTypeFetcher
                 $taint_flow_graph->addPath(
                     $parent_node,
                     $method_call_node,
-                    $method_storage->return_source_this,
-                    $method_storage->added_taints,
-                    $method_storage->removed_taints | $type_removed_taints,
+                    $method_storage->taints?->return_source_this,
+                    $method_storage->taints?->added_taints ?? 0,
+                    ($method_storage->taints?->removed_taints ?? 0) | $type_removed_taints,
                 );
             }
         }
 
         // `@psalm-flow ($this) -> $callback()`: the callables given to the method get the object it is called on
-        if ($method_storage->callable_param_argument_this_sources !== []) {
+        if (($method_storage->taints?->callable_param_argument_this_sources ?? []) !== []) {
             $receiver_node = DataFlowNode::getForCallReceiver(
                 $cased_body_method_id,
                 $specialization_location,
@@ -1116,7 +1116,7 @@ final class MethodCallReturnTypeFetcher
             $specialization_location,
             $method_call_node,
             $codebase->getInputTaints(),
-            $method_storage->removed_taints,
+            $method_storage->taints?->removed_taints ?? 0,
         );
 
         FunctionCallReturnTypeFetcher::taintUsingCallableFlows(
@@ -1127,7 +1127,7 @@ final class MethodCallReturnTypeFetcher
             $method_id,
             $specialization_location,
             $method_call_node,
-            $method_storage->removed_taints,
+            $method_storage->taints?->removed_taints ?? 0,
         );
 
         self::taintUsingStorage($codebase, $method_id, $method_storage, $taint_flow_graph, $method_call_node);
@@ -1297,7 +1297,7 @@ final class MethodCallReturnTypeFetcher
                     ->get($body_class)
                     ->stmt_location;
 
-                if ($method_storage->stubbed
+                if ($method_storage->hasFlag(FunctionLikeStorage::STUBBED)
                     || $body_class_location === null
                     || !$statements_analyzer->codebase->config->isInProjectDirs($body_class_location->file_path)
                 ) {
@@ -1354,7 +1354,7 @@ final class MethodCallReturnTypeFetcher
     ): ?DataFlowNode {
         // a constructor is called on the class it constructs, a private method is not overridden
         if ($method_id->method_name === '__construct'
-            || $method_storage->final
+            || $method_storage->hasFlag(FunctionLikeStorage::FINAL)
             || $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
         ) {
             return null;
@@ -1428,7 +1428,7 @@ final class MethodCallReturnTypeFetcher
             // own
             if (!$is_specialized
                 || $receiver_parent_nodes === []
-                || $method_storage->is_static
+                || $method_storage->hasFlag(FunctionLikeStorage::IS_STATIC)
                 || $dependent_storage->location === null
             ) {
                 continue;
@@ -1457,7 +1457,7 @@ final class MethodCallReturnTypeFetcher
      */
     private static function isDispatchSpecialized(MethodStorage $override_storage): bool
     {
-        return $override_storage->specialize_call && $override_storage->location !== null;
+        return $override_storage->hasFlag(FunctionLikeStorage::SPECIALIZE_CALL) && $override_storage->location !== null;
     }
 
     /**
@@ -1470,7 +1470,7 @@ final class MethodCallReturnTypeFetcher
         MethodStorage $override_storage,
         array $args,
     ): int {
-        if ($override_storage->conditionally_removed_taints === []) {
+        if (($override_storage->taints?->conditionally_removed_taints ?? []) === []) {
             return 0;
         }
 
@@ -1547,7 +1547,7 @@ final class MethodCallReturnTypeFetcher
             $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id);
 
             if (self::isDispatchSpecialized($dependent_storage)
-                || $dependent_storage->conditionally_removed_taints !== []
+                || ($dependent_storage->taints?->conditionally_removed_taints ?? []) !== []
             ) {
                 $overrides_by_call[$cased_body_method_id] = [
                     'cased_body_method_id' => $cased_body_method_id,
@@ -1620,7 +1620,7 @@ final class MethodCallReturnTypeFetcher
 
         // a signature return type without a docblock one inherits the docblock return type of the parent, as a
         // call does
-        if ($method_storage->return_type !== null && $method_storage->has_docblock_return_type) {
+        if ($method_storage->return_type !== null && $method_storage->hasFlag(FunctionLikeStorage::HAS_DOCBLOCK_RETURN_TYPE)) {
             $return_type = $method_storage->return_type;
             $template_types = $method_storage->template_types;
         } else {

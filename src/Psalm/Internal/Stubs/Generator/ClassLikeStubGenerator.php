@@ -21,9 +21,11 @@ use Psalm\Node\VirtualIdentifier;
 use Psalm\Node\VirtualPropertyItem;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Scanner\ParsedDocblock;
+use Psalm\Storage\PropertyStorage;
 
 use UnexpectedValueException;
 use function array_keys;
@@ -94,11 +96,11 @@ final class ClassLikeStubGenerator
                 : []
         ];
 
-        if ($storage->is_interface) {
-            if ($storage->direct_interface_parents) {
+        if ($storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
+            if ($storage->details?->direct_interface_parents ?? []) {
                 $subnodes['extends'] = [];
 
-                foreach ($storage->direct_interface_parents as $direct_interface_parent) {
+                foreach ($storage->details?->direct_interface_parents ?? [] as $direct_interface_parent) {
                     $subnodes['extends'][] = new VirtualFullyQualified($direct_interface_parent);
                 }
             }
@@ -110,7 +112,7 @@ final class ClassLikeStubGenerator
             );
         }
 
-        if ($storage->is_trait) {
+        if ($storage->hasFlag(ClassLikeStorage::IS_TRAIT)) {
             return new VirtualTrait(
                 $classlike_name,
                 $subnodes,
@@ -122,7 +124,7 @@ final class ClassLikeStubGenerator
 
         foreach ($storage->direct_class_interfaces as $direct_class_interface_lc => $direct_class_interface) {
             // every enum implements these
-            if ($storage->is_enum
+            if ($storage->hasFlag(ClassLikeStorage::IS_ENUM)
                 && ($direct_class_interface_lc === 'unitenum' || $direct_class_interface_lc === 'backedenum')
             ) {
                 continue;
@@ -131,10 +133,10 @@ final class ClassLikeStubGenerator
             $subnodes['implements'][] = new VirtualFullyQualified($direct_class_interface);
         }
 
-        if ($storage->is_enum) {
+        if ($storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
             $case_values = [];
 
-            foreach ($storage->enum_cases as $case_name => $case_storage) {
+            foreach ($storage->details?->enum_cases ?? [] as $case_name => $case_storage) {
                 $case_values[$case_name] = $case_storage->getValue($codebase->classlikes)?->value;
             }
 
@@ -142,7 +144,7 @@ final class ClassLikeStubGenerator
 
             foreach ($case_values as $case_name => $case_value) {
                 // a backed case needs a value, and a unique one: give the cases Psalm can't resolve a placeholder
-                if ($case_value === null && $storage->enum_type === 'int') {
+                if ($case_value === null && $storage->details?->enum_type === 'int') {
                     $case_value = 0;
 
                     while (in_array($case_value, $case_values, true)) {
@@ -150,7 +152,7 @@ final class ClassLikeStubGenerator
                     }
 
                     $case_values[$case_name] = $case_value;
-                } elseif ($case_value === null && $storage->enum_type === 'string') {
+                } elseif ($case_value === null && $storage->details?->enum_type === 'string') {
                     $case_value = StubsGenerator::UNKNOWN_VALUE . ': ' . $case_name;
 
                     while (in_array($case_value, $case_values, true)) {
@@ -169,8 +171,8 @@ final class ClassLikeStubGenerator
             }
 
             $subnodes['stmts'] = [...$case_nodes, ...$subnodes['stmts']];
-            $subnodes['scalarType'] = $storage->enum_type !== null
-                ? new VirtualIdentifier($storage->enum_type)
+            $subnodes['scalarType'] = $storage->details?->enum_type !== null
+                ? new VirtualIdentifier($storage->details?->enum_type)
                 : null;
 
             return new PhpParser\Node\Stmt\Enum_(
@@ -184,9 +186,9 @@ final class ClassLikeStubGenerator
             $subnodes['extends'] = new VirtualFullyQualified($storage->parent_class);
         }
 
-        $subnodes['flags'] = ($storage->abstract ? PhpParser\Modifiers::ABSTRACT : 0)
-            | ($storage->final && !$storage->final_from_docblock ? PhpParser\Modifiers::FINAL : 0)
-            | ($storage->readonly ? PhpParser\Modifiers::READONLY : 0);
+        $subnodes['flags'] = ($storage->hasFlag(ClassLikeStorage::ABSTRACT) ? PhpParser\Modifiers::ABSTRACT : 0)
+            | ($storage->hasFlag(ClassLikeStorage::FINAL) && !$storage->hasFlag(ClassLikeStorage::FINAL_FROM_DOCBLOCK) ? PhpParser\Modifiers::FINAL : 0)
+            | ($storage->hasFlag(ClassLikeStorage::READONLY) ? PhpParser\Modifiers::READONLY : 0);
 
         return new VirtualClass(
             $classlike_name,
@@ -204,7 +206,7 @@ final class ClassLikeStubGenerator
     {
         $adaptations = [];
 
-        foreach ($storage->trait_excluded_methods as $method_name => $excluded_traits) {
+        foreach ($storage->details?->trait_excluded_methods ?? [] as $method_name => $excluded_traits) {
             foreach ($storage->used_traits as $trait_lc => $trait) {
                 if (isset($excluded_traits[$trait_lc])
                     || !$codebase->classlike_storage_provider->has($trait)
@@ -230,10 +232,10 @@ final class ClassLikeStubGenerator
 
         $aliased = [];
 
-        foreach ($storage->trait_alias_map_cased as $alias => $method_name) {
+        foreach ($storage->details?->trait_alias_map_cased ?? [] as $alias => $method_name) {
             $alias_lc = strtolower($alias);
             $aliased[$alias_lc] = true;
-            $trait_lc = $storage->trait_alias_trait_map[$alias_lc] ?? null;
+            $trait_lc = $storage->details?->trait_alias_trait_map[$alias_lc] ?? null;
 
             $adaptations[] = new VirtualAlias(
                 $trait_lc !== null ? new VirtualFullyQualified($storage->used_traits[$trait_lc] ?? $trait_lc) : null,
@@ -244,7 +246,7 @@ final class ClassLikeStubGenerator
         }
 
         // `use T { f as protected; }` changes the visibility of the method without an alias
-        foreach ($storage->trait_visibility_map + $storage->trait_final_map as $method_name => $_) {
+        foreach (($storage->details?->trait_visibility_map ?? []) + ($storage->details?->trait_final_map ?? []) as $method_name => $_) {
             if (!isset($aliased[$method_name])) {
                 $adaptations[] = new VirtualAlias(
                     null,
@@ -263,11 +265,11 @@ final class ClassLikeStubGenerator
      */
     private static function getTraitModifier(ClassLikeStorage $storage, string $name_lc): ?int
     {
-        if (isset($storage->trait_final_map[$name_lc])) {
+        if (isset($storage->details?->trait_final_map[$name_lc])) {
             return PhpParser\Modifiers::FINAL;
         }
 
-        $visibility = $storage->trait_visibility_map[$name_lc] ?? null;
+        $visibility = $storage->details?->trait_visibility_map[$name_lc] ?? null;
 
         return $visibility !== null ? self::getVisibilityModifier($visibility) : null;
     }
@@ -311,7 +313,7 @@ final class ClassLikeStubGenerator
             $signature_type = $value instanceof PhpParser\Node\Scalar\String_
                 && $value->value === StubsGenerator::UNKNOWN_VALUE
                 ? null
-                : $constant_storage->signature_type;
+                : $constant_storage->details?->signature_type;
 
             $constant_nodes[] = new VirtualClassConst(
                 [
@@ -321,7 +323,7 @@ final class ClassLikeStubGenerator
                     )
                 ],
                 self::getVisibilityModifier($constant_storage->visibility)
-                    | ($constant_storage->final ? PhpParser\Modifiers::FINAL : 0),
+                    | ($constant_storage->hasFlag(ClassConstantStorage::FINAL) ? PhpParser\Modifiers::FINAL : 0),
                 [],
                 [],
                 $signature_type
@@ -377,7 +379,7 @@ final class ClassLikeStubGenerator
 
         foreach ($storage->properties as $property_name => $property_storage) {
             // declared by PHP for every enum
-            if ($storage->is_enum && ($property_name === 'name' || $property_name === 'value')) {
+            if ($storage->hasFlag(ClassLikeStorage::IS_ENUM) && ($property_name === 'name' || $property_name === 'value')) {
                 continue;
             }
 
@@ -398,12 +400,12 @@ final class ClassLikeStubGenerator
                 self::getVisibilityModifier($property_storage->visibility)
                     | ($property_storage->is_static ? PhpParser\Modifiers::STATIC : 0)
                     // a readonly class makes its properties readonly
-                    | ($property_storage->native_readonly && !$storage->readonly ? PhpParser\Modifiers::READONLY : 0),
+                    | ($property_storage->hasFlag(PropertyStorage::NATIVE_READONLY) && !$storage->hasFlag(ClassLikeStorage::READONLY) ? PhpParser\Modifiers::READONLY : 0),
                 [
                     new VirtualPropertyItem(
                         $property_name,
-                        $property_storage->suggested_type
-                            ? StubsGenerator::getExpressionFromType($property_storage->suggested_type)
+                        $property_storage->details?->suggested_type
+                            ? StubsGenerator::getExpressionFromType($property_storage->details?->suggested_type)
                             : null
                     )
                 ],
@@ -441,20 +443,20 @@ final class ClassLikeStubGenerator
                 $method_storage->cased_name,
                 [
                     'flags' => self::getVisibilityModifier($method_storage->visibility)
-                        | ($method_storage->is_static ? PhpParser\Modifiers::STATIC : 0)
-                        | ($method_storage->abstract ? PhpParser\Modifiers::ABSTRACT : 0)
+                        | ($method_storage->hasFlag(FunctionLikeStorage::IS_STATIC) ? PhpParser\Modifiers::STATIC : 0)
+                        | ($method_storage->hasFlag(FunctionLikeStorage::ABSTRACT) ? PhpParser\Modifiers::ABSTRACT : 0)
                         // the methods of a class written as final are final too
-                        | ($method_storage->final
-                            && !($storage->final && !$storage->final_from_docblock)
-                            && !$method_storage->final_from_docblock
+                        | ($method_storage->hasFlag(FunctionLikeStorage::FINAL)
+                            && !($storage->hasFlag(ClassLikeStorage::FINAL) && !$storage->hasFlag(ClassLikeStorage::FINAL_FROM_DOCBLOCK))
+                            && !$method_storage->hasFlag(FunctionLikeStorage::FINAL_FROM_DOCBLOCK)
                             ? PhpParser\Modifiers::FINAL
                             : 0),
-                    'byRef' => $method_storage->returns_by_ref,
+                    'byRef' => $method_storage->hasFlag(FunctionLikeStorage::RETURNS_BY_REF),
                     'params' => StubsGenerator::getFunctionParamNodes($codebase, $method_storage),
                     'returnType' => $method_storage->signature_return_type
                         ? StubsGenerator::getParserTypeFromPsalmType($method_storage->signature_return_type)
                         : null,
-                    'stmts' =>  $storage->is_interface || $method_storage->abstract ? null : [],
+                    'stmts' =>  $storage->hasFlag(ClassLikeStorage::IS_INTERFACE) || $method_storage->hasFlag(FunctionLikeStorage::ABSTRACT) ? null : [],
                 ],
                 ['comments' => StubsGenerator::getDocblockComments($method_storage, $namespace_name)]
             );

@@ -21,6 +21,7 @@ use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
@@ -195,17 +196,17 @@ final class YieldAnalyzer
 
         $storage = $codebase->classlike_storage_provider->get($object_type->value);
 
-        if (!$storage->yield) {
+        if (!$storage->details?->yield) {
             return null;
         }
 
-        $declaring_storage = $storage->declaring_yield_fqcn !== null
-            ? $codebase->classlike_storage_provider->get($storage->declaring_yield_fqcn)
+        $declaring_storage = $storage->details?->declaring_yield_fqcn !== null
+            ? $codebase->classlike_storage_provider->get($storage->details?->declaring_yield_fqcn)
             : $storage;
 
         $awaited_type = TypeExpander::expandUnion(
             $codebase,
-            $storage->yield,
+            $storage->details?->yield,
             $object_type->value,
             $object_type->value,
             null,
@@ -265,10 +266,10 @@ final class YieldAnalyzer
             $send_type,
             $context->self,
             $class_storage !== null
-                ? ClassAnalyzer::getThisObjectType($class_storage, $class_storage->name, !$class_storage->final)
+                ? ClassAnalyzer::getThisObjectType($class_storage, $class_storage->name, !$class_storage->hasFlag(ClassLikeStorage::FINAL))
                 : null,
             $context->parent,
-            final: $class_storage !== null && $class_storage->final,
+            final: $class_storage !== null && $class_storage->hasFlag(ClassLikeStorage::FINAL),
         );
     }
 

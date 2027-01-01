@@ -82,6 +82,9 @@ use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterStatementAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeStatementAnalysisEvent;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FileStorage;
+use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TaintKind;
@@ -2021,7 +2024,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
                     if ($param->location
                         && ($original_location->raw_file_end === $param->location->raw_file_end
-                            || $param->by_ref)
+                            || $param->hasFlag(FunctionLikeParameter::BY_REF))
                     ) {
                         continue;
                     }
@@ -2110,8 +2113,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         $file_storage = $this->codebase->file_storage_provider->get($this->file_path);
 
-        return $file_storage->has_dynamic_global
-            || isset($file_storage->global_variables[substr($var_id, 1)]);
+        return $file_storage->hasFlag(FileStorage::HAS_DYNAMIC_GLOBAL)
+            || isset($file_storage->details?->global_variables[substr($var_id, 1)]);
     }
 
     /**
@@ -2136,7 +2139,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
             $destructor = $codebase->methods->getStorage($destructor_id);
 
-            if ($destructor->has_mutations_annotation && $destructor->capabilities === Capabilities::ALL) {
+            if ($destructor->hasFlag(FunctionLikeStorage::HAS_MUTATIONS_ANNOTATION) && $destructor->capabilities === Capabilities::ALL) {
                 return true;
             }
         }
@@ -2624,14 +2627,14 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $file_storage = $this->codebase->file_storage_provider->get($this->getFilePath());
         $fq_class_name = $this->getClassLikeAnalyzer()?->getFQCLN();
         $classlike_type_aliases = $fq_class_name !== null
-            ? $file_storage->classlike_type_aliases[strtolower($fq_class_name)] ?? []
+            ? $file_storage->details?->classlike_type_aliases[strtolower($fq_class_name)] ?? []
             : [];
 
         if ($classlike_type_aliases === []) {
-            return $file_storage->type_aliases;
+            return $file_storage->details?->type_aliases ?? [];
         }
 
-        return [...$file_storage->type_aliases, ...$classlike_type_aliases];
+        return [...($file_storage->details?->type_aliases ?? []), ...$classlike_type_aliases];
     }
 
     /** @psalm-mutation-free */

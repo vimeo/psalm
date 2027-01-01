@@ -38,8 +38,10 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClassString;
@@ -657,7 +659,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $construct_fq_class_name = $construct_class_storage->name;
 
         foreach ($construct_class_storage->properties as $property_name => $property_storage) {
-            if ($property_storage->is_promoted
+            if ($property_storage->hasFlag(PropertyStorage::IS_PROMOTED)
                 && isset($context->vars_in_scope['$this->' . $property_name])
                 && self::isPropertyOf($self_storage, $property_name, $construct_class_storage)
             ) {
@@ -675,7 +677,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         // another file): the properties of its class, and of the stubbed classes it extends, the traits they use
         // included, are taken as initialized by it. A stubbed userland constructor may also initialize properties of
         // non-stubbed ancestors.
-        if (!$construct_class_storage->stubbed) {
+        if (!$construct_class_storage->hasFlag(ClassLikeStorage::STUBBED)) {
             return;
         }
 
@@ -686,7 +688,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         foreach ([$construct_class_storage->name, ...$construct_class_storage->parent_classes] as $class_name) {
             $ancestor_class_storage = $codebase->classlike_storage_provider->get($class_name);
 
-            if (!$userland_constructor && !$ancestor_class_storage->stubbed) {
+            if (!$userland_constructor && !$ancestor_class_storage->hasFlag(ClassLikeStorage::STUBBED)) {
                 break;
             }
 
@@ -1061,7 +1063,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $specialization_location,
                 $method_source,
                 $codebase->getInputTaints(),
-                $method_storage->removed_taints | $removed_taints,
+                ($method_storage->taints?->removed_taints ?? 0) | $removed_taints,
                 $added_taints,
             );
 
@@ -1073,7 +1075,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $method_id,
                 $specialization_location,
                 $method_source,
-                $method_storage->removed_taints | $removed_taints,
+                ($method_storage->taints?->removed_taints ?? 0) | $removed_taints,
                 $added_taints,
             );
 
@@ -1117,7 +1119,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
             // a method of `$this` called through its class or a parent class (`parent::set()`): the receiver is
             // `$this`, of the class analyzed, whose properties may be kept per instance when its parent's aren't
-            if ($context !== null && !$method_storage->is_static && isset($context->vars_in_scope['$this'])) {
+            if ($context !== null && !$method_storage->hasFlag(FunctionLikeStorage::IS_STATIC) && isset($context->vars_in_scope['$this'])) {
                 $return_type_candidate = ReceiverPropertyTaints::taintCall(
                     $statements_analyzer,
                     $taint_flow_graph,

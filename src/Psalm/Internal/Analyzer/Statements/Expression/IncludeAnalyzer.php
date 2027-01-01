@@ -26,6 +26,7 @@ use Psalm\Issue\UnresolvableInclude;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualInclude;
 use Psalm\Node\Expr\VirtualTernary;
+use Psalm\Storage\FileStorage;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TaintKind;
@@ -180,7 +181,7 @@ final class IncludeAnalyzer
         $included_file_storage = $codebase->file_storage_provider->get($path_to_file);
 
         if ($is_included
-            && (!$included_file_storage->has_extra_statements
+            && (!$included_file_storage->hasFlag(FileStorage::HAS_EXTRA_STATEMENTS)
                 // the variables the files it includes set are still in this scope
                 || ($included_file_storage->only_includes !== null
                     && $is_include_once
@@ -233,8 +234,8 @@ final class IncludeAnalyzer
 
             if ($file_storage === null
                 || $file_storage->only_includes === null
-                || !$file_storage->deep_scan
-                || $file_storage->has_visitor_issues
+                || !$file_storage->hasFlag(FileStorage::DEEP_SCAN)
+                || $file_storage->hasFlag(FileStorage::HAS_VISITOR_ISSUES)
             ) {
                 self::$only_declaring_files[$path_to_file] = false;
 

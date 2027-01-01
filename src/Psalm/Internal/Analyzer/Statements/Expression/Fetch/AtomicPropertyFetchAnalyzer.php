@@ -204,7 +204,7 @@ final class AtomicPropertyFetchAnalyzer
         ) {
             if ($codebase->interfaceExists($lhs_type_part->value)) {
                 $override_property_visibility = $codebase->classlike_storage_provider->get($lhs_type_part->value)
-                    ->override_property_visibility;
+                    ->hasFlag(ClassLikeStorage::OVERRIDE_PROPERTY_VISIBILITY);
 
                 $receiver_type = self::findReceiverOfInterface(
                     $statements_analyzer,
@@ -243,20 +243,20 @@ final class AtomicPropertyFetchAnalyzer
 
         $fq_class_name = $lhs_type_part->value;
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
-        $class_exists = !$class_storage->is_interface;
+        $class_exists = !$class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE);
 
         $config = $statements_analyzer->getProjectAnalyzer()->getConfig();
 
         $property_id = $fq_class_name . '::$' . $prop_name;
 
         // only interfaces have parent interfaces
-        if ($class_storage->is_enum
-            || ($class_storage->is_interface
+        if ($class_storage->hasFlag(ClassLikeStorage::IS_ENUM)
+            || ($class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE)
                 && in_array('UnitEnum', $codebase->getParentInterfaces($fq_class_name), true))
         ) {
             // only BackedEnum declares value: a pure enum may implement an interface that extends only UnitEnum
             if ($prop_name === 'value'
-                && !$class_storage->is_enum
+                && !$class_storage->hasFlag(ClassLikeStorage::IS_ENUM)
                 && self::isBackedEnumInterface($codebase, $lhs_type_part)
             ) {
                 $has_valid_fetch_type = true;
@@ -271,7 +271,7 @@ final class AtomicPropertyFetchAnalyzer
                         ]),
                     ),
                 );
-            } elseif ($prop_name === 'value' && $class_storage->enum_type !== null && $class_storage->enum_cases) {
+            } elseif ($prop_name === 'value' && $class_storage->details?->enum_type !== null && ($class_storage->details?->enum_cases ?? [])) {
                 $has_valid_fetch_type = true;
                 self::handleEnumValue($statements_analyzer, $stmt, $stmt_var_type, $class_storage, $lhs_type_part);
             } elseif ($prop_name === 'name') {
@@ -347,7 +347,7 @@ final class AtomicPropertyFetchAnalyzer
             $shape = self::findShapeWithProperty($intersection_types, $prop_name);
 
             if ($shape !== null
-                && (!$class_storage->final || $codebase->methods->methodExists($codebase, $get_method_id))
+                && (!$class_storage->hasFlag(ClassLikeStorage::FINAL) || $codebase->methods->methodExists($codebase, $get_method_id))
             ) {
                 $has_valid_fetch_type = true;
                 $shape_type = self::addShapePropertyType($statements_analyzer, $stmt, $shape, $prop_name);
@@ -370,7 +370,7 @@ final class AtomicPropertyFetchAnalyzer
 
             // what another part of the intersection declares is a real property of the object: it wins over the mixins
             // and the `@property` of the class
-            $declaring_part = $class_storage->final
+            $declaring_part = $class_storage->hasFlag(ClassLikeStorage::FINAL)
                 ? null
                 : PropertyAccessAnalyzer::findPartDeclaringProperty(
                     $codebase,
@@ -380,7 +380,7 @@ final class AtomicPropertyFetchAnalyzer
                     false,
                 );
 
-            $class_has_pseudo_property = isset($class_storage->pseudo_property_get_types['$' . $prop_name]);
+            $class_has_pseudo_property = isset($class_storage->magic?->pseudo_property_get_types['$' . $prop_name]);
 
             // a `@property` of the class wins over its mixins
             $mixin = $declaring_part !== null || $class_has_pseudo_property
@@ -397,7 +397,7 @@ final class AtomicPropertyFetchAnalyzer
                 );
 
             if ($mixin !== null) {
-                if ($class_storage->is_interface) {
+                if ($class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
                     $get_method_id = new MethodIdentifier($mixin['storage']->name, '__get');
                 } elseif (!$in_assignment
                     && $statements_analyzer->taint_flow_graph
@@ -425,7 +425,7 @@ final class AtomicPropertyFetchAnalyzer
                 ['type' => $lhs_type_part, 'storage' => $class_storage] = $mixin;
                 $fq_class_name = $class_storage->name;
                 $property_id = $fq_class_name . '::$' . $prop_name;
-                $naive_property_exists = !isset($class_storage->pseudo_property_get_types['$' . $prop_name]);
+                $naive_property_exists = !isset($class_storage->magic?->pseudo_property_get_types['$' . $prop_name]);
             }
 
             // a `@property` the class reads through its own __get() wins over the types it is intersected with
@@ -436,7 +436,7 @@ final class AtomicPropertyFetchAnalyzer
             if ($mixin === null
                 && !$class_reads_pseudo_property
                 && $intersection_types !== []
-                && !$class_storage->final
+                && !$class_storage->hasFlag(ClassLikeStorage::FINAL)
             ) {
                 // $has_valid_fetch_type may already be true for another type of the union
                 $intersection_has_property = false;
@@ -620,8 +620,8 @@ final class AtomicPropertyFetchAnalyzer
         $property_storage = $declaring_class_storage->properties[$prop_name] ?? null;
 
         $is_readonly = $property_storage !== null
-            && $property_storage->readonly
-            && !$property_storage->allow_private_mutation;
+            && $property_storage->hasFlag(PropertyStorage::READONLY)
+            && !$property_storage->hasFlag(PropertyStorage::ALLOW_PRIVATE_MUTATION);
 
         if ($property_storage !== null) {
             self::checkWriteOnlyVirtualPropertyRead(
@@ -810,7 +810,7 @@ final class AtomicPropertyFetchAnalyzer
     ): void {
         if ($property_storage !== null
             && PropertyAccessAnalyzer::isWriteOnly($property_storage)
-            && !$class_storage->is_interface
+            && !$class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE)
             && PropertyAccessAnalyzer::findInterfaceWithInheritedHook(
                 $statements_analyzer->codebase,
                 $class_storage,
@@ -894,7 +894,7 @@ final class AtomicPropertyFetchAnalyzer
         )) {
             $has_magic_getter = true;
 
-            if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])) {
+            if (isset($class_storage->magic?->pseudo_property_get_types['$' . $prop_name])) {
                 self::addPseudoPropertyType(
                     $statements_analyzer,
                     $codebase,
@@ -1217,7 +1217,7 @@ final class AtomicPropertyFetchAnalyzer
             $property_id,
         );
 
-        if (!$class_storage->specialize_instance) {
+        if (!$class_storage->hasFlag(ClassLikeStorage::SPECIALIZE_INSTANCE)) {
             if (!$statements_analyzer->taint_flow_graph || !NativeClassTaintAnalyzer::hasProperties($class_storage)) {
                 self::processUnspecialTaints(
                     $statements_analyzer,
@@ -1333,7 +1333,7 @@ final class AtomicPropertyFetchAnalyzer
 
     /**
      * Adds to what a read of the property $prop_name of an object of $class_storage gives the source of the taints the
-     * property is a source of (see ClassLikeStorage::$property_taint_sources), in a taint analysis. Like any source,
+     * property is a source of (see ClassLikeDetails::$property_taint_sources), in a taint analysis. Like any source,
      * it has only the taints the native type of the property can hold.
      */
     public static function addDeclaredSource(
@@ -1362,7 +1362,7 @@ final class AtomicPropertyFetchAnalyzer
             $class_storage = $codebase->classlike_storage_provider->get($self);
         }
 
-        $source_taints = $class_storage->property_taint_sources[$prop_name] ?? 0;
+        $source_taints = $class_storage->details?->property_taint_sources[$prop_name] ?? 0;
         if ($source_taints === 0) {
             return $type;
         }
@@ -1531,8 +1531,8 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         $enum_cases = $relevant_enum_case_names === null
-            ? $class_storage->enum_cases
-            : array_intersect_key($class_storage->enum_cases, array_flip($relevant_enum_case_names));
+            ? $class_storage->details?->enum_cases ?? []
+            : array_intersect_key($class_storage->details?->enum_cases ?? [], array_flip($relevant_enum_case_names));
 
         $case_values = [];
         $taints = 0;
@@ -1581,7 +1581,7 @@ final class AtomicPropertyFetchAnalyzer
             }
 
             $case = $codebase->classlike_storage_provider->get($atomic_type->value)
-                ->enum_cases[$atomic_type->case_name] ?? null;
+                ->details?->enum_cases[$atomic_type->case_name] ?? null;
 
             if ($case === null) {
                 return $type;
@@ -1664,12 +1664,12 @@ final class AtomicPropertyFetchAnalyzer
         ?array $case_names,
         string $prop_name,
     ): ?Union {
-        if (!$class_storage->is_enum) {
+        if (!$class_storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
             return null;
         }
 
         if ($prop_name === 'name') {
-            $case_names ??= array_keys($class_storage->enum_cases);
+            $case_names ??= array_keys($class_storage->details?->enum_cases ?? []);
 
             return $case_names === []
                 ? Type::getNonEmptyString()
@@ -1679,13 +1679,13 @@ final class AtomicPropertyFetchAnalyzer
                 ));
         }
 
-        if ($prop_name !== 'value' || $class_storage->enum_type === null) {
+        if ($prop_name !== 'value' || $class_storage->details?->enum_type === null) {
             return null;
         }
 
         $enum_cases = $case_names === null
-            ? $class_storage->enum_cases
-            : array_intersect_key($class_storage->enum_cases, array_flip($case_names));
+            ? ($class_storage->details?->enum_cases ?? [])
+            : array_intersect_key($class_storage->details?->enum_cases ?? [], array_flip($case_names));
 
         return $enum_cases === []
             ? null
@@ -1853,7 +1853,7 @@ final class AtomicPropertyFetchAnalyzer
                 static fn(Atomic $type): bool => $type instanceof TNamedObject
                     && $codebase->classExists($type->value)
                     && isset($codebase->classlike_storage_provider->get($type->value)
-                        ->pseudo_property_get_types['$' . $prop_name]),
+                        ->magic?->pseudo_property_get_types['$' . $prop_name]),
             )
         ) {
             return $lhs_type_part;
@@ -2036,8 +2036,8 @@ final class AtomicPropertyFetchAnalyzer
 
             $class_storage = $codebase->classlike_storage_provider->get($type->value);
             $pseudo_property_types = $is_write
-                ? $class_storage->pseudo_property_set_types
-                : $class_storage->pseudo_property_get_types;
+                ? $class_storage->magic?->pseudo_property_set_types ?? []
+                : $class_storage->magic?->pseudo_property_get_types ?? [];
 
             if (isset($pseudo_property_types['$' . $prop_name])
                 && (isset($class_storage->declaring_method_ids[$is_write ? '__set' : '__get'])
@@ -2063,7 +2063,7 @@ final class AtomicPropertyFetchAnalyzer
     ): Union {
         $stmt_type = TypeExpander::expandUnion(
             $codebase,
-            $class_storage->pseudo_property_get_types['$' . $prop_name],
+            $class_storage->magic?->pseudo_property_get_types['$' . $prop_name],
             $class_storage->name,
             $class_storage->name,
             $class_storage->parent_class,
@@ -2153,7 +2153,7 @@ final class AtomicPropertyFetchAnalyzer
         bool &$has_valid_fetch_type,
         bool &$missing_in_isset,
     ): void {
-        if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])
+        if (isset($class_storage->magic?->pseudo_property_get_types['$' . $prop_name])
             && PropertyAccessAnalyzer::hasPseudoPropertiesWithoutMagicMethod($codebase, $class_storage)
         ) {
             self::signalFetchMutation(
@@ -2161,7 +2161,7 @@ final class AtomicPropertyFetchAnalyzer
                 $stmt,
                 $context,
                 $stmt_var_id,
-                $class_storage->pseudo_property_get_types['$' . $prop_name],
+                $class_storage->magic?->pseudo_property_get_types['$' . $prop_name],
                 $class_storage,
                 false,
             );
@@ -2185,7 +2185,7 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         // only enums implement an interface of enums, and they have no other properties
-        if ($class_storage->is_interface
+        if ($class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE)
             && (!self::isEnumInterface($codebase, $class_storage->name)
                 || self::anotherIntersectionPartMayHaveProperty($codebase, $lhs_type_part, $prop_name))
         ) {
@@ -2271,7 +2271,7 @@ final class AtomicPropertyFetchAnalyzer
             $storage = $codebase->classlike_storage_provider->get($type_part->value);
 
             if (isset($storage->declaring_property_ids[$prop_name])
-                || isset($storage->pseudo_property_get_types['$' . $prop_name])
+                || isset($storage->magic?->pseudo_property_get_types['$' . $prop_name])
                 || isset($storage->declaring_method_ids['__get'])
                 || PropertyAccessAnalyzer::findMixinWithProperty($codebase, $type_part, $prop_name, false) !== null
             ) {
@@ -2406,7 +2406,7 @@ final class AtomicPropertyFetchAnalyzer
             $declaring_class_storage,
             $property_id,
             $lhs_type_part,
-            $class_storage->final,
+            $class_storage->hasFlag(ClassLikeStorage::FINAL),
         );
 
         // an object without type arguments has the bounds of its own class's templates, in terms of which it extends

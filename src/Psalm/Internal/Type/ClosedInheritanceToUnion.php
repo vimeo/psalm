@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type;
 
 use Psalm\Codebase;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
@@ -23,7 +24,7 @@ final class ClosedInheritanceToUnion
             if ($atomic_type instanceof TNamedObject) {
                 $storage = $codebase->classlikes->getStorageFor($atomic_type->value);
 
-                if (null === $storage || null === $storage->inheritors) {
+                if (null === $storage || null === $storage->details?->inheritors) {
                     $new_types[] = $atomic_type;
                     continue;
                 }
@@ -31,13 +32,13 @@ final class ClosedInheritanceToUnion
                 $template_result = self::getTemplateResult($atomic_type, $codebase);
 
                 $replaced_inheritors = TemplateInferredTypeReplacer::replace(
-                    $storage->inheritors,
+                    $storage->details?->inheritors,
                     $template_result,
                     $codebase,
                 );
 
                 // a class that can be instantiated is one of the objects too
-                if (!$storage->abstract && !$storage->is_interface) {
+                if (!$storage->hasFlag(ClassLikeStorage::ABSTRACT) && !$storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
                     $new_types[] = $atomic_type;
                 }
 

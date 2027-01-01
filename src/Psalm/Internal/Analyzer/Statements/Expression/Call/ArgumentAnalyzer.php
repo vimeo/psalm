@@ -59,6 +59,7 @@ use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualNode;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -209,7 +210,7 @@ final class ArgumentAnalyzer
         ) {
             IssueBuffer::maybeAdd(
                 new PositionalArgumentNotAllowed(
-                    'Argument for ' . ($function_param->is_optional ? 'optional ' : '') . 'parameter $'
+                    'Argument for ' . ($function_param->hasFlag(FunctionLikeParameter::IS_OPTIONAL) ? 'optional ' : '') . 'parameter $'
                         . $function_param->name . ' of ' . $cased_method_id . ' must be passed by name',
                     new CodeLocation($statements_analyzer, $arg->value),
                     $cased_method_id,
@@ -218,7 +219,7 @@ final class ArgumentAnalyzer
             );
         }
 
-        if ($function_param->deprecated
+        if ($function_param->hasFlag(FunctionLikeParameter::DEPRECATED)
             && (!$arg instanceof VirtualArg || $arg->getAttribute(self::GIVEN_BY_CODE_ATTRIBUTE) === true)
             && self::isAlwaysPassed(
                 $codebase,
@@ -242,7 +243,7 @@ final class ArgumentAnalyzer
         }
 
         if (!$arg_value_type) {
-            if ($function_param->by_ref) {
+            if ($function_param->hasFlag(FunctionLikeParameter::BY_REF)) {
                 return;
             }
 
@@ -311,7 +312,7 @@ final class ArgumentAnalyzer
             return;
         }
 
-        if ($function_param->expect_variable
+        if ($function_param->hasFlag(FunctionLikeParameter::EXPECT_VARIABLE)
             && $arg_value_type->isSingleStringLiteral()
             && !$arg->value instanceof PhpParser\Node\Scalar\MagicConst
             && !$arg->value instanceof PhpParser\Node\Expr\ConstFetch
@@ -484,7 +485,7 @@ final class ArgumentAnalyzer
             }
 
             // a variadic parameter collects the names of no other parameter
-            if ($function_param->is_variadic
+            if ($function_param->hasFlag(FunctionLikeParameter::IS_VARIADIC)
                 && is_string($key)
                 && !array_any(
                     $function_params,
@@ -592,7 +593,7 @@ final class ArgumentAnalyzer
             $parent_class,
             true,
             false,
-            ($static_classlike_storage->final ?? false) || $static_is_called_class,
+            ($static_classlike_storage?->hasFlag(ClassLikeStorage::FINAL) === true) || $static_is_called_class,
             true,
         );
 
@@ -639,7 +640,7 @@ final class ArgumentAnalyzer
                     ? $context->self
                     : null,
                 $context->calling_method_id ?: $context->calling_function_id,
-                by_ref: $function_param->by_ref,
+                by_ref: $function_param->hasFlag(FunctionLikeParameter::BY_REF),
             );
 
             self::addConstraintFallbacks(
@@ -658,7 +659,7 @@ final class ArgumentAnalyzer
                 $parent_class,
                 true,
                 false,
-                ($static_classlike_storage->final ?? false) || $static_is_called_class,
+                ($static_classlike_storage?->hasFlag(ClassLikeStorage::FINAL) === true) || $static_is_called_class,
                 true,
             );
         }
@@ -815,7 +816,7 @@ final class ArgumentAnalyzer
                 // the element the parameter takes, as when checking it, where its position is certain: after
                 // an unpacked argument of unknown length, or in a shape without an order, any element can be it
                 $element_type = ($positional_shape instanceof TKeyedArray
-                    && ($function_param->is_variadic
+                    && ($function_param->hasFlag(FunctionLikeParameter::IS_VARIADIC)
                         || ($unpacked_position_known
                             && ($positional_shape->is_list
                                 || ($positional_shape->fallback_params === null
@@ -887,7 +888,7 @@ final class ArgumentAnalyzer
 
         $codebase = $statements_analyzer->codebase;
 
-        if ($function_param->is_variadic) {
+        if ($function_param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
             if (!$unpacked_position_known) {
                 return $array->getGenericValueType();
             }
@@ -916,7 +917,7 @@ final class ArgumentAnalyzer
             return $array->fallback_params[1];
         }
 
-        if ($function_param->is_optional && $function_param->default_type) {
+        if ($function_param->hasFlag(FunctionLikeParameter::IS_OPTIONAL) && $function_param->default_type) {
             return $function_param->resolveDefaultType($codebase->classlikes, $statements_analyzer);
         }
 
@@ -948,7 +949,7 @@ final class ArgumentAnalyzer
                 ? $has_positions && $position++ < $unpacked_argument_offset
                 : array_any(
                     $function_params,
-                    static fn(FunctionLikeParameter $param): bool => !$param->is_variadic && $param->name === $key,
+                    static fn(FunctionLikeParameter $param): bool => !$param->hasFlag(FunctionLikeParameter::IS_VARIADIC) && $param->name === $key,
                 );
 
             if (!$is_taken) {
@@ -1063,7 +1064,7 @@ final class ArgumentAnalyzer
         }
 
         return $unpacked_type->hasArray()
-            ? !$function_param->is_variadic || !$element_type->isNever()
+            ? !$function_param->hasFlag(FunctionLikeParameter::IS_VARIADIC) || !$element_type->isNever()
             : self::hasKnownValues($element_type);
     }
 
@@ -1430,7 +1431,7 @@ final class ArgumentAnalyzer
             $positional_array = $positional_type->getArray();
 
             // a parameter that no shape of the union reaches has its default value, and a variadic one takes nothing
-            if ($function_param->is_optional || $function_param->is_variadic) {
+            if ($function_param->hasFlag(FunctionLikeParameter::IS_OPTIONAL) || $function_param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                 return $positional_array;
             }
 
@@ -1647,8 +1648,8 @@ final class ArgumentAnalyzer
         $input_type_is_bound = $input_type !== $unbound_input_type;
 
         // what a variable given to the call holds is known to fit the parameter after it
-        $narrows_variable = !$function_param->by_ref
-            && $function_param->is_variadic === $unpack
+        $narrows_variable = !$function_param->hasFlag(FunctionLikeParameter::BY_REF)
+            && $function_param->hasFlag(FunctionLikeParameter::IS_VARIADIC) === $unpack
             && $cased_method_id !== 'echo'
             && $cased_method_id !== 'print'
             && (!$in_call_map || $context->strict_types);
@@ -1760,7 +1761,7 @@ final class ArgumentAnalyzer
 
         $statements_analyzer->countMixed($context, false);
 
-        if ($function_param->by_ref || $function_param->is_optional) {
+        if ($function_param->hasFlag(FunctionLikeParameter::BY_REF) || $function_param->hasFlag(FunctionLikeParameter::IS_OPTIONAL)) {
             //if the param is optional or a ref, we'll allow the input to be possibly_undefined
             $param_type = $param_type->setPossiblyUndefined(true);
         }
@@ -2014,7 +2015,7 @@ final class ArgumentAnalyzer
                     || ($in_call_map && self::hasStringableObject($param_type)),
             );
 
-            if ($function_param->assert_untainted) {
+            if ($function_param->hasFlag(FunctionLikeParameter::ASSERT_UNTAINTED)) {
                 $input_type = $input_type->setParentNodes([]);
                 $replace_input_type = true;
             }
@@ -2298,7 +2299,7 @@ final class ArgumentAnalyzer
         try {
             $method_storage = $codebase->methods->getStorage($potential_method_id);
             $is_public = $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC;
-            $names_class = !$method_storage->is_static && !$lhs->hasNamedObjectType();
+            $names_class = !$method_storage->hasFlag(FunctionLikeStorage::IS_STATIC) && !$lhs->hasNamedObjectType();
 
             if ($is_public && !$names_class) {
                 return true;
@@ -2331,7 +2332,7 @@ final class ArgumentAnalyzer
                     && !$statements_analyzer->isStatic()
                     && isset($context->vars_in_scope['$this'])
                     && $scope_class !== null
-                    && !$method_storage->abstract
+                    && !$method_storage->hasFlag(FunctionLikeStorage::ABSTRACT)
                     && self::isSameOrExtends($codebase, $scope_class, $potential_method_id->fq_class_name));
         } catch (UnexpectedValueException) {
             return true;
@@ -2357,7 +2358,7 @@ final class ArgumentAnalyzer
                         ? ' expects a public callable, but a non-public callable provided'
                         : ' expects a public static callable, but a '
                             . ($is_public ? '' : 'non-public ')
-                            . ($method_storage->is_static ? '' : 'non-static ')
+                            . ($method_storage->hasFlag(FunctionLikeStorage::IS_STATIC) ? '' : 'non-static ')
                             . 'callable provided'),
                 $arg_location,
                 $cased_method_id,
@@ -2650,7 +2651,7 @@ final class ArgumentAnalyzer
     {
         $class_storage = $codebase->classlikes->getStorageFor($method_id->fq_class_name);
 
-        return isset($class_storage?->pseudo_static_methods[$method_id->method_name])
+        return isset($class_storage?->magic?->pseudo_static_methods[$method_id->method_name])
             && $codebase->methodExists(new MethodIdentifier($method_id->fq_class_name, '__callstatic'));
     }
 
@@ -3154,7 +3155,7 @@ final class ArgumentAnalyzer
     ): ?Union {
         $has_flow = $array->fallback_params === null || $array->fallback_params[1]->parent_nodes !== [];
 
-        if ($function_param->is_variadic) {
+        if ($function_param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
             foreach ($array->properties as $key => $property) {
                 if (!is_int($key) || !$array->is_list || $key >= $unpacked_argument_offset) {
                     $has_flow = $has_flow && $property->parent_nodes !== [];
@@ -3202,7 +3203,7 @@ final class ArgumentAnalyzer
         $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
         $adapted_visibility = $appearing_method_id
             ? $codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name)
-                ->trait_visibility_map[$appearing_method_id->method_name] ?? null
+                ->details?->trait_visibility_map[$appearing_method_id->method_name] ?? null
             : null;
 
         return ($adapted_visibility ?? $method_storage->visibility) === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
@@ -3354,7 +3355,7 @@ final class ArgumentAnalyzer
             $argument_offset,
             $input_type,
             $arg_location,
-            $function_param->sinks,
+            $function_param->details?->sinks ?? 0,
         );
 
         $callable_kind = $in_call_map ? 'builtin' : ($method_id ? 'magic-method' : 'callable-object');
@@ -3475,12 +3476,12 @@ final class ArgumentAnalyzer
 
             // a builtin calls its callables out of the analyzed code: they matter only to the flows of its stub
             if (!$in_call_map
-                || isset($callable_param_storage->return_source_callable_params[$callable_param_offset])
-                || isset($callable_param_storage->callable_param_argument_sources[$callable_param_offset])
-                || isset($callable_param_storage->callable_param_argument_callable_sources[$callable_param_offset])
-                || isset($callable_param_storage->callable_param_argument_this_sources[$callable_param_offset])
+                || isset($callable_param_storage->taints?->return_source_callable_params[$callable_param_offset])
+                || isset($callable_param_storage->taints?->callable_param_argument_sources[$callable_param_offset])
+                || isset($callable_param_storage->taints?->callable_param_argument_callable_sources[$callable_param_offset])
+                || isset($callable_param_storage->taints?->callable_param_argument_this_sources[$callable_param_offset])
                 || array_any(
-                    $callable_param_storage->taint_store_reads,
+                    $callable_param_storage->taints?->taint_store_reads ?? [],
                     static fn(array $read): bool => $read['callable_param'] === $callable_param_offset,
                 )
             ) {
@@ -3601,7 +3602,7 @@ final class ArgumentAnalyzer
         }
 
         // an object, a closure of a method included, gives the class of what is called, not its name
-        $argument_removed_taints = ($function_param->sinks & TaintKind::INPUT_CALLABLE) !== 0
+        $argument_removed_taints = (($function_param->details?->sinks ?? 0) & TaintKind::INPUT_CALLABLE) !== 0
             && FunctionCallAnalyzer::isOnlyObjects($input_type)
                 ? $removed_taints | TaintKind::INPUT_CALLABLE
                 : $removed_taints;
@@ -3675,9 +3676,9 @@ final class ArgumentAnalyzer
                 }
             }
 
-            $sinks |= $param->sinks;
-            $value_sinks |= $param->value_sinks;
-            foreach ($param->key_sinks as $key => $taints) {
+            $sinks |= ($param->details?->sinks ?? 0);
+            $value_sinks |= ($param->details?->value_sinks ?? 0);
+            foreach ($param->details?->key_sinks ?? [] as $key => $taints) {
                 $key_sinks[$key] = ($key_sinks[$key] ?? 0) | $taints;
             }
         }
@@ -3721,8 +3722,8 @@ final class ArgumentAnalyzer
         int $added_taints,
         int $removed_taints,
     ): void {
-        $value_sinks = $function_param->value_sinks;
-        $key_sinks = $function_param->key_sinks;
+        $value_sinks = $function_param->details?->value_sinks ?? 0;
+        $key_sinks = $function_param->details?->key_sinks ?? [];
 
         if ($is_virtual && $method_id !== null) {
             [$override_value_sinks, $override_key_sinks] = self::getOverrideArraySinks(
@@ -3773,9 +3774,9 @@ final class ArgumentAnalyzer
         $key_sinks = [];
 
         foreach (self::getOverrideParams($codebase, $method_id, $offset) as $param) {
-            $value_sinks |= $param->value_sinks;
+            $value_sinks |= ($param->details?->value_sinks ?? 0);
 
-            foreach ($param->key_sinks as $key => $taints) {
+            foreach ($param->details?->key_sinks ?? [] as $key => $taints) {
                 $key_sinks[$key] = ($key_sinks[$key] ?? 0) | $taints;
             }
         }
@@ -3839,7 +3840,7 @@ final class ArgumentAnalyzer
                 : count($dependent_storage->params) - 1;
 
             if ($dependent_offset === $offset || ($dependent_offset >= 0
-                && $dependent_storage->params[$dependent_offset]->is_variadic)
+                && $dependent_storage->params[$dependent_offset]->hasFlag(FunctionLikeParameter::IS_VARIADIC))
             ) {
                 $overrides[] = [$dependent_method_id, $dependent_storage, $dependent_offset];
             }
@@ -3856,7 +3857,7 @@ final class ArgumentAnalyzer
      */
     private static function declaresSinks(FunctionLikeParameter $param): bool
     {
-        return $param->declares_sinks || ($param->sinks | $param->value_sinks) !== 0 || $param->key_sinks !== [];
+        return $param->hasFlag(FunctionLikeParameter::DECLARES_SINKS) || (($param->details?->sinks ?? 0) | ($param->details?->value_sinks ?? 0)) !== 0 || ($param->details?->key_sinks ?? []) !== [];
     }
 
     /**
@@ -3924,7 +3925,7 @@ final class ArgumentAnalyzer
         DataFlowNode $argument_node,
         Closure $get_node,
     ): void {
-        if (!$param->is_variadic) {
+        if (!$param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
             return;
         }
 
@@ -4020,7 +4021,7 @@ final class ArgumentAnalyzer
         // [offset, name, whether it may be any following parameter, element]
         $arguments = [[$param_offset, $argument_name, false, null]];
 
-        if ($unpacked_argument_offset !== null && $function_param->is_variadic) {
+        if ($unpacked_argument_offset !== null && $function_param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
             $unpacked_type = $statements_analyzer->node_data->getType($expr);
             $unpacked_array = $unpacked_type && $unpacked_type->isSingleAtomic()
                 ? $unpacked_type->getSingleAtomic()
@@ -4047,7 +4048,7 @@ final class ArgumentAnalyzer
                     if (is_string($key)) {
                         // a fixed parameter of the declared signature takes it: its own argument is the one dispatched
                         foreach ($function_storage->params ?? [] as $declared_param) {
-                            if (!$declared_param->is_variadic && $declared_param->name === $key) {
+                            if (!$declared_param->hasFlag(FunctionLikeParameter::IS_VARIADIC) && $declared_param->name === $key) {
                                 continue 2;
                             }
                         }
@@ -4217,16 +4218,16 @@ final class ArgumentAnalyzer
             $dependent_variadic_offset = null;
 
             foreach ($dependent_storage->params ?? [] as $i => $dependent_param) {
-                if ($dependent_param->is_variadic) {
+                if ($dependent_param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                     $dependent_variadic_offset = $i;
                 }
             }
 
-            if (($function_param->is_variadic || $argument_name !== null) && $dependent_storage) {
+            if (($function_param->hasFlag(FunctionLikeParameter::IS_VARIADIC) || $argument_name !== null) && $dependent_storage) {
                 $dependent_offsets = $argument_name === null && !$any_following ? [$param_offset] : [];
 
                 foreach ($dependent_storage->params as $i => $dependent_param) {
-                    if ($dependent_param->is_variadic) {
+                    if ($dependent_param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                         if ($any_following || $dependent_offsets === []) {
                             $dependent_offsets[] = max($param_offset, $i);
                         }
@@ -4238,7 +4239,7 @@ final class ArgumentAnalyzer
                     }
                 }
 
-                if ($dependent_offsets === [] && !$function_param->is_variadic) {
+                if ($dependent_offsets === [] && !$function_param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                     $dependent_offsets[] = $param_offset;
                 }
             }
@@ -4250,7 +4251,7 @@ final class ArgumentAnalyzer
 
             // an override specialized by call, with a body, is entered by each call with its own specialization
             if ($dependent_storage
-                && $dependent_storage->specialize_call
+                && $dependent_storage->hasFlag(FunctionLikeStorage::SPECIALIZE_CALL)
                 && $dependent_storage->location
             ) {
                 $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id);
@@ -4380,7 +4381,7 @@ final class ArgumentAnalyzer
             $specialization_location = null;
 
             if ($dependent_storage->location) {
-                if ($dependent_storage->specialize_call) {
+                if ($dependent_storage->hasFlag(FunctionLikeStorage::SPECIALIZE_CALL)) {
                     $specialization_location = $call_location;
                 } elseif (TaintFlowGraph::isCallSpecialized(
                     $taint_flow_graph,

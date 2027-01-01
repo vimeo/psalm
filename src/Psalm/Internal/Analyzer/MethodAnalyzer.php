@@ -24,6 +24,7 @@ use Psalm\Issue\UndefinedMagicMethod;
 use Psalm\Issue\UndefinedMethod;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use UnexpectedValueException;
@@ -132,7 +133,7 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
             throw new LogicException('Declaring method for ' . $original_method_id . ' should not be null');
         }
 
-        if ($codebase_methods->getStorage($method_id, true)->is_static) {
+        if ($codebase_methods->getStorage($method_id, true)->hasFlag(FunctionLikeStorage::IS_STATIC)) {
             return;
         }
 
@@ -180,15 +181,15 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
 
         $defining_class = $method_storage->defining_fqcln ?? $method_id->fq_class_name;
 
-        $method_since_id = $method_storage->since_php_version_id;
+        $method_since_id = $method_storage->details?->since_php_version_id;
         if ($method_since_id === null && $codebase->classlike_storage_provider->has($defining_class)) {
             $defining_class_storage = $codebase->classlike_storage_provider->get($defining_class);
-            $method_since_id = $defining_class_storage->since_php_version_id;
+            $method_since_id = $defining_class_storage->details?->since_php_version_id;
 
             // A native method with no `@since` on it is dated by the versioned callmaps when they date it later than
             // its class (ReflectionClass::isEnum(), added in PHP 8.1 to a pre-existing class, or
             // ReflectionAttribute::inNamespace(), added in 8.6 to a class of 8.0).
-            if (!$defining_class_storage->user_defined) {
+            if (!$defining_class_storage->hasFlag(ClassLikeStorage::USER_DEFINED)) {
                 $callmap_since_id = InternalCallMapHandler::getIntroducingPhpVersionId(
                     $defining_class . '::' . $method_id->method_name,
                 );
@@ -505,13 +506,13 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
         $storage = $this->storage;
 
         if ($this->function->stmts !== null
-            || ($storage->removed_taints === 0 && $storage->conditionally_removed_taints === [])
-            || $storage->return_source_params !== []
-            || $storage->return_source_this !== null
-            || $storage->return_source_callable_params !== []
-            || $storage->taint_source_types !== 0
-            || $storage->taint_source_keys !== []
-            || $storage->conditional_taint_sources !== []
+            || (($storage->taints?->removed_taints ?? 0) === 0 && ($storage->taints?->conditionally_removed_taints ?? []) === [])
+            || ($storage->taints?->return_source_params ?? []) !== []
+            || $storage->taints?->return_source_this !== null
+            || ($storage->taints?->return_source_callable_params ?? []) !== []
+            || ($storage->taints?->taint_source_types ?? 0) !== 0
+            || ($storage->taints?->taint_source_keys ?? []) !== []
+            || ($storage->taints?->conditional_taint_sources ?? []) !== []
             || MethodCallReturnTypeFetcher::getInheritedSources(
                 $this->codebase,
                 $this->getMethodId(),
@@ -574,7 +575,7 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
             );
         }
 
-        if ($enum_storage->enum_type && ($method_name_lc === 'from' || $method_name_lc === 'tryfrom')) {
+        if ($enum_storage->details?->enum_type && ($method_name_lc === 'from' || $method_name_lc === 'tryfrom')) {
             IssueBuffer::maybeAdd(
                 new InvalidEnumMethod(
                     'Enums cannot define ' . $method_storage->cased_name,

@@ -83,9 +83,9 @@ final class Reflection
         }
 
         $storage = $this->storage_provider->create($class_name);
-        $storage->abstract = $reflected_class->isAbstract();
-        $storage->final = $reflected_class->isFinal();
-        $storage->is_interface = $reflected_class->isInterface();
+        $storage->setFlag(ClassLikeStorage::ABSTRACT, $reflected_class->isAbstract());
+        $storage->setFlag(ClassLikeStorage::FINAL, $reflected_class->isFinal());
+        $storage->setFlag(ClassLikeStorage::IS_INTERFACE, $reflected_class->isInterface());
 
         $reflected_parent_class = $reflected_class->getParentClass();
 
@@ -103,7 +103,7 @@ final class Reflection
         foreach ($reflected_class->getInterfaces() as $interface) {
             $this->registerClass($interface);
 
-            if ($storage->is_interface) {
+            if ($storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
                 $storage->parent_interfaces[strtolower($interface->name)] = $interface->name;
             } else {
                 $storage->class_implements[strtolower($interface->name)] = $interface->name;
@@ -125,7 +125,7 @@ final class Reflection
             );
         }
 
-        if ($storage->is_interface) {
+        if ($storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
             $this->codebase->classlikes->addFullyQualifiedInterfaceName($class_name);
         } elseif ($reflected_class->isTrait()) {
             $this->codebase->classlikes->addFullyQualifiedTraitName($class_name);
@@ -153,21 +153,21 @@ final class Reflection
                 if ($this->codebase->analysis_php_version_id >= PHP_MAJOR_VERSION * 10_000 + PHP_MINOR_VERSION * 100) {
                     $property->signature_type = $property_type;
                 } else {
-                    $property->has_unrecorded_signature_type = true;
+                    $property->setFlag(PropertyStorage::HAS_UNRECORDED_SIGNATURE_TYPE, true);
                 }
             }
 
-            $property->has_default = $reflected_property->hasDefaultValue();
+            $property->setFlag(PropertyStorage::HAS_DEFAULT, $reflected_property->hasDefaultValue());
             $property->is_static = $reflected_property->isStatic();
-            $property->native_readonly = $reflected_property->isReadOnly();
-            $property->readonly = $property->native_readonly;
+            $property->setFlag(PropertyStorage::NATIVE_READONLY, $reflected_property->isReadOnly());
+            $property->setFlag(PropertyStorage::READONLY, $property->hasFlag(PropertyStorage::NATIVE_READONLY));
             $property->visibility = self::getVisibility($reflected_property);
             $property->set_visibility = $property->visibility;
 
             if (PHP_VERSION_ID >= 8_04_00) {
                 if ($reflected_property->isPrivateSet()) {
                     $property->set_visibility = ClassLikeAnalyzer::VISIBILITY_PRIVATE;
-                } elseif ($reflected_property->isProtectedSet() && !$property->native_readonly) {
+                } elseif ($reflected_property->isProtectedSet() && !$property->hasFlag(PropertyStorage::NATIVE_READONLY)) {
                     // PHP says so of every public readonly property too
                     $property->set_visibility = ClassLikeAnalyzer::VISIBILITY_PROTECTED;
                 }
@@ -256,10 +256,10 @@ final class Reflection
 
         $storage->cased_name = $method->name;
         $storage->defining_fqcln = $method->class;
-        $storage->builtin = $method->isInternal();
-        $storage->is_static = $method->isStatic();
-        $storage->abstract = $method->isAbstract();
-        $storage->final = $method->isFinal() || $method->getDeclaringClass()->isFinal();
+        $storage->setFlag(FunctionLikeStorage::BUILTIN, $method->isInternal());
+        $storage->setFlag(FunctionLikeStorage::IS_STATIC, $method->isStatic());
+        $storage->setFlag(FunctionLikeStorage::ABSTRACT, $method->isAbstract());
+        $storage->setFlag(FunctionLikeStorage::FINAL, $method->isFinal() || $method->getDeclaringClass()->isFinal());
         $storage->visibility = self::getVisibility($method);
         $storage->capabilities = isset(self::PURE_METHODS[strtolower($method_id)])
             ? Capabilities::NONE
@@ -339,7 +339,7 @@ final class Reflection
         $storage->required_param_count = 0;
 
         foreach ($storage->params as $i => $param) {
-            if (!$param->is_optional && !$param->is_variadic) {
+            if (!$param->hasFlag(FunctionLikeParameter::IS_OPTIONAL) && !$param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                 $storage->required_param_count = $i + 1;
             }
         }
@@ -377,7 +377,7 @@ final class Reflection
             : null;
 
         $storage = new FunctionStorage();
-        $storage->builtin = $reflection_function?->isInternal() ?? true;
+        $storage->setFlag(FunctionLikeStorage::BUILTIN, $reflection_function?->isInternal() ?? true);
         $storage->capabilities = Capabilities::NONE;
         $storage->cased_name = $reflection_function?->getName() ?? $function_id;
         $this->setSignatureReturnType($storage, $reflection_function, $function_id);
@@ -411,7 +411,7 @@ final class Reflection
     ): void {
         $kind = InternalCallMapHandler::getReturnTypeKind($id);
         $storage->signature_return_type = InternalCallMapHandler::getSignatureReturnType($id);
-        $storage->has_tentative_return_type = $kind === 'tentative';
+        $storage->setFlag(FunctionLikeStorage::HAS_TENTATIVE_RETURN_TYPE, $kind === 'tentative');
         // An installed extension can provide APIs absent from the generator images. Its reflection
         // describes the running PHP version, so do not use it to infer contracts of another version.
         if ($kind !== null
@@ -428,7 +428,7 @@ final class Reflection
         $storage->signature_return_type = $return_type === null
             ? null
             : self::getPsalmTypeFromReflectionType($return_type);
-        $storage->has_tentative_return_type = $tentative !== null;
+        $storage->setFlag(FunctionLikeStorage::HAS_TENTATIVE_RETURN_TYPE, $tentative !== null);
     }
 
     public static function getPsalmTypeFromReflectionType(?ReflectionType $reflection_type = null): Union

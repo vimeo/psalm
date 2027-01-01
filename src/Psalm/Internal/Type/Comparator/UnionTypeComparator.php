@@ -14,6 +14,7 @@ use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -769,10 +770,10 @@ final class UnionTypeComparator
         $container_fixed_param_count = count($container_params);
         $container_required_param_count = 0;
         foreach ($container_params as $index => $container_param) {
-            if ($container_param->is_variadic === true) {
+            if ($container_param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                 // a variadic parameter and the optional ones before it may get no argument at all
                 $container_fixed_param_count = $container_required_param_count;
-            } elseif (!$container_param->is_optional) {
+            } elseif (!$container_param->hasFlag(FunctionLikeParameter::IS_OPTIONAL)) {
                 $container_required_param_count = $index + 1;
             }
         }
@@ -784,9 +785,9 @@ final class UnionTypeComparator
         } else {
             $input_all_param_count = count($input_params);
             foreach ($input_params as $index => $input_param) {
-                if ($input_param->is_variadic === true) {
+                if ($input_param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                     $input_all_param_count = PHP_INT_MAX;
-                } elseif (!$input_param->is_optional) {
+                } elseif (!$input_param->hasFlag(FunctionLikeParameter::IS_OPTIONAL)) {
                     $input_required_param_count = $index + 1;
                 }
             }
@@ -1166,8 +1167,8 @@ final class UnionTypeComparator
             ) {
                 $storage = $codebase->classlike_storage_provider->get($input_part->value);
 
-                if ($storage->is_enum && !array_diff_key($storage->enum_cases, $container_cases[$input_part->value])) {
-                    foreach ($storage->enum_cases as $case_name => $_) {
+                if ($storage->hasFlag(ClassLikeStorage::IS_ENUM) && !array_diff_key($storage->details?->enum_cases ?? [], $container_cases[$input_part->value])) {
+                    foreach ($storage->details?->enum_cases ?? [] as $case_name => $_) {
                         $parts[] = new TEnumCase($input_part->value, $case_name);
                     }
 

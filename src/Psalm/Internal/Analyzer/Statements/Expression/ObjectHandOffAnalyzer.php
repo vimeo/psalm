@@ -186,7 +186,7 @@ final class ObjectHandOffAnalyzer
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeStorage $storage,
     ): bool {
-        return $storage->hands_over_this
+        return $storage->hasFlag(FunctionLikeStorage::HANDS_OVER_THIS)
             || (self::getCalleeHandOffs($statements_analyzer, $storage) & self::CALLEE_HANDS_OVER_THIS) !== 0;
     }
 
@@ -221,12 +221,12 @@ final class ObjectHandOffAnalyzer
         $hand_offs = 0;
 
         foreach (GlobalAnalyzer::getFunctionLikesCalledBy($statements_analyzer, $storage) as $callee) {
-            if ($callee->hands_over_objects) {
+            if ($callee->hasFlag(FunctionLikeStorage::HANDS_OVER_OBJECTS)) {
                 $hand_offs = self::CALLEE_HANDS_OVER_OBJECTS | self::CALLEE_HANDS_OVER_THIS;
                 break;
             }
 
-            if ($callee->hands_over_this) {
+            if ($callee->hasFlag(FunctionLikeStorage::HANDS_OVER_THIS)) {
                 $hand_offs = self::CALLEE_HANDS_OVER_THIS;
             }
         }
@@ -277,7 +277,7 @@ final class ObjectHandOffAnalyzer
     /** @psalm-capabilities read-props */
     private static function isHandOff(FunctionLikeStorage $storage): bool
     {
-        return $storage->hands_over_objects
+        return $storage->hasFlag(FunctionLikeStorage::HANDS_OVER_OBJECTS)
             || ($storage instanceof MethodStorage
                 && $storage->cased_name !== null
                 && in_array(

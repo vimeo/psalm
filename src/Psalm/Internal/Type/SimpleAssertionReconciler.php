@@ -38,6 +38,7 @@ use Psalm\Storage\Assertion\MatchesPattern;
 use Psalm\Storage\Assertion\NonEmpty;
 use Psalm\Storage\Assertion\NonEmptyCountable;
 use Psalm\Storage\Assertion\Truthy;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
@@ -1074,7 +1075,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $declaring_storage = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name);
         $appearing_storage = $codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name);
-        $visibility = $appearing_storage->trait_visibility_map[$appearing_method_id->method_name]
+        $visibility = $appearing_storage->details?->trait_visibility_map[$appearing_method_id->method_name]
             ?? ($declaring_storage->methods[$declaring_method_id->method_name]->visibility ?? null);
 
         return $visibility === null || $visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC;
@@ -1739,8 +1740,8 @@ final class SimpleAssertionReconciler extends Reconciler
                 $redundant = false;
             } elseif ($type instanceof TNamedObject
                 && $codebase->classlike_storage_provider->has($type->value)
-                && !$codebase->classlike_storage_provider->get($type->value)->final
-                && !$codebase->classlike_storage_provider->get($type->value)->anonymous
+                && !$codebase->classlike_storage_provider->get($type->value)->hasFlag(ClassLikeStorage::FINAL)
+                && !$codebase->classlike_storage_provider->get($type->value)->hasFlag(ClassLikeStorage::ANONYMOUS)
             ) {
                 // a class or an interface that isn't Traversable has children that are
                 $iterable_types[] = $type->addIntersectionType(new TNamedObject('Traversable'));
@@ -2736,7 +2737,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         if ($codebase->classlike_storage_provider->has($type->value)
-            && !$codebase->classlike_storage_provider->get($type->value)->final
+            && !$codebase->classlike_storage_provider->get($type->value)->hasFlag(ClassLikeStorage::FINAL)
         ) {
             // a class or an interface that doesn't declare __invoke() has implementations or children that do
             return $type->addIntersectionType(new TCallableObject());
@@ -3080,24 +3081,24 @@ final class SimpleAssertionReconciler extends Reconciler
             }
 
             $class_storage = $codebase->classlike_storage_provider->get($class_name);
-            if (!$class_storage->is_enum) {
+            if (!$class_storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
                 return null;
             }
 
-            if (!in_array($class_storage->enum_type, ['string', 'int'], true)) {
+            if (!in_array($class_storage->details?->enum_type, ['string', 'int'], true)) {
                 return null;
             }
 
             // For value-of<MyBackedEnum>, the assertion is meant to return *ANY* value of *ANY* enum case
             if ($enum_case_to_assert === null) {
-                foreach ($class_storage->enum_cases as $enum_case) {
+                foreach ($class_storage->details?->enum_cases ?? [] as $enum_case) {
                     $reconciled_types[] = $enum_case->getValueType($codebase->classlikes);
                 }
 
                 continue;
             }
 
-            $enum_case = $class_storage->enum_cases[$enum_case_to_assert] ?? null;
+            $enum_case = $class_storage->details?->enum_cases[$enum_case_to_assert] ?? null;
             if ($enum_case === null) {
                 return null;
             }
@@ -3141,7 +3142,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $class_storage = $codebase->classlike_storage_provider->get($type->value);
 
-        return !$class_storage->final;
+        return !$class_storage->hasFlag(ClassLikeStorage::FINAL);
     }
 
     /**
@@ -3294,7 +3295,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
             $storage = $codebase->classlike_storage_provider->get($part->value);
 
-            if ($storage->final || $storage->is_enum) {
+            if ($storage->hasFlag(ClassLikeStorage::FINAL) || $storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
                 return false;
             }
         }

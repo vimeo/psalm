@@ -56,7 +56,7 @@ final class FunctionCasingChecker implements AfterFunctionCallAnalysisInterface,
                     explode('::', $event->getMethodId())[0],
                 );
 
-                foreach ($called_class_storage->trait_alias_map_cased as $alias => $_) {
+                foreach ($called_class_storage->details?->trait_alias_map_cased ?? [] as $alias => $_) {
                     if (strtolower($alias) === strtolower((string) $expr->name)) {
                         $expected_name = $alias;
                         break;

@@ -222,7 +222,7 @@ final class FileReferenceProvider
                 $file_storage = $codebase->file_storage_provider->get($file);
                 $classlikes = $file_storage->classlikes_in_file;
 
-                foreach ($file_storage->classlike_aliases as $alias => $target) {
+                foreach ($file_storage->details?->classlike_aliases ?? [] as $alias => $target) {
                     $classlikes[strtolower($alias)] = $alias;
                     $alias_targets[strtolower($alias)] = strtolower($target);
                 }
@@ -348,9 +348,9 @@ final class FileReferenceProvider
 
         foreach ($codebase->classlike_storage_provider::getAll() as $fq_class_name => $storage) {
             foreach ([
-                $storage->namedMixins,
-                $storage->template_defaults,
-                $storage->yield !== null ? [$storage->yield] : [],
+                $storage->magic?->namedMixins ?? [],
+                $storage->details?->template_defaults ?? [],
+                $storage->details?->yield !== null ? [$storage->details?->yield] : [],
                 ...array_values($storage->template_extended_params ?? []),
             ] as $types) {
                 if ($finder->isInAny($types)) {
@@ -428,8 +428,8 @@ final class FileReferenceProvider
             }
 
             foreach ([
-                [$storage->pseudo_methods, $storage->pseudo_method_overloads],
-                [$storage->pseudo_static_methods, $storage->pseudo_static_method_overloads],
+                [$storage->magic?->pseudo_methods ?? [], $storage->magic?->pseudo_method_overloads ?? []],
+                [$storage->magic?->pseudo_static_methods ?? [], $storage->magic?->pseudo_static_method_overloads ?? []],
             ] as [$pseudo_methods, $pseudo_method_overloads]) {
                 foreach ($pseudo_methods as $method_name_lc => $method_storage) {
                     $method_id = $fq_class_name_lc . '::' . $method_name_lc;
@@ -446,7 +446,7 @@ final class FileReferenceProvider
                 yield [CodeUseGraph::propertyNode($fq_class_name_lc, $property_name)] => [$property_storage];
             }
 
-            foreach ([$storage->pseudo_property_get_types, $storage->pseudo_property_set_types] as $pseudo_properties) {
+            foreach ([$storage->magic?->pseudo_property_get_types ?? [], $storage->magic?->pseudo_property_set_types ?? []] as $pseudo_properties) {
                 foreach ($pseudo_properties as $property_name => $type) {
                     $property_name = ltrim($property_name, '$');
 
@@ -492,15 +492,15 @@ final class FileReferenceProvider
         }
 
         if ($declaration instanceof ClassConstantStorage) {
-            return array_filter([$declaration->type, $declaration->signature_type, $declaration->inferred_type]);
+            return array_filter([$declaration->type, $declaration->details?->signature_type, $declaration->inferred_type]);
         }
 
         $types = [
             $declaration->return_type,
             $declaration->signature_return_type,
-            $declaration instanceof MethodStorage ? $declaration->self_out_type : null,
+            $declaration instanceof MethodStorage ? $declaration->method_details?->self_out_type : null,
             ...$declaration->params,
-            ...array_values($declaration->template_defaults),
+            ...array_values($declaration->details?->template_defaults ?? []),
         ];
 
         foreach ($declaration->template_types ?? [] as $template_types) {
@@ -508,16 +508,16 @@ final class FileReferenceProvider
         }
 
         foreach ([
-            ...$declaration->assertions,
-            ...$declaration->if_true_assertions,
-            ...$declaration->if_false_assertions,
+            ...($declaration->details?->assertions ?? []),
+            ...($declaration->details?->if_true_assertions ?? []),
+            ...($declaration->details?->if_false_assertions ?? []),
         ] as $possibilities) {
             foreach ($possibilities->rule as $assertion) {
                 $types[] = $assertion->getAtomicType();
             }
         }
 
-        foreach ($declaration->overloads as $overload) {
+        foreach ($declaration->details?->overloads ?? [] as $overload) {
             $types = [...$types, ...self::getDeclaredTypes($overload)];
         }
 
@@ -649,7 +649,7 @@ final class FileReferenceProvider
 
         // a class extending or using the name a class_alias() of the file gives inherits from the file too, whether
         // it is known by that name or by the name of the aliased class
-        foreach ($file_storage->classlike_aliases as $alias_name => $fq_classlike_name) {
+        foreach ($file_storage->details?->classlike_aliases ?? [] as $alias_name => $fq_classlike_name) {
             $file_classes[strtolower($alias_name)] = $alias_name;
             $file_classes[strtolower($fq_classlike_name)] = $fq_classlike_name;
         }

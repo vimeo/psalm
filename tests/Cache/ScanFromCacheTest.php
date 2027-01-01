@@ -459,7 +459,7 @@ final class ScanFromCacheTest extends TestCase
             );
             self::assertSame(
                 [],
-                $providers->file_storage_provider->get($this->srcPath('Other.php'))->classlikes_queued_by_plugins,
+                $providers->file_storage_provider->get($this->srcPath('Other.php'))->details?->classlikes_queued_by_plugins ?? [],
                 $run,
             );
         }

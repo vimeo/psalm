@@ -199,7 +199,7 @@ final class CallableTemplates
             $source = $parent;
         }
 
-        foreach ($codebase->file_storage_provider->get($file_path)->type_aliases as $name => $_) {
+        foreach ($codebase->file_storage_provider->get($file_path)->details?->type_aliases ?? [] as $name => $_) {
             $names[$name] = true;
         }
 
@@ -208,7 +208,7 @@ final class CallableTemplates
         }
 
         if ($fq_class_name !== null && $codebase->classlike_storage_provider->has($fq_class_name)) {
-            foreach ($codebase->classlike_storage_provider->get($fq_class_name)->type_aliases as $name => $_) {
+            foreach ($codebase->classlike_storage_provider->get($fq_class_name)->details?->type_aliases ?? [] as $name => $_) {
                 $names[$name] = true;
             }
         }
@@ -382,7 +382,7 @@ final class CallableTemplates
                     continue;
                 }
 
-                $default = $storage->template_defaults[$name] ?? null;
+                $default = $storage->details?->template_defaults[$name] ?? null;
 
                 if ($default !== null && $erased !== null) {
                     $default = TemplateInferredTypeReplacer::replace($default, $erased, $codebase);
@@ -645,7 +645,7 @@ final class CallableTemplates
     {
         $last_param = $params[count($params) - 1] ?? null;
 
-        return $params[$offset] ?? ($last_param?->is_variadic ? $last_param : null);
+        return $params[$offset] ?? ($last_param?->hasFlag(FunctionLikeParameter::IS_VARIADIC) === true ? $last_param : null);
     }
 
     /**
@@ -718,8 +718,8 @@ final class CallableTemplates
         $params = null;
 
         foreach ($callable->params ?? [] as $param) {
-            $params[] = $param->out_type
-                ? $param->setOutType(TemplateInferredTypeReplacer::replace($param->out_type, $result, $codebase))
+            $params[] = $param->details?->out_type
+                ? $param->setOutType(TemplateInferredTypeReplacer::replace($param->details?->out_type, $result, $codebase))
                 : $param;
         }
 

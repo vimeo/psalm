@@ -117,7 +117,7 @@ final class CallPurityResolver
         $source = $statements_analyzer->getSource();
 
         while ($source instanceof FunctionLikeAnalyzer) {
-            $templates = [...$templates, ...$source->getStorage()->purity_from_templates];
+            $templates = [...$templates, ...($source->getStorage()->details?->purity_from_templates ?? [])];
 
             $source = $source->getSource();
 
@@ -255,9 +255,9 @@ final class CallPurityResolver
         // no parameter declares what func_get_args() gives
         if (($capabilities & Capabilities::WRITE_THIS_PROPS) !== 0
             && $capabilities !== Capabilities::ALL
-            && (!$storage instanceof MethodStorage || $storage->is_static)
+            && (!$storage instanceof MethodStorage || $storage->hasFlag(FunctionLikeStorage::IS_STATIC))
             && ($capabilities & Capabilities::READ_GLOBALS) === 0
-            && !$storage->variadic
+            && !$storage->hasFlag(FunctionLikeStorage::VARIADIC)
             && !array_any(
                 $storage->params,
                 static fn(FunctionLikeParameter $param): bool => $param->type?->holdsNoObject() !== true,
@@ -277,14 +277,14 @@ final class CallPurityResolver
         FunctionLikeStorage $storage,
         ?TemplateResult $template_result,
     ): int {
-        if ($storage->conditional_capabilities === [] || $template_result === null) {
+        if (($storage->details?->conditional_capabilities ?? []) === [] || $template_result === null) {
             return $storage->capabilities;
         }
 
-        $capabilities = $storage->unconditional_capabilities;
+        $capabilities = $storage->details?->unconditional_capabilities ?? Capabilities::ALL;
         $template_result = self::getBoundTemplates($storage, $template_result);
 
-        foreach ($storage->conditional_capabilities as $conditional) {
+        foreach ($storage->details?->conditional_capabilities ?? [] as $conditional) {
             $capabilities |= Capabilities::fromType(
                 TemplateInferredTypeReplacer::replace($conditional, $template_result, $codebase),
             );
@@ -306,7 +306,7 @@ final class CallPurityResolver
         $template_result = clone $template_result;
         $last_param_offset = array_key_last($storage->params);
         $last_param = $last_param_offset !== null ? $storage->params[$last_param_offset] : null;
-        $variadic_param_type = $last_param?->is_variadic === true ? $last_param->type : null;
+        $variadic_param_type = $last_param?->hasFlag(FunctionLikeParameter::IS_VARIADIC) === true ? $last_param->type : null;
 
         foreach ($storage->template_types ?? [] as $template_name => $defining_types) {
             foreach ($defining_types as $defining_class => $_) {
@@ -369,11 +369,11 @@ final class CallPurityResolver
         bool $receiver_from_global_state = false,
         array $args = [],
     ): int {
-        if ($storage->purity_from_templates === []) {
+        if (($storage->details?->purity_from_templates ?? []) === []) {
             return $capabilities;
         }
 
-        foreach ($storage->purity_from_templates as $template_name) {
+        foreach ($storage->details?->purity_from_templates ?? [] as $template_name) {
             $bound = self::resolveMethodTemplateType($statements_analyzer, $template_name, $template_result, $args);
             $on_receiver = false;
 

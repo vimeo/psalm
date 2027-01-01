@@ -49,6 +49,7 @@ use Psalm\Storage\Assertion\NotInArray;
 use Psalm\Storage\Assertion\PassesCtype;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
@@ -931,7 +932,7 @@ final class AssertionReconciler extends Reconciler
 
         if (!$this_object instanceof TNamedObject
             || !$codebase->classlike_storage_provider->has($this_object->value)
-            || !$codebase->classlike_storage_provider->get($this_object->value)->final
+            || !$codebase->classlike_storage_provider->get($this_object->value)->hasFlag(ClassLikeStorage::FINAL)
             || !self::isAnalysedForAnotherClass($statements_analyzer, $this_type)
             // the code itself narrowed `$this` to that class, e.g. with `$this instanceof FinalChild`
             || (!$this_object->is_static
@@ -2727,7 +2728,7 @@ final class AssertionReconciler extends Reconciler
 
         // a final class has the public members it declares, unless it takes others through __call(), __callStatic(),
         // __get() or dynamic properties
-        if ($storage->final && !$storage->final_from_docblock) {
+        if ($storage->hasFlag(ClassLikeStorage::FINAL) && !$storage->hasFlag(ClassLikeStorage::FINAL_FROM_DOCBLOCK)) {
             $missing_methods = array_diff_key($shape->methods, $storage->declaring_method_ids);
 
             // PHP never calls __toString() through __call()
@@ -2740,7 +2741,7 @@ final class AssertionReconciler extends Reconciler
             }
         }
 
-        $has_only_public_properties = $storage->final && !isset($storage->declaring_method_ids['__get']);
+        $has_only_public_properties = $storage->hasFlag(ClassLikeStorage::FINAL) && !isset($storage->declaring_method_ids['__get']);
         $has_only_declared_properties = $has_only_public_properties
             && !$storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase);
 
@@ -3181,7 +3182,7 @@ final class AssertionReconciler extends Reconciler
             || $type_2_atomic->extra_types
             || !$codebase->classExists($type_1_atomic->value)
             || !$codebase->classExists($type_2_atomic->value)
-            || $codebase->classlike_storage_provider->get($type_2_atomic->value)->final
+            || $codebase->classlike_storage_provider->get($type_2_atomic->value)->hasFlag(ClassLikeStorage::FINAL)
             || !$codebase->classlikes->classExtends($type_2_atomic->value, $type_1_atomic->value)
         ) {
             return null;
@@ -3292,7 +3293,7 @@ final class AssertionReconciler extends Reconciler
         $class_name = ltrim($literal->value, '\\');
         $named_storage = $codebase->classlike_storage_provider->get($class_name);
 
-        if ($named_storage->is_trait || ($named_storage->is_interface && !$class_string->is_interface)) {
+        if ($named_storage->hasFlag(ClassLikeStorage::IS_TRAIT) || ($named_storage->hasFlag(ClassLikeStorage::IS_INTERFACE) && !$class_string->is_interface)) {
             return null;
         }
 
@@ -3303,8 +3304,8 @@ final class AssertionReconciler extends Reconciler
         return new TClassString(
             $class_name,
             new TNamedObject($class_name),
-            is_interface: $named_storage->is_interface,
-            is_enum: $named_storage->is_enum,
+            is_interface: $named_storage->hasFlag(ClassLikeStorage::IS_INTERFACE),
+            is_enum: $named_storage->hasFlag(ClassLikeStorage::IS_ENUM),
         );
     }
 
@@ -3467,7 +3468,7 @@ final class AssertionReconciler extends Reconciler
         // the late static of a final class is that class
         if (!$narrowed instanceof TNamedObject
             || ($codebase->classlike_storage_provider->has($narrowed->value)
-                && $codebase->classlike_storage_provider->get($narrowed->value)->final)
+                && $codebase->classlike_storage_provider->get($narrowed->value)->hasFlag(ClassLikeStorage::FINAL))
         ) {
             return $narrowed;
         }
@@ -4993,7 +4994,7 @@ final class AssertionReconciler extends Reconciler
         if (!$is_name && $codebase->classlike_storage_provider->has($matched_class_name)) {
             $storage = $codebase->classlike_storage_provider->get($matched_class_name);
 
-            return !$storage->abstract && !$storage->is_interface;
+            return !$storage->hasFlag(ClassLikeStorage::ABSTRACT) && !$storage->hasFlag(ClassLikeStorage::IS_INTERFACE);
         }
 
         return true;
@@ -5457,7 +5458,7 @@ final class AssertionReconciler extends Reconciler
 
         return $codebase->classExists($class_name)
             && (!$codebase->classlike_storage_provider->has($class_name)
-                || !$codebase->classlike_storage_provider->get($class_name)->final);
+                || !$codebase->classlike_storage_provider->get($class_name)->hasFlag(ClassLikeStorage::FINAL));
     }
 
     /**
@@ -5584,15 +5585,15 @@ final class AssertionReconciler extends Reconciler
             $existing_storage = $codebase->classlike_storage_provider->get($existing_name);
             $new_storage = $codebase->classlike_storage_provider->get($new_type_part->value);
 
-            $existing_is_class = !$existing_storage->is_interface && !$existing_storage->is_trait;
-            $new_is_class = !$new_storage->is_interface && !$new_storage->is_trait;
+            $existing_is_class = !$existing_storage->hasFlag(ClassLikeStorage::IS_INTERFACE) && !$existing_storage->hasFlag(ClassLikeStorage::IS_TRAIT);
+            $new_is_class = !$new_storage->hasFlag(ClassLikeStorage::IS_INTERFACE) && !$new_storage->hasFlag(ClassLikeStorage::IS_TRAIT);
 
             // only an enum implements UnitEnum, and an enum extends no class
             if (($existing_is_class
-                    && !$existing_storage->is_enum
+                    && !$existing_storage->hasFlag(ClassLikeStorage::IS_ENUM)
                     && self::isOnlyImplementedByEnums($codebase, $new_type_part->value))
                 || ($new_is_class
-                    && !$new_storage->is_enum
+                    && !$new_storage->hasFlag(ClassLikeStorage::IS_ENUM)
                     && self::isOnlyImplementedByEnums($codebase, $existing_name))
             ) {
                 return false;
@@ -5605,11 +5606,11 @@ final class AssertionReconciler extends Reconciler
                 ) {
                     return false;
                 }
-            } elseif ($existing_is_class && $existing_storage->final) {
+            } elseif ($existing_is_class && $existing_storage->hasFlag(ClassLikeStorage::FINAL)) {
                 if (!$codebase->classImplements($existing_name, $new_type_part->value)) {
                     return false;
                 }
-            } elseif ($new_is_class && $new_storage->final) {
+            } elseif ($new_is_class && $new_storage->hasFlag(ClassLikeStorage::FINAL)) {
                 if (!$codebase->classImplements($new_type_part->value, $existing_name)) {
                     return false;
                 }

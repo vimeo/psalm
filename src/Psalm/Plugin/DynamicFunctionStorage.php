@@ -6,6 +6,7 @@ namespace Psalm\Plugin;
 
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\NamedArguments;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -66,9 +67,9 @@ final class DynamicFunctionStorage
         $storage->cased_name = $function_cased_name;
         $storage->setParams($this->params);
         $storage->return_type = $this->return_type;
-        $storage->named_arguments = $this->named_arguments;
+        $storage->setDetail('named_arguments', $this->named_arguments);
         $storage->capabilities = $this->capabilities;
-        $storage->variadic = $this->variadic;
+        $storage->setFlag(FunctionLikeStorage::VARIADIC, $this->variadic);
 
         if ($this->templates !== []) {
             $storage->template_types = [];

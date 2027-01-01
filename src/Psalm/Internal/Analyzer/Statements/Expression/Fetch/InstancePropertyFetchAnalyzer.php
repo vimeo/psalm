@@ -34,6 +34,7 @@ use Psalm\Issue\PossiblyNullPropertyFetch;
 use Psalm\Issue\UninitializedProperty;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
@@ -350,7 +351,7 @@ final class InstancePropertyFetchAnalyzer
                         $lhs_type_part,
                         static fn(ClassLikeStorage $storage): bool
                             => isset($storage->declaring_property_ids[$prop_name])
-                            || isset($storage->pseudo_property_get_types['$' . $prop_name]),
+                            || isset($storage->magic?->pseudo_property_get_types['$' . $prop_name]),
                     );
                 }
 
@@ -535,7 +536,7 @@ final class InstancePropertyFetchAnalyzer
         );
 
         // what the constructor of a reflected builtin class initializes is not known
-        if (!$declaring_storage->user_defined && !$declaring_storage->stubbed) {
+        if (!$declaring_storage->hasFlag(ClassLikeStorage::USER_DEFINED) && !$declaring_storage->hasFlag(ClassLikeStorage::STUBBED)) {
             return false;
         }
 
@@ -543,8 +544,8 @@ final class InstancePropertyFetchAnalyzer
 
         if ($property === null
             || $property->signature_type === null
-            || $property->has_default
-            || $property->is_promoted
+            || $property->hasFlag(PropertyStorage::HAS_DEFAULT)
+            || $property->hasFlag(PropertyStorage::IS_PROMOTED)
             || $property->is_static
         ) {
             return false;
@@ -781,7 +782,7 @@ final class InstancePropertyFetchAnalyzer
                     $object->value . '::$' . $prop_name,
                 );
 
-                return $storage !== null && $storage->signature_type === null && $storage->hook_get === null;
+                return $storage !== null && $storage->signature_type === null && $storage->details?->hook_get === null;
             }
         }
 
@@ -819,8 +820,8 @@ final class InstancePropertyFetchAnalyzer
         $property_storage = $codebase->properties->findStorage($property_id);
 
         // the get hook gives the value
-        if ($property_storage?->is_virtual === true
-            && $property_storage->hook_get !== null
+        if ($property_storage?->hasFlag(PropertyStorage::IS_VIRTUAL) === true
+            && $property_storage->details?->hook_get !== null
             && !$context->inside_isset
         ) {
             return $stmt_type->setProperties(['initialized' => true]);
@@ -847,7 +848,7 @@ final class InstancePropertyFetchAnalyzer
             // writing an offset creates an uninitialized property that accepts an array, unless it is readonly
             || ($in_assignment
                 && ($written_type->hasArray() || $written_type->hasIterable() || $written_type->hasMixed())
-                && $property_storage?->native_readonly === false
+                && $property_storage?->hasFlag(PropertyStorage::NATIVE_READONLY) === false
             )
             || ($context->inside_assignment && $stmt_type->isNullable() && $declared_nullable)
         ) {
@@ -908,7 +909,7 @@ final class InstancePropertyFetchAnalyzer
         }
 
         $class_storage = $codebase->classlike_storage_provider->get($object_type->value);
-        $override_property_visibility = !$is_class && $class_storage->override_property_visibility;
+        $override_property_visibility = !$is_class && $class_storage->hasFlag(ClassLikeStorage::OVERRIDE_PROPERTY_VISIBILITY);
         $property_id = $object_type->value . '::$' . $prop_name;
 
         $property_exists = $codebase->propertyExists(
@@ -932,7 +933,7 @@ final class InstancePropertyFetchAnalyzer
         );
 
         // the object whose __get() is called, also for a property its mixin documents
-        $getter_receiver = $is_read_by_getter && !isset($class_storage->pseudo_property_get_types['$' . $prop_name])
+        $getter_receiver = $is_read_by_getter && !isset($class_storage->magic?->pseudo_property_get_types['$' . $prop_name])
             ? $object_type
             : null;
 
@@ -967,7 +968,7 @@ final class InstancePropertyFetchAnalyzer
 
                 if ($receiver === null
                     && (!$property_exists || $is_read_by_getter)
-                    && !isset($class_storage->pseudo_property_get_types['$' . $prop_name])
+                    && !isset($class_storage->magic?->pseudo_property_get_types['$' . $prop_name])
                 ) {
                     $receiver = PropertyAccessAnalyzer::findMixinWithProperty(
                         $codebase,
@@ -1026,7 +1027,7 @@ final class InstancePropertyFetchAnalyzer
         } elseif ($is_read_by_getter
             && !$in_assignment
             && $statements_analyzer->taint_flow_graph
-            && isset($class_storage->pseudo_property_get_types['$' . $prop_name])
+            && isset($class_storage->magic?->pseudo_property_get_types['$' . $prop_name])
         ) {
             $stmt_type = $stmt_type->addParentNodes(AtomicPropertyFetchAnalyzer::getNodesOfDocumentedGetterCall(
                 $statements_analyzer,

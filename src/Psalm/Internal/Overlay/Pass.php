@@ -270,7 +270,7 @@ final class Pass
                 $included = [];
                 foreach (FileStorageProvider::getAll() as $file_storage) {
                     if (!isset($followed[$file_storage->file_path])
-                        && array_intersect_key($file_storage->required_file_paths, $required)
+                        && array_intersect_key($file_storage->details?->required_file_paths ?? [], $required)
                     ) {
                         $followed[$file_storage->file_path] = true;
                         $files[$file_storage->file_path] = true;

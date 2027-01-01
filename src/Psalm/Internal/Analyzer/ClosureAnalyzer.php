@@ -33,8 +33,10 @@ use Psalm\Issue\UndefinedVariable;
 use Psalm\IssueBuffer;
 use Psalm\StatementsSource;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type;
 use Psalm\Type\Atomic\DependentType;
@@ -1011,7 +1013,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $param_node = DataFlowNode::getForMethodArgument($closure_analyzer->closure_id, $offset, $storage);
             $graph->addNode($param_node);
             FunctionCallReturnTypeFetcher::addParamSinks($graph, $param, $param_node);
-            $params[$offset] = [$param_node->id, $param->name, $param->is_variadic];
+            $params[$offset] = [$param_node->id, $param->name, $param->hasFlag(FunctionLikeParameter::IS_VARIADIC)];
         }
 
         if ($params !== []) {
@@ -1027,16 +1029,16 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     public static function resetInferredParamTypes(FunctionLikeStorage $closure_storage): void
     {
         foreach ($closure_storage->params as $param_storage) {
-            if ($param_storage->type_inferred) {
+            if ($param_storage->hasFlag(FunctionLikeParameter::TYPE_INFERRED)) {
                 $param_storage->type = $param_storage->signature_type;
-                $param_storage->type_inferred = false;
+                $param_storage->setFlag(FunctionLikeParameter::TYPE_INFERRED, false);
             }
         }
 
-        if ($closure_storage->template_types_inferred) {
+        if ($closure_storage->hasFlag(FunctionLikeStorage::TEMPLATE_TYPES_INFERRED)) {
             $closure_storage->template_types = null;
-            $closure_storage->template_defaults = [];
-            $closure_storage->template_types_inferred = false;
+            $closure_storage->setDetail('template_defaults', []);
+            $closure_storage->setFlag(FunctionLikeStorage::TEMPLATE_TYPES_INFERRED, false);
         }
     }
 
@@ -1613,8 +1615,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
             // a private method of the class may still write it
             if ($property_storage === null
-                || !$property_storage->readonly
-                || $property_storage->allow_private_mutation
+                || !$property_storage->hasFlag(PropertyStorage::READONLY)
+                || $property_storage->hasFlag(PropertyStorage::ALLOW_PRIVATE_MUTATION)
             ) {
                 return false;
             }

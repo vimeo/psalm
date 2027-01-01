@@ -27,12 +27,24 @@ final class ClassConstantStorage implements HasAttributesInterface
     /** @psalm-suppress MutableDependency Mutable by design */
     use CustomMetadataTrait;
     use ImmutableNonCloneableTrait;
+    use PackedPropertiesCompat;
     use UnserializeMemoryUsageSuppressionTrait;
+
+    public const DEPRECATED = 1 << 0;
+
+    public const FINAL = 1 << 1;
+
+    /** The constants above that hold */
+    public readonly int $flags;
+
+    /** Null if all of its properties hold their defaults */
+    public readonly ?ClassConstantDetails $details;
 
     /**
      * @param ClassLikeAnalyzer::VISIBILITY_* $visibility
      * @param list<AttributeStorage> $attributes
      * @param array<int, string> $suppressed_issues
+     * @param list<array{string, string}> $value_constants
      * @psalm-mutation-free
      */
     public function __construct(
@@ -48,33 +60,33 @@ final class ClassConstantStorage implements HasAttributesInterface
         public readonly ?CodeLocation $location,
         public readonly ?CodeLocation $type_location = null,
         public readonly ?CodeLocation $stmt_location = null,
-        public readonly bool $deprecated = false,
-        public readonly bool $final = false,
+        bool $deprecated = false,
+        bool $final = false,
         public readonly ?UnresolvedConstantComponent $unresolved_node = null,
-        public readonly array $attributes = [],
-        public readonly array $suppressed_issues = [],
+        array $attributes = [],
+        array $suppressed_issues = [],
         public readonly ?string $description = null,
-        /**
-         * The `analysis_php_version_id` at which this constant became available (from its own
-         * `@since` tag). Null unless explicitly versioned; the owning class's
-         * {@see ClassLikeStorage::$since_php_version_id} applies otherwise.
-         */
-        public readonly ?int $since_php_version_id = null,
-        /**
-         * The type the constant declares natively (PHP 8.3)
-         */
-        public readonly ?Union $signature_type = null,
-        /**
-         * The taints of its value (`@psalm-taint-source`), such as a secret key hardcoded in the class
-         */
-        public readonly int $taint_source_types = 0,
-        /**
-         * The class constants its value is made of, as classes and names
-         *
-         * @var list<array{string, string}>
-         */
-        public readonly array $value_constants = [],
+        ?int $since_php_version_id = null,
+        ?Union $signature_type = null,
+        int $taint_source_types = 0,
+        array $value_constants = [],
     ) {
+        $this->flags = ($deprecated ? self::DEPRECATED : 0) | ($final ? self::FINAL : 0);
+        $this->details = $attributes === []
+            && $suppressed_issues === []
+            && $since_php_version_id === null
+            && $signature_type === null
+            && $taint_source_types === 0
+            && $value_constants === []
+            ? null
+            : new ClassConstantDetails(
+                $attributes,
+                $suppressed_issues,
+                $since_php_version_id,
+                $signature_type,
+                $taint_source_types,
+                $value_constants,
+            );
     }
 
     /**
@@ -89,16 +101,16 @@ final class ClassConstantStorage implements HasAttributesInterface
             $this->location,
             $this->type_location,
             $this->stmt_location,
-            $this->deprecated,
-            $this->final,
+            $this->hasFlag(self::DEPRECATED),
+            $this->hasFlag(self::FINAL),
             $this->unresolved_node,
-            $this->attributes,
-            $this->suppressed_issues,
+            $this->details?->attributes ?? [],
+            $this->details?->suppressed_issues ?? [],
             $this->description,
-            $this->since_php_version_id,
-            $this->signature_type,
+            $this->details?->since_php_version_id,
+            $this->details?->signature_type,
             $taints,
-            $this->value_constants,
+            $this->details?->value_constants ?? [],
         );
     }
 
@@ -126,16 +138,16 @@ final class ClassConstantStorage implements HasAttributesInterface
             $this->location,
             $this->type_location,
             $this->stmt_location,
-            $this->deprecated,
-            $this->final,
+            $this->hasFlag(self::DEPRECATED),
+            $this->hasFlag(self::FINAL),
             $unresolved_node,
-            $this->attributes,
-            $this->suppressed_issues,
+            $this->details?->attributes ?? [],
+            $this->details?->suppressed_issues ?? [],
             $this->description,
-            $this->since_php_version_id,
-            $this->signature_type,
-            $this->taint_source_types,
-            $this->value_constants,
+            $this->details?->since_php_version_id,
+            $this->details?->signature_type,
+            $this->details?->taint_source_types ?? 0,
+            $this->details?->value_constants ?? [],
         );
     }
 
@@ -172,6 +184,15 @@ final class ClassConstantStorage implements HasAttributesInterface
     #[Override]
     public function getAttributeStorages(): array
     {
-        return $this->attributes;
+        return $this->details?->attributes ?? [];
+    }
+
+    /**
+     * @param int $flag one of the constants of this class
+     * @psalm-mutation-free
+     */
+    public function hasFlag(int $flag): bool
+    {
+        return ($this->flags & $flag) !== 0;
     }
 }

@@ -21,6 +21,7 @@ use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\NotInArray;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -262,7 +263,7 @@ final class NegatedAssertionReconciler extends Reconciler
             $trait_analyzer = $statements_analyzer->getClassLikeAnalyzer();
 
             if ($codebase->classlike_storage_provider->has($assertion->type)
-                && $codebase->classlike_storage_provider->get($assertion->type)->final
+                && $codebase->classlike_storage_provider->get($assertion->type)->hasFlag(ClassLikeStorage::FINAL)
                 && !($trait_analyzer instanceof TraitAnalyzer
                     && strtolower($assertion->type) === strtolower((string) $trait_analyzer->using_fq_class_name))
             ) {
@@ -831,13 +832,13 @@ final class NegatedAssertionReconciler extends Reconciler
             } elseif ($type::class === TNamedObject::class && $type->value === $enum_case->value) {
                 $enum_storage = $codebase->classlike_storage_provider->get($enum_case->value);
 
-                if (!$enum_storage->is_enum || !$enum_storage->enum_cases) {
+                if (!$enum_storage->hasFlag(ClassLikeStorage::IS_ENUM) || !($enum_storage->details?->enum_cases ?? [])) {
                     continue;
                 }
 
                 unset($types[$key]);
 
-                foreach ($enum_storage->enum_cases as $case_name => $_) {
+                foreach ($enum_storage->details?->enum_cases ?? [] as $case_name => $_) {
                     if ($case_name !== $enum_case->case_name) {
                         $other_case = new TEnumCase($enum_case->value, $case_name);
                         $types[$other_case->getKey()] = $other_case;

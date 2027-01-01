@@ -707,7 +707,7 @@ final class AtomicStaticCallAnalyzer
 
             if ($found_method_and_class_storage) {
                 [$method_storage, $defining_class_storage] = $found_method_and_class_storage;
-                $declaring_method_id = $defining_class_storage->declaring_pseudo_static_method_ids[$method_name_lc]
+                $declaring_method_id = $defining_class_storage->magic?->declaring_pseudo_static_method_ids[$method_name_lc]
                     ?? null;
                 $declaring_class_storage = $declaring_method_id
                     ? $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)
@@ -761,7 +761,7 @@ final class AtomicStaticCallAnalyzer
                     }
                 } elseif ($stmt->class instanceof PhpParser\Node\Name && $stmt->class->toString() === 'parent'
                     && !$statements_analyzer->isStatic()
-                    && isset($class_storage->pseudo_methods[$method_name_lc])
+                    && isset($class_storage->magic?->pseudo_methods[$method_name_lc])
                     && $codebase->methodExists(
                         new MethodIdentifier($method_id->fq_class_name, '__call'),
                         is_used: false,
@@ -769,8 +769,8 @@ final class AtomicStaticCallAnalyzer
                 ) {
                     // Same instance-context fallback as ordinary parent::xxx() calls below:
                     // the closure is bound to $this and dispatches through __call
-                    $pseudo_method_storage = $class_storage->pseudo_methods[$method_name_lc];
-                    $declaring_method_id = $class_storage->declaring_pseudo_method_ids[$method_name_lc] ?? null;
+                    $pseudo_method_storage = $class_storage->magic?->pseudo_methods[$method_name_lc];
+                    $declaring_method_id = $class_storage->magic?->declaring_pseudo_method_ids[$method_name_lc] ?? null;
                     $pseudo_method_class_storage = $declaring_method_id !== null
                         ? $codebase->classlikes->getStorageFor($declaring_method_id->fq_class_name)
                         : null;
@@ -816,7 +816,7 @@ final class AtomicStaticCallAnalyzer
                 }
             }
 
-            $trait_self_storage = $pseudo_method_class_storage?->is_trait
+            $trait_self_storage = $pseudo_method_class_storage?->hasFlag(ClassLikeStorage::IS_TRAIT) === true
                 ? MethodComparator::getSelfStorage($codebase, $pseudo_method_class_storage, $class_storage)
                 : null;
 
@@ -927,10 +927,10 @@ final class AtomicStaticCallAnalyzer
                 // the storage found can hold a copy of the `@method` of a parent
                 $declaring_class_name = match (true) {
                     $found_method_and_class_storage !== null
-                        => $found_method_and_class_storage[1]->declaring_pseudo_static_method_ids[$method_name_lc]
+                        => $found_method_and_class_storage[1]->magic?->declaring_pseudo_static_method_ids[$method_name_lc]
                             ->fq_class_name ?? $found_method_and_class_storage[1]->name,
                     $instance_pseudo_method !== null
-                        => $instance_pseudo_method[1]->declaring_pseudo_method_ids[$method_name_lc]->fq_class_name
+                        => $instance_pseudo_method[1]->magic?->declaring_pseudo_method_ids[$method_name_lc]->fq_class_name
                             ?? $instance_pseudo_method[1]->name,
                     default => null,
                 };
@@ -1400,11 +1400,11 @@ final class AtomicStaticCallAnalyzer
     ): array|false {
         $codebase = $statements_analyzer->codebase;
 
-        $declaring_method_id = $class_storage->declaring_pseudo_static_method_ids[$method_id->method_name] ?? null;
+        $declaring_method_id = $class_storage->magic?->declaring_pseudo_static_method_ids[$method_id->method_name] ?? null;
         $declaring_class_storage = $declaring_method_id
             ? $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)
             : $class_storage;
-        $self_class_storage = $declaring_class_storage->is_trait
+        $self_class_storage = $declaring_class_storage->hasFlag(ClassLikeStorage::IS_TRAIT)
             ? MethodComparator::getSelfStorage($codebase, $declaring_class_storage, $static_class_storage)
             : $class_storage;
         $named_receiver = $lhs_type_part instanceof TNamedObject ? $lhs_type_part : null;
@@ -1415,20 +1415,20 @@ final class AtomicStaticCallAnalyzer
             $codebase,
             $args,
             $context,
-            $declaring_class_storage->pseudo_static_method_overloads[$method_id->method_name] ?? null,
+            $declaring_class_storage->magic?->pseudo_static_method_overloads[$method_id->method_name] ?? null,
             $pseudo_method_storage,
             // `static` in the params is the class the method is called on: that class itself when the call names it,
             // a subclass too when it is called on an object or through `self::`/`parent::`. For a trait tag on a
             // class-string receiver, bind only `self` and `parent` here.
             $named_receiver !== null
-                || ($declaring_class_storage->is_trait && ($lhs_type_part instanceof TClassString
+                || ($declaring_class_storage->hasFlag(ClassLikeStorage::IS_TRAIT) && ($lhs_type_part instanceof TClassString
                     || $lhs_type_part instanceof TLiteralClassString || $lhs_type_part instanceof TDependentGetClass))
                 ? static fn(MethodStorage $storage): MethodStorage => MissingMethodCallHandler::resolveStaticInParams(
                     $codebase,
                     $storage,
                     $self_class_storage,
                     $named_receiver,
-                    $named_receiver !== null && ($static_class_storage->final
+                    $named_receiver !== null && ($static_class_storage->hasFlag(ClassLikeStorage::FINAL)
                         || ($stmt->class instanceof PhpParser\Node\Name
                             && !$named_receiver->is_static
                             && !in_array($stmt->class->toLowerString(), ['self', 'parent'], true))),
@@ -1686,7 +1686,7 @@ final class AtomicStaticCallAnalyzer
 
             $storage = $codebase->classlike_storage_provider->get($type->value);
 
-            if ($storage->final && !$storage->final_from_docblock) {
+            if ($storage->hasFlag(ClassLikeStorage::FINAL) && !$storage->hasFlag(ClassLikeStorage::FINAL_FROM_DOCBLOCK)) {
                 return true;
             }
         }
@@ -1874,7 +1874,7 @@ final class AtomicStaticCallAnalyzer
         MethodIdentifier $method_id,
         bool $method_visible,
     ): ?array {
-        $pseudo_method_storage = $static_class_storage->pseudo_static_methods[$method_name_lc] ?? null;
+        $pseudo_method_storage = $static_class_storage->magic?->pseudo_static_methods[$method_name_lc] ?? null;
 
         // the class already has the ones of its parents that its own public methods don't override, and the ones of
         // its interfaces don't override a method the call reaches
@@ -1892,9 +1892,9 @@ final class AtomicStaticCallAnalyzer
         foreach ($static_class_storage->class_implements as $fq_class_name => $_) {
             $class_storage = $codebase->classlikes->getStorageFor($fq_class_name);
 
-            if ($class_storage && isset($class_storage->pseudo_static_methods[$method_name_lc])) {
+            if ($class_storage && isset($class_storage->magic?->pseudo_static_methods[$method_name_lc])) {
                 return [
-                    $class_storage->pseudo_static_methods[$method_name_lc],
+                    $class_storage->magic?->pseudo_static_methods[$method_name_lc],
                     $class_storage,
                 ];
             }
@@ -2043,7 +2043,7 @@ final class AtomicStaticCallAnalyzer
         MethodStorage $pseudo_method_storage,
         bool $method_visible,
     ): int {
-        if ($pseudo_method_storage->purity_from_templates !== []) {
+        if (($pseudo_method_storage->details?->purity_from_templates ?? []) !== []) {
             return $pseudo_method_storage->capabilities;
         }
 
@@ -2059,8 +2059,8 @@ final class AtomicStaticCallAnalyzer
 
         // the closure can't tell that what the method does depends on its arguments
         return $method_storage !== null
-            && $method_storage->purity_from_templates === []
-            && $method_storage->conditional_capabilities === []
+            && ($method_storage->details?->purity_from_templates ?? []) === []
+            && ($method_storage->details?->conditional_capabilities ?? []) === []
                 ? $method_storage->capabilities
                 : $pseudo_method_storage->capabilities;
     }
@@ -2088,7 +2088,7 @@ final class AtomicStaticCallAnalyzer
         $method_storage = $codebase->methods->getStorage($declaring_method_id);
         $template_result = new TemplateResult($method_storage->template_types ?? [], []);
 
-        if ($method_storage->conditional_capabilities !== [] || $method_storage->purity_from_templates !== []) {
+        if (($method_storage->details?->conditional_capabilities ?? []) !== [] || ($method_storage->details?->purity_from_templates ?? []) !== []) {
             // binds the templates its capabilities depend on; the arguments are checked against the `@method`
             $edits_before = IssueBuffer::startDiscardedRecording();
 

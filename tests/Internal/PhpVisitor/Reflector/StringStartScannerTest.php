@@ -22,7 +22,7 @@ final class StringStartScannerTest extends TestCase
     {
         $codebase = $this->scan($code);
 
-        self::assertSame($expected, $codebase->classlike_storage_provider->get($class)->string_starts);
+        self::assertSame($expected, $codebase->classlike_storage_provider->get($class)->details?->string_starts ?? []);
     }
 
     #[DataProvider('providerFunctionStarts')]
@@ -33,7 +33,7 @@ final class StringStartScannerTest extends TestCase
 
         self::assertSame(
             $expected,
-            $codebase->file_storage_provider->get($file_path)->functions[$function_id]->return_string_start,
+            $codebase->file_storage_provider->get($file_path)->functions[$function_id]->details?->return_string_start,
         );
     }
 

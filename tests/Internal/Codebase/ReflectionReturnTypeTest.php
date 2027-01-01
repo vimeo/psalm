@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\Reflection;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Tests\Fixtures\NativeReturnTypeFixture;
 use Psalm\Tests\TestCase;
@@ -67,7 +68,7 @@ final class ReflectionReturnTypeTest extends TestCase
         $storage = $codebase->classlike_storage_provider->get(Xoshiro256StarStar::class);
 
         self::assertNull($storage->methods['generate']->signature_return_type);
-        self::assertFalse($storage->methods['generate']->has_tentative_return_type);
+        self::assertFalse($storage->methods['generate']->hasFlag(FunctionLikeStorage::HAS_TENTATIVE_RETURN_TYPE));
     }
 
     public function testVersionedCallmapTakesPriorityOverRuntimeReflection(): void
@@ -95,7 +96,7 @@ final class ReflectionReturnTypeTest extends TestCase
         self::assertInstanceOf(FunctionStorage::class, $storage);
         self::assertSame('int', $storage->signature_return_type?->getId());
         self::assertSame('int', $storage->return_type?->getId());
-        self::assertTrue($storage->builtin);
+        self::assertTrue($storage->hasFlag(FunctionLikeStorage::BUILTIN));
         self::assertFalse($reflection->hasFunction('mysqli_get_client_version'));
     }
 

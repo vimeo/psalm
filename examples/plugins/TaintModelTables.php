@@ -49,7 +49,7 @@ final class TaintModelTables implements AfterFunctionLikeAnalysisInterface
 
         $table = $statement->expr->value;
         $model = $codebase->classlike_storage_provider->get($storage->defining_fqcln);
-        foreach ($model->pseudo_property_get_types as $property => $_) {
+        foreach ($model->magic?->pseudo_property_get_types ?? [] as $property => $_) {
             $field = substr($property, 1);
             $node = Codebase::getTaintPropertyNode($model->name . '::$' . $field);
             $codebase->addTaintDatabaseWrite($source, $node, $table, $field);

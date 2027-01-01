@@ -31,6 +31,8 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\StatementsSource;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FileStorage;
+use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
@@ -246,7 +248,7 @@ final class Functions
      */
     public function hasSeveralSignatures(string $function_id, FunctionStorage $storage): bool
     {
-        return $storage->builtin
+        return $storage->hasFlag(FunctionLikeStorage::BUILTIN)
             && !$this->hasStubbedFunction($function_id)
             && count(InternalCallMapHandler::getCallablesFromCallMap($function_id) ?? []) > 1;
     }
@@ -708,7 +710,7 @@ final class Functions
         // (calls resolve them, see FunctionCallAnalyzer); without a call, they count for their bounds
         $stub_storage = self::$stubbed_functions[$function_id] ?? null;
 
-        if ($stub_storage !== null && $stub_storage->purity_from_templates !== []) {
+        if ($stub_storage !== null && ($stub_storage->details?->purity_from_templates ?? []) !== []) {
             return $stub_storage->getWorstCaseCapabilities();
         }
 
@@ -727,7 +729,7 @@ final class Functions
         // exactly that, instead of what the guesses below make of it: all capabilities for a call without arguments,
         // or for a function returning void, write-refs for its by-reference parameters. ImpureFunctionsList, above,
         // still takes precedence. A stub writing through its by-reference parameters declares write-refs.
-        if ($stub_storage !== null && $stub_storage->has_mutations_annotation) {
+        if ($stub_storage !== null && $stub_storage->hasFlag(FunctionLikeStorage::HAS_MUTATIONS_ANNOTATION)) {
             return $stub_storage->capabilities;
         }
 
@@ -877,7 +879,7 @@ final class Functions
                 }
             }
 
-            if ($param->by_ref) {
+            if ($param->hasFlag(FunctionLikeParameter::BY_REF)) {
                 $must_use = false;
                 $writes_refs = true;
             }

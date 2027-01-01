@@ -12,6 +12,7 @@ use Psalm\Issue\MissingExtensionRequirement;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\IsClassEqual;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Atomic\TNamedObject;
 
 use function array_intersect;
@@ -126,7 +127,7 @@ final class ExtensionRequirementAnalyzer
 
             if ($class === null
                 || !$codebase->classlike_storage_provider->has($class)
-                || $codebase->classlike_storage_provider->get($class)->user_defined
+                || $codebase->classlike_storage_provider->get($class)->hasFlag(ClassLikeStorage::USER_DEFINED)
             ) {
                 return [];
             }

@@ -15,6 +15,7 @@ use Psalm\Issue\WeakHash;
 use Psalm\Issue\WeakRandom;
 use Psalm\Issue\XmlExternalEntity;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -321,7 +322,7 @@ final class InsecureCallAnalyzer
             if (!$atomic instanceof TNamedObject
                 || $atomic instanceof TEnumCase
                 || !$storage_provider->has($atomic->value)
-                || !$storage_provider->get($atomic->value)->is_enum
+                || !$storage_provider->get($atomic->value)->hasFlag(ClassLikeStorage::IS_ENUM)
             ) {
                 return false;
             }

@@ -63,7 +63,7 @@ final class TemplateDefaults
         ?Codebase $codebase,
         bool $from_docblock,
     ): array {
-        if ($storage->template_defaults === [] || count($type_params) >= count($storage->template_types ?? [])) {
+        if (($storage->details?->template_defaults ?? []) === [] || count($type_params) >= count($storage->template_types ?? [])) {
             return $type_params;
         }
 
@@ -85,14 +85,14 @@ final class TemplateDefaults
                 continue;
             }
 
-            if (!isset($storage->template_defaults[$template_name])
-                || isset($storage->purity_templates[$template_name])
+            if (!isset($storage->details?->template_defaults[$template_name])
+                || isset($storage->details?->purity_templates[$template_name])
             ) {
                 break;
             }
 
             $type_args[] = $given[$template_name][$defining_class] = self::resolve(
-                $storage->template_defaults[$template_name],
+                $storage->details?->template_defaults[$template_name],
                 new TemplateResult([], $given),
                 $codebase,
             )->setFromDocblock($from_docblock);
@@ -236,9 +236,9 @@ final class TemplateDefaults
             $defining_class = array_key_first($type_map);
 
             if (!isset($given[$template_name])) {
-                if (isset($storage->template_defaults[$template_name])) {
+                if (isset($storage->details?->template_defaults[$template_name])) {
                     $given[$template_name] = self::resolve(
-                        $storage->template_defaults[$template_name],
+                        $storage->details?->template_defaults[$template_name],
                         new TemplateResult([], $bound),
                         null,
                     );
@@ -269,7 +269,7 @@ final class TemplateDefaults
     ): void {
         $template_types = $storage->template_types ?? [];
 
-        foreach ($storage->template_defaults as $template_name => $default) {
+        foreach ($storage->details?->template_defaults ?? [] as $template_name => $default) {
             $defining_id = array_key_first($template_types[$template_name] ?? []);
 
             if ($defining_id === null || !self::isUninferred($template_result, $template_name, $defining_id)) {
@@ -328,7 +328,7 @@ final class TemplateDefaults
         foreach ($storage->template_types ?? [] as $template_name => $type_map) {
             $defining_id = array_key_first($type_map);
 
-            if (isset($storage->template_defaults[$template_name])
+            if (isset($storage->details?->template_defaults[$template_name])
                 || !self::isUninferred($template_result, $template_name, $defining_id)
             ) {
                 continue;

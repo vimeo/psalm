@@ -401,7 +401,7 @@ final class MemoizedStubScanner extends FileScanner
 
                 if ($provider->has($name_lc)) {
                     $descendant = $provider->get($name_lc);
-                    $descendant->populated = false;
+                    $descendant->setFlag(ClassLikeStorage::POPULATED, false);
                     $provider->makeNew($name_lc);
                     $next_level += $descendant->dependent_classlikes;
                 }
@@ -530,8 +530,8 @@ final class MemoizedStubScanner extends FileScanner
 
         if ($starts !== null
             || $files !== []
-            || $file_storage->has_visitor_issues
-            || $file_storage->classlike_aliases !== []
+            || $file_storage->hasFlag(FileStorage::HAS_VISITOR_ISSUES)
+            || ($file_storage->details?->classlike_aliases ?? []) !== []
             || $codebase->taint_count !== $earlier_taint_count
             || IssueBuffer::getIssuesData() !== $earlier_issues
         ) {
@@ -561,9 +561,9 @@ final class MemoizedStubScanner extends FileScanner
         }
 
         $constants = array_keys(array_filter(
-            $file_storage->constants,
+            $file_storage->details?->constants ?? [],
             static fn(string $name): bool
-                => $codebase->getStubbedConstantType($name) === $file_storage->constants[$name],
+                => $codebase->getStubbedConstantType($name) === $file_storage->details?->constants[$name],
             ARRAY_FILTER_USE_KEY,
         ));
         $functions = [];
@@ -637,9 +637,9 @@ final class MemoizedStubScanner extends FileScanner
             $storage = $storages[$name_lc];
             $kinds[] = [
                 match (true) {
-                    $storage->is_interface => 'interface',
-                    $storage->is_trait => 'trait',
-                    $storage->is_enum => 'enum',
+                    $storage->hasFlag(ClassLikeStorage::IS_INTERFACE) => 'interface',
+                    $storage->hasFlag(ClassLikeStorage::IS_TRAIT) => 'trait',
+                    $storage->hasFlag(ClassLikeStorage::IS_ENUM) => 'enum',
                     default => 'class',
                 },
                 $name,
@@ -783,12 +783,12 @@ final class MemoizedStubScanner extends FileScanner
             $codebase->functions->addGlobalFunction($function_id, $file_storage->functions[$function_id]);
         }
         foreach ($scan['constants'] as $name) {
-            $codebase->addGlobalConstantType($name, $file_storage->constants[$name]);
-            if (isset($file_storage->deprecated_constants[$name])) {
+            $codebase->addGlobalConstantType($name, $file_storage->details?->constants[$name]);
+            if (isset($file_storage->details?->deprecated_constants[$name])) {
                 $codebase->addDeprecatedGlobalConstant($name);
             }
-            if (isset($file_storage->unresolved_constants[$name])) {
-                $codebase->addUnresolvedGlobalConstant($name, $file_storage->unresolved_constants[$name]);
+            if (isset($file_storage->details?->unresolved_constants[$name])) {
+                $codebase->addUnresolvedGlobalConstant($name, $file_storage->details?->unresolved_constants[$name]);
             }
         }
     }

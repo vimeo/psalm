@@ -15,6 +15,7 @@ use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\MethodExistenceProviderEvent;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 
 use function array_column;
 use function array_keys;
@@ -1702,13 +1703,13 @@ final class UnusedCodeTest extends TestCase
         foreach (['Marker', 'SubMarker'] as $marker) {
             $storage = $classlike_storage_provider->get($marker);
 
-            self::assertTrue($storage->is_marker_interface);
-            self::assertTrue($storage->has_mutations_annotation);
+            self::assertTrue($storage->hasFlag(ClassLikeStorage::IS_MARKER_INTERFACE));
+            self::assertTrue($storage->hasFlag(ClassLikeStorage::HAS_MUTATIONS_ANNOTATION));
             self::assertSame(Capabilities::NONE, $storage->capabilities);
         }
 
         foreach (['ImmutableMarker', 'Service'] as $interface) {
-            self::assertFalse($classlike_storage_provider->get($interface)->is_marker_interface);
+            self::assertFalse($classlike_storage_provider->get($interface)->hasFlag(ClassLikeStorage::IS_MARKER_INTERFACE));
         }
     }
 

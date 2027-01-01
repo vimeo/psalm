@@ -229,7 +229,7 @@ final class Properties
      */
     public function getSelfStorage(ClassLikeStorage $declaring_class_storage, string $property_id): ClassLikeStorage
     {
-        if (!$declaring_class_storage->is_trait) {
+        if (!$declaring_class_storage->hasFlag(ClassLikeStorage::IS_TRAIT)) {
             return $declaring_class_storage;
         }
 
@@ -286,10 +286,10 @@ final class Properties
             }
 
             if ($property_set) {
-                $setter_param_type = $storage->hook_set?->param_type;
+                $setter_param_type = $storage->details?->hook_set?->param_type;
                 // a write from outside the hooks goes through the set hook, one inside them sets the backing value
                 if ($setter_param_type !== null
-                    && ($declaring_class_storage->is_interface
+                    && ($declaring_class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE)
                         || !self::isInHookOf($source, $declaring_class_storage->name, $property_name))
                 ) {
                     return $setter_param_type;
@@ -372,7 +372,7 @@ final class Properties
             $storage = $this->classlike_storage_provider->get($storage->parent_class);
         }
 
-        return $declaring_class_storage->is_trait
+        return $declaring_class_storage->hasFlag(ClassLikeStorage::IS_TRAIT)
             && isset(self::getDeclaredPseudoPropertyNames($declaring_class_storage, $property_set)[$key])
                 ? $pseudo_property_type
                 : null;
@@ -384,7 +384,7 @@ final class Properties
      */
     private static function getPseudoPropertyTypes(ClassLikeStorage $storage, bool $property_set): array
     {
-        return $property_set ? $storage->pseudo_property_set_types : $storage->pseudo_property_get_types;
+        return $property_set ? $storage->magic?->pseudo_property_set_types ?? [] : $storage->magic?->pseudo_property_get_types ?? [];
     }
 
     /**
@@ -394,8 +394,8 @@ final class Properties
     private static function getDeclaredPseudoPropertyNames(ClassLikeStorage $storage, bool $property_set): array
     {
         return $property_set
-            ? $storage->declared_pseudo_property_set_names
-            : $storage->declared_pseudo_property_get_names;
+            ? $storage->magic?->declared_pseudo_property_set_names ?? []
+            : $storage->magic?->declared_pseudo_property_get_names ?? [];
     }
 
     /**

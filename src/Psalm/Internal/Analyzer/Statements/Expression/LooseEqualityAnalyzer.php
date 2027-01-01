@@ -15,6 +15,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Issue\LooseEqualityComparison;
 use Psalm\IssueBuffer;
 use Psalm\Node\VirtualNode;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -287,7 +288,7 @@ final class LooseEqualityAnalyzer
                 }
             }
 
-            if ($storage->is_enum) {
+            if ($storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
                 $kind = self::ENUM;
             }
         }

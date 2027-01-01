@@ -132,7 +132,7 @@ if (!class_exists(Lazy::class, false)) {
         $kept = ClassLikeStorageProvider::getAll()['lib\lazy'];
 
         self::assertSame($processes['w1'][1]['lib\lazy'], $kept);
-        self::assertFalse($kept->has_visitor_issues);
+        self::assertFalse($kept->hasFlag(ClassLikeStorage::HAS_VISITOR_ISSUES));
         self::assertSame([], IssueBuffer::getIssuesData());
     }
 
@@ -163,7 +163,7 @@ if (!class_exists(Lazy::class, false)) {
         $kept = ClassLikeStorageProvider::getAll()['lib\lazy'];
 
         self::assertSame($processes['w2'][1]['lib\lazy'], $kept);
-        self::assertFalse($kept->has_visitor_issues);
+        self::assertFalse($kept->hasFlag(ClassLikeStorage::HAS_VISITOR_ISSUES));
         self::assertSame(
             $this->dir . 'b.php',
             $this->project_analyzer->getCodebase()->scanner->getClassLikeFilePath('lib\lazy'),
@@ -191,7 +191,7 @@ if (!class_exists(Lazy::class, false)) {
         $kept = ClassLikeStorageProvider::getAll()['lib\lazy'];
 
         self::assertSame($worker_storages['lib\lazy'], $kept);
-        self::assertFalse($kept->has_visitor_issues);
+        self::assertFalse($kept->hasFlag(ClassLikeStorage::HAS_VISITOR_ISSUES));
         self::assertSame($worker_file, $codebase->scanner->getClassLikeFilePath('lib\lazy'));
         self::assertSame([], IssueBuffer::getIssuesData());
     }
@@ -282,9 +282,9 @@ if (!class_exists(Lazy::class, false)) {
         $codebase = $this->project_analyzer->getCodebase();
 
         $native_storage = $native_storages['lib\lazy'];
-        $native_storage->stubbed = true;
-        $native_storage->user_defined = false;
-        $native_storage->since_php_version_id = 8_02_00;
+        $native_storage->setFlag(ClassLikeStorage::STUBBED, true);
+        $native_storage->setFlag(ClassLikeStorage::USER_DEFINED, false);
+        $native_storage->setDetail('since_php_version_id', 8_02_00);
         $codebase->classlike_storage_provider->addMore($native_storages, [], $analysis_php_version_id);
         $earlier = ClassLikeStorageProvider::getAll();
 

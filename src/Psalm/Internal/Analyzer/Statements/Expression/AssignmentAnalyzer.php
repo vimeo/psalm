@@ -114,6 +114,7 @@ use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
@@ -2839,9 +2840,9 @@ final class AssignmentAnalyzer
 
         // a hook doesn't give a reference to the property
         if ($property_storage === null
-            || $property_storage->readonly
-            || $property_storage->hook_get !== null
-            || $property_storage->hook_set !== null
+            || $property_storage->hasFlag(PropertyStorage::READONLY)
+            || $property_storage->details?->hook_get !== null
+            || $property_storage->details?->hook_set !== null
         ) {
             return null;
         }

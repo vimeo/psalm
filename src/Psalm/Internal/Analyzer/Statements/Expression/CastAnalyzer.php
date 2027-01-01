@@ -42,6 +42,8 @@ use Psalm\Issue\RiskyCast;
 use Psalm\Issue\UnrecognizedExpression;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
@@ -1288,7 +1290,7 @@ final class CastAnalyzer
             return false;
         }
 
-        return !$to_string_storage->specialize_call
+        return !$to_string_storage->hasFlag(FunctionLikeStorage::SPECIALIZE_CALL)
             || ($var_id !== null && isset($context->vars_in_scope[$var_id]));
     }
 
@@ -1503,7 +1505,7 @@ final class CastAnalyzer
                 return null;
             }
 
-            if (!$storage->user_defined) {
+            if (!$storage->hasFlag(ClassLikeStorage::USER_DEFINED)) {
                 // other classes built into PHP may give what they hold instead (an ArrayObject its array)
                 if (!self::isBuiltInThrowableClass($storage)) {
                     return null;
@@ -1517,7 +1519,7 @@ final class CastAnalyzer
                 $property_storage = $codebase->properties->getStorage($property_id);
 
                 // a virtual property has no value to list, unlike to give to get_object_vars()
-                if ($property_storage->is_static || $property_storage->is_virtual) {
+                if ($property_storage->is_static || $property_storage->hasFlag(PropertyStorage::IS_VIRTUAL)) {
                     continue;
                 }
 
@@ -1821,7 +1823,7 @@ final class CastAnalyzer
      */
     private static function getDeclaredEscapes(Codebase $codebase, ?MethodIdentifier $to_string_id): int
     {
-        return $to_string_id === null ? 0 : $codebase->methods->getStorage($to_string_id)->removed_taints;
+        return $to_string_id === null ? 0 : ($codebase->methods->getStorage($to_string_id)->taints?->removed_taints ?? 0);
     }
 
     /**

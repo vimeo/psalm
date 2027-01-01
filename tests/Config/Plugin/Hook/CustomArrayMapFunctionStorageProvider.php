@@ -65,7 +65,7 @@ final class CustomArrayMapFunctionStorageProvider implements DynamicFunctionStor
                 static function (TCallable $expected, int $offset): FunctionLikeParameter {
                     $t = new Union([$expected]);
                     $param = new FunctionLikeParameter('fn' . $offset, false, $t, $t);
-                    $param->is_optional = false;
+                    $param->setFlag(FunctionLikeParameter::IS_OPTIONAL, false);
                     return $param;
                 },
                 $all_expected_callables,

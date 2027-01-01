@@ -18,6 +18,8 @@ use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\IssueBuffer;
+use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\TestCase;
@@ -193,8 +195,8 @@ final class CachedStorageTest extends TestCase
 
         $base_storage = $codebase->classlike_storage_provider->get('app\base');
 
-        self::assertTrue($base_storage->methods['foo']->overridden_downstream);
-        self::assertTrue($base_storage->methods['foo']->overridden_somewhere);
+        self::assertTrue($base_storage->methods['foo']->hasFlag(FunctionLikeStorage::OVERRIDDEN_DOWNSTREAM));
+        self::assertTrue($base_storage->methods['foo']->hasFlag(FunctionLikeStorage::OVERRIDDEN_SOMEWHERE));
         self::assertArrayHasKey('app\child', $base_storage->dependent_classlikes);
         self::assertNotEmpty($codebase->file_storage_provider->get($base)->required_by_file_paths);
     }
@@ -728,7 +730,7 @@ final class CachedStorageTest extends TestCase
                 $codebase->register_stub_files = false;
 
                 $storage = $codebase->classlike_storage_provider->get('Money');
-                $headers[] = [$storage->class_implements, $storage->final];
+                $headers[] = [$storage->class_implements, $storage->hasFlag(ClassLikeStorage::FINAL)];
             }
         } finally {
             self::removeDirectory($cache_directory);

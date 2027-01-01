@@ -91,7 +91,7 @@ final class StringStartsScanTest extends TestCase
 
         $providers = $this->analyze($config, false);
 
-        self::assertSame([], $providers->classlike_storage_provider->get('lock')->string_starts);
+        self::assertSame([], $providers->classlike_storage_provider->get('lock')->details?->string_starts ?? []);
         self::assertNull($this->getFunctionStart($config, $providers));
     }
 
@@ -325,7 +325,7 @@ final class StringStartsScanTest extends TestCase
     private function getKeys(Providers $providers): array
     {
         $keys = [];
-        foreach ($providers->classlike_storage_provider->get('lock')->string_starts as $key => $_) {
+        foreach ($providers->classlike_storage_provider->get('lock')->details?->string_starts ?? [] as $key => $_) {
             $keys[] = $key;
         }
 
@@ -335,7 +335,7 @@ final class StringStartsScanTest extends TestCase
     private function getFunctionStart(Config $config, Providers $providers): ?string
     {
         return $providers->file_storage_provider->get($this->getFilePath($config))->functions['lockkey']
-            ->return_string_start;
+            ->details?->return_string_start;
     }
 
     /**

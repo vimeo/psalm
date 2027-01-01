@@ -1277,7 +1277,7 @@ final class Codebase
         $files_inherited_otherwise = [...$deleted_files, ...$created_again_files];
         foreach ($removed_class_aliases as $file_path => $file_class_aliases) {
             $new_file_class_aliases = $this->file_storage_provider->has($file_path)
-                ? $this->file_storage_provider->get($file_path)->classlike_aliases
+                ? $this->file_storage_provider->get($file_path)->details?->classlike_aliases ?? []
                 : [];
 
             if ($new_file_class_aliases !== $file_class_aliases) {
@@ -1370,7 +1370,7 @@ final class Codebase
             $file_storages[] = $file_storage;
 
             if (isset($scanned_files[$file_path])) {
-                $changed_constants += $file_storage->constants;
+                $changed_constants += $file_storage->details?->constants ?? [];
             }
 
             foreach ($file_storage->functions as $function_id => $storage) {
@@ -1391,10 +1391,10 @@ final class Codebase
         foreach ($file_storages as $file_storage) {
             $this->removed_autoloaded_constants = array_diff_key(
                 $this->removed_autoloaded_constants,
-                $file_storage->constants,
+                $file_storage->details?->constants ?? [],
             );
 
-            foreach (array_intersect_key($file_storage->constants, $changed_constants) as $const_id => $type) {
+            foreach (array_intersect_key($file_storage->details?->constants ?? [], $changed_constants) as $const_id => $type) {
                 // the autoloader has the value of a constant whose type the scan can't tell
                 if ($type->isMixed() && defined($const_id)) {
                     continue;
@@ -1402,12 +1402,12 @@ final class Codebase
 
                 $this->addGlobalConstantType($const_id, $type);
 
-                if (isset($file_storage->deprecated_constants[$const_id])) {
+                if (isset($file_storage->details?->deprecated_constants[$const_id])) {
                     $this->addDeprecatedGlobalConstant($const_id);
                 }
 
-                if (isset($file_storage->unresolved_constants[$const_id])) {
-                    $this->addUnresolvedGlobalConstant($const_id, $file_storage->unresolved_constants[$const_id]);
+                if (isset($file_storage->details?->unresolved_constants[$const_id])) {
+                    $this->addUnresolvedGlobalConstant($const_id, $file_storage->details?->unresolved_constants[$const_id]);
                 }
             }
         }
@@ -1680,11 +1680,11 @@ final class Codebase
             return false;
         }
 
-        if ($storage->is_trait) {
+        if ($storage->hasFlag(ClassLikeStorage::IS_TRAIT)) {
             $this->classlikes->addFullyQualifiedTraitName($storage->name, $file_path);
-        } elseif ($storage->is_interface) {
+        } elseif ($storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
             $this->classlikes->addFullyQualifiedInterfaceName($storage->name, $file_path);
-        } elseif ($storage->is_enum) {
+        } elseif ($storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
             $this->classlikes->addFullyQualifiedEnumName($storage->name, $file_path);
         } else {
             $this->classlikes->addFullyQualifiedClassName($storage->name, $file_path);
@@ -2352,20 +2352,20 @@ final class Codebase
 
         $this->forgetClassLikesOfFile($file_storage);
 
-        foreach ($file_storage->classlike_aliases as $alias_name => $fq_classlike_name) {
+        foreach ($file_storage->details?->classlike_aliases ?? [] as $alias_name => $fq_classlike_name) {
             $this->classlikes->removeClassAlias($fq_classlike_name, $alias_name);
         }
 
         // a name that another file declares as well stays an alias, of the class-like that file names
-        if ($file_storage->classlike_aliases) {
-            $removed_names_lc = array_change_key_case($file_storage->classlike_aliases);
+        if ($file_storage->details?->classlike_aliases ?? []) {
+            $removed_names_lc = array_change_key_case($file_storage->details?->classlike_aliases ?? []);
 
             foreach (FileStorageProvider::getAll() as $other_file_storage) {
                 if ($other_file_storage === $file_storage) {
                     continue;
                 }
 
-                foreach ($other_file_storage->classlike_aliases as $alias_name => $fq_classlike_name) {
+                foreach ($other_file_storage->details?->classlike_aliases ?? [] as $alias_name => $fq_classlike_name) {
                     if (isset($removed_names_lc[strtolower($alias_name)])) {
                         $this->classlikes->addClassAlias($fq_classlike_name, $alias_name);
                     }
@@ -2373,13 +2373,13 @@ final class Codebase
             }
         }
 
-        $this->removed_class_aliases[$file_path] = $file_storage->classlike_aliases;
+        $this->removed_class_aliases[$file_path] = $file_storage->details?->classlike_aliases ?? [];
 
         $is_autoloaded = isset($this->autoloaded_files[$file_path]);
 
         if ($is_autoloaded) {
             $this->invalidated_autoloaded_constants ??= [];
-            $this->invalidated_autoloaded_constants += $file_storage->constants;
+            $this->invalidated_autoloaded_constants += $file_storage->details?->constants ?? [];
             $this->functions->removeGlobalFunctionsOfFile($file_storage);
             $this->config->forgetPredefinedFunctions(array_keys($file_storage->functions));
         }
@@ -2465,7 +2465,7 @@ final class Codebase
     ): ClassConstantStorage|EnumCaseStorage|null {
         $class_storage = $this->classlikes->getStorageFor($fq_class_name);
 
-        return $class_storage->enum_cases[$const_name] ?? $class_storage->constants[$const_name] ?? null;
+        return $class_storage->details?->enum_cases[$const_name] ?? $class_storage->constants[$const_name] ?? null;
     }
 
     /**
@@ -2518,8 +2518,8 @@ final class Codebase
             $class_storage = $this->classlikes->getStorageFor(ltrim($fq_class_name, '\\'));
 
             //Get Docblock properties
-            $pseudo_property_type = $class_storage->pseudo_property_set_types['$' . $property_name]
-                ?? $class_storage->pseudo_property_get_types['$' . $property_name]
+            $pseudo_property_type = $class_storage->magic?->pseudo_property_set_types['$' . $property_name]
+                ?? $class_storage->magic?->pseudo_property_get_types['$' . $property_name]
                 ?? null;
 
             return $pseudo_property_type === null
@@ -2567,7 +2567,7 @@ final class Codebase
 
         if ($class_storage !== null) {
             return new PHPMarkdownContent(
-                ($class_storage->abstract && !$class_storage->is_interface ? 'abstract ' : '')
+                ($class_storage->hasFlag(ClassLikeStorage::ABSTRACT) && !$class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE) ? 'abstract ' : '')
                     . $class_storage->getKind() . ' ' . $class_storage->name,
                 $class_storage->name,
                 $class_storage->description,
@@ -2578,7 +2578,7 @@ final class Codebase
         $const_name_parts = explode('\\', $reference->symbol);
         $const_name = array_pop($const_name_parts);
         $type = NamespaceAnalyzer::getConstantsForNamespace(implode('\\', $const_name_parts))[$const_name]
-            ?? $this->file_storage_provider->get($reference->file_path)->constants[$reference->symbol]
+            ?? $this->file_storage_provider->get($reference->file_path)->details?->constants[$reference->symbol]
             ?? ConstFetchAnalyzer::getGlobalConstType($this, $reference->symbol);
 
         if ($type !== null) {
@@ -2960,10 +2960,10 @@ final class Codebase
                         }
                     }
                     if ($gap === '->') {
-                        $method_storages += $class_storage->pseudo_methods;
+                        $method_storages += $class_storage->magic?->pseudo_methods ?? [];
                     }
                     if ($gap === '::') {
-                        $method_storages += $class_storage->pseudo_static_methods;
+                        $method_storages += $class_storage->magic?->pseudo_static_methods ?? [];
                     }
 
                     $had = [];
@@ -2977,7 +2977,7 @@ final class Codebase
                             }
                             $had[$method_storage->cased_name] = true;
                         }
-                        if ($method_storage->is_static || $gap === '->') {
+                        if ($method_storage->hasFlag(FunctionLikeStorage::IS_STATIC) || $gap === '->') {
                             $completion_item = new CompletionItem(
                                 $method_storage->cased_name,
                                 CompletionItemKind::METHOD,
@@ -3007,8 +3007,8 @@ final class Codebase
 
                     if ($gap === '->') {
                         $pseudo_property_types = [
-                            ...$class_storage->pseudo_property_get_types,
-                            ...$class_storage->pseudo_property_set_types,
+                            ...($class_storage->magic?->pseudo_property_get_types ?? []),
+                            ...($class_storage->magic?->pseudo_property_set_types ?? []),
                         ];
 
                         foreach ($pseudo_property_types as $property_id => $property_type) {
@@ -3052,7 +3052,7 @@ final class Codebase
                     }
 
                     if ($gap === '::') {
-                        foreach ($class_storage->enum_cases as $case_name => $_) {
+                        foreach ($class_storage->details?->enum_cases ?? [] as $case_name => $_) {
                             $completion_items[] = new CompletionItem(
                                 $case_name,
                                 CompletionItemKind::ENUM,
@@ -3784,7 +3784,7 @@ final class Codebase
         [$cased_function_id, $storage] = $body;
 
         $last_param = $storage->params === [] ? null : $storage->params[count($storage->params) - 1];
-        if ($offset < 0 || (!isset($storage->params[$offset]) && $last_param?->is_variadic !== true)) {
+        if ($offset < 0 || (!isset($storage->params[$offset]) && $last_param?->hasFlag(FunctionLikeParameter::IS_VARIADIC) !== true)) {
             return null;
         }
 
@@ -3813,7 +3813,7 @@ final class Codebase
         }
 
         $storage = $body[1];
-        if (!$storage instanceof MethodStorage || !$storage->specialize_call || $storage->location === null) {
+        if (!$storage instanceof MethodStorage || !$storage->hasFlag(FunctionLikeStorage::SPECIALIZE_CALL) || $storage->location === null) {
             return null;
         }
 

@@ -1302,7 +1302,7 @@ final class HardcodedSecretSearch
             // the literals a function returns have no path to it, which would say what its return is escaped for
             $function_id = DataFlowNode::getMethodOfBody($id);
             $declaring_id = $this->code->getDeclaringId($function_id);
-            if (self::isEscaped($this->code->getFunction($declaring_id)->removed_taints ?? 0)) {
+            if (self::isEscaped($this->code->getFunction($declaring_id)->taints?->removed_taints ?? 0)) {
                 return [];
             }
 
@@ -1932,7 +1932,7 @@ final class HardcodedSecretSearch
             }
 
             $last = count($params) - 1;
-            $is_variadic = $offset > $last && ($params[$last] ?? null)?->is_variadic === true;
+            $is_variadic = $offset > $last && ($params[$last] ?? null)?->hasFlag(FunctionLikeParameter::IS_VARIADIC) === true;
             $flow = $flows[$is_variadic ? $last : $offset] ?? null;
             $argument = $value->with($arg->value);
 
@@ -2025,7 +2025,7 @@ final class HardcodedSecretSearch
     {
         $storage = $this->codebase->functions->getAllStubbedFunctions()[$function_id] ?? null;
         if ($storage !== null) {
-            return [$storage->return_source_params, $storage->params];
+            return [$storage->taints?->return_source_params ?? [], $storage->params];
         }
 
         $params = InternalCallMapHandler::getCallablesFromCallMap($function_id)[0]->params ?? [];

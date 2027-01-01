@@ -234,10 +234,10 @@ abstract class CallAnalyzer
             $appearing_in_self = $codebase->methods->getAppearingMethodId(
                 new MethodIdentifier($context->self, $method_name_lc),
             );
-            $is_final = $method_storage->final
+            $is_final = $method_storage->hasFlag(FunctionLikeStorage::FINAL)
                 || ($appearing_in_self !== null
                     && strtolower($appearing_in_self->fq_class_name) === strtolower($context->self)
-                    && $codebase->classlike_storage_provider->get($context->self)->final);
+                    && $codebase->classlike_storage_provider->get($context->self)->hasFlag(ClassLikeStorage::FINAL));
 
             $visibility = $method_storage->visibility;
 
@@ -249,19 +249,19 @@ abstract class CallAnalyzer
                         $appearing_method_id->fq_class_name,
                     );
 
-                    if (isset($appearing_class_storage->trait_final_map[$method_name_lc])) {
+                    if (isset($appearing_class_storage->details?->trait_final_map[$method_name_lc])) {
                         $is_final = true;
                     }
 
                     // a trait method can be made private by the alias that is called
-                    $visibility = $appearing_class_storage->trait_visibility_map[$method_name_lc] ?? $visibility;
+                    $visibility = $appearing_class_storage->details?->trait_visibility_map[$method_name_lc] ?? $visibility;
                 }
             }
 
             // a call from trait code is followed into private and final methods only: following every public chain
             // of a trait (Eloquent's attribute methods) multiplies the analysis time
             if ($class_analyzer instanceof ClassLikeAnalyzer
-                && !$method_storage->is_static
+                && !$method_storage->hasFlag(FunctionLikeStorage::IS_STATIC)
                 && (($context->collect_nonprivate_initializations && !$in_trait_of_self)
                     || $visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
                     || $is_final)
@@ -937,10 +937,10 @@ abstract class CallAnalyzer
                 ?? $declaring_method_id)->fq_class_name;
 
             // the class using a trait holds the docblock its method inherits
-            $documenting_class_storage = $declaring_class_storage->is_trait ? $class_storage : $declaring_class_storage;
+            $documenting_class_storage = $declaring_class_storage->hasFlag(ClassLikeStorage::IS_TRAIT) ? $class_storage : $declaring_class_storage;
 
-            if ($declaring_class_storage->user_defined
-                && !$method_storage->has_docblock_param_types
+            if ($declaring_class_storage->hasFlag(ClassLikeStorage::USER_DEFINED)
+                && !$method_storage->hasFlag(FunctionLikeStorage::HAS_DOCBLOCK_PARAM_TYPES)
                 && isset($documenting_class_storage->documenting_method_ids[$method_name])
             ) {
                 $documenting_method_id = $documenting_class_storage->documenting_method_ids[$method_name];
@@ -958,7 +958,7 @@ abstract class CallAnalyzer
 
                     $method_storage = clone $method_storage;
                     $method_storage->template_types = $documenting_method_storage->template_types;
-                    $method_storage->template_defaults = $documenting_method_storage->template_defaults;
+                    $method_storage->setDetail('template_defaults', $documenting_method_storage->details?->template_defaults ?? []);
                 }
             }
 
@@ -989,7 +989,7 @@ abstract class CallAnalyzer
             return false;
         }
 
-        if (!$class_storage->user_defined) {
+        if (!$class_storage->hasFlag(ClassLikeStorage::USER_DEFINED)) {
             MethodCallProhibitionAnalyzer::checkDeprecatedArguments(
                 $statements_analyzer,
                 $class_storage->declaring_method_ids[$method_name] ?? $method_id,
@@ -1065,9 +1065,9 @@ abstract class CallAnalyzer
 
         $hash = $code_location->getHash();
 
-        $throw_templates = $storage->throw_templates;
+        $throw_templates = $storage->thrown?->throw_templates ?? [];
 
-        foreach ($storage->inherited_throw_templates as $bound_class => $templates) {
+        foreach ($storage->thrown?->inherited_throw_templates ?? [] as $bound_class => $templates) {
             $throw_templates[$bound_class] = [...($throw_templates[$bound_class] ?? []), ...$templates];
         }
 
@@ -1205,8 +1205,8 @@ abstract class CallAnalyzer
 
             if ($argument_counts[$i] > 1
                 || $param->type === null
-                || $param->by_ref
-                || $param->is_variadic
+                || $param->hasFlag(FunctionLikeParameter::BY_REF)
+                || $param->hasFlag(FunctionLikeParameter::IS_VARIADIC)
                 || $param->type->hasTemplate()
                 || $arg_type === null
                 || $arg_type->hasMixed()
@@ -1223,8 +1223,8 @@ abstract class CallAnalyzer
                 $other_param = ArgumentsAnalyzer::getParamOfArg($other_params, $arg, $argument_offset);
 
                 if ($other_param === null
-                    || $other_param->by_ref
-                    || $other_param->is_variadic
+                    || $other_param->hasFlag(FunctionLikeParameter::BY_REF)
+                    || $other_param->hasFlag(FunctionLikeParameter::IS_VARIADIC)
                     || $other_param->type?->hasTemplate()
                 ) {
                     continue;
@@ -1265,16 +1265,16 @@ abstract class CallAnalyzer
         // the method accepts the arguments each declaration does: a parameter another declaration makes optional, or
         // doesn't have, may be left out
         foreach ($method_params as $i => $param) {
-            if ($param->is_optional) {
+            if ($param->hasFlag(FunctionLikeParameter::IS_OPTIONAL)) {
                 continue;
             }
 
             foreach ($declared_params as [, $other_params]) {
                 $other_param = $other_params[$i] ?? null;
 
-                if ($other_param === null || $other_param->is_optional || $other_param->is_variadic) {
+                if ($other_param === null || $other_param->hasFlag(FunctionLikeParameter::IS_OPTIONAL) || $other_param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                     $param = clone $param;
-                    $param->is_optional = true;
+                    $param->setFlag(FunctionLikeParameter::IS_OPTIONAL, true);
                     $method_params[$i] = $param;
 
                     break;
@@ -1382,7 +1382,7 @@ abstract class CallAnalyzer
                     null,
                     true,
                     false,
-                    $calling_class_storage->final ?? false,
+                    $calling_class_storage?->hasFlag(ClassLikeStorage::FINAL) === true,
                 );
             }
         }
@@ -1847,7 +1847,7 @@ abstract class CallAnalyzer
             $function_id,
         );
 
-        $since_php_version_id = $function_storage->since_php_version_id;
+        $since_php_version_id = $function_storage->details?->since_php_version_id;
 
         // A native function (from a stub or the runtime's reflection) with no `@since` is dated by
         // the versioned callmaps. A polyfill declared in PHP code makes it available.
@@ -1986,7 +1986,7 @@ abstract class CallAnalyzer
 
         // a method of the project (with a location, not stubbed) declares its own signature, even named like a builtin
         return $storage->defining_fqcln !== null
-            && ($storage->location === null || $storage->stubbed)
+            && ($storage->location === null || $storage->hasFlag(FunctionLikeStorage::STUBBED))
             && InternalCallMapHandler::inCallMap($storage->defining_fqcln . '::' . $name);
     }
 
@@ -2006,7 +2006,7 @@ abstract class CallAnalyzer
 
         $param = $storage->params[$assertion->var_id];
 
-        if ($param->type === null || $param->is_variadic) {
+        if ($param->type === null || $param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
             return false;
         }
 
@@ -2809,7 +2809,7 @@ abstract class CallAnalyzer
 
         return $declaring_class !== null
             ? $codebase->properties->getStorage($declaring_class . '::$' . $member)->type
-            : $class_storage->pseudo_property_get_types['$' . $member] ?? null;
+            : $class_storage->magic?->pseudo_property_get_types['$' . $member] ?? null;
     }
 
     /**
