@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAn
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -71,6 +72,7 @@ use function array_keys;
 use function array_map;
 use function count;
 use function in_array;
+use function spl_object_id;
 use function strtolower;
 
 /**
@@ -900,6 +902,14 @@ final class AtomicPropertyFetchAnalyzer
                     $in_assignment,
                 );
 
+                self::propagateGlobalStateFromMagicGetter(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $lhs_type_part,
+                    $prop_name,
+                );
+
                 $has_valid_fetch_type = true;
 
                 return false;
@@ -994,14 +1004,20 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         $var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
+        $found_property = $var_id !== null && $context->hasFoundProperty($var_id);
+        $is_isset_root = $context->inside_isset && $context->isset_root_id === spl_object_id($stmt);
 
         MethodCallAnalyzer::analyze(
             $statements_analyzer,
             $fake_method_call,
             // a property that isset() or property_exists() found is read directly: the call changes nothing
-            $var_id !== null && $context->hasFoundProperty($var_id) ? clone $context : $context,
+            $found_property ? clone $context : $context,
             false,
         );
+
+        if (!$found_property && !$is_isset_root && !$context->inside_unset) {
+            GlobalStateAnalyzer::forwardCall($fake_method_call, $stmt);
+        }
 
         if ($receiver_type !== null) {
             $statements_analyzer->node_data->setType($stmt->var, $receiver_type);
@@ -1012,6 +1028,35 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         return $statements_analyzer->node_data->getType($fake_method_call);
+    }
+
+    /**
+     * A documented magic property is read through `__get()` at runtime: its value comes from global state when the
+     * getter may read it.
+     */
+    private static function propagateGlobalStateFromMagicGetter(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        Context $context,
+        TNamedObject $lhs_type_part,
+        string $prop_name,
+    ): void {
+        $call_context = clone $context;
+        $call_context->inside_type_only_call = true;
+
+        $edits_before = IssueBuffer::startDiscardedRecording();
+
+        try {
+            self::analyzeMagicGetterCall(
+                $statements_analyzer,
+                $stmt,
+                $call_context,
+                $lhs_type_part,
+                $prop_name,
+            );
+        } finally {
+            IssueBuffer::stopDiscardedRecording($edits_before);
+        }
     }
 
     /**
