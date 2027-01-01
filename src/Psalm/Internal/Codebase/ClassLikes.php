@@ -1333,14 +1333,29 @@ final class ClassLikes
                 continue;
             }
 
+            $appearing_constructor_id = $classlike_storage->appearing_method_ids['__construct'] ?? $constructor_id;
+
             // what an inherited constructor uses of the class is recorded as used by the constructor of the class, but
             // `new static()`, `new $class()` and the code outside of the project only call the inherited one
-            if (strtolower($constructor_id->fq_class_name) !== $fq_class_name_lc) {
+            if (strtolower($appearing_constructor_id->fq_class_name) !== $fq_class_name_lc) {
+                $own_constructor_node = CodeUseGraph::functionLikeNode($fq_class_name_lc . '::__construct');
+
                 $code_use_graph->addEdge(
-                    $class_node,
-                    CodeUseGraph::functionLikeNode($fq_class_name_lc . '::__construct'),
-                    CodeUseGraph::EDGE_IMPLICIT_CALL,
+                    CodeUseGraph::functionLikeNode(strtolower((string) $appearing_constructor_id)),
+                    $own_constructor_node,
+                    CodeUseGraph::EDGE_OVERRIDE,
                 );
+
+                $constructor_storage = $this->getStorageFor($constructor_id->fq_class_name)
+                    ?->methods['__construct'] ?? null;
+
+                if ($constructor_storage !== null && $this->isPublicApiMember(
+                    $classlike_storage,
+                    $constructor_storage->visibility,
+                    $constructor_storage->internal,
+                )) {
+                    $code_use_graph->markAsPublicApi($own_constructor_node);
+                }
             }
 
             // `new $class()` with the name of a class-like, or `new static()` in it, may run that of a child

@@ -207,6 +207,35 @@ final class CodeUseGraphTest extends TestCase
         self::assertSame(['child::sign' => ['base::greet' => true]], $graph->getFunctionLikeReferencesToMembers());
     }
 
+    public function testReplayedUseFromAClosureIsAnEscapeWhateverTheOrder(): void
+    {
+        $run = CodeUseGraph::functionLikeNode('base::run');
+        $show = CodeUseGraph::functionLikeNode('base::show');
+        $context = new Context('Base');
+        $context->calling_method_id = 'base::run';
+
+        foreach ([[false], [true], [true, false], [false, true]] as $escapes) {
+            $graph = new CodeUseGraph();
+
+            foreach ($escapes as $is_replayed_escape) {
+                if ($is_replayed_escape) {
+                    $graph->enterReplayedCode();
+                    $graph->enterEscapingCode();
+                    $graph->addReference($show, $context);
+                    $graph->leaveEscapingCode();
+                    $graph->leaveReplayedCode();
+                } else {
+                    $graph->addReference($show, $context);
+                }
+            }
+
+            self::assertSame(
+                $escapes === [false] ? [$show => true] : [],
+                $graph->getOnlyReachableThrough([$run => true], self::notExternal(), []),
+            );
+        }
+    }
+
     public function testPotentialCallFromDeadMethodReachesNothing(): void
     {
         $graph = new CodeUseGraph();

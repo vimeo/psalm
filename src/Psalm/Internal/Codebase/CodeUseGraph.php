@@ -101,6 +101,11 @@ final class CodeUseGraph
     public const EDGE_REPLAY = 'replay';
 
     /**
+     * A replayed use (see EDGE_REPLAY) from a closure or a first-class callable (see EDGE_ESCAPE)
+     */
+    public const EDGE_REPLAY_ESCAPE = 'replay-escape';
+
+    /**
      * Edge types derived from the class storages rather than from the analysed
      * code: recomputed on every run instead of being cached.
      */
@@ -579,9 +584,16 @@ final class CodeUseGraph
             if ($existing_type === $type
                 || $type === self::EDGE_WRITE
                 || ($type === self::EDGE_REPLAY && $existing_type !== self::EDGE_WRITE)
-                || ($type === self::EDGE_USE && $existing_type === self::EDGE_ESCAPE)
+                || (($type === self::EDGE_USE || $type === self::EDGE_REPLAY_ESCAPE)
+                    && $existing_type === self::EDGE_ESCAPE)
             ) {
                 return;
+            }
+
+            if (($type === self::EDGE_REPLAY_ESCAPE && $existing_type === self::EDGE_USE)
+                || ($type === self::EDGE_USE && $existing_type === self::EDGE_REPLAY_ESCAPE)
+            ) {
+                $type = self::EDGE_ESCAPE;
             }
         }
 
@@ -684,6 +696,7 @@ final class CodeUseGraph
 
         if ($type === self::EDGE_USE) {
             $type = match (true) {
+                $this->replay_depth > 0 && $this->escaping_code_depth > 0 => self::EDGE_REPLAY_ESCAPE,
                 $this->replay_depth > 0 => self::EDGE_REPLAY,
                 $this->escaping_code_depth > 0 => self::EDGE_ESCAPE,
                 default => $type,
@@ -989,7 +1002,10 @@ final class CodeUseGraph
                     continue;
                 }
 
-                if ($type === self::EDGE_OVERRIDE || $type === self::EDGE_REPLAY) {
+                if ($type === self::EDGE_OVERRIDE
+                    || $type === self::EDGE_REPLAY
+                    || $type === self::EDGE_REPLAY_ESCAPE
+                ) {
                     $owner_class = self::getOwnerClass($target_node);
 
                     // An override edge is normally only followed once the
@@ -1129,10 +1145,10 @@ final class CodeUseGraph
             }
         }
 
-        // a closure may be called anywhere, and a replayed use may be in one
+        // a closure may be called anywhere
         foreach ($this->forward_edges as $targets) {
             foreach ($targets as $target_node => $type) {
-                if ($type === self::EDGE_ESCAPE || $type === self::EDGE_REPLAY) {
+                if ($type === self::EDGE_ESCAPE || $type === self::EDGE_REPLAY_ESCAPE) {
                     $outside[$target_node] = true;
                 }
             }
@@ -1201,7 +1217,9 @@ final class CodeUseGraph
             if ($type === null
                 || $edge_type === $type
                 || ($type === self::EDGE_USE
-                    && ($edge_type === self::EDGE_ESCAPE || $edge_type === self::EDGE_REPLAY))
+                    && ($edge_type === self::EDGE_ESCAPE
+                        || $edge_type === self::EDGE_REPLAY
+                        || $edge_type === self::EDGE_REPLAY_ESCAPE))
             ) {
                 $references[$source_node] = true;
             }
@@ -1310,6 +1328,7 @@ final class CodeUseGraph
                 if (($type === self::EDGE_USE
                         || $type === self::EDGE_ESCAPE
                         || $type === self::EDGE_REPLAY
+                        || $type === self::EDGE_REPLAY_ESCAPE
                         || $type === self::EDGE_WRITE)
                     && self::getKind($source_node) === self::KIND_FUNCTION_LIKE
                 ) {
