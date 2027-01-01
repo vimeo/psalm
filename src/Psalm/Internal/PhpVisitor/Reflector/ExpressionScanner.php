@@ -1096,6 +1096,7 @@ final class ExpressionScanner
         if (!$defined_in_file) {
             $unresolved = null;
         } elseif ($earlier_const_type !== null && ($unresolved !== null || $earlier_unresolved !== null)) {
+            // a condition of type bool makes the ternary the union of the definitions
             $unresolved = new UnresolvedTernary(
                 new InferredType(Type::getBool()),
                 $earlier_unresolved ?? new InferredType($earlier_const_type),

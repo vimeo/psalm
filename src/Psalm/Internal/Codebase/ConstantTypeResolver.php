@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
+use Closure;
 use PhpParser\Node\Expr\BinaryOp;
 use PhpParser\Node\Expr\ConstFetch;
 use PhpParser\Node\Name;
@@ -66,6 +67,35 @@ use function strtolower;
 final class ConstantTypeResolver
 {
     /**
+     * The constants whose initializer, unknown when they were declared, is being resolved
+     *
+     * @var array<string, true>
+     */
+    private static array $constants_being_resolved = [];
+
+    /**
+     * Resolves the initializer of a constant, null when it is being resolved already: a fetch in it refers back to the
+     * constant (`define('Foo\X', X)`, `const X = X;`), which PHP doesn't know yet, so the next name is read
+     *
+     * @param Closure(): ?Union $resolve
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public static function resolveInitializer(string $const_name, Closure $resolve): ?Union
+    {
+        if (isset(self::$constants_being_resolved[$const_name])) {
+            return null;
+        }
+
+        self::$constants_being_resolved[$const_name] = true;
+
+        try {
+            return $resolve();
+        } finally {
+            unset(self::$constants_being_resolved[$const_name]);
+        }
+    }
+
+    /**
      * The fully qualified names a constant may have, in the order PHP tries them: an unqualified name in a namespace
      * is the constant of that namespace, else the global one
      *
@@ -118,24 +148,28 @@ final class ConstantTypeResolver
     ): Union {
         // PHP resolves `A\SOME` of any file before the global `SOME`
         foreach (self::getConstantNames($c) as $name) {
-            // files may define the constant with different values
-            $types = [];
+            $type = self::resolveInitializer($name, static function () use ($classlikes, $name, $visited_constant_ids) {
+                // files may define the constant with different values
+                $types = [];
 
-            foreach (FileStorageProvider::getAll() as $file_storage) {
-                if (isset($file_storage->unresolved_constants[$name])) {
-                    $types = [...$types, ...array_values(self::resolveUnion(
-                        $classlikes,
-                        $file_storage->unresolved_constants[$name],
-                        null,
-                        $visited_constant_ids,
-                    )->getAtomicTypes())];
-                } elseif (isset($file_storage->constants[$name])) {
-                    $types = [...$types, ...array_values($file_storage->constants[$name]->getAtomicTypes())];
+                foreach (FileStorageProvider::getAll() as $file_storage) {
+                    if (isset($file_storage->unresolved_constants[$name])) {
+                        $types = [...$types, ...array_values(self::resolveUnion(
+                            $classlikes,
+                            $file_storage->unresolved_constants[$name],
+                            null,
+                            $visited_constant_ids,
+                        )->getAtomicTypes())];
+                    } elseif (isset($file_storage->constants[$name])) {
+                        $types = [...$types, ...array_values($file_storage->constants[$name]->getAtomicTypes())];
+                    }
                 }
-            }
 
-            if ($types !== []) {
-                return TypeCombiner::combine($types);
+                return $types !== [] ? TypeCombiner::combine($types) : null;
+            });
+
+            if ($type !== null) {
+                return $type;
             }
         }
 

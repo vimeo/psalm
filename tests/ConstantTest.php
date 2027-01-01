@@ -258,6 +258,94 @@ final class ConstantTest extends TestCase
         $this->analyzeFile($dir . 'file4.php', new Context());
     }
 
+    public function testNamespacedConstantDefinedWithTheGlobalOneOfAFileScannedAfterIsItsValue(): void
+    {
+        $this->project_analyzer->getCodebase()->all_constants_global = true;
+
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR;
+
+        $this->addFile(
+            $dir . 'file1.php',
+            '<?php
+                namespace Foo;
+                define("Foo\DEBUG", DEBUG);
+            ',
+        );
+
+        $this->addFile(
+            $dir . 'file2.php',
+            '<?php const DEBUG = 5;',
+        );
+
+        $this->addFile(
+            $dir . 'file3.php',
+            '<?php
+                namespace Foo;
+
+                final class K {
+                    public const V = DEBUG;
+
+                    /** @param K::V $a */
+                    public function m(int $a): void {
+                        echo $a;
+                    }
+                }
+
+                function f(): void {
+                    (new K())->m(5);
+                    /** @psalm-check-type-exact $v = 5 */
+                    $v = K::V;
+                }
+            ',
+        );
+
+        $this->analyzeFile($dir . 'file3.php', new Context());
+    }
+
+    public function testNamespacedConstantDeclaredWithTheGlobalOneOfAFileScannedAfterIsItsValue(): void
+    {
+        $this->project_analyzer->getCodebase()->all_constants_global = true;
+
+        $dir = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR;
+
+        $this->addFile(
+            $dir . 'file1.php',
+            '<?php
+                namespace Foo;
+                const DEBUG = DEBUG;
+            ',
+        );
+
+        $this->addFile(
+            $dir . 'file2.php',
+            '<?php const DEBUG = 5;',
+        );
+
+        $this->addFile(
+            $dir . 'file3.php',
+            '<?php
+                namespace Foo;
+
+                final class K {
+                    public const V = DEBUG;
+
+                    /** @param K::V $a */
+                    public function m(int $a): void {
+                        echo $a;
+                    }
+                }
+
+                function f(): void {
+                    (new K())->m(5);
+                    /** @psalm-check-type-exact $v = 5 */
+                    $v = K::V;
+                }
+            ',
+        );
+
+        $this->analyzeFile($dir . 'file3.php', new Context());
+    }
+
     public function testClassConstantOfAConstantDefinedInItsFileIsKnownInAnotherFile(): void
     {
         $file1 = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'file1.php';
