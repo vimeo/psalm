@@ -83,6 +83,7 @@ use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosedResource;
+use Psalm\Type\Atomic\TDecimalIntString;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
@@ -135,6 +136,7 @@ use function count;
 use function implode;
 use function in_array;
 use function is_int;
+use function is_numeric;
 use function is_string;
 use function max;
 use function preg_match;
@@ -1454,12 +1456,13 @@ final class ArrayFetchAnalyzer
 
             if ($type instanceof TString) {
                 $has_array_access = true;
+                $string_offset_type = self::getOffsetOfStringAsInt($offset_type);
 
                 if ($codebase->config->ensure_string_offsets_exist && !$in_assignment) {
                     self::checkLiteralIntStringOffset(
                         $codebase,
                         $type,
-                        $offset_type,
+                        $string_offset_type,
                         $extended_var_id,
                         $stmt,
                         $context,
@@ -1475,7 +1478,7 @@ final class ArrayFetchAnalyzer
                     $context,
                     $replacement_type,
                     $type,
-                    $offset_type,
+                    $string_offset_type,
                     $expected_offset_types,
                     $array_access_type,
                     $has_valid_expected_offset,
@@ -2152,9 +2155,8 @@ final class ArrayFetchAnalyzer
      */
     private static function hasOffsetsOutsideArrays(Codebase $codebase, Union $array_type, Union $offset_type): bool
     {
-        $offset_type = self::replaceTemplatesWithBounds($offset_type);
-
         // the offsets of a string are integers
+        $offset_type = self::getOffsetOfStringAsInt($offset_type);
         $may_be_in_string = $offset_type->hasInt() || $offset_type->hasMixed();
 
         return array_any(
@@ -4031,6 +4033,35 @@ final class ArrayFetchAnalyzer
                 Type::getSingleLetter(),
             );
         }
+    }
+
+    /**
+     * PHP reads a string holding an int, with or without spaces around it, as that int, and refuses the other ones
+     *
+     * @psalm-pure
+     */
+    private static function getOffsetOfStringAsInt(Union $offset_type): Union
+    {
+        $offset_types = [];
+
+        foreach (self::replaceTemplatesWithBounds($offset_type)->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TLiteralString
+                && is_numeric($atomic_type->value)
+                && is_int(+$atomic_type->value)
+            ) {
+                $offset_types[] = new TLiteralInt((int) $atomic_type->value);
+            } elseif ($atomic_type instanceof TDecimalIntString) {
+                $offset_types[] = new TInt();
+            } elseif ($atomic_type instanceof TNumericString) {
+                // it may hold a float
+                $offset_types[] = new TInt();
+                $offset_types[] = $atomic_type;
+            } else {
+                $offset_types[] = $atomic_type;
+            }
+        }
+
+        return new Union($offset_types);
     }
 
     /**
