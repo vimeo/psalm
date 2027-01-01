@@ -2930,12 +2930,13 @@ final class Populator
         $fq_class_name = $storage->name;
         $parent_name_lc = strtolower($parent_storage->name);
 
-        // `@seal-methods` and `@no-seal-methods` of the class win; sealing from `@method` alone does not
+        // Sealing from `@method` alone can be overridden by the parent.
         if ($parent_storage->sealed_methods !== null
-            && $storage->sealed_methods !== false
-            && !$storage->explicitly_sealed_methods
+            && ($storage->sealed_methods === null
+                || ($storage->sealed_methods && !$storage->explicitly_sealed_methods))
         ) {
             $storage->sealed_methods = $parent_storage->sealed_methods;
+            $storage->explicitly_sealed_methods = false;
         }
 
         // register where they appear (can never be in a trait)
@@ -3106,10 +3107,11 @@ final class Populator
         ClassLikeStorage $parent_storage,
     ): void {
         if ($parent_storage->sealed_properties !== null
-            && $storage->sealed_properties !== false
-            && !$storage->explicitly_sealed_properties
+            && ($storage->sealed_properties === null
+                || ($storage->sealed_properties && !$storage->explicitly_sealed_properties))
         ) {
             $storage->sealed_properties = $parent_storage->sealed_properties;
+            $storage->explicitly_sealed_properties = false;
         }
 
         // register where they appear (can never be in a trait)
