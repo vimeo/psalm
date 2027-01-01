@@ -332,6 +332,37 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedReturnStatement'],
             ],
+            'nullPassedToAMethodThatIsNotKnownIsUsed' => [
+                'code' => '<?php
+                    final class Stats {
+                        public function total(int $from, ?int $to): string {
+                            return $from . "-" . ($to ?? "now");
+                        }
+                    }
+
+                    function run(Stats $stats, string $method): mixed {
+                        $end = null;
+                        return $stats->$method(5, $end);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullPassedToACallableOrAConstructorThatIsNotKnownIsUsed' => [
+                'code' => '<?php
+                    function call(callable $f): mixed {
+                        $end = null;
+                        return $f($end);
+                    }
+
+                    function make(string $class): object {
+                        $end = null;
+                        return new $class($end);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidStringClass'],
+                'php_version' => '8.0',
+            ],
             'varAnnotationOnForeachInsideAnotherLoopIsNotUnnecessary' => [
                 'code' => '<?php
                     /** @param list<iterable<int, array<array-key, string|null>>> $sets */
@@ -4695,6 +4726,17 @@ final class UnusedVariableTest extends TestCase
                         return $vars;
                     }',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+            ],
+            'nullOverwrittenBeforeItIsPassedToAMethodThatIsNotKnownIsUnused' => [
+                'code' => '<?php
+                    function run(object $o, string $method): mixed {
+                        $end = null;
+                        $end = 5;
+                        return $o->$method($end);
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+                'error_levels' => ['MixedMethodCall'],
+                'php_version' => '8.0',
             ],
             'variableThatCompactDoesNotNameInItsArrayIsUnused' => [
                 'code' => '<?php
