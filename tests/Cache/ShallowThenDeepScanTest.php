@@ -6,6 +6,7 @@ namespace Psalm\Tests\Cache;
 
 use Composer\Autoload\ClassLoader;
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\CodeLocation\Raw;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
@@ -27,13 +28,17 @@ use Psalm\Tests\TestCase;
 
 use function basename;
 use function file_get_contents;
+use function file_put_contents;
 use function gc_collect_cycles;
 use function microtime;
+use function mkdir;
 use function realpath;
+use function rmdir;
 use function sort;
 use function strtolower;
 use function sys_get_temp_dir;
 use function uniqid;
+use function unlink;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -240,12 +245,86 @@ final class ShallowThenDeepScanTest extends TestCase
     }
 
     /**
+     * The cache has the deep scan of the class the autoload file names: what only its methods mention is not scanned
+     * with the autoload files, as without a cache
+     */
+    #[DataProvider('provideMethodsOfTheClassAnAutoloadFileNames')]
+    public function testShallowScanOfADeepStorageLeavesOutTheBodies(string $method, string $declaration, string $usage): void
+    {
+        $directory = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . uniqid('psalm-deep-then-shallow-', true);
+        $files = [
+            'autoloader.php' => '<?php require_once __DIR__ . "/functions.php";',
+            'functions.php' => '<?php function psalm_test_app(): PsalmTestApp { return new PsalmTestApp(); }',
+            'src/App.php' => '<?php final class PsalmTestApp { ' . $method . ' }',
+            'src/declaration.php' => $declaration,
+            'src/usage.php' => $usage,
+        ];
+        mkdir($directory . '/src', 0777, true);
+
+        try {
+            foreach ($files as $name => $contents) {
+                file_put_contents($directory . '/' . $name, $contents);
+            }
+
+            [$config, $providers] = $this->createProject(
+                CacheMode::Memory,
+                null,
+                $directory,
+                ['PsalmTestApp' => $directory . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'App.php'],
+            );
+            $issues = $this->analyze($config, $providers);
+
+            self::assertSame($issues, $this->analyze($config, $providers));
+        } finally {
+            foreach ($files as $name => $_) {
+                unlink($directory . '/' . $name);
+            }
+
+            rmdir($directory . '/src');
+            rmdir($directory);
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     * @psalm-pure
+     */
+    public static function provideMethodsOfTheClassAnAutoloadFileNames(): iterable
+    {
+        yield 'included file' => [
+            'public function boot(): void { require_once __DIR__ . "/declaration.php"; }',
+            '<?php define("PSALM_TEST_ARCH", php_uname("m"));',
+            '<?php function psalm_test_arch(): string { return PSALM_TEST_ARCH; }',
+        ];
+        yield 'class' => [
+            'public function get(mixed $value): bool { return $value instanceof ArrayObject; }',
+            '<?php class ArrayObject { public function own(): int { return 1; } }',
+            '<?php function psalm_test_own(ArrayObject $a): int { return $a->own(); }',
+        ];
+        yield 'parent of an anonymous class' => [
+            'public function get(): object { return new class extends ArrayObject {}; }',
+            '<?php class ArrayObject { public function own(): int { return 1; } }',
+            '<?php function psalm_test_own(ArrayObject $a): int { return $a->own(); }',
+        ];
+        yield 'interface of an anonymous class' => [
+            'public function get(): object { return new class implements SplObserver {}; }',
+            '<?php interface SplObserver { public function own(): int; }',
+            '<?php function psalm_test_own(SplObserver $a): int { return $a->own(); }',
+        ];
+    }
+
+    /**
+     * @param array<class-string, string> $class_map
      * @return array{Config, Providers}
      */
-    private function createProject(CacheMode $mode, ?string $cache_directory = null): array
-    {
+    private function createProject(
+        CacheMode $mode,
+        ?string $cache_directory = null,
+        string $base_dir = self::BASE_DIR,
+        array $class_map = [],
+    ): array {
         $config = Config::loadFromXML(
-            (string) realpath(self::BASE_DIR),
+            (string) realpath($base_dir),
             '<?xml version="1.0"?>'
             . '<psalm autoloader="autoloader.php">'
             . '<projectFiles><directory name="src" /></projectFiles>'
@@ -257,7 +336,7 @@ final class ShallowThenDeepScanTest extends TestCase
         }
 
         $loader = new ClassLoader();
-        $loader->addClassMap(['ShallowThenDeep\\Model' => self::model()[0]]);
+        $loader->addClassMap($class_map ?: ['ShallowThenDeep\\Model' => self::model()[0]]);
         $config->setComposerClassLoader([$loader]);
 
         return [
