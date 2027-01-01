@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call\Method;
 
+use Psalm\Codebase;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
@@ -176,7 +177,7 @@ final class AtomicMethodCallAnalysisResult
      * @param array{array<string, bool>, bool, array<string>, array<string>, array<string>, bool, bool, ?Union} $aside
      * @psalm-external-mutation-free
      */
-    public function endTarget(array $aside, bool $drop_missing_methods): void
+    public function endTarget(array $aside, bool $drop_missing_methods, Codebase $codebase): void
     {
         [
             $existent_method_ids,
@@ -221,6 +222,7 @@ final class AtomicMethodCallAnalysisResult
                 $this->undefined_magic_method_return_type = Type::combineUnionTypes(
                     $undefined_magic_method_return_type,
                     $this->undefined_magic_method_return_type,
+                    $codebase,
                 );
             }
         }

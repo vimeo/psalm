@@ -3168,6 +3168,96 @@ final class MagicMethodAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callOnAUnionWithAClassWhoseSealedMagicCallRefusesItResolvesWhatTheMagicCallReturnsForTheName' => [
+                'code' => '<?php
+                    final class Sql {
+                        public function where(string $v): Sql {
+                            return $this;
+                        }
+                    }
+
+                    final class Conditional {
+                        /**
+                         * @param list<mixed> $args
+                         * @return ($name is "where" ? int : string)
+                         */
+                        public function __call(string $name, array $args): int|string {
+                            return $name === "where" ? 1 : "";
+                        }
+                    }
+
+                    final class Named {
+                        /**
+                         * @template TName of string
+                         * @param TName $name
+                         * @param list<mixed> $args
+                         * @return TName
+                         */
+                        public function __call(string $name, array $args): string {
+                            return $name;
+                        }
+                    }
+
+                    final class Counted {
+                        /**
+                         * @param list<mixed> $args
+                         * @return (func_num_args() is 2 ? int : string)
+                         */
+                        public function __call(string $name, array $args): int|string {
+                            return 1;
+                        }
+                    }
+
+                    /** @psalm-suppress UndefinedMagicMethod */
+                    function conditional(Conditional|Sql $q): int|Sql {
+                        return $q->where("b");
+                    }
+
+                    /**
+                     * @psalm-suppress UndefinedMagicMethod
+                     * @return "where"|Sql
+                     */
+                    function named(Named|Sql $q): string|Sql {
+                        return $q->where("b");
+                    }
+
+                    /** @psalm-suppress UndefinedMagicMethod */
+                    function counted(Counted|Sql $q): int|Sql {
+                        return $q->where("b");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'correlatedCallOfMethodsASealedMagicCallRefusesCanReturnWhatTheMagicCallReturns' => [
+                'code' => '<?php
+                    final class Dao {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): static {
+                            return $this;
+                        }
+                    }
+
+                    final class Sql {
+                        public function where(): Sql {
+                            return $this;
+                        }
+
+                        public function having(): Sql {
+                            return $this;
+                        }
+                    }
+
+                    function g(Dao|Sql $q, bool $b): void {
+                        $m = $b ? "where" : "having";
+                        /** @psalm-suppress UndefinedMagicMethod */
+                        $r = $q->$m();
+                        if ($r instanceof Dao) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'memoizedCallOnAUnionWithAClassWhoseSealedMagicCallRefusesItKeepsItsNarrowing' => [
                 'code' => '<?php
                     /** @psalm-immutable */
