@@ -46,6 +46,7 @@ use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\EnumCaseStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -69,6 +70,7 @@ use function array_flip;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
+use function array_values;
 use function count;
 use function in_array;
 use function strtolower;
@@ -80,6 +82,7 @@ final class AtomicPropertyFetchAnalyzer
 {
     /**
      * @param array<string> $invalid_fetch_types $invalid_fetch_types
+     * @param non-falsy-string|null $var_id
      * @psalm-suppress ComplexMethod Unavoidably complex method.
      */
     public static function analyze(
@@ -285,7 +288,6 @@ final class AtomicPropertyFetchAnalyzer
                     $codebase,
                     $stmt,
                     $context,
-                    $config,
                     $class_storage,
                     $prop_name,
                     $lhs_type_part,
@@ -507,6 +509,7 @@ final class AtomicPropertyFetchAnalyzer
             $lhs_type_part,
             $property_id,
             $has_magic_getter,
+            $getter_nodes,
             $stmt_var_id,
             $naive_property_exists,
             $override_property_visibility,
@@ -554,7 +557,6 @@ final class AtomicPropertyFetchAnalyzer
                 $codebase,
                 $stmt,
                 $context,
-                $config,
                 $class_storage,
                 $prop_name,
                 $lhs_type_part,
@@ -854,6 +856,10 @@ final class AtomicPropertyFetchAnalyzer
         return Type::getMixed()->setParentNodes([$property_node->id => $property_node]);
     }
 
+    /**
+     * @param array<string, DataFlowNode> $getter_nodes what flows out of the __get() of a property a `@property`
+     *                                                  documents, for analyze() to add to the type of the fetch
+     */
     private static function propertyFetchCanBeAnalyzed(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -864,6 +870,7 @@ final class AtomicPropertyFetchAnalyzer
         TNamedObject $lhs_type_part,
         string $property_id,
         bool &$has_magic_getter,
+        array &$getter_nodes,
         ?string $stmt_var_id,
         bool $naive_property_exists,
         bool $override_property_visibility,
@@ -899,8 +906,22 @@ final class AtomicPropertyFetchAnalyzer
                     $declaring_property_class,
                     $property_id,
                     $in_assignment,
-                    through_magic_getter: true,
                 );
+
+                // the `@property` documents what __get() returns, which also carries what flows out of the call;
+                // through a class mixin PHP calls the getter of the class, whose nodes analyze() already has
+                if (!$in_assignment
+                    && $statements_analyzer->taint_flow_graph
+                    && $get_method_id->fq_class_name === $fq_class_name
+                ) {
+                    $getter_nodes = self::getNodesOfDocumentedGetterCall(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $lhs_type_part,
+                        $prop_name,
+                    );
+                }
 
                 $has_valid_fetch_type = true;
 
@@ -1017,12 +1038,12 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
-     * What flows out of the `__get()` of $lhs_type_part for a property its mixin documents. The read is checked as one
-     * of that property, not as a call: the issues and the effects of the call are dropped.
+     * What flows out of the `__get()` of $lhs_type_part for a property a `@property` of it or of its mixin documents.
+     * The read is checked as one of that property, not as a call: the issues and the effects of the call are dropped.
      *
      * @return array<string, DataFlowNode>
      */
-    private static function getNodesOfDocumentedGetterCall(
+    public static function getNodesOfDocumentedGetterCall(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\PropertyFetch $stmt,
         Context $context,
@@ -1048,7 +1069,7 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
-     * Whether a magic property is set is up to the object (__isset()), not to the type __get() returns
+     * Whether a magic property is set is up to the object (__isset(), or the items of an ArrayObject), not to its type
      *
      * @psalm-mutation-free
      */
@@ -1481,19 +1502,17 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        $relevant_enum_case_names ??= array_keys($class_storage->enum_cases);
-
         $statements_analyzer->node_data->setType(
             $stmt,
             self::combineWithTypeOfEarlierParts(
                 $statements_analyzer,
                 $stmt,
-                $relevant_enum_case_names === []
-                    ? Type::getNonEmptyString()
-                    : new Union(array_map(
-                        static fn(string $name): TString => Type::getAtomicStringFromLiteral($name),
-                        $relevant_enum_case_names,
-                    )),
+                self::getEnumPropertyType(
+                    $statements_analyzer->codebase,
+                    $class_storage,
+                    $relevant_enum_case_names,
+                    'name',
+                ) ?? Type::getNonEmptyString(),
             ),
         );
     }
@@ -1539,6 +1558,43 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         $statements_analyzer->node_data->setType($stmt, $type);
+    }
+
+    /**
+     * What is known of the `value` or `name` of an enum that was narrowed to some of its cases since it was read
+     */
+    public static function narrowToEnumCases(
+        Codebase $codebase,
+        Union $type,
+        Union $stmt_var_type,
+        string $prop_name,
+    ): Union {
+        if ($prop_name !== 'value' && $prop_name !== 'name') {
+            return $type;
+        }
+
+        $case_types = [];
+
+        foreach ($stmt_var_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TEnumCase) {
+                return $type;
+            }
+
+            $case = $codebase->classlike_storage_provider->get($atomic_type->value)
+                ->enum_cases[$atomic_type->case_name] ?? null;
+
+            if ($case === null) {
+                return $type;
+            }
+
+            $case_types[] = $prop_name === 'name'
+                ? Type::getAtomicStringFromLiteral($atomic_type->case_name)
+                : $case->getValueType($codebase->classlikes);
+        }
+
+        $narrowed_type = Type::intersectUnionTypes($type, new Union($case_types), $codebase);
+
+        return $narrowed_type === null ? $type : $type->setTypes($narrowed_type->getAtomicTypes());
     }
 
     /**
@@ -1595,6 +1651,48 @@ final class AtomicPropertyFetchAnalyzer
 
         // the receiver is a template param or an intersection, which stands for the enum without naming its cases
         return $case_names === [] ? null : $case_names;
+    }
+
+    /**
+     * The type of the `value` or `name` of an enum that is one of $case_names, or any of its cases when that is null
+     *
+     * @param list<string>|null $case_names
+     */
+    public static function getEnumPropertyType(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        ?array $case_names,
+        string $prop_name,
+    ): ?Union {
+        if (!$class_storage->is_enum) {
+            return null;
+        }
+
+        if ($prop_name === 'name') {
+            $case_names ??= array_keys($class_storage->enum_cases);
+
+            return $case_names === []
+                ? Type::getNonEmptyString()
+                : new Union(array_map(
+                    static fn(string $name): TString => Type::getAtomicStringFromLiteral($name),
+                    $case_names,
+                ));
+        }
+
+        if ($prop_name !== 'value' || $class_storage->enum_type === null) {
+            return null;
+        }
+
+        $enum_cases = $case_names === null
+            ? $class_storage->enum_cases
+            : array_intersect_key($class_storage->enum_cases, array_flip($case_names));
+
+        return $enum_cases === []
+            ? null
+            : new Union(array_map(
+                static fn(EnumCaseStorage $case): Atomic => $case->getValueType($codebase->classlikes),
+                array_values($enum_cases),
+            ));
     }
 
     /**
@@ -1655,6 +1753,9 @@ final class AtomicPropertyFetchAnalyzer
                 && !MethodCallPurityAnalyzer::isFromGlobalState($statements_analyzer, $stmt->var));
     }
 
+    /**
+     * @param non-falsy-string|null $var_id
+     */
     private static function handleUndefinedProperty(
         Context $context,
         StatementsAnalyzer $statements_analyzer,
@@ -1940,8 +2041,7 @@ final class AtomicPropertyFetchAnalyzer
 
             if (isset($pseudo_property_types['$' . $prop_name])
                 && (isset($class_storage->declaring_method_ids[$is_write ? '__set' : '__get'])
-                    || $codebase->config->use_phpdoc_property_without_magic_or_parent
-                    || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase))
+                    || PropertyAccessAnalyzer::hasPseudoPropertiesWithoutMagicMethod($codebase, $class_storage))
             ) {
                 return $type;
             }
@@ -2009,7 +2109,6 @@ final class AtomicPropertyFetchAnalyzer
         ?string $declaring_property_class,
         string $property_id,
         bool $in_assignment,
-        bool $through_magic_getter = false,
     ): void {
         $stmt_type = self::getPseudoPropertyReadType(
             $codebase,
@@ -2031,18 +2130,17 @@ final class AtomicPropertyFetchAnalyzer
 
         $combined_type = Type::combineUnionTypes($stmt_type, $statements_analyzer->node_data->getType($stmt));
 
-        $statements_analyzer->node_data->setType(
-            $stmt,
-            $through_magic_getter ? self::keepIssetOfMagicPropertyOpen($context, $combined_type) : $combined_type,
-        );
+        $statements_analyzer->node_data->setType($stmt, self::keepIssetOfMagicPropertyOpen($context, $combined_type));
     }
 
+    /**
+     * @param non-falsy-string|null $var_id
+     */
     private static function handleNonExistentProperty(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
         PhpParser\Node\Expr\PropertyFetch $stmt,
         Context $context,
-        Config $config,
         ClassLikeStorage $class_storage,
         string $prop_name,
         TNamedObject $lhs_type_part,
@@ -2055,10 +2153,19 @@ final class AtomicPropertyFetchAnalyzer
         bool &$has_valid_fetch_type,
         bool &$missing_in_isset,
     ): void {
-        if (($config->use_phpdoc_property_without_magic_or_parent
-            || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase))
-            && isset($class_storage->pseudo_property_get_types['$' . $prop_name])
+        if (isset($class_storage->pseudo_property_get_types['$' . $prop_name])
+            && PropertyAccessAnalyzer::hasPseudoPropertiesWithoutMagicMethod($codebase, $class_storage)
         ) {
+            self::signalFetchMutation(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $stmt_var_id,
+                $class_storage->pseudo_property_get_types['$' . $prop_name],
+                $class_storage,
+                false,
+            );
+
             self::addPseudoPropertyType(
                 $statements_analyzer,
                 $codebase,
@@ -2302,10 +2409,15 @@ final class AtomicPropertyFetchAnalyzer
             $class_storage->final,
         );
 
+        // an object without type arguments has the bounds of its own class's templates, in terms of which it extends
+        // the declaring class
         if (!$lhs_type_part instanceof TGenericObject
             && count($template_types = $declaring_class_storage->getClassTemplateTypes()) !== 0
         ) {
-            $lhs_type_part = new TGenericObject($lhs_type_part->value, $template_types);
+            $lhs_type_part = new TGenericObject(
+                $lhs_type_part->value,
+                $class_storage->getClassTemplateTypes() ?: $template_types,
+            );
         }
 
         if ($lhs_type_part instanceof TGenericObject) {

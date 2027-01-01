@@ -2236,6 +2236,73 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'callWithAParamOutComparedWithTrueInAnIfIsAnalysedOnce' => [
+                'code' => '<?php
+                    /** @param-out string $value */
+                    function convert(int &$value): bool {
+                        $value = "a";
+                        return true;
+                    }
+
+                    /** @param resource $file */
+                    function close($file): bool {
+                        if (fclose($file) === true) {
+                            return true;
+                        }
+
+                        return false;
+                    }
+
+                    function trueOnTheLeft(int $i): string {
+                        if (true === convert($i)) {
+                            return $i;
+                        }
+
+                        return "";
+                    }
+
+                    function loose(int $i): string {
+                        if (convert($i) == true) {
+                            return $i;
+                        }
+
+                        return "";
+                    }
+
+                    function inAnElseif(int $i, bool $b): string {
+                        if ($b) {
+                            return "";
+                        } elseif (convert($i) === true) {
+                            return $i;
+                        }
+
+                        return "";
+                    }
+
+                    function negated(int $i): string {
+                        if (!(convert($i) === true)) {
+                            return "";
+                        }
+
+                        return $i;
+                    }
+
+                    function conjunction(?string $a, ?string $b): string {
+                        if (($a !== null && $b !== null) === true) {
+                            return $a . $b;
+                        }
+
+                        return "";
+                    }
+
+                    function assigned(?string $a): string {
+                        if ((($c = $a) !== null) === true) {
+                            return $c;
+                        }
+
+                        return "";
+                    }',
+            ],
             'leavingIfKeepsWhatItsConditionChanged' => [
                 'code' => '<?php
                     final class A {
@@ -2410,6 +2477,97 @@ final class ConditionalTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedItemOfListCheckedAgainstNullOrFalseIsNotPossiblyUndefinedOnTheNextRead' => [
+                'code' => '<?php
+                    /** @param list<mixed> $values */
+                    function notNull(array $values, int $i): void {
+                        if ($values[$i] !== null) {
+                            strlen($values[$i]);
+                        }
+                    }
+
+                    /** @param list<mixed> $values */
+                    function inLoop(array $values): void {
+                        foreach ([1, 2] as $i) {
+                            if ($values[$i] !== null) {
+                                strlen($values[$i]);
+                            }
+                        }
+                    }
+
+                    /** @param list<mixed> $values */
+                    function earlyReturn(array $values, int $i): void {
+                        if ($values[$i] === null) {
+                            return;
+                        }
+                        strlen($values[$i]);
+                    }
+
+                    /** @param list<mixed> $values */
+                    function notFalse(array $values, int $i): void {
+                        if ($values[$i] !== false) {
+                            strlen($values[$i]);
+                        }
+                    }
+
+                    /** @param list<list<mixed>> $values */
+                    function nested(array $values, int $i, int $j): void {
+                        if ($values[$i][$j] !== null) {
+                            strlen($values[$i][$j]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+            ],
+            'optionalItemOfShapeThatIsNotNullIsNotPossiblyUndefinedOnTheNextRead' => [
+                'code' => '<?php
+                    /** @param array{a?: mixed} $shape */
+                    function checked(array $shape): void {
+                        /** @psalm-suppress PossiblyUndefinedArrayOffset */
+                        if ($shape["a"] === null) {
+                            return;
+                        }
+
+                        strlen($shape["a"]);
+                    }
+
+                    /**
+                     * @param array{a?: ?string} $shape
+                     * @psalm-assert-if-true !null $shape[\'a\']
+                     */
+                    function hasItem(array $shape): bool {
+                        return isset($shape["a"]);
+                    }
+
+                    /** @param array{a?: ?string} $shape */
+                    function asserted(array $shape): void {
+                        if (hasItem($shape)) {
+                            strlen($shape["a"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+            ],
+            'falsyMixedItemKeepsTheShapeKeyOptional' => [
+                'code' => '<?php
+                    /** @return array{a?: mixed} */
+                    function shape(): array {
+                        return [];
+                    }
+
+                    $shape = shape();
+
+                    if ($shape["a"]) {
+                        exit;
+                    }
+
+                    $item = $shape["a"];',
+                'assertions' => [
+                    '$item===' => 'empty-mixed',
+                    '$shape===' => 'array{a?: empty-mixed}',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'PossiblyUndefinedArrayOffset'],
             ],
             'mixedArrayItemIssetInLoopDoesNotKeepNull' => [
                 'code' => '<?php
@@ -2817,6 +2975,72 @@ final class ConditionalTest extends TestCase
                             assert($c["tag"] === "b");
                         }
                         return $c["tag"] === "b" ? $c["i"] : "";
+                    }',
+            ],
+            'valueRuledOutOfTheOffsetOfShapesLeavesEachShapeWhatItsOffsetCanHold' => [
+                'code' => '<?php
+                    /** @param array{t: "b"|"c"}|array{t: "a", x: int} $item */
+                    function tag(array $item): int {
+                        if ($item["t"] === "b") {
+                            return 0;
+                        }
+                        /** @psalm-check-type-exact $item = array{t: "a", x: int}|array{t: "c"} */;
+                        if ($item["t"] === "a") {
+                            return $item["x"];
+                        }
+                        return 1;
+                    }
+
+                    /** @param array{k: 1, n: int<0, 5>|string}|array{k: 2, n: int<3, 10>|bool} $r */
+                    function overlappingRanges(array $r): void {
+                        if (is_int($r["n"])) {
+                            /** @psalm-check-type-exact $r = array{k: 1, n: int<0, 5>}|array{k: 2, n: int<3, 10>} */;
+                        }
+                    }',
+            ],
+            'falsyOffsetOfShapesKeepsTheShapeWithoutTheOffset' => [
+                'code' => '<?php
+                    /** @param array{a: string, x: 1}|array{b: string, x: 2} $row */
+                    function falsy(array $row): void {
+                        if ($row["a"]) {
+                            /** @psalm-check-type-exact $row = array{a: non-falsy-string, x: 1} */;
+                        } else {
+                            /** @psalm-check-type-exact $row = array{a: ""|"0", x: 1}|array{b: string, x: 2} */;
+                        }
+                    }
+
+                    /** @param array{a?: string, x: 1}|array{b: string, x: 2} $row */
+                    function falsyOptional(array $row): void {
+                        if ($row["a"]) {
+                        } else {
+                            /** @psalm-check-type-exact $row = array{a?: ""|"0", x: 1}|array{b: string, x: 2} */;
+                        }
+                    }
+
+                    /** @param array{a?: non-falsy-string, x: 1}|array{a: string, x: 2} $row */
+                    function neverFalsyOptional(array $row): void {
+                        if ($row["a"]) {
+                        } else {
+                            /** @psalm-check-type-exact $row = array{a: ""|"0", x: 2}|array{x: 1} */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedArrayOffset', 'RiskyTruthyFalsyComparison'],
+            ],
+            'issetOrKeyExistsOfAnOffsetKeepsOnlyTheArraysThatHaveIt' => [
+                'code' => '<?php
+                    /** @param array{a: int|null, x: 1}|array{b: string, x: 2} $r */
+                    function shapes(array $r): void {
+                        if (isset($r["a"]) || array_key_exists("a", $r)) {
+                            /** @psalm-check-type-exact $r = array{a: int|null, x: 1} */;
+                        }
+                    }
+
+                    /** @param array<string, int|null> $r */
+                    function generic(array $r): void {
+                        if (isset($r["a"]) || array_key_exists("a", $r)) {
+                            /** @psalm-check-type-exact $r = array{a: int|null, ...<string, int|null>} */;
+                        }
                     }',
             ],
             'checkOfAnOffsetOfAnArrayOrStringKeepsTheItemsOfTheArray' => [
@@ -13561,6 +13785,98 @@ final class ConditionalTest extends TestCase
                 'error_message' => 'PossiblyUndefinedArrayOffset',
                 'error_levels' => ['RiskyTruthyFalsyComparison'],
             ],
+            'itemOfShapeAssertedNotToBeFalseMayBeMissing' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: mixed} $shape
+                     * @psalm-assert-if-true !false $shape[\'a\']
+                     */
+                    function notFalse(array $shape): bool {
+                        return ($shape["a"] ?? null) !== false;
+                    }
+
+                    /** @param array{a?: mixed} $shape */
+                    function f(array $shape): void {
+                        if (notFalse($shape)) {
+                            strlen($shape["a"]);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:36',
+                'error_levels' => ['MixedArgument', 'PossiblyNullArgument'],
+            ],
+            'mixedItemOfListComparedThroughACoalesceMayBeMissing' => [
+                'code' => '<?php
+                    /** @param list<mixed> $values */
+                    function f(array $values, int $i): void {
+                        if (($values[$i] ?? null) !== false) {
+                            strlen($values[$i]);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36',
+                'error_levels' => ['MixedArgument', 'PossiblyNullArgument'],
+            ],
+            'mixedItemOfListThatIsNotSetOrHasAnotherValueMayBeMissing' => [
+                'code' => '<?php
+                    /** @param list<mixed> $values */
+                    function f(array $values, int $i): void {
+                        if (!isset($values[$i]) || $values[$i] !== false) {
+                            strlen($values[$i]);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36',
+                'error_levels' => ['MixedArgument', 'PossiblyNullArgument'],
+            ],
+            'mixedItemOfListThatIsSetOrHasAnotherValueMayBeMissing' => [
+                'code' => '<?php
+                    /** @param list<mixed> $values */
+                    function f(array $values, int $i): void {
+                        /** @psalm-suppress PossiblyUndefinedArrayOffset */
+                        if (!isset($values[$i]) && $values[$i] === false) {
+                            return;
+                        }
+                        strlen($values[$i]);
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
+                'error_levels' => ['MixedArgument', 'PossiblyNullArgument', 'TypeDoesNotContainType'],
+            ],
+            'mixedItemOfListWhoseKeyDoesNotExistOrHasAnotherValueMayBeMissing' => [
+                'code' => '<?php
+                    /** @param list<mixed> $values */
+                    function f(array $values, int $i): void {
+                        if (!array_key_exists($i, $values) || $values[$i] !== false) {
+                            strlen($values[$i]);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36',
+                'error_levels' => ['MixedArgument', 'PossiblyNullArgument'],
+            ],
+            'emptyMixedItemOfShapeMayBeMissing' => [
+                'code' => '<?php
+                    /** @param array{a?: mixed} $shape */
+                    function f(array $shape): void {
+                        if (empty($shape["a"])) {
+                            strlen($shape["a"]);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36',
+                'error_levels' => ['MixedArgument', 'PossiblyNullArgument'],
+            ],
+            'possiblyUndefinedMixedVariableCheckedByItsValueMayStillBeUndefined' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f(bool $b, $m): void {
+                        if ($b) {
+                            $x = $m;
+                        }
+                        /** @psalm-suppress PossiblyUndefinedVariable */
+                        if ($x === false) {
+                            return;
+                        }
+                        strlen($x);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
+                'error_levels' => ['MixedAssignment', 'MixedArgument', 'PossiblyNullArgument'],
+            ],
             'typeLeftByNegatedTypeChecksStaysFromDocblock' => [
                 'code' => '<?php
                     /** @param string|float|int|bool|null $x */
@@ -15173,6 +15489,28 @@ final class ConditionalTest extends TestCase
                     }',
                 'error_message' => 'PossiblyNullReference',
                 'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'repeatedNullsafeOnMixedIsRedundantAndNoParadox' => [
+                'code' => '<?php
+                    function isMiddle(mixed $row): bool {
+                        return $row->rank?->level >= 50 && $row->rank?->level < 80;
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:60 - $row->rank is not null has already been asserted',
+                'error_levels' => ['MixedPropertyFetch'],
+                'php_version' => '8.0',
+            ],
+            'nullsafeOnMixedAfterItsNullCheckIsRedundantAndNoParadox' => [
+                'code' => '<?php
+                    function f(mixed $row): void {
+                        if ($row === null) {
+                            return;
+                        }
+
+                        $row?->m();
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - $row is not null has already been asserted',
+                'error_levels' => ['MixedMethodCall'],
                 'php_version' => '8.0',
             ],
             'shortTernaryWithAnotherConditionKeepsTheVarNullable' => [

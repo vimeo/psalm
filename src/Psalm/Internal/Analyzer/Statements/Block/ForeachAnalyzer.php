@@ -35,6 +35,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\AssignmentMapVisitor;
 use Psalm\Internal\ReferenceConstraint;
@@ -81,6 +82,7 @@ use Psalm\Issue\UnanalyzedCode;
 use Psalm\Issue\UndefinedClass;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualMethodCall;
+use Psalm\Node\Expr\VirtualPropertyFetch;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Capabilities;
@@ -303,6 +305,19 @@ final class ForeachAnalyzer
                 $key_type,
                 $value_type,
             );
+        }
+
+        if ($codebase->alter_code && $stmt->byRef) {
+            PropertyWrites::record($statements_analyzer, $context, $stmt->valueVar);
+
+            // the value is a reference to each property of an object, unless that gives values of its own
+            if (array_any(
+                $stmt_expr_type?->getAtomicTypes() ?? [],
+                static fn(Atomic $type): bool => $type->isObjectType() && !$type->hasTraversableInterface($codebase),
+            )) {
+                $property = new VirtualPropertyFetch($stmt->expr, $stmt->valueVar);
+                PropertyWrites::record($statements_analyzer, $context, $property, null, '');
+            }
         }
 
         $entry_vars_in_scope = $context->vars_in_scope;
@@ -1967,7 +1982,7 @@ final class ForeachAnalyzer
                         new CodeLocation($statements_analyzer, $expr),
                         $context,
                         $statements_analyzer->getSuppressedIssues(),
-                        new ClassLikeNameOptions(true),
+                        new ClassLikeNameOptions(true, of_a_value: true),
                     ) === false) {
                         return false;
                     }
@@ -2930,7 +2945,13 @@ final class ForeachAnalyzer
         // the call is made on the whole iterated expression: its other parts (null, false, arrays…) are
         // reported by checkIteratorType()
         $added_suppressions = array_values(array_diff(
-            ['PossiblyInvalidMethodCall', 'PossiblyUndefinedMethod', 'PossiblyNullReference', 'PossiblyFalseReference'],
+            [
+                'PossiblyInvalidMethodCall',
+                'PossiblyUndefinedMethod',
+                'PossiblyNullReference',
+                'PossiblyFalseReference',
+                'UndefinedMagicMethod',
+            ],
             array_keys($statements_analyzer->getSuppressedIssues()),
         ));
 

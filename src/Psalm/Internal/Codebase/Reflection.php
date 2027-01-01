@@ -7,6 +7,7 @@ namespace Psalm\Internal\Codebase;
 use LibXMLError;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Storage\Capabilities;
@@ -390,6 +391,12 @@ final class Reflection
 
             $return_type = $reflection_function->getReturnType() ?? $reflection_function->getTentativeReturnType();
             $storage->return_type = $return_type === null ? null : self::getPsalmTypeFromReflectionType($return_type);
+        } elseif ($storage->return_type !== null) {
+            $storage->return_type = FunctionCallReturnTypeFetcher::ignoreFalse(
+                $this->codebase,
+                $function_id,
+                $storage->return_type,
+            );
         }
 
         self::setRequiredParamCount($storage);

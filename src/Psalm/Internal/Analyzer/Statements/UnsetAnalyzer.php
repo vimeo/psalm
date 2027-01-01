@@ -17,12 +17,15 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
+use Psalm\Issue\ImpureStaticProperty;
 use Psalm\Issue\InvalidArrayAssignment;
 use Psalm\Issue\InvalidScope;
 use Psalm\Issue\PossiblyInvalidArrayAssignment;
 use Psalm\IssueBuffer;
+use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -149,6 +152,7 @@ final class UnsetAnalyzer
             }
 
             self::chargeWrite($statements_analyzer, $var, $context);
+            PropertyWrites::record($statements_analyzer, $context, $var);
 
             self::forgetUnset($statements_analyzer, $stmt, $var, $context);
 
@@ -345,8 +349,8 @@ final class UnsetAnalyzer
     }
 
     /**
-     * Unsetting an element writes the variable holding the array, while unsetting a variable only drops the binding of
-     * the local scope, unless it is a superglobal
+     * Unsetting an element writes the variable or static property holding the array, while unsetting a variable only
+     * drops the binding of the local scope, unless it is a superglobal
      */
     private static function chargeWrite(
         StatementsAnalyzer $statements_analyzer,
@@ -377,6 +381,14 @@ final class UnsetAnalyzer
             && ($root !== $var || VariableFetchAnalyzer::isSuperGlobal('$' . $root->name))
         ) {
             AssignmentAnalyzer::chargeRootWrite($statements_analyzer, $context, $root, $root->name, $root !== $var);
+        } elseif ($root instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
+            $statements_analyzer->signalMutation(
+                Capabilities::WRITE_GLOBALS,
+                $context,
+                'writing a static property',
+                ImpureStaticProperty::class,
+                $root,
+            );
         }
     }
 

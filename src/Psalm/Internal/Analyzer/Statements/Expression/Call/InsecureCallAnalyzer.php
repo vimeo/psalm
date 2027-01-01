@@ -16,9 +16,11 @@ use Psalm\Issue\WeakRandom;
 use Psalm\Issue\XmlExternalEntity;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNamedObject;
 
 use function count;
 use function implode;
@@ -48,8 +50,8 @@ final class InsecureCallAnalyzer
         'openssl_digest' => ['digest_algo', 'method'],
     ];
 
-    /** The hash algorithms that collisions break (lowercase) */
-    private const WEAK_HASH_ALGORITHMS = ['md2', 'md4', 'md5', 'sha1'];
+    /** The hash algorithms that collisions break */
+    private const WEAK_HASH_PATTERN = '/^(md2|md4|md5|sha1)$/i';
 
     /** The parameter of the functions that choose a cipher, by its name before PHP 8 too */
     private const CIPHER_PARAMS = [
@@ -129,36 +131,32 @@ final class InsecureCallAnalyzer
                     . ' passwords, or xxh3 where only speed matters',
                 $code_location,
             );
-        } elseif (isset(self::HASH_ALGORITHM_PARAMS[$id])
-            && ($algorithms = self::getLiteralStrings(
+        } elseif (isset(self::HASH_ALGORITHM_PARAMS[$id])) {
+            $algorithm = self::getWeakLiteral(
                 $statements_analyzer,
                 self::getArg($args, $function_params, self::HASH_ALGORITHM_PARAMS[$id]),
-            ))
-        ) {
-            foreach ($algorithms as $algorithm) {
-                if (in_array(strtolower($algorithm), self::WEAK_HASH_ALGORITHMS, true)) {
-                    $issue = new WeakHash(
-                        $algorithm . ' is a weak hash algorithm: use a SHA-2 or SHA-3 one, password_hash() for'
-                            . ' passwords, or xxh3 where only speed matters',
-                        $code_location,
-                    );
-                    break;
-                }
+                self::WEAK_HASH_PATTERN,
+            );
+
+            if ($algorithm !== null) {
+                $issue = new WeakHash(
+                    $algorithm . ' is a weak hash algorithm: use a SHA-2 or SHA-3 one, password_hash() for'
+                        . ' passwords, or xxh3 where only speed matters',
+                    $code_location,
+                );
             }
-        } elseif (isset(self::CIPHER_PARAMS[$id])
-            && ($ciphers = self::getLiteralStrings(
+        } elseif (isset(self::CIPHER_PARAMS[$id])) {
+            $cipher = self::getWeakLiteral(
                 $statements_analyzer,
                 self::getArg($args, $function_params, self::CIPHER_PARAMS[$id]),
-            ))
-        ) {
-            foreach ($ciphers as $cipher) {
-                if (preg_match(self::WEAK_CIPHER_PATTERN, $cipher) === 1) {
-                    $issue = new WeakCipher(
-                        $cipher . ' is a weak cipher: use an authenticated one, such as aes-256-gcm',
-                        $code_location,
-                    );
-                    break;
-                }
+                self::WEAK_CIPHER_PATTERN,
+            );
+
+            if ($cipher !== null) {
+                $issue = new WeakCipher(
+                    $cipher . ' is a weak cipher: use an authenticated one, such as aes-256-gcm',
+                    $code_location,
+                );
             }
         } elseif (isset(self::RANDOM_SEED_PARAMS[$id])
             && self::isGivenASeed(
@@ -263,28 +261,73 @@ final class InsecureCallAnalyzer
     }
 
     /**
-     * The literal strings the argument can be, or none if it can be another string or isn't given
+     * The first literal string the argument can be that matches $weak_pattern. The name or value of any case of an enum
+     * isn't weak when one of its cases is strong: the code that chooses the case is.
      *
-     * @return list<string>
+     * @param non-empty-string $weak_pattern
      * @psalm-capabilities read-props
      */
-    private static function getLiteralStrings(StatementsAnalyzer $statements_analyzer, ?PhpParser\Node\Arg $arg): array
-    {
+    private static function getWeakLiteral(
+        StatementsAnalyzer $statements_analyzer,
+        ?PhpParser\Node\Arg $arg,
+        string $weak_pattern,
+    ): ?string {
         $type = $arg !== null ? $statements_analyzer->node_data->getType($arg->value) : null;
 
-        if ($type === null) {
-            return [];
+        if ($arg === null || $type === null) {
+            return null;
         }
 
-        $values = [];
+        $weak_literal = null;
+        $can_be_strong = false;
 
         foreach ($type->getAtomicTypes() as $atomic) {
-            if ($atomic instanceof TLiteralString) {
-                $values[] = $atomic->value;
+            if ($atomic instanceof TLiteralString && preg_match($weak_pattern, $atomic->value) === 1) {
+                $weak_literal ??= $atomic->value;
+            } else {
+                $can_be_strong = true;
             }
         }
 
-        return $values;
+        return $can_be_strong && self::isValueOfAnyEnumCase($statements_analyzer, $arg->value) ? null : $weak_literal;
+    }
+
+    /**
+     * Whether $expr is the name or value of an enum whose case isn't known: `$algorithm->value`, not
+     * `Algorithm::Md5->value`
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isValueOfAnyEnumCase(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+    ): bool {
+        if (!$expr instanceof PhpParser\Node\Expr\PropertyFetch
+            || !$expr->name instanceof PhpParser\Node\Identifier
+            || !in_array($expr->name->name, ['name', 'value'], true)
+        ) {
+            return false;
+        }
+
+        $enum_type = $statements_analyzer->node_data->getType($expr->var);
+
+        if ($enum_type === null) {
+            return false;
+        }
+
+        $storage_provider = $statements_analyzer->codebase->classlike_storage_provider;
+
+        foreach ($enum_type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TNamedObject
+                || $atomic instanceof TEnumCase
+                || !$storage_provider->has($atomic->value)
+                || !$storage_provider->get($atomic->value)->is_enum
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

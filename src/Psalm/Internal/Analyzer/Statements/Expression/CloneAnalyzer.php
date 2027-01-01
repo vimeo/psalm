@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAss
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Type\AtomicParts;
@@ -206,6 +207,21 @@ final class CloneAnalyzer
             ? self::getClonedType($statements_analyzer, $object_arg->value)
             : null;
         $result_type = null;
+
+        if ($statements_analyzer->codebase->alter_code && $object_arg !== null && $with_properties_arg !== null) {
+            $items = $with_properties_arg->value instanceof PhpParser\Node\Expr\Array_
+                ? $with_properties_arg->value->items
+                : [null];
+
+            foreach ($items as $item) {
+                PropertyWrites::record(
+                    $statements_analyzer,
+                    $context,
+                    new VirtualPropertyFetch($object_arg->value, $item->key ?? $with_properties_arg->value),
+                    $item !== null ? $statements_analyzer->node_data->getType($item->value) : null,
+                );
+            }
+        }
 
         if ($object_type !== null) {
             if (self::mayBeOfAMissingClass($statements_analyzer, $context, $location, $object_type)) {

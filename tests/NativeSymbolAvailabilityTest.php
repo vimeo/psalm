@@ -252,6 +252,102 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '8.1',
         ];
 
+        yield 'methodUnderAVersionCompareGuard' => [
+            'code' => '<?php
+                /** @param ReflectionClass<object> $c */
+                function a(ReflectionClass $c): bool {
+                    return version_compare(PHP_VERSION, "8.2.0", ">=") && $c->isReadOnly();
+                }
+
+                /** @param ReflectionClass<object> $c */
+                function b(ReflectionClass $c): bool {
+                    if (version_compare(phpversion(), "8.2", "lt")) {
+                        return false;
+                    }
+
+                    return $c->isReadOnly();
+                }
+
+                /** @param ReflectionClass<object> $c */
+                function c(ReflectionClass $c): bool {
+                    if (version_compare(\PHP_VERSION, "8.2", "<=")) {
+                        return false;
+                    }
+
+                    return $c->isReadOnly();
+                }
+
+                /** @param ReflectionClass<object> $c */
+                function d(ReflectionClass $c): bool {
+                    $is_new = version_compare(PHP_VERSION, "8.2.0-dev", ">");
+
+                    return $is_new ? $c->isReadOnly() : false;
+                }
+
+                function e(): void {
+                    if (version_compare(PHP_VERSION, "7.4", "<")) {
+                        echo "old";
+                    }
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['PossiblyFalseArgument'],
+            'php_version' => '8.0',
+        ];
+
+        yield 'versionCompareNarrowsPhpVersionId' => [
+            'code' => '<?php
+                namespace Foo;
+
+                const PHP_VERSION = __DIR__;
+
+                function versions(): void {
+                    $above_patch = version_compare(\PHP_VERSION, "8.2.0", ">") ? PHP_VERSION_ID : 80201;
+                    $above_minor = version_compare(\PHP_VERSION, "8.2", ">") ? PHP_VERSION_ID : 80200;
+                    $up_to_patch = version_compare(\PHP_VERSION, "8.2.0", "<=") ? PHP_VERSION_ID : 1;
+                    $up_to_minor = version_compare(\PHP_VERSION, "8.2", "le") ? PHP_VERSION_ID : 1;
+                    $named = version_compare(operator: "ge", version2: "8.2.0", version1: \PHP_VERSION)
+                        ? PHP_VERSION_ID
+                        : 80200;
+                    /** @psalm-check-type-exact $above_patch = int<80201, max> */
+                    /** @psalm-check-type-exact $above_minor = int<80200, max> */
+                    /** @psalm-check-type-exact $up_to_patch = int<1, 80200> */
+                    /** @psalm-check-type-exact $up_to_minor = int<1, 80199> */
+                    /** @psalm-check-type-exact $named = int<80200, max> */
+
+                    $extension = version_compare((string) phpversion("json"), "8.2.0", ">=") ? PHP_VERSION_ID : 1;
+                    $other_constant = version_compare(PHP_VERSION, "8.2.0", ">=") ? PHP_VERSION_ID : 1;
+                    $release_candidate = version_compare(\PHP_VERSION, "8.2.0RC1", ">=") ? PHP_VERSION_ID : 1;
+                    /** @psalm-check-type-exact $extension = int<1, max> */
+                    /** @psalm-check-type-exact $other_constant = int<1, max> */
+                    /** @psalm-check-type-exact $release_candidate = int<1, max> */
+                }
+
+                namespace Bar;
+
+                use const Foo\PHP_VERSION as FOO_VERSION;
+
+                function fallback(): void {
+                    $global = version_compare(PHP_VERSION, "8.2.0", ">=") ? PHP_VERSION_ID : 80200;
+                    $aliased = version_compare(FOO_VERSION, "8.2.0", ">=") ? PHP_VERSION_ID : 1;
+                    /** @psalm-check-type-exact $global = int<80200, max> */
+                    /** @psalm-check-type-exact $aliased = int<1, max> */
+                }
+
+                namespace Baz;
+
+                use const Foo\PHP_VERSION;
+
+                function imported(): void {
+                    $imported = version_compare(PHP_VERSION, "8.2.0", ">=") ? PHP_VERSION_ID : 1;
+                    /** @psalm-check-type-exact $imported = int<1, max> */
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
         yield 'closureCreatedUnderAPhpVersionIdGuard' => [
             'code' => '<?php
                 function a(): ?Closure {
@@ -398,6 +494,46 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'assertions' => [],
             'ignored_issues' => [],
             'php_version' => '7.4',
+        ];
+
+        yield 'objectCreatedUnderClassExistsAndUsedAfterIt' => [
+            'code' => '<?php
+                final class Connection {
+                    private PDO $pdo;
+
+                    public function __construct(string $dsn) {
+                        if (class_exists("Pdo\\\\Sqlite")) {
+                            $this->pdo = new \Pdo\Sqlite($dsn);
+                        } else {
+                            $this->pdo = new PDO($dsn);
+                        }
+
+                        $this->pdo->exec("PRAGMA foreign_keys = ON");
+                    }
+                }
+
+                function connect(string $dsn): PDO {
+                    $pdo = class_exists(\Pdo\Sqlite::class) ? new \Pdo\Sqlite($dsn) : new PDO($dsn);
+                    $pdo->exec("PRAGMA foreign_keys = ON");
+                    $copy = clone $pdo;
+                    $copy::getAvailableDrivers();
+                    array_map([$pdo, "quote"], ["a"]);
+
+                    return $copy;
+                }
+
+                function iterate(): void {
+                    $list = class_exists(\Dom\HTMLDocument::class)
+                        ? \Dom\HTMLDocument::createFromString("<p>")->childNodes
+                        : [];
+
+                    foreach ($list as $_node) {
+                        echo "node";
+                    }
+                }',
+            'assertions' => [],
+            'ignored_issues' => ['MissingExtensionRequirement'],
+            'php_version' => '8.1',
         ];
 
         yield 'callMapFunctionAvailableFromItsVersion' => [
@@ -1305,6 +1441,23 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '7.4',
         ];
 
+        yield 'methodUnderAVersionCompareGuardOfAnOlderVersion' => [
+            'code' => '<?php
+                /** @param ReflectionClass<object> $c */
+                function a(ReflectionClass $c): bool {
+                    return version_compare(PHP_VERSION, "8.2.0", ">=") && $c->isReadOnly();
+                }
+
+                /** @param ReflectionClass<object> $c */
+                function b(ReflectionClass $c): bool {
+                    return version_compare(PHP_VERSION, "8.1", ">=") && $c->isReadOnly();
+                }
+            ',
+            'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:77',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+
         yield 'constructorBelowItsVersion' => [
             'code' => '<?php
                 $n = new GMP("5");
@@ -1433,6 +1586,25 @@ final class NativeSymbolAvailabilityTest extends TestCase
                 . ' 8.4',
             'error_levels' => [],
             'php_version' => '8.3',
+        ];
+
+        yield 'callableOfAClassBelowItsVersion' => [
+            'code' => '<?php
+                array_map([\Pdo\Sqlite::class, "quote"], ["a"]);
+            ',
+            'error_message' => 'UndefinedClass',
+            'error_levels' => ['InvalidStaticInvocation', 'MissingExtensionRequirement'],
+            'php_version' => '8.1',
+        ];
+
+        yield 'callableOfAClassNamedByAStringBelowItsVersion' => [
+            'code' => '<?php
+                function take(callable $c): void {}
+                take(["Pdo\\\\Sqlite", "getAvailableDrivers"]);
+            ',
+            'error_message' => 'UndefinedClass',
+            'error_levels' => ['MissingExtensionRequirement'],
+            'php_version' => '8.1',
         ];
 
         yield 'docblockClassBelowItsVersion' => [

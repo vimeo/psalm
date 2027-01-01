@@ -28,6 +28,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -168,6 +169,10 @@ final class ReturnAnalyzer
 
         if (!$source instanceof FunctionLikeAnalyzer) {
             return;
+        }
+
+        if ($stmt->expr !== null && $source->getFunctionLikeNode()->returnsByRef()) {
+            PropertyWrites::record($statements_analyzer, $context, $stmt->expr);
         }
 
         // a `finally` block may still write the properties
@@ -609,13 +614,22 @@ final class ReturnAnalyzer
             true,
         );
 
-        return $found_generic_params
-            ? TemplateInferredTypeReplacer::replace(
+        if ($found_generic_params === null || $found_generic_params === []) {
+            return $local_return_type;
+        }
+
+        // `key-of<T>`, `value-of<T>` and `properties-of<T>` can only be expanded once T is replaced
+        return TypeExpander::expandUnion(
+            $codebase,
+            TemplateInferredTypeReplacer::replace(
                 $local_return_type,
                 new TemplateResult([], $found_generic_params),
                 $codebase,
-            )
-            : $local_return_type;
+            ),
+            null,
+            null,
+            null,
+        );
     }
 
     /**
@@ -1089,10 +1103,17 @@ final class ReturnAnalyzer
                 );
 
                 if ($found_generic_params !== null) {
-                    $declared_type = TemplateInferredTypeReplacer::replace(
-                        $declared_type,
-                        new TemplateResult([], $found_generic_params),
+                    // `key-of<T>`, `value-of<T>` and `properties-of<T>` can only be expanded once T is replaced
+                    $declared_type = TypeExpander::expandUnion(
                         $codebase,
+                        TemplateInferredTypeReplacer::replace(
+                            $declared_type,
+                            new TemplateResult([], $found_generic_params),
+                            $codebase,
+                        ),
+                        null,
+                        null,
+                        null,
                     );
                 }
             }

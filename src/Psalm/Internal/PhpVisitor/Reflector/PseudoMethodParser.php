@@ -174,7 +174,7 @@ final class PseudoMethodParser
             // the type of `$this` is `static`, which says less
             $written_return_type = $return_tree instanceof Value && $return_tree->is_this
                 ? '$this'
-                : self::printReturnType($return_type, $aliases, $param_template_map);
+                : self::printType($return_type, $aliases, $param_template_map);
         }
 
         $docblock_lines = $written_return_type !== null ? ['@return ' . $written_return_type] : [];
@@ -201,7 +201,7 @@ final class PseudoMethodParser
                     );
                 }
 
-                $param_type_string = $param_type->toNamespacedString('\\', [], null, false);
+                $param_type_string = self::printType($param_type, $aliases, $param_template_map);
                 $docblock_lines[] = '@param ' . $param_type_string . ' '
                     . ($method_tree_child->variadic ? '...' : '')
                     . $method_tree_child->name;
@@ -390,14 +390,14 @@ final class PseudoMethodParser
     }
 
     /**
-     * The return type written after the parameters, as the docblock of the class would write it: the namespace and
-     * the imports apply to it
+     * A type of the method, as the docblock of the class would write it: the namespace and the imports apply to it,
+     * and a name like `Integer` that no class has stays the scalar
      *
      * @param array<string, mixed> $param_template_map the templates of the class
      * @psalm-capabilities read-props
      */
-    private static function printReturnType(
-        Atomic|Union $return_type,
+    private static function printType(
+        Atomic|Union $type,
         Aliases $aliases,
         array $param_template_map,
     ): string {
@@ -417,7 +417,7 @@ final class PseudoMethodParser
             $aliased_classes[strtolower($class_name)] = '\\' . $class_name;
         }
 
-        return $return_type->toNamespacedString($aliases->namespace, $aliased_classes, null, false);
+        return $type->toNamespacedString($aliases->namespace, $aliased_classes, null, false);
     }
 
     /**
@@ -467,12 +467,12 @@ final class PseudoMethodParser
      * alias. A name in the return type that is not imported is read as the
      * template it names, as the return type is parsed with them and prints a template by its name.
      *
-     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $tokens
-     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $template_tokens the same entry, tokenized with the
-     *                                                                   class's templates in scope
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $tokens
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $template_tokens the same entry,
+     *                                                                   tokenized with the class's templates in scope
      * @param array<string, mixed> $template_map the templates of the class
      * @param array<lowercase-string, string> $imports the classes the docblock imports, by their aliases
-     * @return list<array{0: string, 1: int, 2?: string, 3?: string}>
+     * @return list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}>
      * @psalm-pure
      */
     private static function keepTemplatesInParamTypes(

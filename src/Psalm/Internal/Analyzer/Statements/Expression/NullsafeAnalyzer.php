@@ -40,6 +40,9 @@ use function substr;
  */
 final class NullsafeAnalyzer
 {
+    /** Marks the null check of a `?->`, which the user did not write as a condition */
+    public const NULL_CHECK_ATTRIBUTE = 'nullsafeCheck';
+
     private const ISSET_CHAIN_ATTRIBUTE = 'issetChain';
 
     private const TEMPORARY_VAR_PREFIX = '$__tmp_nullsafe__';
@@ -561,7 +564,7 @@ final class NullsafeAnalyzer
         return new VirtualIdentical(
             $expr,
             new VirtualConstFetch(new VirtualName('null'), $attributes),
-            $attributes,
+            [...$attributes, self::NULL_CHECK_ATTRIBUTE => true],
         );
     }
 
