@@ -1065,34 +1065,32 @@ final class LoopAnalyzer
         $is_left_after_an_iteration = !$does_always_break
             && ($body_end_is_reached || in_array(ScopeAnalyzer::ACTION_CONTINUE, $loop_scope->final_actions, true));
 
+        // a do-while is left where its condition is false: what it says where it is true isn't known there
+        $end_context = $inner_do_context ?? $continue_context;
+
         if ($is_left_after_an_iteration) {
             foreach ($loop_parent_context->vars_in_scope as $var_id => $type) {
-                if (!isset($continue_context->vars_in_scope[$var_id])) {
+                if (!isset($continue_context->vars_in_scope[$var_id], $end_context->vars_in_scope[$var_id])) {
                     $loop_parent_context->removePossibleReference($var_id);
                     continue;
                 }
 
-                if ($continue_context->vars_in_scope[$var_id]->hasMixed()) {
-                    $continue_context->vars_in_scope[$var_id]
-                        = $continue_context->vars_in_scope[$var_id]->addParentNodes(
-                            $loop_parent_context->vars_in_scope[$var_id]->parent_nodes,
-                        )
-                    ;
+                $end_type = $end_context->vars_in_scope[$var_id];
+
+                if ($end_type->hasMixed()) {
+                    $end_type = $end_type->addParentNodes($loop_parent_context->vars_in_scope[$var_id]->parent_nodes);
+
+                    // $end_context doesn't get them: a do-while isn't left with the value from before its body
+                    $continue_context->vars_in_scope[$var_id] = $end_type;
 
                     // a mixed value the loop condition narrowed (`non-empty-mixed`) is not narrowed where the loop
                     // is left, and a narrowed mixed the loop assigned may not hold the type before the loop, which is
                     // still there where the loop is left before it ran: they are combined
                     $loop_parent_context->vars_in_scope[$var_id] = $loop_parent_context->vars_in_scope[$var_id]
                         ->hasMixed()
-                        || !$continue_context->vars_in_scope[$var_id]->isVanillaMixed()
-                        ? Type::combineUnionTypes(
-                            $loop_parent_context->vars_in_scope[$var_id],
-                            $continue_context->vars_in_scope[$var_id],
-                        )
-                        : self::getMixedAfterLoop(
-                            $loop_parent_context->vars_in_scope[$var_id],
-                            $continue_context->vars_in_scope[$var_id],
-                        );
+                        || !$end_type->isVanillaMixed()
+                        ? Type::combineUnionTypes($loop_parent_context->vars_in_scope[$var_id], $end_type)
+                        : self::getMixedAfterLoop($loop_parent_context->vars_in_scope[$var_id], $end_type);
 
                     // what the clauses say of a variable the loop did not change still holds where it is left
                     if (($continue_context->parent_remove_vars[$var_id] ?? 0)
@@ -1104,10 +1102,10 @@ final class LoopAnalyzer
                     continue;
                 }
 
-                if (self::differ($continue_context->vars_in_scope[$var_id], $type)) {
+                if (self::differ($end_type, $type)) {
                     $loop_parent_context->vars_in_scope[$var_id] = Type::combineUnionTypes(
                         $loop_parent_context->vars_in_scope[$var_id],
-                        $continue_context->vars_in_scope[$var_id],
+                        $end_type,
                     );
 
                     $loop_parent_context->removeVarFromConflictingClauses($var_id, is_written: false);
@@ -1115,7 +1113,7 @@ final class LoopAnalyzer
                     $loop_parent_context->vars_in_scope[$var_id] =
                         $loop_parent_context->vars_in_scope[$var_id]->setParentNodes([
                             ...$loop_parent_context->vars_in_scope[$var_id]->parent_nodes,
-                            ...$continue_context->vars_in_scope[$var_id]->parent_nodes,
+                            ...$end_type->parent_nodes,
                         ])
                     ;
                 }
@@ -1210,7 +1208,7 @@ final class LoopAnalyzer
             if ($does_sometimes_break) {
                 $exit_context = clone $loop_parent_context;
 
-                foreach (($inner_do_context ?? $continue_context)->vars_in_scope as $var_id => $end_of_body_type) {
+                foreach ($end_context->vars_in_scope as $var_id => $end_of_body_type) {
                     if (isset($exit_context->vars_in_scope[$var_id])) {
                         $exit_context->vars_in_scope[$var_id] = $end_of_body_type;
                     }
@@ -1274,7 +1272,7 @@ final class LoopAnalyzer
             self::applyExitTruths(
                 $statements_analyzer,
                 $negated_pre_condition_types,
-                $is_do ? ($inner_do_context ?? $continue_context) : $loop_parent_context,
+                $is_do ? $end_context : $loop_parent_context,
                 $is_do ? [] : $condition_written_var_ids,
                 $loop_scope->condition_always_written_var_ids,
                 $is_do ? null : $loop_scope->vars_changed_by_condition,
@@ -1314,8 +1312,7 @@ final class LoopAnalyzer
             ));
 
             self::setLoopVars(
-                // a do-while is left where its condition is false: what it says where it is true isn't known there
-                $inner_do_context ?? $continue_context,
+                $end_context,
                 $loop_parent_context,
                 $loop_scope,
                 $always_assigned_unmodified_vars,
