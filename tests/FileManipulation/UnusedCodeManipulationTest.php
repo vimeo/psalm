@@ -1724,6 +1724,31 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['PossiblyUnusedProperty'],
                 'safe_types' => true,
             ],
+            'removePossiblyUnusedMethodOfAClassLackingThePropertyOfItsInterface' => [
+                'input' => '<?php
+                    interface HasName {
+                        public string $name { get; }
+                    }
+
+                    final class User implements HasName {
+                        public function unused(): void {}
+                    }
+
+                    echo get_class(new User());',
+                'output' => '<?php
+                    interface HasName {
+                        public string $name { get; }
+                    }
+
+                    final class User implements HasName {
+
+                    }
+
+                    echo get_class(new User());',
+                'php_version' => '8.4',
+                'issues_to_fix' => ['PossiblyUnusedMethod'],
+                'safe_types' => true,
+            ],
             'dontRemovePossiblyUnusedPropertyThatImplementsAPropertyOfAnInterfaceForAChild' => [
                 'input' => '<?php
                     interface HasName {

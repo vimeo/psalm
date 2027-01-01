@@ -536,7 +536,8 @@ new A();
 
 ### PossiblyUnusedProperty
 
-This removes protected/public unused properties, except properties that the code it keeps reads, writes or overrides.
+This removes protected/public unused properties, except properties that the code it keeps reads, writes,
+overrides or has to implement.
 
 Running `vendor/bin/psalter --issues=PossiblyUnusedProperty` on
 

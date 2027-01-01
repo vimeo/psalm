@@ -113,6 +113,7 @@ use function substr;
 use function token_get_all;
 use function trim;
 
+use const ARRAY_FILTER_USE_BOTH;
 use const PHP_EOL;
 use const T_ATTRIBUTE;
 use const T_CLASS;
@@ -139,6 +140,12 @@ use const T_WHITESPACE;
  *     array<lowercase-string, string>,
  *     array<string, bool>,
  *     array<lowercase-string, true>,
+ * }
+ * @psalm-type UnusedMember = array{
+ *     CodeIssue,
+ *     array<array-key, string>,
+ *     ?string,
+ *     ?CodeLocation,
  * }
  */
 final class ClassLikes
@@ -232,13 +239,6 @@ final class ClassLikes
 
     private ?UnshippedCode $unshipped_code = null;
 
-    /**
-     * The unused members found so far: their node in the code-use graph, their issue, what suppresses it, and their
-     * statement if psalter can remove it once no code that stays needs them
-     *
-     * @var list<array{string, CodeIssue, array<array-key, string>, ?CodeLocation}>
-     */
-    private array $unused_members = [];
     public function __construct(
         private readonly Config $config,
         private readonly ClassLikeStorageProvider $classlike_storage_provider,
@@ -1082,6 +1082,12 @@ final class ClassLikes
             ? $this->getSubclassCapabilities($codebase->analyzer->mutable_classes)
             : [];
 
+        // the members psalter can remove depend on those of all the classes
+        $unused_members = $find_unused_code
+            ? $this->getUnusedMembers($methods, $code_use_graph, $dynamic_entry_nodes)
+            : [];
+        $removable_members = $this->getRemovableMembers($code_use_graph, $unused_members);
+
         foreach ($this->getProjectClassLikes() as $fq_class_name_lc => $classlike_storage) {
             if ($this->isReplacedByAlias($fq_class_name_lc)) {
                 continue;
@@ -1089,15 +1095,12 @@ final class ClassLikes
 
             if (!$classlike_storage->is_trait) {
                 if ($find_unused_code) {
-                    $class_node = CodeUseGraph::classNode($fq_class_name_lc);
-
-                    // a class that is only alive because of its own methods
-                    // still has its members unchecked
-                    if (($code_use_graph->isUsed($class_node) || $code_use_graph->isPossiblyUsed($class_node))
-                        && ($this->isPublicApi($classlike_storage) || $code_use_graph->isReferenced($class_node))
-                    ) {
-                        $this->checkMethodReferences($classlike_storage, $methods, $dynamic_entry_nodes);
-                        $this->checkPropertyReferences($classlike_storage);
+                    if (isset($unused_members[$fq_class_name_lc])) {
+                        self::reportOrRemoveUnusedMembers(
+                            $codebase,
+                            $unused_members[$fq_class_name_lc],
+                            $removable_members,
+                        );
                     } elseif ($classlike_storage->location !== null) {
                         IssueBuffer::maybeAdd(
                             new UnusedClass(
@@ -1130,8 +1133,6 @@ final class ClassLikes
                 );
             }
         }
-
-        $this->reportOrRemoveUnusedMembers($codebase);
     }
 
     private static function checkClassMustBeFinal(
@@ -2872,14 +2873,16 @@ final class ClassLikes
 
     /**
      * @param array<string, true> $dynamic_entry_nodes methods that may be called with a dynamic name
+     * @return list<UnusedMember>
      */
     private function checkMethodReferences(
         ClassLikeStorage $classlike_storage,
         Methods $methods,
         array $dynamic_entry_nodes,
-    ): void {
+    ): array {
         $project_analyzer = ProjectAnalyzer::getInstance();
         $codebase = $project_analyzer->getCodebase();
+        $unused_members = [];
 
         foreach ($this->getOwnMethods($classlike_storage) as $method_name => $own_method) {
             [$method_id, $method_storage, $declaring_classlike_storage] = $own_method;
@@ -3005,7 +3008,7 @@ final class ClassLikes
                         );
 
                         // psalter never removes a constructor: it may initialize properties, or restrict `new`
-                        $this->addUnusedMember(
+                        $unused_members[] = self::getUnusedMember(
                             $method_node,
                             $issue,
                             $method_storage->suppressed_issues,
@@ -3035,7 +3038,7 @@ final class ClassLikes
                         : new UnusedMethod($message, $method_storage->location, $method_id);
 
                     // psalter never removes a private constructor: without it `new` works outside the class
-                    $this->addUnusedMember(
+                    $unused_members[] = self::getUnusedMember(
                         $method_node,
                         $issue,
                         $method_storage->suppressed_issues,
@@ -3075,7 +3078,7 @@ final class ClassLikes
                     );
 
                     if (!$method_return_referenced) {
-                        IssueBuffer::maybeAdd(
+                        $unused_members[] = [
                             $visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
                                 ? new UnusedReturnValue(
                                     'The return value for this private method is never used',
@@ -3086,11 +3089,15 @@ final class ClassLikes
                                     $method_storage->return_type_location,
                                 ),
                             $method_storage->suppressed_issues,
-                        );
+                            null,
+                            null,
+                        ];
                     }
                 }
             }
         }
+
+        return $unused_members;
     }
 
     /**
@@ -3257,36 +3264,90 @@ final class ClassLikes
     }
 
     /**
-     * Reports the unused members, or removes them under --alter, except those that code which stays needs: psalter
-     * keeps some unused code, like a constructor or the methods of an unused class
+     * The issues of the members of each class whose members are checked, by its lowercase name, with what suppresses
+     * them. An unused member comes with its node in the code-use graph, and its statement if psalter may remove it.
+     *
+     * @param array<string, true> $dynamic_entry_nodes methods that may be called with a dynamic name
+     * @return array<lowercase-string, list<UnusedMember>>
      */
-    private function reportOrRemoveUnusedMembers(Codebase $codebase): void
+    private function getUnusedMembers(
+        Methods $methods,
+        CodeUseGraph $code_use_graph,
+        array $dynamic_entry_nodes,
+    ): array {
+        $unused_members = [];
+
+        foreach ($this->getProjectClassLikes() as $fq_class_name_lc => $classlike_storage) {
+            if ($classlike_storage->is_trait || $this->isReplacedByAlias($fq_class_name_lc)) {
+                continue;
+            }
+
+            $class_node = CodeUseGraph::classNode($fq_class_name_lc);
+
+            // a class that is only alive because of its own methods
+            // still has its members unchecked
+            if (($code_use_graph->isUsed($class_node) || $code_use_graph->isPossiblyUsed($class_node))
+                && ($this->isPublicApi($classlike_storage) || $code_use_graph->isReferenced($class_node))
+            ) {
+                $unused_members[$fq_class_name_lc] = [
+                    ...$this->checkMethodReferences($classlike_storage, $methods, $dynamic_entry_nodes),
+                    ...$this->checkPropertyReferences($classlike_storage),
+                ];
+            }
+        }
+
+        return $unused_members;
+    }
+
+    /**
+     * The statements of the unused members that psalter can remove, by the node of the member, without those that code
+     * which stays needs: psalter keeps some unused code, like a constructor or the methods of an unused class
+     *
+     * @param array<lowercase-string, list<UnusedMember>> $unused_members
+     * @return array<string, CodeLocation>
+     */
+    private function getRemovableMembers(CodeUseGraph $code_use_graph, array $unused_members): array
     {
-        $unused_members = $this->unused_members;
-        $this->unused_members = [];
-
         $removable = [];
-        foreach ($unused_members as [$node_id, , , $stmt_location]) {
-            if ($stmt_location !== null) {
-                $removable[$node_id] = $stmt_location;
+
+        foreach ($unused_members as $members) {
+            foreach ($members as [, , $node_id, $stmt_location]) {
+                if ($node_id !== null && $stmt_location !== null) {
+                    $removable[$node_id] = $stmt_location;
+                }
             }
         }
 
-        if ($removable !== []) {
-            $removable = $codebase->code_use_graph->getMembersOnlyNeededByEachOther(
-                array_diff_key($removable, $this->getPropertiesOfContracts()),
-                $this->isAbstractMethod(...),
-            );
+        if ($removable === []) {
+            return [];
         }
 
-        foreach ($unused_members as [$node_id, $issue, $suppressed_issues]) {
-            $stmt_location = $removable[$node_id] ?? null;
+        $removable = $code_use_graph->getMembersOnlyNeededByEachOther(
+            array_diff_key($removable, $this->getPropertiesOfContracts()),
+            $this->isAbstractMethod(...),
+        );
 
-            if ($stmt_location !== null && $this->declaresOtherProperty($node_id, $stmt_location, $removable)) {
-                $stmt_location = null;
-            }
+        return array_filter(
+            $removable,
+            fn(CodeLocation $stmt_location, string $node_id): bool
+                => !$this->declaresOtherProperty($node_id, $stmt_location, $removable),
+            ARRAY_FILTER_USE_BOTH,
+        );
+    }
 
-            if (!$codebase->alter_code) {
+    /**
+     * @param list<UnusedMember> $unused_members
+     * @param array<string, CodeLocation> $removable_members
+     */
+    private static function reportOrRemoveUnusedMembers(
+        Codebase $codebase,
+        array $unused_members,
+        array $removable_members,
+    ): void {
+        foreach ($unused_members as [$issue, $suppressed_issues, $node_id]) {
+            $stmt_location = $node_id === null ? null : $removable_members[$node_id] ?? null;
+
+            if ($node_id === null || !$codebase->alter_code) {
                 IssueBuffer::maybeAdd($issue, $suppressed_issues, $stmt_location !== null);
             } elseif ($stmt_location !== null) {
                 FileManipulationBuffer::removeCodeLocation($stmt_location);
@@ -3305,13 +3366,16 @@ final class ClassLikes
         $property_nodes = [];
 
         foreach ($this->getProjectClassLikes() as $classlike_storage) {
-            $property_ids = [];
-
             foreach ($classlike_storage->overridden_property_ids as $property_name => $overridden_property_ids) {
                 if (($classlike_storage->appearing_property_ids[$property_name] ?? null)
-                    === $classlike_storage->name . '::$' . $property_name
+                    !== $classlike_storage->name . '::$' . $property_name
                 ) {
-                    $property_ids = [...$property_ids, ...$overridden_property_ids];
+                    continue;
+                }
+
+                foreach ($overridden_property_ids as $overridden_property_id) {
+                    [$fq_class_name] = Properties::splitPropertyId($overridden_property_id);
+                    $property_nodes[CodeUseGraph::propertyNode(strtolower($fq_class_name), $property_name)] = true;
                 }
             }
 
@@ -3320,21 +3384,25 @@ final class ClassLikes
                 $contract_storage = $this->getStorageFor($contract_lc);
 
                 foreach ($contract_storage->properties ?? [] as $property_name => $property_storage) {
-                    if ($contract_storage?->is_interface || $property_storage->is_abstract) {
-                        $property_ids[] = $contract_storage?->name . '::$' . $property_name;
-                        $property_ids[] = $classlike_storage->appearing_property_ids[$property_name] ?? null;
+                    $declaring_class = $classlike_storage->declaring_property_ids[$property_name] ?? null;
+
+                    // a class may lack a property of its interface
+                    if ($contract_storage !== null
+                        && $declaring_class !== null
+                        && ($contract_storage->is_interface || $property_storage->is_abstract)
+                    ) {
+                        foreach ([$contract_storage->name, $declaring_class] as $fq_class_name) {
+                            $property_nodes[CodeUseGraph::propertyNode(strtolower($fq_class_name), $property_name)]
+                                = true;
+                        }
                     }
                 }
-            }
-
-            foreach ($property_ids as $property_id) {
-                [$fq_class_name, $property_name] = Properties::splitPropertyId($property_id);
-                $property_nodes[CodeUseGraph::propertyNode(strtolower($fq_class_name), $property_name)] = true;
             }
         }
 
         return $property_nodes;
     }
+
     /**
      * Whether the node is the one of a method that the classes inheriting it have to implement
      *
@@ -3440,22 +3508,22 @@ final class ClassLikes
     }
 
     /**
-     * Adds an unused member for reportOrRemoveUnusedMembers(). The same suppressions apply to the report and the
-     * removal.
+     * The same suppressions apply to the report of a member and to its removal
      *
      * @param string $node_id the node of the member in the code-use graph
      * @param array<array-key, string> $suppressed_issues
      * @param bool $removable whether --alter can remove the statement, if there is one
      * @param string $issue_name the issue name that enables the removal under --alter
+     * @return UnusedMember
      */
-    private function addUnusedMember(
+    private static function getUnusedMember(
         string $node_id,
         CodeIssue $issue,
         array $suppressed_issues,
         ?CodeLocation $stmt_location,
         bool $removable,
         string $issue_name,
-    ): void {
+    ): array {
         $project_analyzer = ProjectAnalyzer::getInstance();
         $codebase = $project_analyzer->getCodebase();
 
@@ -3465,8 +3533,9 @@ final class ClassLikes
             && !IssueBuffer::isSuppressed($issue, $suppressed_issues)
             && self::isAloneOnItsLines($codebase, $stmt_location);
 
-        $this->unused_members[] = [$node_id, $issue, $suppressed_issues, $is_removable ? $stmt_location : null];
+        return [$issue, $suppressed_issues, $node_id, $is_removable ? $stmt_location : null];
     }
+
     private function isPublicApi(ClassLikeStorage $classlike_storage): bool
     {
         if ($classlike_storage->public_api) {
@@ -3537,10 +3606,14 @@ final class ClassLikes
             && !($this->config->mark_all_non_internal_code_as_api && $member_internal);
     }
 
-    private function checkPropertyReferences(ClassLikeStorage $classlike_storage): void
+    /**
+     * @return list<UnusedMember>
+     */
+    private function checkPropertyReferences(ClassLikeStorage $classlike_storage): array
     {
         $project_analyzer = ProjectAnalyzer::getInstance();
         $codebase = $project_analyzer->getCodebase();
+        $unused_members = [];
 
         foreach ($classlike_storage->properties as $property_name => $property_storage) {
             if ($this->isPublicApiMember(
@@ -3634,7 +3707,7 @@ final class ClassLikes
                             $property_id,
                         );
 
-                        $this->addUnusedMember(
+                        $unused_members[] = self::getUnusedMember(
                             $property_node,
                             $issue,
                             $suppressed_issues,
@@ -3655,7 +3728,7 @@ final class ClassLikes
                         $property_id,
                     );
 
-                    $this->addUnusedMember(
+                    $unused_members[] = self::getUnusedMember(
                         $property_node,
                         $issue,
                         $suppressed_issues,
@@ -3668,6 +3741,8 @@ final class ClassLikes
                 }
             }
         }
+
+        return $unused_members;
     }
 
     /**
