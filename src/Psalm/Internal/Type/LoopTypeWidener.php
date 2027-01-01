@@ -326,8 +326,11 @@ final class LoopTypeWidener
      */
     public static function widenNewLiterals(Union $start_type, Union $end_type): Union
     {
-        // a literal that only moves to another item (`$l = ['a', ...$l]`) is not a new one
-        $start_items = self::getArrayItems($start_type);
+        // a literal that only moves to another item of a list (`$l = ['a', ...$l]`) is not a new one
+        $start_items = array_any(
+            $start_type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TKeyedArray && !$atomic->is_list,
+        ) ? null : self::getArrayItems($start_type);
         $end_type = self::widenArrayValues(
             $start_type,
             $end_type,
@@ -397,7 +400,7 @@ final class LoopTypeWidener
     /**
      * What any number of iterations changing flags may leave (`$flags |= 1`, `$flags ^= 5`): any set of their bits
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props|write-this-props
      */
     private static function getTypeOfFlags(Union $start_type, Union $end_type): Union
     {

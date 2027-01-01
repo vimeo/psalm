@@ -3294,6 +3294,8 @@ final class LoopAnalyzer
     /**
      * Whether a type holds what another one holds no value of the same kind of: literals of a kind don't stand for the
      * others, and arrays are of the same kind when their items, but for the arrays they hold, are
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function hasNewKind(Union $type, ?Union $start_type, bool $checks_items = true): bool
     {
