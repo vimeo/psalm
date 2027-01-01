@@ -45,6 +45,16 @@ final class GlobalStateAnalyzer
     }
 
     /**
+     * A call analysed as another one returns a value reached from global state if that call does
+     */
+    public static function forwardCall(Expr\CallLike $analyzed_call, Expr\CallLike $stmt): void
+    {
+        if ($analyzed_call->getAttribute(self::ATTRIBUTE) === true) {
+            $stmt->setAttribute(self::ATTRIBUTE, true);
+        }
+    }
+
+    /**
      * Marks the value of an expression that has just been analysed when it is reached from
      * global state.
      */
@@ -86,7 +96,7 @@ final class GlobalStateAnalyzer
             }
         }
 
-        if ($stmt->getAttribute(self::ATTRIBUTE) === true) {
+        if ($stmt instanceof Expr\CallLike && $stmt->getAttribute(self::ATTRIBUTE) === true) {
             self::mark($statements_analyzer, $stmt, $context);
         }
     }

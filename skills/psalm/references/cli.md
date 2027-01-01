@@ -30,7 +30,11 @@ Run Psalm on the PHP version CI uses: a Psalm installed in a tool directory (`to
 - Every run checks all files: `--diff` has no effect. Threads: always one on Windows and without the `pcntl` and
   `posix` extensions.
 - `--init --error-level=N` creates `psalm.xml` with that level; without a level Psalm analyses the project to pick
-  one. `--force` replaces an existing config, and what was configured in it is lost.
+  one. The plugins `composer.json` requires can change the new config: the output says which did. `--force`
+  replaces an existing config, and what was configured in it is lost.
+- Without a level, `--init` also prints the errors and issue types of the next run. Run the command it prints under
+  `Next:`, which repeats the options that change the issues and that `psalm.xml` doesn't hold, such as `--plugin` or
+  `--no-taint-analysis`.
 - `--timeout=SECONDS` stops the run at the limit and exits `124`, with the issues of the files it analysed
   and no unused-code or taint issues. Only a file a worker analyses is interrupted: a hang is not with one
   thread, on Windows, without `pcntl` or `posix`, or with no more files than threads. Can't be combined with

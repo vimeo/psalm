@@ -51,6 +51,8 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\ReadVariablesVisitor;
+use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
+use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\TypeVariableResolvingNodeTypeProvider;
 use Psalm\Internal\Scanner\DocblockParser;
@@ -125,6 +127,11 @@ use const STDERR;
  */
 final class StatementsAnalyzer extends SourceAnalyzer
 {
+    private const PSALM_TAINTERS_FUNCTION_IDS = [
+        ...HtmlFunctionTainter::FUNCTION_IDS,
+        ...JsonFunctionTainter::FUNCTION_IDS,
+    ];
+
     private readonly FileAnalyzer $file_analyzer;
 
     public readonly Codebase $codebase;
@@ -453,7 +460,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $event_dispatcher = $this->codebase->config->eventDispatcher;
 
         if (!$this->taint_flow_graph
-            || (!$expr instanceof PhpParser\Node\Expr\FuncCall && !$event_dispatcher->plugins_change_taints)
+            || (!$event_dispatcher->plugins_change_taints && !$this->isCallKnownToPsalmTainters($expr))
         ) {
             return [0, 0];
         }
@@ -461,6 +468,17 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $event = new AddRemoveTaintsEvent($expr, $context, $this, $this->codebase);
 
         return [$event_dispatcher->dispatchAddTaints($event), $event_dispatcher->dispatchRemoveTaints($event)];
+    }
+
+    private function isCallKnownToPsalmTainters(PhpParser\Node\ArrayItem|PhpParser\Node\Expr $expr): bool
+    {
+        return $expr instanceof PhpParser\Node\Expr\FuncCall
+            && $expr->name instanceof PhpParser\Node\Name
+            && $this->codebase->functions->getCalledFunctionAmong(
+                $expr->name,
+                $this,
+                self::PSALM_TAINTERS_FUNCTION_IDS,
+            ) !== null;
     }
 
     /**
@@ -1548,7 +1566,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return false;
         }
 
-        if ($this->getProjectAnalyzer()->debug_lines) {
+        if ($this->file_analyzer->project_analyzer->debug_lines) {
             fwrite(STDERR, $this->getFilePath() . ':' . $stmt->getLine() . "\n");
         }
 

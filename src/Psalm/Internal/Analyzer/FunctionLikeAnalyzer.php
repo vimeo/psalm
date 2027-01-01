@@ -1325,21 +1325,23 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        $event = new AfterFunctionLikeAnalysisEvent(
-            $this->function,
-            $storage,
-            $this,
-            $codebase,
-            [],
-            $type_provider,
-            $context,
-        );
+        if ($codebase->config->eventDispatcher->after_functionlike_checks !== []) {
+            $event = new AfterFunctionLikeAnalysisEvent(
+                $this->function,
+                $storage,
+                $this,
+                $codebase,
+                [],
+                $type_provider,
+                $context,
+            );
 
-        $stopped = $codebase->config->eventDispatcher->dispatchAfterFunctionLikeAnalysis($event) === false;
-        FileManipulationBuffer::add($this->getFilePath(), $event->getFileReplacements());
+            $stopped = $codebase->config->eventDispatcher->dispatchAfterFunctionLikeAnalysis($event) === false;
+            FileManipulationBuffer::add($this->getFilePath(), $event->getFileReplacements());
 
-        if ($stopped) {
-            return false;
+            if ($stopped) {
+                return false;
+            }
         }
 
         $t = $storage instanceof MethodStorage
@@ -1814,6 +1816,11 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                     foreach ($thrown_types as $thrown_name => $thrown_type) {
                         if (UnionTypeComparator::isContainedBy($codebase, $thrown_type, $container_type)) {
+                            continue;
+                        }
+
+                        // a parent that does not exist may well be a Throwable
+                        if ($codebase->classlikes->mayBeUnknownThrowable($thrown_type->getSingleAtomic())) {
                             continue;
                         }
 
@@ -2918,10 +2925,17 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             );
 
             if ($found_generic_params !== null && $found_generic_params !== []) {
-                $param_type = TemplateInferredTypeReplacer::replace(
-                    $param_type,
-                    new TemplateResult([], $found_generic_params),
+                // `key-of<T>`, `value-of<T>` and `properties-of<T>` can only be expanded once T is replaced
+                $param_type = TypeExpander::expandUnion(
                     $codebase,
+                    TemplateInferredTypeReplacer::replace(
+                        $param_type,
+                        new TemplateResult([], $found_generic_params),
+                        $codebase,
+                    ),
+                    null,
+                    null,
+                    null,
                 );
             }
         }

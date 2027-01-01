@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements\Expression;
 
+use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticPropertyFetch;
 use PhpParser\Node\VarLikeIdentifier;
@@ -336,7 +337,7 @@ final class PropertyAccessAnalyzer
      */
     public static function isInaccessibleFromOutside(
         StatementsAnalyzer $statements_analyzer,
-        PropertyFetch $stmt,
+        Expr $stmt,
         Context $context,
         string $property_id,
         string $fq_class_name,
@@ -675,6 +676,23 @@ final class PropertyAccessAnalyzer
         }
 
         FileManipulationBuffer::add($file_path, [$declaration]);
+    }
+
+    /**
+     * Whether a property that a docblock of the class declares exists without `__get()` or `__set()`: where the config
+     * or `#[AllowDynamicProperties]` lets the docblock stand for it, or in an ArrayObject or an ArrayIterator, which
+     * read and write it as an item (ARRAY_AS_PROPS)
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function hasPseudoPropertiesWithoutMagicMethod(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+    ): bool {
+        return $codebase->config->use_phpdoc_property_without_magic_or_parent
+            || isset($class_storage->parent_classes['arrayobject'])
+            || isset($class_storage->parent_classes['arrayiterator'])
+            || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase);
     }
 
     /**
