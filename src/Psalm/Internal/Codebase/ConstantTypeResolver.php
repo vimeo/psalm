@@ -77,8 +77,10 @@ final class ConstantTypeResolver
      * Resolves the initializer of a constant, null when it is being resolved already: a fetch in it refers back to the
      * constant (`define('Foo\X', X)`, `const X = X;`), which PHP doesn't know yet, so the next name is read
      *
-     * @param Closure(): ?Union $resolve
+     * @psalm-purity-template P
+     * @param Closure[P](): ?Union $resolve
      * @psalm-capabilities read-globals|write-globals
+     * @psalm-purity-from-template P
      */
     public static function resolveInitializer(string $const_name, Closure $resolve): ?Union
     {
