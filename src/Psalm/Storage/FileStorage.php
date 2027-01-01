@@ -187,6 +187,15 @@ final class FileStorage
     public array $type_aliases = [];
 
     /**
+     * The type aliases each class-like of the file defines or imports, by its lowercase name: two class-likes may have
+     * aliases of the same name, which $type_aliases holds only one of
+     *
+     * @internal
+     * @var array<lowercase-string, array<string, TypeAlias>>
+     */
+    public array $classlike_type_aliases = [];
+
+    /**
      * The `@psalm-import-type` of each class-like of the file, by its name: two classes may import an alias of the
      * same name
      *

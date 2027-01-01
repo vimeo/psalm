@@ -3739,27 +3739,21 @@ final class Config
         }
 
         // Genuinely-new classes from every version live in PhpVersionedClasses.phpstub (always
-        // loaded via internal_stubs). When the running PHP is older than the newest of them, its
-        // reflection cannot provide them, so preload the file too.
-        if (PHP_VERSION_ID < 8_06_00) {
-            $versioned_classes_path = dirname(__DIR__, 2) . '/stubs/PhpVersionedClasses.phpstub';
+        // loaded via internal_stubs). Reflection cannot provide those newer than the running PHP, nor
+        // the version of the others, which tells a polyfill from a duplicate, so preload the file too.
+        $versioned_classes_path = dirname(__DIR__, 2) . '/stubs/PhpVersionedClasses.phpstub';
 
-            if (!file_exists($versioned_classes_path)) {
-                throw new UnexpectedValueException('Cannot locate versioned PHP classes');
-            }
-
-            $core_generic_files[] = $versioned_classes_path;
+        if (!file_exists($versioned_classes_path)) {
+            throw new UnexpectedValueException('Cannot locate versioned PHP classes');
         }
+
+        $core_generic_files[] = $versioned_classes_path;
 
         if (PHP_VERSION_ID < 8_06_00 && $codebase->analysis_php_version_id >= 8_01_00) {
             $core_generic_files[] = dirname(__DIR__, 2) . '/stubs/PhpVersionedEnums.phpstub';
         }
 
         $stub_files = array_merge($core_generic_files, $this->preloaded_stub_files);
-
-        if ($stub_files === []) {
-            return;
-        }
 
         // what a preloaded stub overrides is scanned first, as it is before the other stubs: the original isn't scanned
         // once the stub declared it

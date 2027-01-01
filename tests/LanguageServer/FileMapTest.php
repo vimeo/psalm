@@ -146,6 +146,26 @@ final class FileMapTest extends TestCase
         $this->assertSame('array<never, never>', $type_map[90][1] ?? null);
     }
 
+    public function testArrayMapPreservesTheTypeOfAPaddedArgument(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+            $short = [1];
+            $others = [1, 2];
+            array_map("max", $short, $others);',
+        );
+
+        $codebase = $this->codebase;
+        $codebase->file_provider->openFile('somefile.php');
+        $codebase->scanFiles();
+        $this->analyzeFile('somefile.php', new Context());
+        [, $type_map] = $codebase->analyzer->getMapsForFile('somefile.php');
+
+        // the second $short
+        $this->assertSame('list{1}', $type_map[91][1] ?? null);
+    }
+
     public function testAConstantIsReferencedByTheNameOfTheOneRead(): void
     {
         $this->addFile(
