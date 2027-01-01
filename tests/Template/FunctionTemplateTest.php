@@ -15725,6 +15725,24 @@ final class FunctionTemplateTest extends TestCase
                     }',
                 'error_message' => 'Incompatible types found for T',
             ],
+            'invariantListArgumentWithoutATemplateGivenAShape' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Inv {}
+
+                    /**
+                     * @template T
+                     * @param Inv<list<int>> $a
+                     * @param T $b
+                     */
+                    function take(Inv $a, $b): void {}
+
+                    /** @param Inv<list{int, int}> $a */
+                    function give(Inv $a): void {
+                        take($a, 1);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
             'recursiveCallGivenAConflictingReference' => [
                 'code' => '<?php
                     /** @template T */
