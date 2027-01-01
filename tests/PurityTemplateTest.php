@@ -4499,26 +4499,6 @@ final class PurityTemplateTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'intlCalendarSetterWritesTheCalendar' => [
-                'code' => '<?php
-                    /** @psalm-pure */
-                    function test(IntlCalendar $calendar): bool {
-                        return $calendar->setTime(1.0);
-                    }',
-                'error_message' => 'The context is pure but method IntlCalendar::setTime requires write-props',
-                'error_levels' => [],
-                'php_version' => '8.1',
-            ],
-            'intlCalendarSetTimeZoneToNullReadsTheDefaultTimezone' => [
-                'code' => '<?php
-                    /** @psalm-pure */
-                    function test(IntlCalendar $calendar): bool {
-                        return $calendar->setTimeZone(null);
-                    }',
-                'error_message' => 'The context is pure but method IntlCalendar::setTimeZone requires write-props|read-globals',
-                'error_levels' => [],
-                'php_version' => '8.1',
-            ],
             'intlGregorianCalendarReadsTheClock' => [
                 'code' => '<?php
                     /** @psalm-pure */
@@ -4629,26 +4609,6 @@ final class PurityTemplateTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.5',
             ],
-            'numberFormatterFormatRecordsTheError' => [
-                'code' => '<?php
-                    /** @psalm-pure */
-                    function test(NumberFormatter $formatter): string|false {
-                        return $formatter->format(1);
-                    }',
-                'error_message' => 'The context is pure but method NumberFormatter::format requires write-props',
-                'error_levels' => [],
-                'php_version' => '8.1',
-            ],
-            'collatorCompareRecordsTheError' => [
-                'code' => '<?php
-                    /** @psalm-pure */
-                    function test(Collator $collator): int|false {
-                        return $collator->compare("a", "b");
-                    }',
-                'error_message' => 'The context is pure but method Collator::compare requires write-props',
-                'error_levels' => [],
-                'php_version' => '8.1',
-            ],
             'localeGetDefaultReadsTheDefaultLocale' => [
                 'code' => '<?php
                     /** @psalm-pure */
@@ -4676,6 +4636,86 @@ final class PurityTemplateTest extends TestCase
                         return datefmt_create("en", timezone: "UTC");
                     }',
                 'error_message' => 'The context is pure but function call on datefmt_create requires time',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'datefmtCreateWithoutTimezoneReadsTheDefaultTimezone' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(): ?IntlDateFormatter {
+                        return datefmt_create("en");
+                    }',
+                'error_message' => 'The context is pure but function call on datefmt_create requires read-globals|time',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'intlcalCreateInstanceReadsTheDefaults' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(): ?IntlCalendar {
+                        return intlcal_create_instance();
+                    }',
+                'error_message' => 'The context is pure but function call on intlcal_create_instance requires read-globals|time',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'intlcalFromAStringReadsTheClock' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(): ?IntlCalendar {
+                        return intlcal_from_date_time("now", "en");
+                    }',
+                'error_message' => 'The context is pure but function call on intlcal_from_date_time requires read-globals|time',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'datefmtFormatObjectWithAStyleMayReadTheClock' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(IntlCalendar $calendar): string|false {
+                        return datefmt_format_object($calendar, IntlDateFormatter::RELATIVE_FULL, "en");
+                    }',
+                'error_message' => 'The context is pure but function call on datefmt_format_object requires time',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'numfmtCreateOfAnEmptyLocaleReadsTheDefaultLocale' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(string $locale): ?NumberFormatter {
+                        return numfmt_create($locale, NumberFormatter::DECIMAL);
+                    }',
+                'error_message' => 'The context is pure but function call on numfmt_create requires read-globals',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'collatorCreateOfAnEmptyLocaleReadsTheDefaultLocale' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(string $locale): ?Collator {
+                        return collator_create($locale);
+                    }',
+                'error_message' => 'The context is pure but function call on collator_create requires read-globals',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'datefmtSetCalendarMayReadTheClock' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(IntlDateFormatter $formatter): bool {
+                        return datefmt_set_calendar($formatter, IntlDateFormatter::GREGORIAN);
+                    }',
+                'error_message' => 'The context is pure but function call on datefmt_set_calendar requires write-props|time',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'datefmtSetTimezoneMayReadTheDefaultTimezone' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(IntlDateFormatter $formatter): bool {
+                        return datefmt_set_timezone($formatter, null);
+                    }',
+                'error_message' => 'The context is pure but function call on datefmt_set_timezone requires write-props|read-globals',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

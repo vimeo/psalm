@@ -3606,11 +3606,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         ) {
             $must_use = true;
 
-            // a builtin whose stub says which templates its purity comes from is taken at its word
+            // a builtin whose stub says which templates or arguments its purity comes from is taken at its word
             $purity_from_stub = $function_call_info->in_call_map
                 && $function_call_info->is_stubbed
                 && $function_call_info->function_storage
-                && $function_call_info->function_storage->purity_from_templates !== [];
+                && ($function_call_info->function_storage->purity_from_templates !== []
+                    || $function_call_info->function_storage->conditional_capabilities !== []);
 
             if ($function_call_info->function_id && $function_call_info->in_call_map && !$purity_from_stub) {
                 $mutations = $codebase->functions->getCallMapFunctionCapabilities(
