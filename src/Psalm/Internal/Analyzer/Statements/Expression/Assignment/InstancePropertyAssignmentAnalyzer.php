@@ -1894,6 +1894,12 @@ final class InstancePropertyAssignmentAnalyzer
 
             self::reportMixedObject($statements_analyzer, $codebase, $stmt, $context, $lhs_var_id);
 
+            // what a condition said of the property no longer holds: a later read is a fetch on the mixed value again.
+            // A write to an item of it leaves the updated array in the scope
+            if ($direct_assignment && $var_id !== null) {
+                unset($context->vars_in_scope[$var_id]);
+            }
+
             return [];
         }
 

@@ -410,6 +410,20 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'varAnnotationInACatchOnAVariableOfTheTryIsNotUnnecessary' => [
+                'code' => '<?php
+                    function parse(): int { return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            /** @var int $input */
+                            echo $input;
+                        }
+                    }',
+            ],
             'varAnnotationOnNestedDestructuringForeachNarrowsPreviousDefinition' => [
                 'code' => '<?php
                     /** @param list<array{0: array{0: string|null}}> $rows */
@@ -1745,6 +1759,17 @@ final class UnusedVariableTest extends TestCase
                         echo (string) $GLOBALS[$name];
                     }
                     example("a");',
+            ],
+            'variableNamingAGlobalIsUsed' => [
+                'code' => '<?php
+                    function bindByParam(string $name): void {
+                        global $$name;
+                    }
+
+                    function bindByExpression(): void {
+                        $prefix = "x";
+                        global ${$prefix . "y"};
+                    }',
             ],
             'globalReadInAFileWithANamespace' => [
                 'code' => '<?php
@@ -6282,6 +6307,13 @@ final class UnusedVariableTest extends TestCase
                     }
                 ',
                 'error_message' => 'UnusedVariable',
+            ],
+            'undefinedVariableNamingAGlobal' => [
+                'code' => '<?php
+                    function bind(): void {
+                        global $$missing;
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:33 - Cannot find referenced variable $missing',
             ],
             'unusedLocalVariableNamedLikeAGlobal' => [
                 'code' => '<?php

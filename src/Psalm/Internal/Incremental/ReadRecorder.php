@@ -221,6 +221,16 @@ final class ReadRecorder
     }
 
     /**
+     * The classes using the trait, also through other traits
+     *
+     * @psalm-capabilities write-refs
+     */
+    public static function traitUsers(string $trait): void
+    {
+        self::note(Fingerprints::TRAIT_USERS . strtolower($trait));
+    }
+
+    /**
      * Whether any file declares a global constant of this name
      *
      * @psalm-capabilities write-refs

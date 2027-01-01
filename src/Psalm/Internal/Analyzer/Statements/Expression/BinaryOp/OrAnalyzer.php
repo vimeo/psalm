@@ -344,20 +344,7 @@ final class OrAnalyzer
             $left_assigned_var_ids,
         );
 
-        if (!$right_context->has_returned) {
-            $context->mergeChangesOfPossiblySkippedBranch($right_context, $pre_right_remove_vars, $codebase);
-            $context->intersectNullArrayOffsets($right_context);
-            $context->intersectReleasedReferences($right_context);
-        } elseif (!$context->has_returned) {
-            // the expression only ends where the left side holds
-            $changed_var_ids = self::applyClauses($statements_analyzer, $context, $lasting_left_clauses);
-            $context->clauses = AlgebraAnalyzer::removeReconciledClauses(
-                [...$context->clauses, ...$lasting_left_clauses],
-                $changed_var_ids,
-                $context->vars_in_scope,
-                $statements_analyzer,
-            )[0];
-        }
+        self::mergeRight($statements_analyzer, $context, $right_context, $lasting_left_clauses, $pre_right_remove_vars);
 
         if ($context->inside_conditional) {
             $context->updateChecks($right_context);
@@ -388,6 +375,41 @@ final class OrAnalyzer
         ];
 
         return true;
+    }
+
+    /**
+     * Gives the context what the right side leaves: its exceptions, and where it may return what it changes, or
+     * where it never returns what the left side says, as the expression only ends where that holds
+     *
+     * @param list<Clause> $lasting_left_clauses
+     * @param array<string, int> $pre_right_remove_vars
+     */
+    private static function mergeRight(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        Context $right_context,
+        array $lasting_left_clauses,
+        array $pre_right_remove_vars,
+    ): void {
+        $context->mergeExceptions($right_context);
+
+        if (!$right_context->has_returned) {
+            $context->mergeChangesOfPossiblySkippedBranch(
+                $right_context,
+                $pre_right_remove_vars,
+                $statements_analyzer->codebase,
+            );
+            $context->intersectNullArrayOffsets($right_context);
+            $context->intersectReleasedReferences($right_context);
+        } elseif (!$context->has_returned) {
+            $changed_var_ids = self::applyClauses($statements_analyzer, $context, $lasting_left_clauses);
+            $context->clauses = AlgebraAnalyzer::removeReconciledClauses(
+                [...$context->clauses, ...$lasting_left_clauses],
+                $changed_var_ids,
+                $context->vars_in_scope,
+                $statements_analyzer,
+            )[0];
+        }
     }
 
     private static function analyzeRight(

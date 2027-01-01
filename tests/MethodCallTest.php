@@ -10858,6 +10858,29 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'intlParseTakesAnUndefinedOrNullOffset' => [
+                'code' => '<?php
+                    $number = new NumberFormatter("en", NumberFormatter::DECIMAL);
+                    $number->parse("1", NumberFormatter::TYPE_DOUBLE, $parse);
+                    $number->parseCurrency("$1", $currency, $parseCurrency);
+
+                    $date = new IntlDateFormatter("en");
+                    $date->parse("1/1/26", $dateParse);
+                    $date->localtime("1/1/26", $localtime);
+
+                    $null = null;
+                    $number->parse("1", NumberFormatter::TYPE_DOUBLE, $null);
+                    $dateNull = null;
+                    $date->parse("1/1/26", $dateNull);',
+                'assertions' => [
+                    '$parse===' => 'int',
+                    '$parseCurrency===' => 'int',
+                    '$dateParse===' => 'int',
+                    '$localtime===' => 'int',
+                    '$null===' => 'int',
+                    '$dateNull===' => 'int',
+                ],
+            ],
         ];
     }
 

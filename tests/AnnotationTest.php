@@ -1602,6 +1602,50 @@ final class AnnotationTest extends TestCase
 
                     takesMask(E_ERROR);',
             ],
+            'definedConstantsInIntMasksOfTypesOutsideTheSignature' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    /**
+                     * @template T of int-mask<DEFINED_LATER, E_ERROR, Flag::A>
+                     * @template U of int-mask-of<Flag::*>
+                     */
+                    final class Box {}
+
+                    /** @template T of list<int-mask<DEFINED_LATER, \\E_WARNING>|string> */
+                    function f(): void {}
+
+                    /** @psalm-assert int-mask<DEFINED_LATER, E_WARNING, Flag::A> $x */
+                    function check(int $x): void {
+                        echo $x;
+                    }
+
+                    interface Filler {
+                        /** @param-out int-mask<DEFINED_LATER, E_WARNING, Flag::A> $x */
+                        public function fill(?int &$x): void;
+
+                        /** @param-out int-mask-of<Flag::*> $x */
+                        public function fillOf(?int &$x): void;
+                    }
+
+                    interface HasFlags {
+                        /** @var int-mask<DEFINED_LATER, E_WARNING, Flag::A> */
+                        public int $flags { get; }
+
+                        /** @var int-mask-of<Flag::*> */
+                        public int $of { get; }
+                    }
+
+                    final class Flag {
+                        public const A = 1;
+                        public const B = 4;
+                    }
+
+                    const DEFINED_LATER = 8;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'selfAndStaticOfAGlobalTagAreTheClassOfTheMethod' => [
                 'code' => '<?php
                     final class K {
@@ -5386,6 +5430,95 @@ final class AnnotationTest extends TestCase
                         echo $y;
                     }',
                 'error_message' => 'UndefinedConstant',
+            ],
+            'undefinedConstantInIntMaskOfAClassTemplateBound' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    /** @template T of int-mask<NOT_A_CONSTANT> */
+                    final class Box {}',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:',
+            ],
+            'undefinedConstantInIntMaskOfAFunctionTemplateBound' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    /** @template T of int-mask<NOT_A_CONSTANT> */
+                    function f(): void {}',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:',
+            ],
+            'undefinedConstantInIntMaskOfAnAssertion' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    /** @psalm-assert int-mask<NOT_A_CONSTANT> $x */
+                    function check(int $x): void {
+                        echo $x;
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:',
+            ],
+            'undefinedConstantInIntMaskOfAFunctionParamOut' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    /** @param-out int-mask<NOT_A_CONSTANT> $x */
+                    function fill(?int &$x): void {
+                        $x = 0;
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:',
+                'error_levels' => ['ReferenceConstraintViolation'],
+            ],
+            'undefinedConstantInIntMaskOfAMethodParamOut' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    interface Filler {
+                        /** @param-out int-mask<NOT_A_CONSTANT> $x */
+                        public function fill(?int &$x): void;
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:',
+            ],
+            'undefinedConstantInIntMaskOfAnInterfaceProperty' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    interface HasFlags {
+                        /** @var int-mask<NOT_A_CONSTANT> */
+                        public int $flags { get; }
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'undefinedConstantBesideDefinedOnesInIntMaskOfATemplateBound' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    const FLAG = 1;
+
+                    /** @template T of int-mask<FLAG, E_ERROR, NOT_A_CONSTANT> */
+                    final class Box {}',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:',
+            ],
+            'undefinedConstantInNestedIntMaskOfAParamOut' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    interface Filler {
+                        /** @param-out list<string|int-mask<1, NOT_A_CONSTANT>>|null $x */
+                        public function fill(?array &$x): void;
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:',
+            ],
+            'nonIntegerConstantInIntMaskOfATemplateBound' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    const NAME = "a";
+
+                    /** @template T of int-mask<NAME> */
+                    final class Box {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:',
             ],
             'removedSelfAccessingCallableWithParamsIsInvalid' => [
                 'code' => <<<'PHP'

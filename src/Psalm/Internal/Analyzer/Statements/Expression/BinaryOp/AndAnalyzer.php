@@ -257,6 +257,9 @@ final class AndAnalyzer
             return false;
         }
 
+        $context->mergeExceptions($left_context);
+        $context->mergeExceptions($right_context);
+
         IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right, $right_context);
 
         $right_removed_vars = array_diff_assoc($right_context->parent_remove_vars, $pre_right_remove_vars);

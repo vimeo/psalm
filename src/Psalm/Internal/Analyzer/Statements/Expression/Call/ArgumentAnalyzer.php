@@ -90,6 +90,7 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -2630,6 +2631,28 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * Whether the variable given to a param may still hold null after the call: a type variable takes null as one more
+     * of its bounds, unless its constraint or the native type of the param rejects it
+     *
+     * @param (Closure[_](): Union)|null $signature_param_type
+     * @psalm-pure
+     */
+    private static function takesNull(Union $param_type, ?Closure $signature_param_type): bool
+    {
+        if ($param_type->isNullable()) {
+            return true;
+        }
+
+        $accepts_null = static fn(?Union $type): bool => $type === null || $type->isNullable() || $type->hasMixed();
+
+        return array_any(
+            $param_type->getAtomicTypes(),
+            static fn(Atomic $atomic_type): bool => $atomic_type instanceof TTypeVariable
+                && $accepts_null($atomic_type->bounds->upper_bounds[0]->type ?? null),
+        ) && $accepts_null($signature_param_type ? $signature_param_type() : null);
+    }
+
+    /**
      * @param (Closure(): Union)|null $signature_param_type
      * @param TKeyedArray|TArray|TClassStringMap|null $unpacked_array see verifyType()
      */
@@ -2708,7 +2731,11 @@ final class ArgumentAnalyzer
 
         $was_cloned = false;
 
-        if ($input_type->isNullable() && !$param_type->isNullable()) {
+        // a variable that is only null keeps it: no type would be left
+        if ($input_type->isNullable()
+            && !$input_type->isNull()
+            && !self::takesNull($param_type, $signature_param_type)
+        ) {
             $input_type = $input_type->getBuilder();
             $was_cloned = true;
             $input_type->removeType('null');

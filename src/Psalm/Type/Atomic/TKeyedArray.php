@@ -814,21 +814,25 @@ final class TKeyedArray extends Atomic
 
         // the items of a list whose first ones are known all are items of this one
         if ($input_array?->is_list && !$input_array->isGenericList() && $this->isGenericList()) {
-            $replaced_list_type = $this
-                ->getGenericArrayType()
-                ->replaceTemplateTypesWithStandins(
-                    $template_result,
-                    $codebase,
-                    $statements_analyzer,
-                    $input_array->getGenericArrayType(),
-                    $input_arg_offset,
-                    $calling_class,
-                    $calling_function,
-                    $replace,
-                    $add_lower_bound,
-                    $depth,
-                )
-                ->type_params[1]
+            $array_type = $this->getGenericArrayType();
+            $replaced_array_type = $array_type->replaceTemplateTypesWithStandins(
+                $template_result,
+                $codebase,
+                $statements_analyzer,
+                $input_array->getGenericArrayType(),
+                $input_arg_offset,
+                $calling_class,
+                $calling_function,
+                $replace,
+                $add_lower_bound,
+                $depth,
+            );
+
+            if ($replaced_array_type === $array_type) {
+                return $this;
+            }
+
+            $replaced_list_type = $replaced_array_type->type_params[1]
                 ->setPossiblyUndefined(!$this->isNonEmpty());
 
             if ($replaced_list_type->isNever()) {

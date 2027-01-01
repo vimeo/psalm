@@ -1313,11 +1313,12 @@ final class ClassConstAnalyzer
         $const_id = "{$class_storage->name}::{$const_name}";
         $parent_const_id = "{$parent_classlike_storage->name}::{$const_name}";
 
-        try {
-            $codebase->classlikes->resolveConstant($const_storage);
-            $codebase->classlikes->resolveConstant($parent_const_storage);
-        } catch (CircularReferenceException) {
-            // reported on the constants themselves
+        foreach ([$const_storage, $parent_const_storage] as $storage) {
+            try {
+                $codebase->classlikes->resolveConstant($storage);
+            } catch (CircularReferenceException) {
+                // reported on the constants themselves
+            }
         }
 
         // without a docblock type, the type the parent constant declares natively is what overrides must keep

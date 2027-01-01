@@ -259,6 +259,38 @@ final class ResultCacheTest extends TestCase
             ['A.php', 'B.php'],
         ];
 
+        yield 'classUnrelatedToTheUsersOfATrait' => [
+            [
+                'A.php' => '<?php class A { use T; }',
+                'B.php' => '<?php class B {}',
+                'T.php' => '<?php trait T {
+                    public function f(): string {
+                        if (!$this instanceof A) { return $this->b(); }
+                        return "";
+                    }
+                }',
+            ],
+            ['B.php' => '<?php class B { public function b(): int { return ""; } }'],
+            ['B.php'],
+        ];
+
+        yield 'traitUsedByAClassItDoesNotName' => [
+            [
+                'A.php' => '<?php class A { use T; }',
+                'B.php' => '<?php class B { public function b(): string { return ""; } }',
+                'C.php' => $unrelated,
+                'D.php' => '<?php class D { use T; public function b(): string { return ""; } }',
+                'T.php' => '<?php trait T {
+                    public function f(): string {
+                        if (!$this instanceof A) { return $this->b(); }
+                        return "";
+                    }
+                }',
+            ],
+            ['B.php' => '<?php class B { use T; public function b(): int { return 1; } }'],
+            ['A.php', 'B.php', 'D.php'],
+        ];
+
         yield 'mixedAssignmentInALoopOfATraitOfTwoClasses' => [
             [
                 'A.php' => '<?php class A { use T; }',

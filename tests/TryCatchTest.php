@@ -2346,6 +2346,218 @@ final class TryCatchTest extends TestCase
                     }
                     PHP,
             ],
+            'catchChecksWhetherAVariableOfTheTryWithADocblockTypeIsSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return positive-int */
+                    function parse() { return 1; }
+
+                    function convert(): ?int {
+                        try {
+                            $input = parse();
+                            return $input + parse();
+                        } catch (Exception) {
+                            return $input ?? null;
+                        }
+                    }
+
+                    function convertWithTernary(): ?int {
+                        try {
+                            $input = parse();
+                            return $input + parse();
+                        } catch (Exception) {
+                            return isset($input) ? $input : null;
+                        }
+                    }
+
+                    function convertWithClosure(): ?int {
+                        try {
+                            $input = parse();
+                            return $input + parse();
+                        } catch (Exception) {
+                            $get = static fn(): ?int => $input ?? null;
+                            return $get();
+                        }
+                    }
+
+                    function convertTwice(): ?int {
+                        try {
+                            $input = parse();
+                            return $input + parse();
+                        } catch (LogicException) {
+                            return $input ?? null;
+                        } catch (Exception) {
+                            try {
+                                $output = parse();
+                                return $output + parse();
+                            } catch (Exception) {
+                                return $input ?? $output ?? null;
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'catchChecksThatAVariableOfTheTryWithADocblockTypeIsNotSetOrAnotherCondition' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return positive-int */
+                    function parse() { return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            if (!isset($input) || $input > 3) {
+                                echo 'not parsed or too big';
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'catchChecksWhetherAPropertyOfAnObjectOfTheTryIsSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Input {
+                        /** @var positive-int */
+                        public $size = 1;
+                    }
+
+                    function parse(): Input { return new Input(); }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            echo $input->size ?? 'not parsed';
+                        }
+                    }
+                    PHP,
+            ],
+            'catchChecksWhetherABooleanOfTheTryIsEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function parse(): bool { return true; }
+
+                    function convert(): void {
+                        try {
+                            $done = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            echo empty($done) ? 'not done' : 'done';
+                        }
+                    }
+                    PHP,
+            ],
+            'catchChecksWhetherABooleanOffsetOfAnArrayOfTheTryIsEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function parse(): bool { return true; }
+
+                    function convert(): void {
+                        try {
+                            $row = ['done' => parse()];
+                            parse();
+                        } catch (Exception $_) {
+                            echo empty($row['done']) ? 'not done' : 'done';
+                        }
+                    }
+                    PHP,
+            ],
+            'catchChecksWhetherAnOffsetOfAnArrayOfTheTryWithADocblockTypeIsEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array{size: positive-int} */
+                    function parse() { return ['size' => 1]; }
+
+                    function convert(): void {
+                        try {
+                            $row = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            echo empty($row['size']) ? 'not parsed' : 'parsed';
+                        }
+                    }
+                    PHP,
+            ],
+            'catchPassesAVariableOfTheTryByReference' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param-out string $error */
+                    function parse(mixed &$error): int { $error = 'none'; return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse($_);
+                            parse($_);
+                        } catch (Exception $_) {
+                            parse($input);
+                            echo $input;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'catchExtractsAVariableOfTheTryThatMayNotBeSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function parse(): int { return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            extract(['input' => 'none'], EXTR_SKIP);
+                            /** @psalm-check-type-exact $input = 'none'|int */
+                            echo $input;
+                        }
+                    }
+                    PHP,
+            ],
+            'catchReadsAVariableOfTheTryThatIsNotSetAsNull' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function parse(): int { return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            if (!isset($input)) {
+                                /** @psalm-check-type-exact $input? = null */
+                                echo 'not parsed';
+                            } else {
+                                /** @psalm-check-type-exact $input = int */
+                                echo $input;
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'finallyChecksWhetherAVariableOfTheTryWithADocblockTypeIsSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return positive-int */
+                    function parse() { return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } finally {
+                            echo $input ?? 'not parsed';
+                        }
+                    }
+                    PHP,
+            ],
             'catchKeepsThePreTryTypeOfAVariableTheTryNeverAssigns' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4077,6 +4289,65 @@ final class TryCatchTest extends TestCase
                     echo $var;
                     echo $a;',
             ],
+            'catchThatAssignsAVariableOfTheTryIfItIsNotSetDefinesIt' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        return random_int(0, 5);
+                    }
+
+                    function assigned(): int {
+                        try {
+                            $x = mayThrow();
+                            mayThrow();
+                        } catch (Exception) {
+                            if (!isset($x)) {
+                                $x = 3;
+                            }
+                        }
+
+                        return $x;
+                    }
+
+                    function assignedBeforeAFinally(): int {
+                        try {
+                            $x = mayThrow();
+                            mayThrow();
+                        } catch (Exception) {
+                            if (!isset($x)) {
+                                $x = 3;
+                            }
+                        } finally {
+                            echo "done";
+                        }
+
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'catchThatThrowsIfAVariableOfTheTryIsNotSetDefinesIt' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        return random_int(0, 5);
+                    }
+
+                    function thrown(): int {
+                        try {
+                            $x = mayThrow();
+                            mayThrow();
+                        } catch (Exception) {
+                            if (!isset($x)) {
+                                throw new LogicException();
+                            }
+                        }
+
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'issetAfterTryCatchWithIfInCatch' => [
                 'code' => '<?php
                     function test(): string {
@@ -5231,6 +5502,73 @@ final class TryCatchTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
+            'catchThatReadsAVariableOfTheTryOnlyIfItIsSetLeavesItPossiblyUndefined' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        return random_int(0, 5);
+                    }
+
+                    function onlyRead(): void {
+                        try {
+                            $x = mayThrow();
+                            mayThrow();
+                        } catch (Exception) {
+                            if (isset($x)) {
+                                echo $x;
+                            }
+                        }
+
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:30',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'catchThatAssignsAVariableOfTheTryInOneBranchLeavesItPossiblyUndefined' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        return random_int(0, 5);
+                    }
+
+                    function sometimes(): void {
+                        try {
+                            $x = mayThrow();
+                            mayThrow();
+                        } catch (Exception) {
+                            if (rand(0, 1)) {
+                                $x = 3;
+                            }
+                        }
+
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:30',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'anotherCatchThatDoesNotSetAVariableOfTheTryLeavesItPossiblyUndefined' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        return random_int(0, 5);
+                    }
+
+                    function twoCatches(): void {
+                        try {
+                            $x = mayThrow();
+                            mayThrow();
+                        } catch (RuntimeException) {
+                            if (!isset($x)) {
+                                $x = 3;
+                            }
+                        } catch (Exception) {
+                        }
+
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:30',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'possiblyUndefinedVariableInArrayItemIsStillReported' => [
                 'code' => '<?php
                     function foo(): array {
@@ -5624,6 +5962,78 @@ final class TryCatchTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableOfTheTryIsPossiblyUndefinedAfterACheckOfTheCatchThatGoesOn' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function parse(): int { return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            if (!isset($input)) {
+                                echo 'not parsed';
+                            }
+
+                            echo $input;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:14',
+            ],
+            'catchChecksWhetherABooleanOffsetOfAnArraySetBeforeTheTryIsEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function parse(): bool { return true; }
+
+                    function convert(): void {
+                        $row = ['done' => parse()];
+                        try {
+                            $row = ['done' => parse()];
+                            parse();
+                        } catch (Exception $_) {
+                            echo empty($row['done']) ? 'not done' : 'done';
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InvalidArgument',
+            ],
+            'catchPassesNullByReferenceForAVariableOfTheTryThatMayNotBeSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function parse(): int { return 1; }
+                    function increment(int &$value): void { $value++; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            increment($input);
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:19',
+            ],
+            'catchChecksWhetherAVariableSetBeforeTheTryIsSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return positive-int */
+                    function parse() { return 1; }
+
+                    function convert(): void {
+                        $input = parse();
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            echo isset($input) ? $input : 'not parsed';
+                        }
+                    }
+                    PHP,
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'finallySeesANullTheTryOverwritesLater' => [
                 'code' => <<<'PHP'

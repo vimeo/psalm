@@ -7,6 +7,7 @@ namespace Psalm\Internal\Incremental;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\PhpVisitor\Reflector\StringStartScanner;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
@@ -40,6 +41,7 @@ final class Fingerprints
     public const CLASSLIKE = 'c';
     public const CASING = 'k';
     public const DESCENDANTS = 'd';
+    public const TRAIT_USERS = 'T';
     public const CONSTRUCTOR_CALLS = 'n';
     public const STRING_STARTS = 's';
     public const FILE_STORAGE = 'f';
@@ -98,6 +100,12 @@ final class Fingerprints
                 ksort($descendants);
 
                 return $this->hasher->hash([array_keys($descendants), $storage->has_children]);
+
+            case self::TRAIT_USERS:
+                $users = TraitAnalyzer::getUsers($codebase, $name);
+                ksort($users);
+
+                return $this->hasher->hash($users);
 
             case self::CONSTRUCTOR_CALLS:
                 return $this->hasher->hash(StringStartScanner::getNews($codebase, $name));
