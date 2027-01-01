@@ -27,6 +27,10 @@ const IDNA_ERROR_INVALID_ACE_LABEL = 1024;
 const IDNA_ERROR_BIDI = 2048;
 const IDNA_ERROR_CONTEXTJ = 4096;
 
+/**
+ * An empty locale is the default one, here and in the constructors of IntlDateFormatter, Collator and IntlListFormatter.
+ * The methods that format and parse change what getErrorCode() and getErrorMessage() return.
+ */
 class NumberFormatter
 {
     public const PATTERN_DECIMAL = 0;
@@ -104,12 +108,16 @@ class NumberFormatter
     public const TYPE_DOUBLE = 3;
     public const TYPE_CURRENCY = 4;
 
+    /** @psalm-capabilities ($locale is '' ? read-globals : pure) */
     public function __construct(string $locale, int $style, string|null $pattern = null) {}
 
+    /** @psalm-capabilities ($locale is '' ? read-globals : pure) */
     public static function create(string $locale, int $style, string|null $pattern = null): NumberFormatter|null {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function format(float|int $num, int $type = 0): false|string {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function formatCurrency(float $amount, string $currency): false|string {}
 
     /** @psalm-capabilities read-props */
@@ -133,24 +141,34 @@ class NumberFormatter
 
     /**
      * @param-out int $offset
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function parse(string $string, int $type = 3, int &$offset = 0): false|float|int {}
 
     /**
      * @param-out string $currency
      * @param-out int $offset
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function parseCurrency(string $string, mixed &$currency, int &$offset = 0): false|float {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function setAttribute(int $attribute, float|int $value): bool {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function setPattern(string $pattern): bool {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function setSymbol(int $symbol, string $value): bool {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function setTextAttribute(int $attribute, string $value): bool {}
 }
 
+/**
+ * A new formatter has a calendar set to the current time, which parseToCalendar() completes what it parses with. The
+ * relative styles format and parse dates relatively to the current one.
+ */
 class IntlDateFormatter
 {
     public const FULL = 0;
@@ -165,17 +183,30 @@ class IntlDateFormatter
     public const TRADITIONAL = 0;
     public const GREGORIAN = 1;
 
+    /**
+     * @psalm-capabilities time
+     * @psalm-capabilities ($locale is null|'' ? read-globals : pure)
+     * @psalm-capabilities ($timezone is null ? read-globals : pure)
+     */
     public function __construct(string|null $locale, int $dateType = 0, int $timeType = 0, DateTimeZone|IntlTimeZone|string|null $timezone = null, IntlCalendar|int|null $calendar = null, string|null $pattern = null) {}
 
+    /**
+     * @psalm-capabilities time
+     * @psalm-capabilities ($locale is null|'' ? read-globals : pure)
+     * @psalm-capabilities ($timezone is null ? read-globals : pure)
+     */
     public static function create(string|null $locale, int $dateType = 0, int $timeType = 0, DateTimeZone|IntlTimeZone|string|null $timezone = null, IntlCalendar|int|null $calendar = null, string|null $pattern = null): IntlDateFormatter|null {}
 
     /**
      * @param DateTimeInterface|IntlCalendar|array{0?: int, 1?: int, 2?: int, 3?: int, 4?: int, 5?: int, 6?: int, 7?: int, 8?: int, tm_hour?: int, tm_isdst?: int, tm_mday?: int, tm_min?: int, tm_mon?: int, tm_sec?: int, tm_wday?: int, tm_yday?: int, tm_year?: int}|float|int|string $datetime
+     * @psalm-capabilities read-props|write-this-props|time
      */
     public function format(DateTimeInterface|IntlCalendar|array|float|int|string $datetime): false|string {}
 
     /**
      * @param array{0: int, 1: int}|int|null|string $format
+     * @psalm-capabilities ($format is null|string ? pure : time)
+     * @psalm-capabilities ($locale is null ? read-globals : pure)
      */
     public static function formatObject(DateTimeInterface|IntlCalendar $datetime, array|int|string|null $format = null, string|null $locale = null): false|string {}
 
@@ -213,25 +244,38 @@ class IntlDateFormatter
     /**
      * @param-out int $offset
      * @return array<array-key, mixed>|false
+     * @psalm-capabilities read-props|write-this-props|write-refs|time
      */
     public function localtime(string $string, int &$offset = 0): array|false {}
 
     /**
      * @param-out int $offset
+     * @psalm-capabilities read-props|write-this-props|write-refs|time
      */
     public function parse(string $string, int &$offset = 0): false|float|int {}
 
     /**
      * @param-out int $offset
+     * @psalm-capabilities read-props|write-this-props|write-refs|time
      */
     public function parseToCalendar(string $string, mixed &$offset = null): false|float|int {}
 
+    /**
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-capabilities ($calendar is IntlCalendar ? pure : time)
+     */
     public function setCalendar(IntlCalendar|int|null $calendar): bool {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function setLenient(bool $lenient): void {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function setPattern(string $pattern): bool {}
 
+    /**
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-capabilities ($timezone is null ? read-globals : pure)
+     */
     public function setTimeZone(DateTimeZone|IntlTimeZone|string|null $timezone): bool {}
 }
 
@@ -262,15 +306,19 @@ class Collator
     public const SORT_STRING = 1;
     public const SORT_NUMERIC = 2;
 
+    /** @psalm-capabilities ($locale is '' ? read-globals : pure) */
     public function __construct(string $locale) {}
 
     /**
      * @param array<array-key, mixed> $array
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function asort(array &$array, int $flags = 0): bool {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function compare(string $string1, string $string2): false|int {}
 
+    /** @psalm-capabilities ($locale is '' ? read-globals : pure) */
     public static function create(string $locale): Collator|null {}
 
     /** @psalm-capabilities read-props */
@@ -283,22 +331,27 @@ class Collator
     /** @psalm-capabilities read-props */
     public function getLocale(int $type): false|string {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function getSortKey(string $string): false|string {}
 
     /** @psalm-capabilities read-props */
     public function getStrength(): int {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function setAttribute(int $attribute, int $value): bool {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function setStrength(int $strength): true {}
 
     /**
      * @param array<array-key, mixed> $array
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function sort(array &$array, int $flags = 0): bool {}
 
     /**
      * @param array<array-key, mixed> $array
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function sortWithSortKeys(array &$array): bool {}
 }
@@ -444,13 +497,20 @@ class IntlCalendar
 
     private function __construct() {}
 
+    /**
+     * @psalm-capabilities time
+     * @psalm-capabilities ($timezone is null ? read-globals : pure)
+     * @psalm-capabilities ($locale is null ? read-globals : pure)
+     */
     public static function createInstance(IntlTimeZone|DateTimeZone|string|null $timezone = null, ?string $locale = null) {}
 
     /** @psalm-capabilities read-props */
     public function equals(IntlCalendar $other) {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function fieldDifference(float $timestamp, int $field) {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function add(int $field, int $value) {}
 
     /** @psalm-capabilities read-props */
@@ -459,8 +519,13 @@ class IntlCalendar
     /** @psalm-capabilities read-props */
     public function before(IntlCalendar $other) {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function clear(?int $field = null) {}
 
+    /**
+     * @psalm-capabilities ($datetime is string ? read-globals|time : pure)
+     * @psalm-capabilities ($locale is null ? read-globals : pure)
+     */
     public static function fromDateTime(DateTime|string $datetime, ?string $locale = null) {}
 
     /** @psalm-capabilities read-props */
@@ -503,6 +568,7 @@ class IntlCalendar
     /** @psalm-capabilities read-props */
     public function getMinimalDaysInFirstWeek() {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function setMinimalDaysInFirstWeek(int $days) {}
 
     /** @psalm-capabilities read-props */
@@ -541,27 +607,40 @@ class IntlCalendar
     /** @psalm-capabilities read-props */
     public function isWeekend(?float $timestamp = null) {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function roll(int $field, int|bool $value) {}
 
     /** @psalm-capabilities read-props */
     public function isSet(int $field) {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function set(int $year, int $month, int $dayOfMonth = 0, int $hour = 0, int $minute = 0, int $second = 0) {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function setDate(int $year, int $month, int $dayOfMonth) {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function setDateTime(int $year, int $month, int $dayOfMonth, int $hour, int $minute, ?int $second = null) {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function setFirstDayOfWeek(int $dayOfWeek) {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function setLenient(bool $lenient) {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function setRepeatedWallTimeOption(int $option) {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function setSkippedWallTimeOption(int $option) {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function setTime(float $timestamp) {}
 
+    /**
+     * @psalm-capabilities read-props|write-this-props
+     * @psalm-capabilities ($timezone is null ? read-globals : pure)
+     */
     public function setTimeZone(IntlTimeZone|DateTimeZone|string|null $timezone) {}
 
     /** @psalm-capabilities read-props */
@@ -570,12 +649,20 @@ class IntlCalendar
 
 class IntlGregorianCalendar extends IntlCalendar
 {
+    /** @psalm-capabilities read-globals */
     public static function createFromDate(int $year, int $month, int $dayOfMonth) {}
 
+    /** @psalm-capabilities read-globals */
     public static function createFromDateTime(int $year, int $month, int $dayOfMonth, int $hour, int $minute, ?int $second = null) {}
 
+    /**
+     * @psalm-capabilities ($day is null ? time : read-globals)
+     * @psalm-capabilities ($timezoneOrYear is null ? read-globals : pure)
+     * @psalm-capabilities ($localeOrMonth is null ? read-globals : pure)
+     */
     public function __construct(mixed $timezoneOrYear = null, mixed $localeOrMonth = null, mixed $day = null, mixed $hour = null, mixed $minute = null, mixed $second = null) {}
 
+    /** @psalm-capabilities read-props|write-this-props */
     public function setGregorianChange(float $timestamp) {}
 
     /** @psalm-capabilities read-props */
@@ -693,7 +780,7 @@ final class IntlListFormatter
     public const WIDTH_NARROW = 2;
 
     /**
-     * @psalm-pure
+     * @psalm-capabilities ($locale is '' ? read-globals : pure)
      * @param self::TYPE_* $type
      * @param self::WIDTH_* $width
      */
