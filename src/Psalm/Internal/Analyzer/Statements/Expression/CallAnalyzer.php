@@ -125,6 +125,7 @@ use function is_int;
 use function is_string;
 use function preg_match;
 use function preg_replace;
+use function reset;
 use function spl_object_id;
 use function str_contains;
 use function str_ends_with;
@@ -3053,6 +3054,19 @@ abstract class CallAnalyzer
 
             if ($assertion_type->isSingleAtomic()) {
                 $atomic_type = $assertion_type->getSingleAtomic();
+                if (($rule instanceof IsType || $rule instanceof IsIdentical)
+                    && $written_type::class === TNamedObject::class
+                    && $atomic_type::class === TNamedObject::class
+                    && !$atomic_type->extra_types
+                    && $codebase->classOrInterfaceExists($atomic_type->value)
+                    && array_any(
+                        $codebase->classlikes->getStorageFor($atomic_type->value)->template_types ?? [],
+                        static fn($type_map): bool => !reset($type_map)->hasMixed(),
+                    )
+                ) {
+                    // Expand a written generic class with omitted arguments after reconciliation.
+                    $atomic_type = $atomic_type->setFromDocblock(true);
+                }
 
                 if ($written_type instanceof TTemplateParam
                     && $written_type->as->getId() === $atomic_type->getId()

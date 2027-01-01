@@ -5129,11 +5129,109 @@ final class ClassTemplateTest extends TestCase
                             return;
                         }
 
-                        /** @psalm-check-type-exact $e = S<Att> */;
+                        /** @psalm-check-type-exact $e = S<*> */;
 
                         if ($e instanceof Project) {
                             /** @psalm-check-type-exact $e = Project */;
                         }
+                    }',
+            ],
+            'instanceofChildAfterConditionalGenericAssertion' => [
+                'code' => '<?php
+                    class Att {}
+                    final class PAtt extends Att {}
+
+                    /** @template T of Att */
+                    abstract class S {}
+
+                    /** @extends S<PAtt> */
+                    final class Project extends S {}
+
+                    /** @psalm-assert-if-true S $e */
+                    function isS(object $e): bool {
+                        return $e instanceof S;
+                    }
+
+                    function f(object $e): void {
+                        if (isS($e) && $e instanceof Project) {
+                            /** @psalm-check-type-exact $e = Project */;
+                        }
+                    }',
+            ],
+            'instanceofChildAfterInterveningInstanceof' => [
+                'code' => '<?php
+                    class Att {}
+                    final class PAtt extends Att {}
+
+                    /** @template T of Att */
+                    abstract class S {}
+
+                    /**
+                     * @template T of Att
+                     * @extends S<T>
+                     */
+                    abstract class Containing extends S {}
+
+                    /** @extends S<PAtt> */
+                    final class Project extends S {}
+
+                    function f(object $element): void {
+                        if (!$element instanceof S) {
+                            throw new Exception();
+                        }
+
+                        if ($element instanceof Containing) {
+                            echo "containing";
+                        }
+
+                        if ($element instanceof Project) {
+                            /** @psalm-check-type-exact $element = Project */;
+                        }
+                    }',
+            ],
+            'instanceofChildAfterCombiningWithNull' => [
+                'code' => '<?php
+                    class Att {}
+                    final class PAtt extends Att {}
+
+                    /** @template T of Att */
+                    abstract class S {}
+
+                    /** @extends S<PAtt> */
+                    final class Project extends S {}
+
+                    function f(object $e, bool $pick): void {
+                        if (!$e instanceof S) {
+                            return;
+                        }
+
+                        $maybe = $pick ? $e : null;
+                        if ($maybe instanceof Project) {
+                            /** @psalm-check-type-exact $maybe = Project */;
+                        }
+                    }',
+            ],
+            'assertedBareGenericParentPreservesNullableChild' => [
+                'code' => '<?php
+                    class Att {}
+                    final class PAtt extends Att {}
+
+                    /** @template T of Att */
+                    abstract class S {}
+
+                    /** @extends S<PAtt> */
+                    final class Project extends S {}
+
+                    /** @psalm-assert S $e */
+                    function assertS(?object $e): void {
+                        if (!$e instanceof S) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(?Project $e): void {
+                        assertS($e);
+                        /** @psalm-check-type-exact $e = Project */;
                     }',
             ],
             'instanceofChildrenInTurnAfterInstanceofTheirGenericParent' => [
@@ -5167,7 +5265,7 @@ final class ClassTemplateTest extends TestCase
 
                     function f(object $e): void {
                         if ($e instanceof P && $e instanceof Passing) {
-                            /** @psalm-check-type-exact $e = Passing<Att> */;
+                            /** @psalm-check-type-exact $e = Passing<*> */;
 
                             if ($e instanceof OfPassing) {
                                 /** @psalm-check-type-exact $e = OfPassing */;
@@ -10550,6 +10648,23 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:34',
+            ],
+            'writeOfTemplateBoundAfterInstanceofGenericClass' => [
+                'code' => '<?php
+                    class Att {}
+
+                    /** @template T of Att */
+                    abstract class S {
+                        /** @param T $att */
+                        abstract public function add(Att $att): void;
+                    }
+
+                    function f(object $x): void {
+                        if ($x instanceof S) {
+                            $x->add(new Att());
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:37',
             ],
             'instanceofChildOfAWrittenGenericParentWithOtherArguments' => [
                 'code' => '<?php
