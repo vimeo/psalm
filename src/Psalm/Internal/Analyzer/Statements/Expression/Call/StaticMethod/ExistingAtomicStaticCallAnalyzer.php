@@ -464,7 +464,7 @@ final class ExistingAtomicStaticCallAnalyzer
             $codebase->analyzer->addNodeReference(
                 $statements_analyzer->getFilePath(),
                 $stmt->name,
-                $method_id . '()',
+                (string) $method_id . '()',
             );
 
             $codebase->analyzer->addNodeType(
@@ -1033,7 +1033,7 @@ final class ExistingAtomicStaticCallAnalyzer
             IssueBuffer::maybeAdd(
                 new AbstractMethodCall(
                     'Cannot call an abstract ' . ($method_storage->is_static ? 'static ' : '')
-                        . 'method ' . $method_id . ' directly',
+                        . 'method ' . (string) $method_id . ' directly',
                     $code_location,
                 ),
                 $statements_analyzer->getSuppressedIssues(),

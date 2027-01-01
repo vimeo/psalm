@@ -189,7 +189,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $codebase->analyzer->addNodeReference(
                 $statements_analyzer->getFilePath(),
                 $stmt_name,
-                $method_id . '()',
+                (string) $method_id . '()',
             );
         }
 

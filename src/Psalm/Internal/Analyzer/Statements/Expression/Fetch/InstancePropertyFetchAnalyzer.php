@@ -285,7 +285,7 @@ final class InstancePropertyFetchAnalyzer
                 new PossiblyNullPropertyFetch(
                     'Cannot get property on possibly null variable '
                         . ExpressionIdentifier::getNameForMessage($var_id_in_message, $stmt->var)
-                        . ' of type ' . $stmt_var_type,
+                        . ' of type ' . (string) $stmt_var_type,
                     new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),

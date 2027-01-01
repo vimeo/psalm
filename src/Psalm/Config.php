@@ -1891,7 +1891,7 @@ final class Config
 
             if (!in_array($attribute_text, [1, 2, 3, 4, 5, 6, 7, 8], true)) {
                 throw new ConfigException(
-                    'Invalid error level ' . $config_xml['errorLevel'],
+                    'Invalid error level ' . (string) $config_xml['errorLevel'],
                 );
             }
 

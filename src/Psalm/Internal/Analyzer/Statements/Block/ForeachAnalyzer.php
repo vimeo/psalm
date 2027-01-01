@@ -2134,7 +2134,7 @@ final class ForeachAnalyzer
 
             IssueBuffer::maybeAdd(
                 new PossiblyNullIterator(
-                    'Cannot iterate over nullable var ' . $iterator_type,
+                    'Cannot iterate over nullable var ' . (string) $iterator_type,
                     new CodeLocation($statements_analyzer, $expr),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -2144,7 +2144,7 @@ final class ForeachAnalyzer
 
             IssueBuffer::maybeAdd(
                 new PossiblyFalseIterator(
-                    'Cannot iterate over falsable var ' . $iterator_type,
+                    'Cannot iterate over falsable var ' . (string) $iterator_type,
                     new CodeLocation($statements_analyzer, $expr),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
