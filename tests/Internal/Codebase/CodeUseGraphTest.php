@@ -147,6 +147,95 @@ final class CodeUseGraphTest extends TestCase
         self::assertFalse($graph->isUsed($override));
     }
 
+    public function testReplayedUseWaitsForTheClassOfItsTarget(): void
+    {
+        $graph = new CodeUseGraph();
+        $class_node = CodeUseGraph::classNode('child');
+        $method_node = CodeUseGraph::functionLikeNode('child::boot');
+
+        $graph->enterReplayedCode();
+        $graph->addReference($class_node, null, file_path: 'a.php');
+        $graph->addReference($method_node, null, file_path: 'a.php');
+        $graph->leaveReplayedCode();
+
+        $graph->resolve(self::notExternal());
+        self::assertFalse($graph->isUsed($class_node));
+        self::assertFalse($graph->isUsed($method_node));
+
+        $graph->addReference($class_node, null, file_path: 'b.php');
+        $graph->resolve(self::notExternal());
+        self::assertTrue($graph->isUsed($class_node));
+        self::assertTrue($graph->isUsed($method_node));
+    }
+
+    public function testReplayedUseGivesWayToAnotherUseButNotToAWrite(): void
+    {
+        $class_node = CodeUseGraph::classNode('child');
+        $property_node = CodeUseGraph::propertyNode('child', 'name');
+
+        foreach ([[true, false], [false, true]] as $replayed_in_turn) {
+            $graph = new CodeUseGraph();
+
+            foreach ($replayed_in_turn as $replayed) {
+                if ($replayed) {
+                    $graph->enterReplayedCode();
+                    $graph->addReference($class_node, null, file_path: 'a.php');
+                    $graph->addReference($property_node, null, file_path: 'a.php');
+                    $graph->leaveReplayedCode();
+                } else {
+                    $graph->addReference($class_node, null, file_path: 'a.php');
+                    $graph->addReference($property_node, null, null, CodeUseGraph::EDGE_WRITE, 'a.php');
+                }
+            }
+
+            $graph->resolve(self::notExternal());
+            self::assertTrue($graph->isUsed($class_node));
+            self::assertTrue($graph->isUsed($property_node));
+        }
+    }
+
+    public function testReplayedUseIsAReferenceToTheMember(): void
+    {
+        $graph = new CodeUseGraph();
+        $context = new Context('Base');
+        $context->calling_method_id = 'base::greet';
+
+        $graph->enterReplayedCode();
+        $graph->addReference(CodeUseGraph::functionLikeNode('child::sign'), $context);
+        $graph->leaveReplayedCode();
+
+        self::assertSame(['child::sign' => ['base::greet' => true]], $graph->getFunctionLikeReferencesToMembers());
+    }
+
+    public function testReplayedUseFromAClosureIsAnEscapeWhateverTheOrder(): void
+    {
+        $run = CodeUseGraph::functionLikeNode('base::run');
+        $show = CodeUseGraph::functionLikeNode('base::show');
+        $context = new Context('Base');
+        $context->calling_method_id = 'base::run';
+
+        foreach ([[false], [true], [true, false], [false, true]] as $escapes) {
+            $graph = new CodeUseGraph();
+
+            foreach ($escapes as $is_replayed_escape) {
+                if ($is_replayed_escape) {
+                    $graph->enterReplayedCode();
+                    $graph->enterEscapingCode();
+                    $graph->addReference($show, $context);
+                    $graph->leaveEscapingCode();
+                    $graph->leaveReplayedCode();
+                } else {
+                    $graph->addReference($show, $context);
+                }
+            }
+
+            self::assertSame(
+                $escapes === [false] ? [$show => true] : [],
+                $graph->getOnlyReachableThrough([$run => true], static fn(string $_): bool => false, []),
+            );
+        }
+    }
+
     public function testPotentialCallFromDeadMethodReachesNothing(): void
     {
         $graph = new CodeUseGraph();
