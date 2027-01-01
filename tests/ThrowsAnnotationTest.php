@@ -1076,6 +1076,57 @@ final class ThrowsAnnotationTest extends TestCase
         $this->assertSame(0, IssueBuffer::getErrorCount());
     }
 
+    public function testCatchingTheThrowableInterfaceOfAThrownIntersectionCoversIt(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker {}
+                interface HttpError extends Throwable {}
+
+                /** @param Marker&HttpError $m */
+                function markerFirst(object $m): void {
+                    try {
+                        throw $m;
+                    } catch (HttpError $e) {
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+        $this->assertSame(0, IssueBuffer::getErrorCount());
+    }
+
+    public function testCatchingTheThrowableInterfaceOfAnIntersectionAsThrowsCoversTheGroup(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker {}
+                interface HttpError extends Throwable {}
+                final class Boom extends RuntimeException implements HttpError, Marker {}
+
+                /** @throws Marker&HttpError */
+                function boom(): void {
+                    throw new Boom();
+                }
+
+                function caller(): void {
+                    try {
+                        boom();
+                    } catch (HttpError $e) {
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+        $this->assertSame(0, IssueBuffer::getErrorCount());
+    }
+
     public function testNotHandlingAThrownIntersectionIsReportedAsItsThrowable(): void
     {
         $this->expectExceptionMessage('RuntimeException is thrown but not caught');

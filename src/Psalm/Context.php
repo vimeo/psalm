@@ -3701,7 +3701,8 @@ final class Context
 
         return $codebase->classlike_storage_provider->has($fq_class_name)
             && (strtolower($fq_class_name) === 'throwable'
-                || $codebase->classExtendsOrImplements($fq_class_name, 'Throwable'));
+                || $codebase->classExtendsOrImplements($fq_class_name, 'Throwable')
+                || $codebase->interfaceExtends($fq_class_name, 'Throwable'));
     }
 
     /**

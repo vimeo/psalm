@@ -173,7 +173,8 @@ final class ThrowAnalyzer
             if ($part instanceof TNamedObject
                 && $codebase->classlike_storage_provider->has($part->value)
                 && (strtolower($part->value) === 'throwable'
-                    || $codebase->classExtendsOrImplements($part->value, 'Throwable'))
+                    || $codebase->classExtendsOrImplements($part->value, 'Throwable')
+                    || $codebase->interfaceExtends($part->value, 'Throwable'))
             ) {
                 return $part->value;
             }
