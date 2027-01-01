@@ -677,6 +677,10 @@ final class MethodCallPurityAnalyzer
         if (!$config->remember_property_assignments_after_call) {
             // a method that cannot write properties may still write static ones
             $context->removeMutableObjectVars(false, $method_capabilities);
+
+            if (Capabilities::mayWriteProperties($method_capabilities)) {
+                self::forgetItemsOfReceiver($context, self::getItemsReceiverId($stmt, $lhs_var_id));
+            }
         }
 
         if ($config->remember_property_assignments_after_call
@@ -690,6 +694,7 @@ final class MethodCallPurityAnalyzer
                 $class_storage,
                 $this_property_mutations,
                 $callee_capabilities,
+                items_receiver_id: self::getItemsReceiverId($stmt, $lhs_var_id),
             );
 
             // a builtin given `$this` changes what the methods return, not the properties user code declares
@@ -760,6 +765,7 @@ final class MethodCallPurityAnalyzer
             $this_property_mutations,
             $method_storage->capabilities,
             false,
+            '$this',
         );
 
         // the initialization pass follows the writes to the properties of `$this` itself
@@ -926,6 +932,7 @@ final class MethodCallPurityAnalyzer
             ParamPropertyMutationResolver::getThisPropertyMutations($statements_analyzer, $method_storage)
                 ?? self::getBuiltinPropertyMutations($method_storage, $class_storage, $callee_capabilities),
             $callee_capabilities,
+            items_receiver_id: self::getItemsReceiverId($stmt, $lhs_var_id),
         );
     }
 
@@ -1069,6 +1076,7 @@ final class MethodCallPurityAnalyzer
         ?array $this_property_mutations,
         int $callee_capabilities,
         bool $runs_override = true,
+        ?string $items_receiver_id = null,
     ): void {
         // an override may do anything
         $writes_only_this_properties = $method_storage->writes_only_this_properties
@@ -1089,6 +1097,7 @@ final class MethodCallPurityAnalyzer
                     )
                     : [],
             );
+            self::forgetItemsOfReceiver($context, $items_receiver_id);
 
             return;
         }
@@ -1103,6 +1112,40 @@ final class MethodCallPurityAnalyzer
             // of an iterator): what its receiver's methods returned before may have changed, even
             // when the receiver is fresh and the caller is not charged
             $context->removeMutableObjectVars(true);
+            self::forgetItemsOfReceiver($context, $items_receiver_id);
+        }
+    }
+
+    /**
+     * The receiver whose items a call may change, null for the offsetGet() or offsetSet() Psalm calls for `$a[...]`:
+     * the analysis of the offset access itself tells what happens to the items
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getItemsReceiverId(PhpParser\Node\Expr\MethodCall $stmt, ?string $lhs_var_id): ?string
+    {
+        return $stmt->name instanceof VirtualIdentifier
+            && str_starts_with(strtolower($stmt->name->name), 'offset')
+            ? null
+            : $lhs_var_id;
+    }
+
+    /**
+     * Forgets what the items of the receiver held: they are what its offsetGet() returns, which a call that may write
+     * its properties may change, as a write with `[]` does
+     */
+    private static function forgetItemsOfReceiver(Context $context, ?string $lhs_var_id): void
+    {
+        if ($lhs_var_id === null) {
+            return;
+        }
+
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            if ($type->has_mutations && str_starts_with($var_id, $lhs_var_id . '[')) {
+                $context->remove($var_id, false);
+                $context->removeVarFromConflictingClauses($var_id);
+                $context->vars_possibly_in_scope[$var_id] = true;
+            }
         }
     }
 

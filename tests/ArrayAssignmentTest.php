@@ -75,6 +75,29 @@ final class ArrayAssignmentTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testCallWritingAnArrayAccessForgetsItsOffsetsWithoutRememberedPropertyAssignments(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            <<<'PHP'
+                <?php
+                /** @param ArrayObject<string, ?string> $d */
+                function viaOffsetSet(ArrayObject $d): void {
+                    if ($d["a"] !== null) {
+                        $d->offsetSet("a", null);
+                        if ($d["a"] === null) {
+                            echo "reached";
+                        }
+                    }
+                }
+                PHP,
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     /**
      * @psalm-pure
      * @return iterable<string, array{string, array<string, string>}>
@@ -5123,6 +5146,65 @@ final class ArrayAssignmentTest extends TestCase
                             }
                         }
                     }',
+            ],
+            'callWritingAnArrayAccessForgetsWhatWasKnownOfItsOffsets' => [
+                'code' => '<?php
+                    /** @param ArrayObject<string, ?string> $d */
+                    function viaOffsetSet(ArrayObject $d): void {
+                        if ($d["a"] !== null) {
+                            $d->offsetSet("a", null);
+                            if ($d["a"] === null) {
+                                echo "reached";
+                            }
+                        }
+                    }
+
+                    /** @param ArrayObject<string, ?string> $d */
+                    function viaOffsetUnset(ArrayObject $d): void {
+                        if ($d["a"] !== null) {
+                            $d->offsetUnset("a");
+                            if ($d["a"] === null) {
+                                echo "reached";
+                            }
+                        }
+                    }
+
+                    /** @param ArrayAccess<string, ?string> $d */
+                    function viaTheInterface(ArrayAccess $d): void {
+                        if ($d["a"] !== null) {
+                            $d->offsetSet("a", null);
+                            if ($d["a"] === null) {
+                                echo "reached";
+                            }
+                        }
+                    }
+
+                    /** @extends ArrayObject<string, ?string> */
+                    class Bag extends ArrayObject {
+                        public function viaParent(): void {
+                            if ($this["a"] !== null) {
+                                parent::offsetSet("a", null);
+                                if ($this["a"] === null) {
+                                    echo "reached";
+                                }
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param ArrayObject<string, ?string> $d
+                     * @param ArrayObject<string, ?string> $e
+                     */
+                    function callsThatWriteNothingOfTheObject(ArrayObject $d, ArrayObject $e): void {
+                        if ($d["a"] !== null) {
+                            echo $d->count();
+                            $e->offsetSet("a", null);
+                            echo strlen($d["a"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ImmutableDependency'],
+                'php_version' => '8.0',
             ],
             'unknownKeyAssignmentReadsTheQuotesAndBracketsOfLiteralKeys' => [
                 'code' => '<?php
