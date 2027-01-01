@@ -4023,6 +4023,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             )
             : null;
 
+        if ($php_type !== null && ReturnTypeAnalyzer::namesMissingClass(
+            $codebase,
+            ReturnTypeAnalyzer::getNativeType($codebase, $inferred_return_type, $fqcln),
+        )) {
+            $php_type = null;
+        }
+
         // `static` is not written as the type of a param
         if ($this instanceof MethodAnalyzer
             && $php_type !== null

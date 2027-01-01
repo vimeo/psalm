@@ -269,7 +269,7 @@ class A {
      * @var array<int, int>|null
      * @psalm-var non-empty-list<int>|null
      */
-    public $baz;
+    public ?array $baz = null;
 
     public function __construct()
     {
