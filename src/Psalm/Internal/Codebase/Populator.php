@@ -2150,6 +2150,7 @@ final class Populator
             }
         }
 
+        // as scanned: an empty entry for each method the class declares
         foreach ($storage->overridden_method_ids as $method_name => $_) {
             if (isset($storage->methods[$method_name])) {
                 $storage->overridden_method_ids[$method_name] = [];
