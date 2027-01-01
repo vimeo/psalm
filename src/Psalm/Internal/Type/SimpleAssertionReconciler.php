@@ -1740,8 +1740,8 @@ final class SimpleAssertionReconciler extends Reconciler
                 $redundant = false;
             } elseif ($type instanceof TNamedObject
                 && $codebase->classlike_storage_provider->has($type->value)
-                && ($codebase->classlike_storage_provider->get($type->value)->flags & ClassLikeStorage::FINAL) === 0
-                && ($codebase->classlike_storage_provider->get($type->value)->flags & ClassLikeStorage::ANONYMOUS) === 0
+                && !$codebase->classlike_storage_provider->get($type->value)->hasFlag(ClassLikeStorage::FINAL)
+                && !$codebase->classlike_storage_provider->get($type->value)->hasFlag(ClassLikeStorage::ANONYMOUS)
             ) {
                 // a class or an interface that isn't Traversable has children that are
                 $iterable_types[] = $type->addIntersectionType(new TNamedObject('Traversable'));
@@ -2737,7 +2737,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         if ($codebase->classlike_storage_provider->has($type->value)
-            && ($codebase->classlike_storage_provider->get($type->value)->flags & ClassLikeStorage::FINAL) === 0
+            && !$codebase->classlike_storage_provider->get($type->value)->hasFlag(ClassLikeStorage::FINAL)
         ) {
             // a class or an interface that doesn't declare __invoke() has implementations or children that do
             return $type->addIntersectionType(new TCallableObject());
@@ -3081,7 +3081,7 @@ final class SimpleAssertionReconciler extends Reconciler
             }
 
             $class_storage = $codebase->classlike_storage_provider->get($class_name);
-            if (($class_storage->flags & ClassLikeStorage::IS_ENUM) === 0) {
+            if (!$class_storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
                 return null;
             }
 
@@ -3142,7 +3142,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $class_storage = $codebase->classlike_storage_provider->get($type->value);
 
-        return ($class_storage->flags & ClassLikeStorage::FINAL) === 0;
+        return !$class_storage->hasFlag(ClassLikeStorage::FINAL);
     }
 
     /**
@@ -3295,7 +3295,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
             $storage = $codebase->classlike_storage_provider->get($part->value);
 
-            if (($storage->flags & ClassLikeStorage::FINAL) !== 0 || ($storage->flags & ClassLikeStorage::IS_ENUM) !== 0) {
+            if ($storage->hasFlag(ClassLikeStorage::FINAL) || $storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
                 return false;
             }
         }

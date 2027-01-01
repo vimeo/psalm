@@ -322,7 +322,7 @@ final class NativeClassTaintAnalyzer
 
         // the object may be one of a subclass whose override uses it
         if ($method_storage->method_details?->only_this_properties_used === null
-            || ($method_storage->flags & FunctionLikeStorage::OVERRIDDEN_DOWNSTREAM) !== 0
+            || $method_storage->hasFlag(FunctionLikeStorage::OVERRIDDEN_DOWNSTREAM)
             || $method_storage->location === null
             || !$codebase->analyzer->canReportIssues($method_storage->location->file_path)
         ) {
@@ -353,8 +353,8 @@ final class NativeClassTaintAnalyzer
                 $declaring_storage = $codebase->classlike_storage_provider->get($declaring_class);
                 $property_storage = $declaring_storage->properties[$property_name] ?? null;
 
-                return ($declaring_storage->flags & ClassLikeStorage::USER_DEFINED) !== 0
-                    && ($declaring_storage->flags & ClassLikeStorage::STUBBED) === 0
+                return $declaring_storage->hasFlag(ClassLikeStorage::USER_DEFINED)
+                    && !$declaring_storage->hasFlag(ClassLikeStorage::STUBBED)
                     && $property_storage !== null
                     && $property_storage->details?->hook_get === null
                     && $property_storage->details?->hook_set === null;
@@ -560,7 +560,7 @@ final class NativeClassTaintAnalyzer
             $class_storage = $codebase->classlike_storage_provider->get($class_name);
 
             // the objects held by a specialized instance are tracked through the variables holding it
-            if (($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) === 0) {
+            if (!$class_storage->hasFlag(ClassLikeStorage::SPECIALIZE_INSTANCE)) {
                 $property_ids[$class_storage->name . '::$' . $object_expr->name->name] = $class_storage;
             }
         }

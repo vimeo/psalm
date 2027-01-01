@@ -508,8 +508,8 @@ final class TypeChecker extends TypeVisitor
         ) {
             $class_storage = $codebase->classlike_storage_provider->get($fq_class_name_lc);
 
-            if (($class_storage->flags & ClassLikeStorage::DEPRECATED) !== 0) {
-                if (($class_storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0) {
+            if ($class_storage->hasFlag(ClassLikeStorage::DEPRECATED)) {
+                if ($class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
                     IssueBuffer::maybeAdd(
                         new DeprecatedInterface(
                             'Interface ' . $fq_class_name . ' is marked as deprecated',
@@ -825,7 +825,7 @@ final class TypeChecker extends TypeVisitor
 
         // the constants of a trait are the ones of the class using it, which the trait does not know
         if ($is_relative
-            && ($this->source->getCodebase()->classlike_storage_provider->get($fq_classlike_name)->flags & ClassLikeStorage::IS_TRAIT) !== 0
+            && $this->source->getCodebase()->classlike_storage_provider->get($fq_classlike_name)->hasFlag(ClassLikeStorage::IS_TRAIT)
         ) {
             return;
         }
@@ -856,7 +856,7 @@ final class TypeChecker extends TypeVisitor
         // the constants of `static::TYPE_*` may be those of the subclasses
         if ($is_wildcard
             && ($atomic->from_static || $atomic->fq_classlike_name === 'static')
-            && ($class_storage->flags & ClassLikeStorage::FINAL) === 0
+            && !$class_storage->hasFlag(ClassLikeStorage::FINAL)
         ) {
             return;
         }
@@ -1075,7 +1075,7 @@ final class TypeChecker extends TypeVisitor
             // a method that changes nothing may take a covariant template
             if ($method_storage instanceof MethodStorage
                 && $method_storage->isMutationFree()
-                && ($method_storage->flags & FunctionLikeStorage::MUTATION_FREE_ASSUMED) === 0
+                && !$method_storage->hasFlag(FunctionLikeStorage::MUTATION_FREE_ASSUMED)
             ) {
                 return;
             }

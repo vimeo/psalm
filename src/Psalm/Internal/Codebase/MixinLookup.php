@@ -150,7 +150,7 @@ final class MixinLookup
             $scope_key = self::scopeKey($this->codebase, $scope, $storage, $receiver, $self_call);
 
             // each class comes before its traits, whose `self` means that class
-            if (($scope->flags & ClassLikeStorage::IS_TRAIT) === 0) {
+            if (!$scope->hasFlag(ClassLikeStorage::IS_TRAIT)) {
                 $self_storage = $scope;
 
                 // the members and mixins of the parents are the receiver's already
@@ -449,7 +449,7 @@ final class MixinLookup
         Atomic $receiver,
         bool $self_call,
     ): ?TNamedObject {
-        if (($declaring_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0) {
+        if ($declaring_storage->hasFlag(ClassLikeStorage::IS_TRAIT)) {
             // the `self` of a trait's docblock is resolved to the trait when it is scanned
             $mixin = $mixin->replaceClassLike($declaring_storage->name, $self_storage->name);
         }
@@ -517,7 +517,7 @@ final class MixinLookup
             $self_storage->parent_class,
             true,
             false,
-            ($storage->flags & ClassLikeStorage::FINAL) !== 0,
+            $storage->hasFlag(ClassLikeStorage::FINAL),
         );
 
         return $type->isSingleAtomic() ? $type->getSingleAtomic() : null;

@@ -1643,7 +1643,7 @@ final class TypeExpander
                         : null;
 
                     // a template bound by a final class can only be that class
-                    if ($generic_receiver !== $this->static_class_type && (($receiver_storage?->flags ?? 0) & ClassLikeStorage::FINAL) !== 0) {
+                    if ($generic_receiver !== $this->static_class_type && $receiver_storage?->hasFlag(ClassLikeStorage::FINAL) === true) {
                         $is_static = $return_type->is_static;
                         $is_static_resolved = null;
                     }
@@ -2450,8 +2450,8 @@ final class TypeExpander
         $storage = $this->codebase->classlikes->getStorageFor($static_class);
 
         return self::isExactClass($this->static_class_type, $this->final)
-            || (($storage?->flags ?? 0) & ClassLikeStorage::FINAL) !== 0
-            || ((($storage?->constants[$constant->const_name]->flags ?? 0) & ClassConstantStorage::FINAL) !== 0)
+            || $storage?->hasFlag(ClassLikeStorage::FINAL) === true
+            || (($storage?->constants[$constant->const_name] ?? null)?->hasFlag(ClassConstantStorage::FINAL) === true)
                 ? $constant->replaceClassLike('static', $static_class)
                 : $constant;
     }
@@ -2614,7 +2614,7 @@ final class TypeExpander
             // the object a method of a mixin is called on is not of the class of the method
             if ($static_class_type instanceof TNamedObject
                 && $this->self_class !== null
-                && (($this->codebase->classlikes->getStorageFor($this->self_class)?->flags ?? ClassLikeStorage::IS_TRAIT) & ClassLikeStorage::IS_TRAIT) === 0
+                && $this->codebase->classlikes->getStorageFor($this->self_class)?->hasFlag(ClassLikeStorage::IS_TRAIT) === false
                 && !self::isOrExtends($this->codebase, $static_class_type->value, $this->self_class)
             ) {
                 $static_class_type = null;
@@ -2645,7 +2645,7 @@ final class TypeExpander
         }
 
         // a class that exists but is not scanned (or populated) yet
-        if ((($class_storage?->flags ?? 0) & ClassLikeStorage::POPULATED) === 0) {
+        if ($class_storage?->hasFlag(ClassLikeStorage::POPULATED) !== true) {
             return [$return_type];
         }
 
@@ -2696,7 +2696,7 @@ final class TypeExpander
         ?TGenericObject $object_type,
     ): Atomic {
         // only a subclass of this class could add properties
-        $all_sealed = ($class_storage->flags & ClassLikeStorage::FINAL) !== 0;
+        $all_sealed = $class_storage->hasFlag(ClassLikeStorage::FINAL);
         $properties = [];
         foreach ([$class_storage->name, ...array_values($class_storage->parent_classes)] as $class) {
             if (!$this->codebase->classExists($class)) {
@@ -2716,7 +2716,7 @@ final class TypeExpander
                 $storage->parent_class,
                 $this->evaluate_class_constants,
                 $this->evaluate_conditional_types,
-                ($class_storage->flags & ClassLikeStorage::FINAL) !== 0,
+                $class_storage->hasFlag(ClassLikeStorage::FINAL),
                 $this->expand_generic,
                 $this->expand_templates,
             );

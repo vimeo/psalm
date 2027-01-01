@@ -427,7 +427,7 @@ final class ReturnTypeVariables
                 ) {
                     $atomic_type = $atomic_type->replace(array_map(
                         static fn(FunctionLikeParameter $param): FunctionLikeParameter
-                            => ($param->flags & FunctionLikeParameter::TYPE_INFERRED) !== 0 && $param->signature_type
+                            => $param->hasFlag(FunctionLikeParameter::TYPE_INFERRED) && $param->signature_type
                                 ? $param->setType($param->signature_type)
                                 : $param,
                         $atomic_type->params,

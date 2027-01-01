@@ -272,7 +272,7 @@ final readonly class SymbolIndex
             $property_type = $property->type ?? $property->signature_type;
             $sections['Properties'][] = PropertyStorage::getVisibilityText($property->visibility)
                 . ($property->is_static === true ? ' static' : '')
-                . (($property->flags & PropertyStorage::READONLY) !== 0 ? ' readonly' : '')
+                . ($property->hasFlag(PropertyStorage::READONLY) ? ' readonly' : '')
                 . ($property_type === null ? '' : ' ' . $this->resolve($property_type, $declaring_storage, $type, null))
                 . ' $' . $name . $this->describeOrigin($declaring_storage, $class, $property->location);
         }
@@ -375,7 +375,7 @@ final readonly class SymbolIndex
                 continue;
             }
 
-            $lines[] = $storage->name . ' (' . (($storage->flags & ClassLikeStorage::ABSTRACT) !== 0 && ($storage->flags & ClassLikeStorage::IS_INTERFACE) === 0 ? 'abstract ' : '')
+            $lines[] = $storage->name . ' (' . ($storage->hasFlag(ClassLikeStorage::ABSTRACT) && !$storage->hasFlag(ClassLikeStorage::IS_INTERFACE) ? 'abstract ' : '')
                 . $storage->getKind() . ', ' . $relation . ' it'
                 . $this->formatLocation($storage->stmt_location, ', ') . ')';
         }
@@ -449,7 +449,7 @@ final readonly class SymbolIndex
         $method = $class->methods[$method_id->method_name] ?? null;
 
         return $class->name . '::' . ($method->cased_name ?? $method_id->method_name)
-            . ($method !== null && ($method->flags & FunctionLikeStorage::ABSTRACT) !== 0 ? ' (abstract' : ' (' . $class->getKind())
+            . ($method !== null && $method->hasFlag(FunctionLikeStorage::ABSTRACT) ? ' (abstract' : ' (' . $class->getKind())
             . $this->formatLocation($method?->location, ', ') . ')';
     }
 
@@ -461,8 +461,8 @@ final readonly class SymbolIndex
             $parent = $this->getClass($parent)->name;
         }
 
-        return $class->name . ' (' . (($class->flags & ClassLikeStorage::ABSTRACT) !== 0 && ($class->flags & ClassLikeStorage::IS_INTERFACE) === 0 ? 'abstract ' : '')
-            . (($class->flags & ClassLikeStorage::FINAL) !== 0 && ($class->flags & ClassLikeStorage::IS_ENUM) === 0 ? 'final ' : '') . $class->getKind()
+        return $class->name . ' (' . ($class->hasFlag(ClassLikeStorage::ABSTRACT) && !$class->hasFlag(ClassLikeStorage::IS_INTERFACE) ? 'abstract ' : '')
+            . ($class->hasFlag(ClassLikeStorage::FINAL) && !$class->hasFlag(ClassLikeStorage::IS_ENUM) ? 'final ' : '') . $class->getKind()
             . $this->formatLocation($class->stmt_location, ', ') . ')'
             . ($parent === null ? '' : ' extends ' . $parent)
             . ($class->class_implements === [] ? '' : ' implements ' . implode(', ', $class->class_implements));
@@ -477,10 +477,10 @@ final readonly class SymbolIndex
         $method_name = strtolower($name);
         $return_type = $method->return_type ?? $method->signature_return_type;
 
-        return (($method->flags & FunctionLikeStorage::ABSTRACT) !== 0 ? 'abstract ' : '')
-            . (($method->flags & FunctionLikeStorage::FINAL) !== 0 ? 'final ' : '')
+        return ($method->hasFlag(FunctionLikeStorage::ABSTRACT) ? 'abstract ' : '')
+            . ($method->hasFlag(FunctionLikeStorage::FINAL) ? 'final ' : '')
             . PropertyStorage::getVisibilityText($method->visibility)
-            . (($method->flags & FunctionLikeStorage::IS_STATIC) !== 0 ? ' static' : '')
+            . ($method->hasFlag(FunctionLikeStorage::IS_STATIC) ? ' static' : '')
             . ' function ' . ($method->cased_name ?? $name)
             . '(' . implode(', ', $this->formatParams($method, $declaring_class, $type, $method_name)) . ')'
             . ($return_type === null ? '' : ': ' . $this->resolve($return_type, $declaring_class, $type, $method_name));
@@ -503,7 +503,7 @@ final readonly class SymbolIndex
             $params[] = ($param_type === null
                 ? ''
                 : $this->resolve($param_type, $declaring_class, $type, $method_name) . ' ')
-                . (($param->flags & FunctionLikeParameter::BY_REF) !== 0 ? '&' : '') . (($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0 ? '...' : '') . '$' . $param->name
+                . ($param->hasFlag(FunctionLikeParameter::BY_REF) ? '&' : '') . ($param->hasFlag(FunctionLikeParameter::IS_VARIADIC) ? '...' : '') . '$' . $param->name
                 . self::formatDefault($param);
         }
 
@@ -513,7 +513,7 @@ final readonly class SymbolIndex
     /** @psalm-capabilities read-props */
     private static function formatDefault(FunctionLikeParameter $param): string
     {
-        if (($param->flags & FunctionLikeParameter::IS_OPTIONAL) === 0 || ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0) {
+        if (!$param->hasFlag(FunctionLikeParameter::IS_OPTIONAL) || $param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
             return '';
         }
 
@@ -552,7 +552,7 @@ final readonly class SymbolIndex
         return TypeExpander::expandUnion(
             $this->codebase,
             $member_type,
-            ($declaring_class->flags & ClassLikeStorage::IS_TRAIT) !== 0 ? $class->name : $declaring_class->name,
+            $declaring_class->hasFlag(ClassLikeStorage::IS_TRAIT) ? $class->name : $declaring_class->name,
             $class->name,
             $class->parent_class,
         )->getId();
@@ -566,7 +566,7 @@ final readonly class SymbolIndex
     ): bool {
         return $visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
             && $declaring_class !== $class
-            && ($declaring_class->flags & ClassLikeStorage::IS_TRAIT) === 0;
+            && !$declaring_class->hasFlag(ClassLikeStorage::IS_TRAIT);
     }
 
     /** @psalm-capabilities read-props */

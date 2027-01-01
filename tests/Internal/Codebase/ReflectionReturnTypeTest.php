@@ -68,7 +68,7 @@ final class ReflectionReturnTypeTest extends TestCase
         $storage = $codebase->classlike_storage_provider->get(Xoshiro256StarStar::class);
 
         self::assertNull($storage->methods['generate']->signature_return_type);
-        self::assertFalse(($storage->methods['generate']->flags & FunctionLikeStorage::HAS_TENTATIVE_RETURN_TYPE) !== 0);
+        self::assertFalse($storage->methods['generate']->hasFlag(FunctionLikeStorage::HAS_TENTATIVE_RETURN_TYPE));
     }
 
     public function testVersionedCallmapTakesPriorityOverRuntimeReflection(): void
@@ -96,7 +96,7 @@ final class ReflectionReturnTypeTest extends TestCase
         self::assertInstanceOf(FunctionStorage::class, $storage);
         self::assertSame('int', $storage->signature_return_type?->getId());
         self::assertSame('int', $storage->return_type?->getId());
-        self::assertTrue(($storage->flags & FunctionLikeStorage::BUILTIN) !== 0);
+        self::assertTrue($storage->hasFlag(FunctionLikeStorage::BUILTIN));
         self::assertFalse($reflection->hasFunction('mysqli_get_client_version'));
     }
 

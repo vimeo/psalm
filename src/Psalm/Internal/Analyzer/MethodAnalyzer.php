@@ -133,7 +133,7 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
             throw new LogicException('Declaring method for ' . $original_method_id . ' should not be null');
         }
 
-        if (($codebase_methods->getStorage($method_id, true)->flags & FunctionLikeStorage::IS_STATIC) !== 0) {
+        if ($codebase_methods->getStorage($method_id, true)->hasFlag(FunctionLikeStorage::IS_STATIC)) {
             return;
         }
 
@@ -189,7 +189,7 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
             // A native method with no `@since` on it is dated by the versioned callmaps when they date it later than
             // its class (ReflectionClass::isEnum(), added in PHP 8.1 to a pre-existing class, or
             // ReflectionAttribute::inNamespace(), added in 8.6 to a class of 8.0).
-            if (($defining_class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0) {
+            if (!$defining_class_storage->hasFlag(ClassLikeStorage::USER_DEFINED)) {
                 $callmap_since_id = InternalCallMapHandler::getIntroducingPhpVersionId(
                     $defining_class . '::' . $method_id->method_name,
                 );

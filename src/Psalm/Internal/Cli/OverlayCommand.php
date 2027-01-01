@@ -344,7 +344,7 @@ final class OverlayCommand
         if (getenv(Strategy::DEBUG_ENV) === '1') {
             $populated = 0;
             foreach (ClassLikeStorageProvider::getAll() as $storage) {
-                $populated += ($storage->flags & ClassLikeStorage::POPULATED) !== 0 ? 1 : 0;
+                $populated += $storage->hasFlag(ClassLikeStorage::POPULATED) ? 1 : 0;
             }
             fwrite(STDERR, Protocol::encode(['populated_after_scan' => $populated]) . PHP_EOL);
         }

@@ -211,7 +211,7 @@ final class ClassLikeNodeScanner
 
                 // don't override data from files that are getting analyzed with data from stubs
                 // if the stubs contain the same class
-                if (($duplicate_storage->flags & ClassLikeStorage::STUBBED) === 0
+                if (!$duplicate_storage->hasFlag(ClassLikeStorage::STUBBED)
                     && $this->codebase->register_stub_files
                     && $duplicate_storage->stmt_location
                     && $this->config->isInProjectDirs($duplicate_storage->stmt_location->file_path)) {
@@ -222,7 +222,7 @@ final class ClassLikeNodeScanner
                     // A native class stubbed with an `@since` newer than the analysed PHP version
                     // is not available there, so a project definition is a polyfill: it replaces
                     // the stub rather than duplicating it.
-                    $is_polyfill = ($duplicate_storage->flags & ClassLikeStorage::STUBBED) !== 0
+                    $is_polyfill = $duplicate_storage->hasFlag(ClassLikeStorage::STUBBED)
                         && $duplicate_storage->details?->since_php_version_id !== null
                         && $this->codebase->analysis_php_version_id < $duplicate_storage->details?->since_php_version_id;
 
@@ -242,7 +242,7 @@ final class ClassLikeNodeScanner
                             return false;
                         }
 
-                        if (($duplicate_storage->flags & ClassLikeStorage::STUBBED) !== 0
+                        if ($duplicate_storage->hasFlag(ClassLikeStorage::STUBBED)
                             || !$duplicate_storage->location
                             || $analyzer->isOwnCodeFile($duplicate_storage->location->file_path)
                         ) {
@@ -268,7 +268,7 @@ final class ClassLikeNodeScanner
                     || $class_location->getHash() !== $duplicate_storage->location->getHash()
                 ) {
                     $is_classlike_overridden = true;
-                    $is_overriding_stub = ($duplicate_storage->flags & ClassLikeStorage::STUBBED) !== 0;
+                    $is_overriding_stub = $duplicate_storage->hasFlag(ClassLikeStorage::STUBBED);
                     if ($is_stub_file && $is_overriding_stub && $doc_comment) {
                         $since_php_version_id = DocComment::parsePreservingLength($doc_comment, true)
                             ->parseSincePhpVersionId($this->file_path);
@@ -310,7 +310,7 @@ final class ClassLikeNodeScanner
 
             // the class-likes populated from the storage this one replaces recorded themselves on it (has_children,
             // dependent_classlikes)
-            if ((($replaced_storage?->flags ?? 0) & ClassLikeStorage::POPULATED) !== 0) {
+            if ($replaced_storage?->hasFlag(ClassLikeStorage::POPULATED) === true) {
                 $this->repopulateDescendants($replaced_storage);
             }
         }
@@ -344,11 +344,11 @@ final class ClassLikeNodeScanner
         $storage->aliases = $this->aliases;
 
         if ($node instanceof PhpParser\Node\Stmt\Class_) {
-            $storage->setFlag(ClassLikeStorage::ABSTRACT, $node->isAbstract() || (($storage->flags & ClassLikeStorage::ABSTRACT) !== 0 && !$is_replacing_reflection));
-            $storage->setFlag(ClassLikeStorage::FINAL, $node->isFinal() || (($storage->flags & ClassLikeStorage::FINAL) !== 0 && !$is_replacing_reflection));
-            $storage->setFlag(ClassLikeStorage::FINAL_FROM_DOCBLOCK, ($storage->flags & ClassLikeStorage::FINAL_FROM_DOCBLOCK) !== 0 && !$node->isFinal());
+            $storage->setFlag(ClassLikeStorage::ABSTRACT, $node->isAbstract() || ($storage->hasFlag(ClassLikeStorage::ABSTRACT) && !$is_replacing_reflection));
+            $storage->setFlag(ClassLikeStorage::FINAL, $node->isFinal() || ($storage->hasFlag(ClassLikeStorage::FINAL) && !$is_replacing_reflection));
+            $storage->setFlag(ClassLikeStorage::FINAL_FROM_DOCBLOCK, $storage->hasFlag(ClassLikeStorage::FINAL_FROM_DOCBLOCK) && !$node->isFinal());
             $storage->setFlag(ClassLikeStorage::ANONYMOUS, $node->name === null);
-            $storage->setFlag(ClassLikeStorage::READONLY, $node->isReadonly() || ($storage->flags & ClassLikeStorage::READONLY) !== 0);
+            $storage->setFlag(ClassLikeStorage::READONLY, $node->isReadonly() || $storage->hasFlag(ClassLikeStorage::READONLY));
 
             $this->codebase->classlikes->addFullyQualifiedClassName($fq_classlike_name, $this->file_path);
 
@@ -592,10 +592,10 @@ final class ClassLikeNodeScanner
 
             $storage->setMagic('sealed_properties', $docblock_info->sealed_properties ?? $storage->magic?->sealed_properties);
             $storage->setFlag(ClassLikeStorage::EXPLICITLY_SEALED_PROPERTIES, $docblock_info->explicitly_sealed_properties
-                || (($storage->flags & ClassLikeStorage::EXPLICITLY_SEALED_PROPERTIES) !== 0 && $docblock_info->sealed_properties !== false));
+                || ($storage->hasFlag(ClassLikeStorage::EXPLICITLY_SEALED_PROPERTIES) && $docblock_info->sealed_properties !== false));
             $storage->setMagic('sealed_methods', $docblock_info->sealed_methods ?? $storage->magic?->sealed_methods);
             $storage->setFlag(ClassLikeStorage::EXPLICITLY_SEALED_METHODS, $docblock_info->explicitly_sealed_methods
-                || (($storage->flags & ClassLikeStorage::EXPLICITLY_SEALED_METHODS) !== 0 && $docblock_info->sealed_methods !== false));
+                || ($storage->hasFlag(ClassLikeStorage::EXPLICITLY_SEALED_METHODS) && $docblock_info->sealed_methods !== false));
 
             if ($docblock_info->inheritors) {
                 try {
@@ -674,7 +674,7 @@ final class ClassLikeNodeScanner
                     ...($pseudo_method_storage->details?->docblock_issues ?? []),
                 ]);
 
-                if (($pseudo_method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0) {
+                if ($pseudo_method_storage->hasFlag(FunctionLikeStorage::IS_STATIC)) {
                     [$overloads, $seen_pseudo_methods['static']] = self::addPseudoMethodOverload(
                         $storage->magic?->pseudo_static_method_overloads ?? [],
                         $storage->magic?->pseudo_static_methods ?? [],
@@ -709,7 +709,7 @@ final class ClassLikeNodeScanner
                 }
             }
 
-            $storage->setFlag(ClassLikeStorage::DEPRECATED, $docblock_info->deprecated || ($storage->flags & ClassLikeStorage::DEPRECATED) !== 0);
+            $storage->setFlag(ClassLikeStorage::DEPRECATED, $docblock_info->deprecated || $storage->hasFlag(ClassLikeStorage::DEPRECATED));
             $storage->setDetail('named_arguments', $docblock_info->named_arguments ?? $storage->details?->named_arguments);
 
             if (count($docblock_info->psalm_internal) !== 0) {
@@ -718,7 +718,7 @@ final class ClassLikeNodeScanner
                 $storage->internal = [NamespaceAnalyzer::getNameSpaceRoot($this->aliases->namespace)];
             }
 
-            if ($docblock_info->final && ($storage->flags & ClassLikeStorage::FINAL) === 0) {
+            if ($docblock_info->final && !$storage->hasFlag(ClassLikeStorage::FINAL)) {
                 $storage->setFlag(ClassLikeStorage::FINAL, true);
                 $storage->setFlag(ClassLikeStorage::FINAL_FROM_DOCBLOCK, true);
             }
@@ -742,7 +742,7 @@ final class ClassLikeNodeScanner
             }
 
             $storage->setFlag(ClassLikeStorage::ENFORCE_TEMPLATE_INHERITANCE, $docblock_info->consistent_templates
-                || ($storage->flags & ClassLikeStorage::ENFORCE_TEMPLATE_INHERITANCE) !== 0);
+                || $storage->hasFlag(ClassLikeStorage::ENFORCE_TEMPLATE_INHERITANCE));
 
             foreach ($docblock_info->mixins as $mixin) {
                 try {
@@ -818,11 +818,11 @@ final class ClassLikeNodeScanner
                 $storage->capabilities = $docblock_info->capabilities & $storage->capabilities;
             }
             $storage->setFlag(ClassLikeStorage::HAS_MUTATIONS_ANNOTATION, $docblock_info->has_mutations_annotation
-                || ($storage->flags & ClassLikeStorage::HAS_MUTATIONS_ANNOTATION) !== 0);
+                || $storage->hasFlag(ClassLikeStorage::HAS_MUTATIONS_ANNOTATION));
             // `@psalm-capabilities pure` and `@psalm-capabilities read-props` are specialized like
             // the `@psalm-pure` and `@psalm-mutation-free` they spell
-            $storage->setFlag(ClassLikeStorage::TAINT_SPECIALIZE, $docblock_info->taint_specialize || ($storage->flags & ClassLikeStorage::TAINT_SPECIALIZE) !== 0);
-            $storage->setFlag(ClassLikeStorage::CLI_ONLY, $docblock_info->cli_only || ($storage->flags & ClassLikeStorage::CLI_ONLY) !== 0);
+            $storage->setFlag(ClassLikeStorage::TAINT_SPECIALIZE, $docblock_info->taint_specialize || $storage->hasFlag(ClassLikeStorage::TAINT_SPECIALIZE));
+            $storage->setFlag(ClassLikeStorage::CLI_ONLY, $docblock_info->cli_only || $storage->hasFlag(ClassLikeStorage::CLI_ONLY));
 
             if ($docblock_info->cli_only_instances) {
                 if ($node instanceof PhpParser\Node\Stmt\Class_) {
@@ -835,16 +835,16 @@ final class ClassLikeNodeScanner
                 }
             }
             $storage->setDetail('taint_property_bag', $docblock_info->taint_property_bag ?? $storage->details?->taint_property_bag);
-            $storage->setFlag(ClassLikeStorage::SPECIALIZE_INSTANCE, ($storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) !== 0
+            $storage->setFlag(ClassLikeStorage::SPECIALIZE_INSTANCE, $storage->hasFlag(ClassLikeStorage::SPECIALIZE_INSTANCE)
                 || $docblock_info->taint_specialize
                 || ($docblock_info->has_mutations_annotation
                     && $deferred_capabilities === []
                     && Capabilities::allowsAnyOf(Capabilities::MUTATION_FREE, $docblock_info->capabilities)));
 
             $storage->setFlag(ClassLikeStorage::OVERRIDE_PROPERTY_VISIBILITY, $docblock_info->override_property_visibility
-                || ($storage->flags & ClassLikeStorage::OVERRIDE_PROPERTY_VISIBILITY) !== 0);
+                || $storage->hasFlag(ClassLikeStorage::OVERRIDE_PROPERTY_VISIBILITY));
             $storage->setFlag(ClassLikeStorage::OVERRIDE_METHOD_VISIBILITY, $docblock_info->override_method_visibility
-                || ($storage->flags & ClassLikeStorage::OVERRIDE_METHOD_VISIBILITY) !== 0);
+                || $storage->hasFlag(ClassLikeStorage::OVERRIDE_METHOD_VISIBILITY));
 
             $storage->setDetail('suppressed_issues', $docblock_info->suppressed_issues);
             $storage->setDetail('docblock_suppressed_issues', $docblock_info->suppressed_issues);
@@ -853,7 +853,7 @@ final class ClassLikeNodeScanner
                 $storage->description = $docblock_info->description;
             }
 
-            $storage->setFlag(ClassLikeStorage::PUBLIC_API, $docblock_info->public_api || ($storage->flags & ClassLikeStorage::PUBLIC_API) !== 0);
+            $storage->setFlag(ClassLikeStorage::PUBLIC_API, $docblock_info->public_api || $storage->hasFlag(ClassLikeStorage::PUBLIC_API));
         }
 
         foreach ($node->stmts as $node_stmt) {
@@ -870,7 +870,7 @@ final class ClassLikeNodeScanner
             }
         }
 
-        if (($storage->flags & ClassLikeStorage::IS_ENUM) !== 0) {
+        if ($storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
             $name_types = [];
             $values_types = [];
             foreach ($storage->details?->enum_cases ?? [] as $name => $enum_case_storage) {
@@ -905,7 +905,7 @@ final class ClassLikeNodeScanner
             }
         }
 
-        $docblock_has_mutations_annotation = ($storage->flags & ClassLikeStorage::HAS_MUTATIONS_ANNOTATION) !== 0;
+        $docblock_has_mutations_annotation = $storage->hasFlag(ClassLikeStorage::HAS_MUTATIONS_ANNOTATION);
 
         foreach ($node->attrGroups as $attr_group) {
             foreach ($attr_group->attrs as $attr) {
@@ -955,7 +955,7 @@ final class ClassLikeNodeScanner
                     $storage->setFlag(ClassLikeStorage::HAS_MUTATIONS_ANNOTATION, true);
                 }
 
-                if ($attribute->fq_class_name === 'AllowDynamicProperties' && ($storage->flags & ClassLikeStorage::READONLY) !== 0) {
+                if ($attribute->fq_class_name === 'AllowDynamicProperties' && $storage->hasFlag(ClassLikeStorage::READONLY)) {
                     $this->file_storage->scan_issues[] = new InvalidAttribute(
                         'Readonly classes cannot have dynamic properties',
                         new CodeLocation($this->file_scanner, $attr, null, true),
@@ -1353,8 +1353,8 @@ final class ClassLikeNodeScanner
                 // Stubs are curated by hand and win over the map, like they do over the CallMap.
                 // The map still corrects real sources (e.g. vendored php-parser nodes) and types merely
                 // inferred from the constructor, which have no type location.
-                $is_declared_by_stub = ($classlike_storage->flags & ClassLikeStorage::STUBBED) !== 0
-                    && ($property_storage->type_location !== null || ($property_storage->flags & PropertyStorage::IS_PROMOTED) !== 0);
+                $is_declared_by_stub = $classlike_storage->hasFlag(ClassLikeStorage::STUBBED)
+                    && ($property_storage->type_location !== null || $property_storage->hasFlag(PropertyStorage::IS_PROMOTED));
                 $property_type = $is_declared_by_stub ? $property_storage->type : null;
 
                 if ($property_type === null) {
@@ -1837,7 +1837,7 @@ final class ClassLikeNodeScanner
         ClassLikeStorage $storage,
         string $fq_classlike_name,
     ): void {
-        if (($storage->flags & ClassLikeStorage::IS_TRAIT) !== 0
+        if ($storage->hasFlag(ClassLikeStorage::IS_TRAIT)
             && StatementsProvider::getPhpVersionIdOfFile($this->codebase, $this->file_path) < 8_02_00
         ) {
             $this->file_storage->scan_issues[] = new ConstantDeclarationInTrait(
@@ -1986,7 +1986,7 @@ final class ClassLikeNodeScanner
             // the resolver can't express some values, like a concat of a cast: the inferred type is all
             $unresolved_node = $inferred_type
                 && !$this->hasOperationOfUnknownParts($const->value, $existing_constants, $fq_classlike_name)
-                && !(($storage->flags & ClassLikeStorage::IS_TRAIT) !== 0 && self::dependsOnUsingClass($const->value, $existing_constants))
+                && !($storage->hasFlag(ClassLikeStorage::IS_TRAIT) && self::dependsOnUsingClass($const->value, $existing_constants))
                 ? null
                 : ExpressionResolver::getUnresolvedClassConstExpr(
                     $const->value,
@@ -2026,7 +2026,7 @@ final class ClassLikeNodeScanner
 
             // a docblock type is declared too: an override is checked against it
             if ($this->codebase->analysis_php_version_id >= 8_03_00
-                && ($storage->flags & ClassLikeStorage::FINAL) === 0
+                && !$storage->hasFlag(ClassLikeStorage::FINAL)
                 && !$stmt->isFinal()
                 && !$stmt->isPrivate()
                 && $stmt->type === null
@@ -2279,7 +2279,7 @@ final class ClassLikeNodeScanner
      */
     public static function getInternalPropertyNamespace(ClassLikeStorage $storage): array
     {
-        return $storage->name === '' || (($storage->flags & ClassLikeStorage::IS_TRAIT) !== 0 && !str_contains($storage->name, '\\'))
+        return $storage->name === '' || ($storage->hasFlag(ClassLikeStorage::IS_TRAIT) && !str_contains($storage->name, '\\'))
             ? []
             : [NamespaceAnalyzer::getNameSpaceRoot($storage->name)];
     }
@@ -2423,18 +2423,18 @@ final class ClassLikeNodeScanner
                 $property_storage->internal = self::getInternalPropertyNamespace($storage);
             }
 
-            $property_storage->setFlag(PropertyStorage::NATIVE_READONLY, ($storage->flags & ClassLikeStorage::READONLY) !== 0 || $stmt->isReadonly());
+            $property_storage->setFlag(PropertyStorage::NATIVE_READONLY, $storage->hasFlag(ClassLikeStorage::READONLY) || $stmt->isReadonly());
             $property_storage->setFlag(PropertyStorage::IS_ABSTRACT, $stmt->isAbstract());
-            $property_storage->setFlag(PropertyStorage::READONLY, ($property_storage->flags & PropertyStorage::NATIVE_READONLY) !== 0
+            $property_storage->setFlag(PropertyStorage::READONLY, $property_storage->hasFlag(PropertyStorage::NATIVE_READONLY)
                 || ($var_comment && $var_comment->readonly));
-            $property_storage->setFlag(PropertyStorage::READONLY_DEFAULT, ($property_storage->flags & PropertyStorage::NATIVE_READONLY) !== 0
+            $property_storage->setFlag(PropertyStorage::READONLY_DEFAULT, $property_storage->hasFlag(PropertyStorage::NATIVE_READONLY)
                 && !$stmt->isStatic()
                 && $property->default !== null);
             $property_storage->setFlag(PropertyStorage::ALLOW_PRIVATE_MUTATION, $var_comment ? $var_comment->allow_private_mutation : false);
             $property_storage->description = $var_comment ? $var_comment->description : null;
             $property_storage->setDetail('taint_source_types', $taint_source_types);
 
-            if (!$signature_type && ($storage->flags & ClassLikeStorage::READONLY) !== 0) {
+            if (!$signature_type && $storage->hasFlag(ClassLikeStorage::READONLY)) {
                 $this->file_storage->scan_issues[] = new MissingPropertyType(
                     'Properties of readonly classes must have a type',
                     $stmt_line_location,
@@ -2484,7 +2484,7 @@ final class ClassLikeNodeScanner
 
             $property_storage->setFlag(PropertyStorage::IS_VIRTUAL, self::isVirtualProperty($stmt, $property->name->name));
 
-            if ($property_is_initialized || ($property_storage->flags & PropertyStorage::IS_VIRTUAL) !== 0) {
+            if ($property_is_initialized || $property_storage->hasFlag(PropertyStorage::IS_VIRTUAL)) {
                 $storage->initialized_properties[$property->name->name] = true;
             }
 
@@ -2509,7 +2509,7 @@ final class ClassLikeNodeScanner
             }
 
             // a static property has no constructor to initialize it, so nothing could write it once
-            if ($stmt->isStatic() && ($property_storage->flags & PropertyStorage::READONLY) !== 0 && ($property_storage->flags & PropertyStorage::NATIVE_READONLY) === 0) {
+            if ($stmt->isStatic() && $property_storage->hasFlag(PropertyStorage::READONLY) && !$property_storage->hasFlag(PropertyStorage::NATIVE_READONLY)) {
                 $static_readonly_issue = new InvalidDocblock(
                     'A static property cannot be readonly',
                     $stmt_line_location,
@@ -2538,7 +2538,7 @@ final class ClassLikeNodeScanner
             );
 
             // Validate interface properties
-            if (($storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0 && $this->codebase->analysis_php_version_id >= 8_04_00) {
+            if ($storage->hasFlag(ClassLikeStorage::IS_INTERFACE) && $this->codebase->analysis_php_version_id >= 8_04_00) {
                 if (!$property_storage->details?->hook_get && !$property_storage->details?->hook_set) {
                     $storage->ownDetails()->docblock_issues[] = new ParseError(
                         'Interface properties must have at least one hook',

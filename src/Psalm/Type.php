@@ -1801,8 +1801,8 @@ abstract class Type
             try {
                 $first = $codebase->classlike_storage_provider->get($type_1_atomic->value);
                 $second = $codebase->classlike_storage_provider->get($type_2_atomic->value);
-                $first_is_class = ($first->flags & ClassLikeStorage::IS_INTERFACE) === 0 && ($first->flags & ClassLikeStorage::IS_TRAIT) === 0;
-                $second_is_class = ($second->flags & ClassLikeStorage::IS_INTERFACE) === 0 && ($second->flags & ClassLikeStorage::IS_TRAIT) === 0;
+                $first_is_class = !$first->hasFlag(ClassLikeStorage::IS_INTERFACE) && !$first->hasFlag(ClassLikeStorage::IS_TRAIT);
+                $second_is_class = !$second->hasFlag(ClassLikeStorage::IS_INTERFACE) && !$second->hasFlag(ClassLikeStorage::IS_TRAIT);
                 if ($first_is_class
                     && $second_is_class
                     && !self::areSameClassWithObjectShapes($type_1_atomic, $type_2_atomic)
@@ -1938,7 +1938,7 @@ abstract class Type
             // Ignore non-existing classes during initial scan
             return true;
         }
-        return ($storage->flags & ClassLikeStorage::FINAL) === 0;
+        return !$storage->hasFlag(ClassLikeStorage::FINAL);
     }
 
     /**

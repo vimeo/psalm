@@ -313,7 +313,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
         $variant->params = $overload->params;
 
         $last_param = $this->params === [] ? null : $this->params[count($this->params) - 1];
-        $real_variadic = $last_param !== null && ($last_param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0 ? $last_param : null;
+        $real_variadic = $last_param !== null && $last_param->hasFlag(FunctionLikeParameter::IS_VARIADIC) ? $last_param : null;
 
         // what the real parameter at the same position declares for the arguments, not their types
         foreach ($variant->params as $position => $overload_param) {
@@ -329,10 +329,10 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
             foreach ($real_param->details?->key_sinks ?? [] as $key => $taints) {
                 $overload_param->ownDetails()->key_sinks[$key] = ($overload_param->details?->key_sinks[$key] ?? 0) | $taints;
             }
-            $overload_param->setFlag(FunctionLikeParameter::ASSERT_UNTAINTED, ($overload_param->flags & FunctionLikeParameter::ASSERT_UNTAINTED) !== 0 || ($real_param->flags & FunctionLikeParameter::ASSERT_UNTAINTED) !== 0);
-            $overload_param->setFlag(FunctionLikeParameter::BY_REF, ($real_param->flags & FunctionLikeParameter::BY_REF) !== 0);
-            $overload_param->setFlag(FunctionLikeParameter::MAY_KEEP_REFERENCE, ($real_param->flags & FunctionLikeParameter::MAY_KEEP_REFERENCE) !== 0);
-            $overload_param->ownDetails()->out_type ??= ($real_param->flags & FunctionLikeParameter::BY_REF) !== 0 ? $real_param->details?->out_type : null;
+            $overload_param->setFlag(FunctionLikeParameter::ASSERT_UNTAINTED, $overload_param->hasFlag(FunctionLikeParameter::ASSERT_UNTAINTED) || $real_param->hasFlag(FunctionLikeParameter::ASSERT_UNTAINTED));
+            $overload_param->setFlag(FunctionLikeParameter::BY_REF, $real_param->hasFlag(FunctionLikeParameter::BY_REF));
+            $overload_param->setFlag(FunctionLikeParameter::MAY_KEEP_REFERENCE, $real_param->hasFlag(FunctionLikeParameter::MAY_KEEP_REFERENCE));
+            $overload_param->ownDetails()->out_type ??= $real_param->hasFlag(FunctionLikeParameter::BY_REF) ? $real_param->details?->out_type : null;
             $overload_param->ownDetails()->closure_this_type ??= $real_param->details?->closure_this_type;
 
             $variant->params[$position] = $overload_param;
@@ -401,9 +401,9 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      */
     public function requiresNamedArgument(FunctionLikeParameter $param): bool
     {
-        return ($param->flags & FunctionLikeParameter::IS_VARIADIC) === 0
+        return !$param->hasFlag(FunctionLikeParameter::IS_VARIADIC)
             && ($this->details?->named_arguments === NamedArguments::REQUIRED
-                || ($this->details?->named_arguments === NamedArguments::REQUIRED_FOR_OPTIONAL && ($param->flags & FunctionLikeParameter::IS_OPTIONAL) !== 0));
+                || ($this->details?->named_arguments === NamedArguments::REQUIRED_FOR_OPTIONAL && $param->hasFlag(FunctionLikeParameter::IS_OPTIONAL)));
     }
 
     /**
@@ -507,6 +507,15 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public function __toString(): string
     {
         return $this->getCompletionSignature();
+    }
+
+    /**
+     * @param int $flag one of the constants of this class
+     * @psalm-mutation-free
+     */
+    public function hasFlag(int $flag): bool
+    {
+        return ($this->flags & $flag) !== 0;
     }
 
     /**

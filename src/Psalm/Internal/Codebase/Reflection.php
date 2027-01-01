@@ -103,7 +103,7 @@ final class Reflection
         foreach ($reflected_class->getInterfaces() as $interface) {
             $this->registerClass($interface);
 
-            if (($storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0) {
+            if ($storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
                 $storage->parent_interfaces[strtolower($interface->name)] = $interface->name;
             } else {
                 $storage->class_implements[strtolower($interface->name)] = $interface->name;
@@ -125,7 +125,7 @@ final class Reflection
             );
         }
 
-        if (($storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0) {
+        if ($storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
             $this->codebase->classlikes->addFullyQualifiedInterfaceName($class_name);
         } elseif ($reflected_class->isTrait()) {
             $this->codebase->classlikes->addFullyQualifiedTraitName($class_name);
@@ -160,14 +160,14 @@ final class Reflection
             $property->setFlag(PropertyStorage::HAS_DEFAULT, $reflected_property->hasDefaultValue());
             $property->is_static = $reflected_property->isStatic();
             $property->setFlag(PropertyStorage::NATIVE_READONLY, $reflected_property->isReadOnly());
-            $property->setFlag(PropertyStorage::READONLY, ($property->flags & PropertyStorage::NATIVE_READONLY) !== 0);
+            $property->setFlag(PropertyStorage::READONLY, $property->hasFlag(PropertyStorage::NATIVE_READONLY));
             $property->visibility = self::getVisibility($reflected_property);
             $property->set_visibility = $property->visibility;
 
             if (PHP_VERSION_ID >= 8_04_00) {
                 if ($reflected_property->isPrivateSet()) {
                     $property->set_visibility = ClassLikeAnalyzer::VISIBILITY_PRIVATE;
-                } elseif ($reflected_property->isProtectedSet() && ($property->flags & PropertyStorage::NATIVE_READONLY) === 0) {
+                } elseif ($reflected_property->isProtectedSet() && !$property->hasFlag(PropertyStorage::NATIVE_READONLY)) {
                     // PHP says so of every public readonly property too
                     $property->set_visibility = ClassLikeAnalyzer::VISIBILITY_PROTECTED;
                 }
@@ -339,7 +339,7 @@ final class Reflection
         $storage->required_param_count = 0;
 
         foreach ($storage->params as $i => $param) {
-            if (($param->flags & FunctionLikeParameter::IS_OPTIONAL) === 0 && ($param->flags & FunctionLikeParameter::IS_VARIADIC) === 0) {
+            if (!$param->hasFlag(FunctionLikeParameter::IS_OPTIONAL) && !$param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                 $storage->required_param_count = $i + 1;
             }
         }

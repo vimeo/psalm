@@ -53,7 +53,7 @@ class FileScanner implements FileSource
             $progress = new VoidProgress();
         }
 
-        if ((!$this->will_analyze || ($file_storage->flags & FileStorage::DEEP_SCAN) !== 0)
+        if ((!$this->will_analyze || $file_storage->hasFlag(FileStorage::DEEP_SCAN))
             && $storage_from_cache
             && !$codebase->register_stub_files
         ) {

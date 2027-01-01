@@ -32,7 +32,7 @@ final class PropertyVisibilityResolver
     ): void {
         $property_storage->visibility = self::getVisibility($flags);
 
-        $property_storage->setFlag(PropertyStorage::IS_FINAL, ($property_storage->flags & PropertyStorage::IS_FINAL) !== 0 || (bool) ($flags & Modifiers::FINAL));
+        $property_storage->setFlag(PropertyStorage::IS_FINAL, $property_storage->hasFlag(PropertyStorage::IS_FINAL) || (bool) ($flags & Modifiers::FINAL));
 
         $set_visibility = null;
 
@@ -94,7 +94,7 @@ final class PropertyVisibilityResolver
 
         $property_storage->set_visibility = $set_visibility;
         $property_storage->setFlag(PropertyStorage::READONLY_PUBLIC_SET, $set_visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC
-            && ($property_storage->flags & PropertyStorage::NATIVE_READONLY) !== 0);
+            && $property_storage->hasFlag(PropertyStorage::NATIVE_READONLY));
 
         if ($set_visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
             // private(set) properties are implicitly final

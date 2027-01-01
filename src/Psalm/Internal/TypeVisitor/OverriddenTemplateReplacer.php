@@ -308,7 +308,7 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
     {
         foreach ($this->own_signature->params as $i => $param) {
             if ($param->type !== null
-                && ($param->flags & FunctionLikeParameter::HAS_DOCBLOCK_TYPE) !== 0
+                && $param->hasFlag(FunctionLikeParameter::HAS_DOCBLOCK_TYPE)
                 && $this->namesTemplate($param->type, $this->own_signature, $name)
                 && !$this->namesTemplate(
                     $this->overridden_storage->params[$i]->type ?? Type::getMixed(),

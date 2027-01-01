@@ -479,7 +479,7 @@ final class ClassLikes
         $storage = $this->getStorageFor($fq_class_name);
 
         return $storage !== null
-            && (($storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0
+            && ($storage->hasFlag(ClassLikeStorage::IS_INTERFACE)
                 ? ($storage->details?->invalid_dependencies ?? []) !== []
                 // a parent named by a class_alias() scanned after the class keeps the name of the alias
                 : array_any(
@@ -514,7 +514,7 @@ final class ClassLikes
 
                 if ($storage === null || $this->hasUnknownParent($part->value)) {
                     $may_be_throwable = true;
-                } elseif (($storage->flags & ClassLikeStorage::IS_INTERFACE) === 0) {
+                } elseif (!$storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
                     return false;
                 }
             }
@@ -538,9 +538,9 @@ final class ClassLikes
             && $other_storage !== null
             && array_intersect_key($storage->parent_classes, $other_storage->parent_classes) === []
             && (($this->hasUnknownParent($fq_class_name)
-                    && (($storage->flags & ClassLikeStorage::IS_INTERFACE) === 0 || ($other_storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0))
+                    && (!$storage->hasFlag(ClassLikeStorage::IS_INTERFACE) || $other_storage->hasFlag(ClassLikeStorage::IS_INTERFACE)))
                 || ($this->hasUnknownParent($other_fq_class_name)
-                    && (($other_storage->flags & ClassLikeStorage::IS_INTERFACE) === 0 || ($storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0)));
+                    && (!$other_storage->hasFlag(ClassLikeStorage::IS_INTERFACE) || $storage->hasFlag(ClassLikeStorage::IS_INTERFACE))));
     }
 
     /**
@@ -639,7 +639,7 @@ final class ClassLikes
 
         $class_storage = $this->classlike_storage_provider->get($fq_class_name_lc);
 
-        if ($from_api && ($class_storage->flags & ClassLikeStorage::POPULATED) === 0) {
+        if ($from_api && !$class_storage->hasFlag(ClassLikeStorage::POPULATED)) {
             throw new UnpopulatedClasslikeException($fq_class_name);
         }
 
@@ -735,7 +735,7 @@ final class ClassLikes
 
         $storage = $this->classlike_storage_provider->get($interface_name_lc);
 
-        if (($storage->flags & ClassLikeStorage::IS_INTERFACE) === 0) {
+        if (!$storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
             return [];
         }
 
@@ -959,7 +959,7 @@ final class ClassLikes
     {
         return $this->isReplacedByAlias($name)
             && $this->classlike_storage_provider->has($name)
-            && ($this->classlike_storage_provider->get($name)->flags & ClassLikeStorage::DEPRECATED) !== 0;
+            && $this->classlike_storage_provider->get($name)->hasFlag(ClassLikeStorage::DEPRECATED);
     }
 
     /**
@@ -1083,7 +1083,7 @@ final class ClassLikes
                 continue;
             }
 
-            if (($classlike_storage->flags & ClassLikeStorage::IS_TRAIT) === 0) {
+            if (!$classlike_storage->hasFlag(ClassLikeStorage::IS_TRAIT)) {
                 if ($find_unused_code) {
                     $class_node = CodeUseGraph::classNode($fq_class_name_lc);
 
@@ -1117,7 +1117,7 @@ final class ClassLikes
                 continue;
             }
 
-            if ($suggest_purity_annotations && ($classlike_storage->flags & ClassLikeStorage::HAS_MUTATIONS_ANNOTATION) === 0) {
+            if ($suggest_purity_annotations && !$classlike_storage->hasFlag(ClassLikeStorage::HAS_MUTATIONS_ANNOTATION)) {
                 $this->checkImmutableAnnotation(
                     $project_analyzer,
                     $classlike_storage,
@@ -1132,12 +1132,12 @@ final class ClassLikes
         ProjectAnalyzer $project_analyzer,
         ClassLikeStorage $classlike_storage,
     ): void {
-        if (($classlike_storage->flags & ClassLikeStorage::PUBLIC_API) !== 0
-            || ($classlike_storage->flags & ClassLikeStorage::HAS_CHILDREN) !== 0
-            || ($classlike_storage->flags & ClassLikeStorage::ABSTRACT) !== 0
-            || ($classlike_storage->flags & ClassLikeStorage::FINAL) !== 0
-            || ($classlike_storage->flags & ClassLikeStorage::IS_ENUM) !== 0
-            || ($classlike_storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0
+        if ($classlike_storage->hasFlag(ClassLikeStorage::PUBLIC_API)
+            || $classlike_storage->hasFlag(ClassLikeStorage::HAS_CHILDREN)
+            || $classlike_storage->hasFlag(ClassLikeStorage::ABSTRACT)
+            || $classlike_storage->hasFlag(ClassLikeStorage::FINAL)
+            || $classlike_storage->hasFlag(ClassLikeStorage::IS_ENUM)
+            || $classlike_storage->hasFlag(ClassLikeStorage::IS_INTERFACE)
             || $classlike_storage->location === null
         ) {
             return;
@@ -1303,7 +1303,7 @@ final class ClassLikes
                 // a used method means its class is used
                 $code_use_graph->addEdge($method_node, $class_node, CodeUseGraph::EDGE_METHOD);
 
-                if (($method_storage->flags & FunctionLikeStorage::PUBLIC_API) !== 0 || $this->isPublicApiMember(
+                if ($method_storage->hasFlag(FunctionLikeStorage::PUBLIC_API) || $this->isPublicApiMember(
                     $classlike_storage,
                     $method_storage->visibility,
                     $method_storage->internal,
@@ -1363,7 +1363,7 @@ final class ClassLikes
                         ?->methods[$declaring_method_id->method_name] ?? null;
 
                     if ($method_storage !== null
-                        && (($method_storage->flags & FunctionLikeStorage::PUBLIC_API) !== 0 || $this->isPublicApiMember(
+                        && ($method_storage->hasFlag(FunctionLikeStorage::PUBLIC_API) || $this->isPublicApiMember(
                             $classlike_storage,
                             $classlike_storage->details?->trait_visibility_map[$method_name] ?? $method_storage->visibility,
                             $method_storage->internal,
@@ -1503,7 +1503,7 @@ final class ClassLikes
         $subclass_capabilities = [];
 
         foreach ($this->getProjectClassLikes() as $fq_class_name_lc => $classlike_storage) {
-            $capabilities = ($classlike_storage->flags & ClassLikeStorage::HAS_MUTATIONS_ANNOTATION) !== 0
+            $capabilities = $classlike_storage->hasFlag(ClassLikeStorage::HAS_MUTATIONS_ANNOTATION)
                 ? $classlike_storage->capabilities
                 : $mutable_classes[$fq_class_name_lc] ?? Capabilities::NONE;
 
@@ -1537,7 +1537,7 @@ final class ClassLikes
             }
         }
 
-        if (($classlike_storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0) {
+        if ($classlike_storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
             // an interface is only asked for an annotation, not for a particular one
             return $capabilities;
         }
@@ -1563,7 +1563,7 @@ final class ClassLikes
     private static function areAllMethodsAnnotated(ClassLikeStorage $storage): bool
     {
         foreach ($storage->methods as $method_storage) {
-            if (($method_storage->flags & FunctionLikeStorage::HAS_MUTATIONS_ANNOTATION) === 0 && ($method_storage->details?->purity_from_templates ?? []) === []) {
+            if (!$method_storage->hasFlag(FunctionLikeStorage::HAS_MUTATIONS_ANNOTATION) && ($method_storage->details?->purity_from_templates ?? []) === []) {
                 return false;
             }
         }
@@ -1585,7 +1585,7 @@ final class ClassLikes
         if ($class_stmt instanceof VirtualNode || $storage->location === null) {
             return;
         }
-        if (($storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0) {
+        if ($storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
             if (self::areAllMethodsAnnotated($storage)) {
                 return;
             }
@@ -2067,7 +2067,7 @@ final class ClassLikes
     private function isAnonymous(string $fq_class_name): bool
     {
         return $this->classlike_storage_provider->has($fq_class_name)
-            && ($this->classlike_storage_provider->get($fq_class_name)->flags & ClassLikeStorage::ANONYMOUS) !== 0;
+            && $this->classlike_storage_provider->get($fq_class_name)->hasFlag(ClassLikeStorage::ANONYMOUS);
     }
 
     public function handleClassLikeReferenceInMigration(
@@ -2603,7 +2603,7 @@ final class ClassLikes
 
         $enum_types = null;
 
-        if (($storage->flags & ClassLikeStorage::IS_ENUM) !== 0) {
+        if ($storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
             $enum_types = $this->getEnumType(
                 $storage,
                 $constant_name,
@@ -2660,7 +2660,7 @@ final class ClassLikes
         $code_use_graph = $this->file_reference_provider->code_use_graph;
 
         foreach ($this->getProjectClassLikes() as $fq_class_name_lc => $class_storage) {
-            if (($class_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0) {
+            if ($class_storage->hasFlag(ClassLikeStorage::IS_TRAIT)) {
                 continue;
             }
 
@@ -2879,7 +2879,7 @@ final class ClassLikes
             [$method_id, $method_storage, $declaring_classlike_storage] = $own_method;
             $visibility = self::getWidestVisibility($classlike_storage, $method_name, $method_storage);
 
-            if (($method_storage->flags & FunctionLikeStorage::PUBLIC_API) !== 0
+            if ($method_storage->hasFlag(FunctionLikeStorage::PUBLIC_API)
                 || $this->isPublicApiMember($classlike_storage, $visibility, $method_storage->internal)
             ) {
                 continue;
@@ -2964,7 +2964,7 @@ final class ClassLikes
                                 CodeUseGraph::functionLikeNode(strtolower((string) $parent_method_id)),
                             );
 
-                            if (($parent_method_storage->flags & FunctionLikeStorage::ABSTRACT) === 0 || $parent_method_referenced) {
+                            if (!$parent_method_storage->hasFlag(FunctionLikeStorage::ABSTRACT) || $parent_method_referenced) {
                                 $has_parent_references = true;
                                 break;
                             }
@@ -3003,14 +3003,14 @@ final class ClassLikes
                             $issue,
                             $method_storage->details?->suppressed_issues ?? [],
                             $method_storage->stmt_location,
-                            ($declaring_classlike_storage->flags & ClassLikeStorage::IS_TRAIT) === 0
+                            !$declaring_classlike_storage->hasFlag(ClassLikeStorage::IS_TRAIT)
                                 && !$has_variable_calls
                                 && $method_name !== '__construct',
                             'PossiblyUnusedMethod',
                         );
                     }
                 } elseif ($method_name === '__construct'
-                    && ($method_storage->flags & FunctionLikeStorage::HAS_EMPTY_BODY) !== 0
+                    && $method_storage->hasFlag(FunctionLikeStorage::HAS_EMPTY_BODY)
                     && !$method_storage->params
                 ) {
                     // a private constructor that does nothing is there to forbid `new`: removing it changes the class
@@ -3032,7 +3032,7 @@ final class ClassLikes
                         $issue,
                         $method_storage->details?->suppressed_issues ?? [],
                         $method_storage->stmt_location,
-                        ($declaring_classlike_storage->flags & ClassLikeStorage::IS_TRAIT) === 0
+                        !$declaring_classlike_storage->hasFlag(ClassLikeStorage::IS_TRAIT)
                             && !$has_variable_calls
                             && $method_name !== '__construct',
                         'UnusedMethod',
@@ -3053,8 +3053,8 @@ final class ClassLikes
                     && !$method_storage->return_type->isVoid()
                     && !$method_storage->return_type->isNever()
                     && $method_id->method_name !== '__tostring'
-                    && (($method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0
-                        || !(($method_storage->flags & FunctionLikeStorage::PROBABLY_FLUENT) !== 0
+                    && ($method_storage->hasFlag(FunctionLikeStorage::IS_STATIC)
+                        || !($method_storage->hasFlag(FunctionLikeStorage::PROBABLY_FLUENT)
                             || ReturnAnalyzer::mustReturnThis($codebase, $method_storage, $method_id)))
                 ) {
                     $method_return_referenced = $codebase->code_use_graph->isUsed(
@@ -3119,7 +3119,7 @@ final class ClassLikes
 
     private function checkMethodParamReferences(ClassLikeStorage $classlike_storage): void
     {
-        if (($classlike_storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0) {
+        if ($classlike_storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
             return;
         }
 
@@ -3127,7 +3127,7 @@ final class ClassLikes
             // FunctionLikeAnalyzer reports those of the private methods, and the body of a stubbed trait method is not
             // what runs
             if ($method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
-                || ($method_storage->flags & FunctionLikeStorage::STUBBED) !== 0
+                || $method_storage->hasFlag(FunctionLikeStorage::STUBBED)
                 || ($classlike_storage->overridden_method_ids[$method_name] ?? []) !== []
             ) {
                 continue;
@@ -3135,7 +3135,7 @@ final class ClassLikes
 
             foreach ($method_storage->params as $offset => $param_storage) {
                 if ($param_storage->location === null
-                    || ($param_storage->flags & FunctionLikeParameter::PROMOTED_PROPERTY) !== 0
+                    || $param_storage->hasFlag(FunctionLikeParameter::PROMOTED_PROPERTY)
                     || $this->file_reference_provider->isMethodParamUsed(strtolower((string) $method_id), $offset)
                 ) {
                     continue;
@@ -3144,7 +3144,7 @@ final class ClassLikes
                 $message = 'Param #' . ($offset + 1) . ' is never referenced in this method';
 
                 IssueBuffer::maybeAdd(
-                    ($method_storage->flags & FunctionLikeStorage::FINAL) !== 0
+                    $method_storage->hasFlag(FunctionLikeStorage::FINAL)
                         ? new UnusedParam($message, $param_storage->location)
                         : new PossiblyUnusedParam($message, $param_storage->location),
                     $method_storage->details?->suppressed_issues ?? [],
@@ -3168,7 +3168,7 @@ final class ClassLikes
                 continue;
             }
 
-            if (($declaring_classlike_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0) {
+            if ($declaring_classlike_storage->hasFlag(ClassLikeStorage::IS_TRAIT)) {
                 continue;
             }
 
@@ -3285,7 +3285,7 @@ final class ClassLikes
         array $property_statements_to_keep,
     ): bool {
         return $property_storage->stmt_location !== null
-            && ($property_storage->flags & PropertyStorage::IS_PROMOTED) === 0
+            && !$property_storage->hasFlag(PropertyStorage::IS_PROMOTED)
             && !isset($property_statements_to_keep[$property_storage->stmt_location->getHash()]);
     }
 
@@ -3394,7 +3394,7 @@ final class ClassLikes
 
     private function isPublicApi(ClassLikeStorage $classlike_storage): bool
     {
-        if (($classlike_storage->flags & ClassLikeStorage::PUBLIC_API) !== 0) {
+        if ($classlike_storage->hasFlag(ClassLikeStorage::PUBLIC_API)) {
             return true;
         }
 
@@ -3423,7 +3423,7 @@ final class ClassLikes
         $namespaces = [];
         foreach ($this->classlike_storage_provider->getAll() as $storage) {
             $file_path = $storage->location?->file_path;
-            if (($storage->flags & ClassLikeStorage::POPULATED) !== 0
+            if ($storage->hasFlag(ClassLikeStorage::POPULATED)
                 || $storage->internal
                 || $file_path === null
                 || !$this->config->isInProjectDirs($file_path)
@@ -3458,7 +3458,7 @@ final class ClassLikes
     ): bool {
         return $this->isPublicApi($classlike_storage)
             && ($visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC
-                || ($visibility === ClassLikeAnalyzer::VISIBILITY_PROTECTED && ($classlike_storage->flags & ClassLikeStorage::FINAL) === 0))
+                || ($visibility === ClassLikeAnalyzer::VISIBILITY_PROTECTED && !$classlike_storage->hasFlag(ClassLikeStorage::FINAL)))
             && !($this->config->mark_all_non_internal_code_as_api && $member_internal);
     }
 
@@ -3529,14 +3529,14 @@ final class ClassLikes
                 $suppressed_issues = ($classlike_storage->details?->suppressed_issues ?? []) + ($property_storage->details?->suppressed_issues ?? []);
 
                 // the docblock of the constructor is the nearest one of a promoted property without its own
-                if (($property_storage->flags & PropertyStorage::IS_PROMOTED) !== 0
+                if ($property_storage->hasFlag(PropertyStorage::IS_PROMOTED)
                     && ($constructor_id = $classlike_storage->declaring_method_ids['__construct'] ?? null)
                     && $codebase->methods->hasStorage($constructor_id)
                 ) {
                     $constructor_storage = $codebase->methods->getStorage($constructor_id);
 
                     foreach ($constructor_storage->params as $param) {
-                        if ($param->name === $property_name && ($param->flags & FunctionLikeParameter::PROMOTED_PROPERTY) !== 0) {
+                        if ($param->name === $property_name && $param->hasFlag(FunctionLikeParameter::PROMOTED_PROPERTY)) {
                             $suppressed_issues += ($constructor_storage->details?->suppressed_issues ?? []);
                         }
                     }

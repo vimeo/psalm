@@ -127,6 +127,15 @@ final class FileStorage
 
     /**
      * @param int $flag one of the constants of this class
+     * @psalm-mutation-free
+     */
+    public function hasFlag(int $flag): bool
+    {
+        return ($this->flags & $flag) !== 0;
+    }
+
+    /**
+     * @param int $flag one of the constants of this class
      * @psalm-external-mutation-free
      */
     public function setFlag(int $flag, bool $value): void

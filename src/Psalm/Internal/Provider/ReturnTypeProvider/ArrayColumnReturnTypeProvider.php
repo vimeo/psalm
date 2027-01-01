@@ -534,7 +534,7 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
         $storage = $codebase->classlikes->getStorageFor($row->value);
 
         return $storage === null
-            || ($storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0
+            || $storage->hasFlag(ClassLikeStorage::IS_INTERFACE)
             || isset($storage->parent_classes['stdclass'])
             || $storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase)
             || $codebase->methodExists(new MethodIdentifier($row->value, '__isset'));

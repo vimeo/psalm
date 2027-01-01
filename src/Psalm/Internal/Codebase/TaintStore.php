@@ -610,7 +610,7 @@ final class TaintStore
                 continue;
             }
 
-            if ($arg->name !== null && ($storage->params[$offset]->flags & FunctionLikeParameter::IS_VARIADIC) === 0) {
+            if ($arg->name !== null && !$storage->params[$offset]->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                 // an array unpacked before can't give the parameter too
                 $by_param[$offset] = [$arg];
                 continue;
@@ -648,19 +648,19 @@ final class TaintStore
         $param = $storage->params[$key];
 
         // an unpacked array may be too short to give the parameter anything else than its default
-        if (($param->flags & FunctionLikeParameter::IS_OPTIONAL) !== 0 && ($param->flags & FunctionLikeParameter::IS_VARIADIC) === 0 && $args[$key][0]->unpack) {
+        if ($param->hasFlag(FunctionLikeParameter::IS_OPTIONAL) && !$param->hasFlag(FunctionLikeParameter::IS_VARIADIC) && $args[$key][0]->unpack) {
             return [[false, '']];
         }
 
         $names = [];
         foreach ($args[$key] as $arg) {
             // each argument of a variadic parameter is a key, or a list of keys
-            $is_key_list = $is_list && (($param->flags & FunctionLikeParameter::IS_VARIADIC) === 0
+            $is_key_list = $is_list && (!$param->hasFlag(FunctionLikeParameter::IS_VARIADIC)
                 || $statements_analyzer->node_data->getType($arg->value)?->hasArray() === true);
 
             $arg_names = match (true) {
                 // a list of lists
-                $arg->unpack && $is_list && ($param->flags & FunctionLikeParameter::IS_VARIADIC) === 0 => [[false, '']],
+                $arg->unpack && $is_list && !$param->hasFlag(FunctionLikeParameter::IS_VARIADIC) => [[false, '']],
                 $arg->unpack || $is_key_list => self::getItemNames($statements_analyzer, $arg->value),
                 default => self::getNames($statements_analyzer, $arg->value),
             };
@@ -1023,7 +1023,7 @@ final class TaintStore
 
         $storage = $codebase->classlike_storage_provider->get($class);
         $names = [$storage->name];
-        if ($is_exact || ($storage->flags & ClassLikeStorage::FINAL) !== 0) {
+        if ($is_exact || $storage->hasFlag(ClassLikeStorage::FINAL)) {
             return $names;
         }
 

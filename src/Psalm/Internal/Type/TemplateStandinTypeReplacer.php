@@ -387,8 +387,8 @@ final class TemplateStandinTypeReplacer
             $input_type->getAtomicTypes(),
             static fn(Atomic $atomic): bool => ($atomic instanceof TClosure || $atomic instanceof TCallable)
                 && isset($atomic->params[$param_count])
-                && ($atomic->params[$param_count]->flags & FunctionLikeParameter::IS_OPTIONAL) === 0
-                && ($atomic->params[$param_count]->flags & FunctionLikeParameter::IS_VARIADIC) === 0,
+                && !$atomic->params[$param_count]->hasFlag(FunctionLikeParameter::IS_OPTIONAL)
+                && !$atomic->params[$param_count]->hasFlag(FunctionLikeParameter::IS_VARIADIC),
         );
     }
 
@@ -1736,7 +1736,7 @@ final class TemplateStandinTypeReplacer
 
             $template_types = $param->type->getTemplateTypes();
 
-            if (($input_param->flags & FunctionLikeParameter::TYPE_INFERRED) !== 0 && $input_param->signature_type === null) {
+            if ($input_param->hasFlag(FunctionLikeParameter::TYPE_INFERRED) && $input_param->signature_type === null) {
                 if ($template_types !== []) {
                     $untyped_params_templates[] = $template_types;
                 }
@@ -3247,7 +3247,7 @@ final class TemplateStandinTypeReplacer
 
         return $class_type instanceof TNamedObject
             && $codebase->classlike_storage_provider->has($class_type->value)
-            && ($codebase->classlike_storage_provider->get($class_type->value)->flags & ClassLikeStorage::FINAL) !== 0;
+            && $codebase->classlike_storage_provider->get($class_type->value)->hasFlag(ClassLikeStorage::FINAL);
     }
 
     /**

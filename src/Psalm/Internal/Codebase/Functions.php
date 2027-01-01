@@ -248,7 +248,7 @@ final class Functions
      */
     public function hasSeveralSignatures(string $function_id, FunctionStorage $storage): bool
     {
-        return ($storage->flags & FunctionLikeStorage::BUILTIN) !== 0
+        return $storage->hasFlag(FunctionLikeStorage::BUILTIN)
             && !$this->hasStubbedFunction($function_id)
             && count(InternalCallMapHandler::getCallablesFromCallMap($function_id) ?? []) > 1;
     }
@@ -729,7 +729,7 @@ final class Functions
         // exactly that, instead of what the guesses below make of it: all capabilities for a call without arguments,
         // or for a function returning void, write-refs for its by-reference parameters. ImpureFunctionsList, above,
         // still takes precedence. A stub writing through its by-reference parameters declares write-refs.
-        if ($stub_storage !== null && ($stub_storage->flags & FunctionLikeStorage::HAS_MUTATIONS_ANNOTATION) !== 0) {
+        if ($stub_storage !== null && $stub_storage->hasFlag(FunctionLikeStorage::HAS_MUTATIONS_ANNOTATION)) {
             return $stub_storage->capabilities;
         }
 
@@ -879,7 +879,7 @@ final class Functions
                 }
             }
 
-            if (($param->flags & FunctionLikeParameter::BY_REF) !== 0) {
+            if ($param->hasFlag(FunctionLikeParameter::BY_REF)) {
                 $must_use = false;
                 $writes_refs = true;
             }

@@ -1013,7 +1013,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $param_node = DataFlowNode::getForMethodArgument($closure_analyzer->closure_id, $offset, $storage);
             $graph->addNode($param_node);
             FunctionCallReturnTypeFetcher::addParamSinks($graph, $param, $param_node);
-            $params[$offset] = [$param_node->id, $param->name, ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0];
+            $params[$offset] = [$param_node->id, $param->name, $param->hasFlag(FunctionLikeParameter::IS_VARIADIC)];
         }
 
         if ($params !== []) {
@@ -1029,13 +1029,13 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     public static function resetInferredParamTypes(FunctionLikeStorage $closure_storage): void
     {
         foreach ($closure_storage->params as $param_storage) {
-            if (($param_storage->flags & FunctionLikeParameter::TYPE_INFERRED) !== 0) {
+            if ($param_storage->hasFlag(FunctionLikeParameter::TYPE_INFERRED)) {
                 $param_storage->type = $param_storage->signature_type;
                 $param_storage->setFlag(FunctionLikeParameter::TYPE_INFERRED, false);
             }
         }
 
-        if (($closure_storage->flags & FunctionLikeStorage::TEMPLATE_TYPES_INFERRED) !== 0) {
+        if ($closure_storage->hasFlag(FunctionLikeStorage::TEMPLATE_TYPES_INFERRED)) {
             $closure_storage->template_types = null;
             $closure_storage->setDetail('template_defaults', []);
             $closure_storage->setFlag(FunctionLikeStorage::TEMPLATE_TYPES_INFERRED, false);
@@ -1615,8 +1615,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
             // a private method of the class may still write it
             if ($property_storage === null
-                || ($property_storage->flags & PropertyStorage::READONLY) === 0
-                || ($property_storage->flags & PropertyStorage::ALLOW_PRIVATE_MUTATION) !== 0
+                || !$property_storage->hasFlag(PropertyStorage::READONLY)
+                || $property_storage->hasFlag(PropertyStorage::ALLOW_PRIVATE_MUTATION)
             ) {
                 return false;
             }

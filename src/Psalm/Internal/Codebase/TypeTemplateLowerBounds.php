@@ -72,7 +72,7 @@ final class TypeTemplateLowerBounds
                 $this->bounds[$defining_id][$template_name] = TypeExpander::expandUnion(
                     $this->codebase,
                     $lower_bound,
-                    (($class_storage?->flags ?? 0) & ClassLikeStorage::IS_TRAIT) !== 0 ? null : $class_storage?->name,
+                    $class_storage?->hasFlag(ClassLikeStorage::IS_TRAIT) === true ? null : $class_storage?->name,
                     null,
                     $class_storage?->parent_class,
                 );
@@ -105,7 +105,7 @@ final class TypeTemplateLowerBounds
             $class_storage->parent_class,
             true,
             false,
-            ($class_storage->flags & ClassLikeStorage::FINAL) !== 0,
+            $class_storage->hasFlag(ClassLikeStorage::FINAL),
         );
     }
 

@@ -216,8 +216,8 @@ final class ParamPropertyMutationResolver
 
     private static function writesUnknownProperty(Codebase $codebase, MethodStorage $storage): bool
     {
-        return (($storage->flags & FunctionLikeStorage::BUILTIN) !== 0 || self::hasUnknownBody($codebase, $storage))
-            && ($storage->flags & FunctionLikeStorage::IS_STATIC) === 0
+        return ($storage->hasFlag(FunctionLikeStorage::BUILTIN) || self::hasUnknownBody($codebase, $storage))
+            && !$storage->hasFlag(FunctionLikeStorage::IS_STATIC)
             && ($storage->capabilities & Capabilities::WRITE_THIS_PROPS) !== 0;
     }
 
@@ -249,11 +249,11 @@ final class ParamPropertyMutationResolver
     private static function hasUnknownBody(Codebase $codebase, FunctionLikeStorage $storage): bool
     {
         if ($storage instanceof MethodStorage
-            && (($storage->flags & FunctionLikeStorage::ABSTRACT) !== 0
-                || ($storage->flags & FunctionLikeStorage::STUBBED) !== 0
+            && ($storage->hasFlag(FunctionLikeStorage::ABSTRACT)
+                || $storage->hasFlag(FunctionLikeStorage::STUBBED)
                 || ($storage->defining_fqcln !== null
                     && $codebase->classlike_storage_provider->has($storage->defining_fqcln)
-                    && ($codebase->classlike_storage_provider->get($storage->defining_fqcln)->flags & ClassLikeStorage::IS_INTERFACE) !== 0))
+                    && $codebase->classlike_storage_provider->get($storage->defining_fqcln)->hasFlag(ClassLikeStorage::IS_INTERFACE)))
         ) {
             return true;
         }
@@ -262,7 +262,7 @@ final class ParamPropertyMutationResolver
 
         return $file_path !== null
             && $codebase->file_storage_provider->has($file_path)
-            && ($codebase->file_storage_provider->get($file_path)->flags & FileStorage::DEEP_SCAN) === 0;
+            && !$codebase->file_storage_provider->get($file_path)->hasFlag(FileStorage::DEEP_SCAN);
     }
 
     /**
@@ -398,8 +398,8 @@ final class ParamPropertyMutationResolver
     public static function writesArgumentByReference(array $params, int|string $arg): ?bool
     {
         foreach ($params as $offset => $param) {
-            if ($arg === $offset || $arg === $param->name || ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0) {
-                return ($param->flags & FunctionLikeParameter::BY_REF) !== 0
+            if ($arg === $offset || $arg === $param->name || $param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
+                return $param->hasFlag(FunctionLikeParameter::BY_REF)
                     ? !$param->type?->isArray() || ($param->details?->out_type !== null && !$param->details?->out_type->isArray())
                     : null;
             }
@@ -438,7 +438,7 @@ final class ParamPropertyMutationResolver
 
         foreach ($callee_storage->params as $offset => $callee_param) {
             if (is_int($arg) ? $offset === $arg : $callee_param->name === $arg) {
-                return ($callee_param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0 ? null : $callee_param->name;
+                return $callee_param->hasFlag(FunctionLikeParameter::IS_VARIADIC) ? null : $callee_param->name;
             }
         }
 

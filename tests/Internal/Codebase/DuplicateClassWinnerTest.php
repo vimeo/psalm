@@ -132,7 +132,7 @@ if (!class_exists(Lazy::class, false)) {
         $kept = ClassLikeStorageProvider::getAll()['lib\lazy'];
 
         self::assertSame($processes['w1'][1]['lib\lazy'], $kept);
-        self::assertFalse(($kept->flags & ClassLikeStorage::HAS_VISITOR_ISSUES) !== 0);
+        self::assertFalse($kept->hasFlag(ClassLikeStorage::HAS_VISITOR_ISSUES));
         self::assertSame([], IssueBuffer::getIssuesData());
     }
 
@@ -163,7 +163,7 @@ if (!class_exists(Lazy::class, false)) {
         $kept = ClassLikeStorageProvider::getAll()['lib\lazy'];
 
         self::assertSame($processes['w2'][1]['lib\lazy'], $kept);
-        self::assertFalse(($kept->flags & ClassLikeStorage::HAS_VISITOR_ISSUES) !== 0);
+        self::assertFalse($kept->hasFlag(ClassLikeStorage::HAS_VISITOR_ISSUES));
         self::assertSame(
             $this->dir . 'b.php',
             $this->project_analyzer->getCodebase()->scanner->getClassLikeFilePath('lib\lazy'),
@@ -191,7 +191,7 @@ if (!class_exists(Lazy::class, false)) {
         $kept = ClassLikeStorageProvider::getAll()['lib\lazy'];
 
         self::assertSame($worker_storages['lib\lazy'], $kept);
-        self::assertFalse(($kept->flags & ClassLikeStorage::HAS_VISITOR_ISSUES) !== 0);
+        self::assertFalse($kept->hasFlag(ClassLikeStorage::HAS_VISITOR_ISSUES));
         self::assertSame($worker_file, $codebase->scanner->getClassLikeFilePath('lib\lazy'));
         self::assertSame([], IssueBuffer::getIssuesData());
     }

@@ -2840,7 +2840,7 @@ final class AssignmentAnalyzer
 
         // a hook doesn't give a reference to the property
         if ($property_storage === null
-            || ($property_storage->flags & PropertyStorage::READONLY) !== 0
+            || $property_storage->hasFlag(PropertyStorage::READONLY)
             || $property_storage->details?->hook_get !== null
             || $property_storage->details?->hook_set !== null
         ) {

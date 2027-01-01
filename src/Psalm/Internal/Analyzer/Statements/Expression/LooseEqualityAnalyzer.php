@@ -288,7 +288,7 @@ final class LooseEqualityAnalyzer
                 }
             }
 
-            if (($storage->flags & ClassLikeStorage::IS_ENUM) !== 0) {
+            if ($storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
                 $kind = self::ENUM;
             }
         }

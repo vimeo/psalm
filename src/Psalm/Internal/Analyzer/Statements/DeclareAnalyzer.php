@@ -28,7 +28,7 @@ final class DeclareAnalyzer
     {
         return $codebase->config->useStrictTypesForFile($file_path)
             || ($codebase->file_storage_provider->has($file_path)
-                && ($codebase->file_storage_provider->get($file_path)->flags & FileStorage::STRICT_TYPES) !== 0);
+                && $codebase->file_storage_provider->get($file_path)->hasFlag(FileStorage::STRICT_TYPES));
     }
 
     public static function analyze(

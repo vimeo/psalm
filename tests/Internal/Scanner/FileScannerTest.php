@@ -147,7 +147,7 @@ final class FileScannerTest extends TestCase
             $file_storage = new FileStorage('/dir/file.php');
             $file_scanner->scan($codebase, $file_storage);
 
-            self::assertSame($is_variadic, ($file_storage->functions['foo\\some_function']->flags & FunctionLikeStorage::VARIADIC) !== 0);
+            self::assertSame($is_variadic, $file_storage->functions['foo\\some_function']->hasFlag(FunctionLikeStorage::VARIADIC));
         }
     }
 
@@ -230,11 +230,11 @@ final class FileScannerTest extends TestCase
         $file_scanner->scan($codebase, $file_storage);
 
         self::assertSame(['foo\\b' => true, 'foo\\c' => true], $file_storage->details?->possible_class_aliases ?? []);
-        self::assertFalse(($file_storage->flags & FileStorage::HAS_DYNAMIC_CLASS_ALIAS) !== 0);
+        self::assertFalse($file_storage->hasFlag(FileStorage::HAS_DYNAMIC_CLASS_ALIAS));
         self::assertSame(['FIRST' => 1, 'SECOND' => 1, 'THIRD' => 1], $file_storage->details?->declared_constants ?? []);
-        self::assertFalse(($file_storage->flags & FileStorage::HAS_DYNAMIC_DEFINE) !== 0);
+        self::assertFalse($file_storage->hasFlag(FileStorage::HAS_DYNAMIC_DEFINE));
         self::assertSame(['declared' => true, 'fetched' => true], $file_storage->details?->global_variables ?? []);
-        self::assertFalse(($file_storage->flags & FileStorage::HAS_DYNAMIC_GLOBAL) !== 0);
+        self::assertFalse($file_storage->hasFlag(FileStorage::HAS_DYNAMIC_GLOBAL));
     }
 
     public function testDefineImportedAsClassAlias(): void
@@ -276,9 +276,9 @@ final class FileScannerTest extends TestCase
         $file_storage = new FileStorage('/dir/file.php');
         $file_scanner->scan($codebase, $file_storage);
 
-        self::assertTrue(($file_storage->flags & FileStorage::HAS_DYNAMIC_CLASS_ALIAS) !== 0);
-        self::assertTrue(($file_storage->flags & FileStorage::HAS_DYNAMIC_DEFINE) !== 0);
-        self::assertTrue(($file_storage->flags & FileStorage::HAS_DYNAMIC_GLOBAL) !== 0);
+        self::assertTrue($file_storage->hasFlag(FileStorage::HAS_DYNAMIC_CLASS_ALIAS));
+        self::assertTrue($file_storage->hasFlag(FileStorage::HAS_DYNAMIC_DEFINE));
+        self::assertTrue($file_storage->hasFlag(FileStorage::HAS_DYNAMIC_GLOBAL));
     }
 
     #[DataProvider('providerDynamicDeclarations')]
@@ -299,7 +299,7 @@ final class FileScannerTest extends TestCase
         $file_storage = new FileStorage('/dir/file.php');
         $file_scanner->scan($codebase, $file_storage);
 
-        self::assertSame($has_dynamic_define, ($file_storage->flags & FileStorage::HAS_DYNAMIC_DEFINE) !== 0);
+        self::assertSame($has_dynamic_define, $file_storage->hasFlag(FileStorage::HAS_DYNAMIC_DEFINE));
         self::assertSame($global_variables, $file_storage->details?->global_variables ?? []);
     }
 

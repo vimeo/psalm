@@ -101,8 +101,8 @@ final class ClassConstantStorage implements HasAttributesInterface
             $this->location,
             $this->type_location,
             $this->stmt_location,
-            ($this->flags & self::DEPRECATED) !== 0,
-            ($this->flags & self::FINAL) !== 0,
+            $this->hasFlag(self::DEPRECATED),
+            $this->hasFlag(self::FINAL),
             $this->unresolved_node,
             $this->details?->attributes ?? [],
             $this->details?->suppressed_issues ?? [],
@@ -138,8 +138,8 @@ final class ClassConstantStorage implements HasAttributesInterface
             $this->location,
             $this->type_location,
             $this->stmt_location,
-            ($this->flags & self::DEPRECATED) !== 0,
-            ($this->flags & self::FINAL) !== 0,
+            $this->hasFlag(self::DEPRECATED),
+            $this->hasFlag(self::FINAL),
             $unresolved_node,
             $this->details?->attributes ?? [],
             $this->details?->suppressed_issues ?? [],
@@ -185,5 +185,14 @@ final class ClassConstantStorage implements HasAttributesInterface
     public function getAttributeStorages(): array
     {
         return $this->details?->attributes ?? [];
+    }
+
+    /**
+     * @param int $flag one of the constants of this class
+     * @psalm-mutation-free
+     */
+    public function hasFlag(int $flag): bool
+    {
+        return ($this->flags & $flag) !== 0;
     }
 }

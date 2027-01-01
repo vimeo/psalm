@@ -110,7 +110,7 @@ final class ClassConstAnalyzer
                 }
 
                 // `self` is never a trait: it is a class using the trait that uses this one
-                if (($user_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0) {
+                if ($user_storage->hasFlag(ClassLikeStorage::IS_TRAIT)) {
                     $user_trait_lc = strtolower($user_storage->name);
 
                     if (!in_array($user_trait_lc, $traits, true)) {
@@ -121,7 +121,7 @@ final class ClassConstAnalyzer
                 }
 
                 $user_constant = $user_storage->constants[$constant_name] ?? null;
-                $binds_late = $late_static_binding && ($user_storage->flags & ClassLikeStorage::FINAL) === 0 && (($user_constant?->flags ?? 0) & ClassConstantStorage::FINAL) === 0;
+                $binds_late = $late_static_binding && !$user_storage->hasFlag(ClassLikeStorage::FINAL) && $user_constant?->hasFlag(ClassConstantStorage::FINAL) !== true;
 
                 $type = $codebase->classlikes->getClassConstantType(
                     $user_storage->name,
@@ -191,14 +191,14 @@ final class ClassConstAnalyzer
     ): ?Union {
         $class_storage = $codebase->classlikes->getStorageFor($fq_class_name);
 
-        if ($class_storage === null || ($class_storage->flags & ClassLikeStorage::FINAL) !== 0) {
+        if ($class_storage === null || $class_storage->hasFlag(ClassLikeStorage::FINAL)) {
             return null;
         }
 
         $constant_storage = $class_storage->constants[$constant_name] ?? null;
 
         if ($constant_storage === null
-            || ($constant_storage->flags & ClassConstantStorage::FINAL) !== 0
+            || $constant_storage->hasFlag(ClassConstantStorage::FINAL)
             || !self::hasDeclaredType($constant_storage)
         ) {
             return null;
@@ -303,7 +303,7 @@ final class ClassConstAnalyzer
             );
 
             // the literal keeps the spelling of an alias of an interface or an enum
-            if (($const_class_storage->flags & ClassLikeStorage::IS_INTERFACE) === 0 && ($const_class_storage->flags & ClassLikeStorage::IS_ENUM) === 0) {
+            if (!$const_class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE) && !$const_class_storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
                 $fq_class_name = $const_class_storage->name;
             }
         }
@@ -798,9 +798,9 @@ final class ClassConstAnalyzer
         $const_class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
         $const_storage = $const_class_storage->constants[$const_name] ?? null;
 
-        if (($const_class_storage->flags & ClassLikeStorage::IS_ENUM) !== 0) {
+        if ($const_class_storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
             $case = $const_class_storage->details?->enum_cases[$const_name] ?? null;
-            if ($case && ($case->flags & EnumCaseStorage::DEPRECATED) !== 0) {
+            if ($case && $case->hasFlag(EnumCaseStorage::DEPRECATED)) {
                 IssueBuffer::maybeAdd(
                     new DeprecatedConstant(
                         "Enum Case $const_id is marked as deprecated",
@@ -828,8 +828,8 @@ final class ClassConstAnalyzer
         }
 
         $late_static_binding = $may_be_a_subclass
-            && ($const_class_storage->flags & ClassLikeStorage::FINAL) === 0
-            && (($const_storage?->flags ?? 0) & ClassConstantStorage::FINAL) === 0;
+            && !$const_class_storage->hasFlag(ClassLikeStorage::FINAL)
+            && $const_storage?->hasFlag(ClassConstantStorage::FINAL) !== true;
 
         try {
             $class_constant_type = $codebase->classlikes->getClassConstantType(
@@ -943,7 +943,7 @@ final class ClassConstAnalyzer
             $stmt->class,
             new CodeLocation($statements_analyzer, $stmt),
         )) {
-            if ((($const_storage?->flags ?? 0) & ClassConstantStorage::DEPRECATED) !== 0) {
+            if ($const_storage?->hasFlag(ClassConstantStorage::DEPRECATED) === true) {
                 IssueBuffer::maybeAdd(
                     new DeprecatedConstant(
                         'Constant ' . $const_id . ' is deprecated',
@@ -951,7 +951,7 @@ final class ClassConstAnalyzer
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
-            } elseif (($const_class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0) {
+            } elseif (!$const_class_storage->hasFlag(ClassLikeStorage::USER_DEFINED)) {
                 $builtin_message = PhpDeprecations::getClassConstantMessage(
                     [
                         $const_class_storage->name,
@@ -1167,7 +1167,7 @@ final class ClassConstAnalyzer
         assert($context->self !== null);
         $class_storage = $statements_analyzer->codebase->classlike_storage_provider->get($context->self);
 
-        if (($class_storage->flags & ClassLikeStorage::HAS_VISITOR_ISSUES) !== 0) {
+        if ($class_storage->hasFlag(ClassLikeStorage::HAS_VISITOR_ISSUES)) {
             return;
         }
 
@@ -1216,7 +1216,7 @@ final class ClassConstAnalyzer
                             $const_storage_type,
                             $class_storage,
                             $const->name->name,
-                            ($class_storage->flags & ClassLikeStorage::FINAL) !== 0,
+                            $class_storage->hasFlag(ClassLikeStorage::FINAL),
                         ),
                     )
                 ) {
@@ -1270,7 +1270,7 @@ final class ClassConstAnalyzer
                     $type_location,
                 );
 
-                if (($parent_const_storage->flags & ClassConstantStorage::FINAL) !== 0) {
+                if ($parent_const_storage->hasFlag(ClassConstantStorage::FINAL)) {
                     IssueBuffer::maybeAdd(
                         new OverriddenFinalConstant(
                             "{$const_name} cannot be overridden because it is marked as final in "
@@ -1284,7 +1284,7 @@ final class ClassConstAnalyzer
             }
 
             if ($const_storage->stmt_location !== null
-                && ($const_storage->flags & ClassConstantStorage::FINAL) !== 0
+                && $const_storage->hasFlag(ClassConstantStorage::FINAL)
                 && StatementsProvider::getPhpVersionIdOfFile($codebase, $const_storage->stmt_location->file_path)
                     < 8_01_00
             ) {

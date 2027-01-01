@@ -191,7 +191,7 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
 
         $storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
-        return ($storage->flags & ClassLikeStorage::IS_INTERFACE) === 0 && ($storage->flags & ClassLikeStorage::IS_TRAIT) === 0 && ($storage->flags & ClassLikeStorage::IS_ENUM) === 0;
+        return !$storage->hasFlag(ClassLikeStorage::IS_INTERFACE) && !$storage->hasFlag(ClassLikeStorage::IS_TRAIT) && !$storage->hasFlag(ClassLikeStorage::IS_ENUM);
     }
 
     /**
@@ -219,7 +219,7 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
             $users_of_traits = [];
 
             foreach ($codebase->classlike_storage_provider::getAll() as $storage) {
-                if (($storage->flags & ClassLikeStorage::IS_TRAIT) !== 0) {
+                if ($storage->hasFlag(ClassLikeStorage::IS_TRAIT)) {
                     continue;
                 }
 

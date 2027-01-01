@@ -135,7 +135,7 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public function getId(): string
     {
         return ($this->type ? $this->type->getId() : 'mixed')
-            . (($this->flags & self::IS_VARIADIC) !== 0 ? '...' : (($this->flags & self::IS_OPTIONAL) !== 0 ? '=' : ''));
+            . ($this->hasFlag(self::IS_VARIADIC) ? '...' : ($this->hasFlag(self::IS_OPTIONAL) ? '=' : ''));
     }
 
     /** @psalm-mutation-free */
@@ -231,6 +231,15 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public function getAttributeStorages(): array
     {
         return $this->details?->attributes ?? [];
+    }
+
+    /**
+     * @param int $flag one of the constants of this class
+     * @psalm-mutation-free
+     */
+    public function hasFlag(int $flag): bool
+    {
+        return ($this->flags & $flag) !== 0;
     }
 
     /**

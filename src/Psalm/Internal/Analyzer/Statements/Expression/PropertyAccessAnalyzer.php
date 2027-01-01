@@ -101,9 +101,9 @@ final class PropertyAccessAnalyzer
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
         $declaring_class = $class_storage->declaring_property_ids[$prop_name] ?? null;
 
-        return ($class_storage->flags & ClassLikeStorage::ABSTRACT) !== 0
+        return $class_storage->hasFlag(ClassLikeStorage::ABSTRACT)
             && $declaring_class !== null
-            && ($codebase->classlike_storage_provider->get($declaring_class)->flags & ClassLikeStorage::IS_INTERFACE) !== 0;
+            && $codebase->classlike_storage_provider->get($declaring_class)->hasFlag(ClassLikeStorage::IS_INTERFACE);
     }
 
     /**
@@ -161,7 +161,7 @@ final class PropertyAccessAnalyzer
         foreach ($parts as $part) {
             if ($part instanceof TNamedObject
                 && $codebase->classExists($part->value)
-                && ($codebase->classlike_storage_provider->get($part->value)->flags & ClassLikeStorage::FINAL) !== 0
+                && $codebase->classlike_storage_provider->get($part->value)->hasFlag(ClassLikeStorage::FINAL)
             ) {
                 return $declaring_class;
             }
@@ -246,7 +246,7 @@ final class PropertyAccessAnalyzer
 
         // one that can't be read says nothing of what the `__get()` of the class returns
         $skips_unreadable = !$is_write
-            && ($class_storage->flags & ClassLikeStorage::IS_INTERFACE) === 0
+            && !$class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE)
             && isset($class_storage->declaring_method_ids['__get']);
 
         return MixinLookup::findMember(
@@ -262,7 +262,7 @@ final class PropertyAccessAnalyzer
             ) && !($skips_unreadable && self::isUnreadable($codebase, $mixin_storage->name . '::$' . $prop_name)))
                 || ((isset($mixin_storage->magic?->pseudo_property_get_types['$' . $prop_name])
                     || ($is_write && isset($mixin_storage->magic?->pseudo_property_set_types['$' . $prop_name])))
-                && isset((($class_storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0 ? $mixin_storage : $class_storage)
+                && isset(($class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE) ? $mixin_storage : $class_storage)
                     ->declaring_method_ids[$magic_method])),
         );
     }
@@ -289,10 +289,10 @@ final class PropertyAccessAnalyzer
      */
     public static function isWriteOnly(PropertyStorage $property): bool
     {
-        return ($property->flags & PropertyStorage::IS_VIRTUAL) !== 0
+        return $property->hasFlag(PropertyStorage::IS_VIRTUAL)
             && $property->details?->hook_set !== null
             && $property->details?->hook_get === null
-            && ($property->flags & PropertyStorage::IS_ABSTRACT) === 0;
+            && !$property->hasFlag(PropertyStorage::IS_ABSTRACT);
     }
 
     /**
@@ -479,7 +479,7 @@ final class PropertyAccessAnalyzer
         $property_since_id = $property_storage->details?->since_php_version_id
             ?? $declaring_class_storage->details?->since_php_version_id;
 
-        if (($declaring_class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0
+        if (!$declaring_class_storage->hasFlag(ClassLikeStorage::USER_DEFINED)
             && $property_since_id !== null
             && ($codebase->getGuardedPhpVersionId($context) ?? $codebase->analysis_php_version_id)
                 < $property_since_id
@@ -527,10 +527,10 @@ final class PropertyAccessAnalyzer
         $declaring_property_id = $declaring_class_storage->name . '::$' . $prop_name;
 
         if (isset($declaring_class_storage->properties[$prop_name])
-            && ($declaring_class_storage->properties[$prop_name]->flags & PropertyStorage::DEPRECATED) !== 0
+            && $declaring_class_storage->properties[$prop_name]->hasFlag(PropertyStorage::DEPRECATED)
         ) {
             $message = $declaring_property_id . ' is marked deprecated';
-        } elseif (($declaring_class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0) {
+        } elseif (!$declaring_class_storage->hasFlag(ClassLikeStorage::USER_DEFINED)) {
             $message = PhpDeprecations::getPropertyMessage($declaring_property_id, $declaring_property_id);
         } else {
             $message = null;
@@ -644,7 +644,7 @@ final class PropertyAccessAnalyzer
         // a readonly class can only have typed properties, a static property can't share its name with another one,
         // a property of its docblock is read through __get(), and a declared property is no longer read or written
         // through __get() or __set()
-        if (($class_storage->flags & ClassLikeStorage::READONLY) !== 0
+        if ($class_storage->hasFlag(ClassLikeStorage::READONLY)
             || isset($class_storage->declaring_property_ids[$property_name])
             || isset($class_storage->magic?->pseudo_property_get_types['$' . $property_name])
             || isset($class_storage->magic?->pseudo_property_set_types['$' . $property_name])

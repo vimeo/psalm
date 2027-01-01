@@ -318,7 +318,7 @@ final readonly class ConstantFlags
     private static function getGlobalAssignedValues(StatementsAnalyzer $statements_analyzer, string $name): ?array
     {
         foreach (FileStorageProvider::getAll() as $file_storage) {
-            if (($file_storage->flags & FileStorage::HAS_DYNAMIC_GLOBAL) !== 0 || isset($file_storage->details?->global_variables[$name])) {
+            if ($file_storage->hasFlag(FileStorage::HAS_DYNAMIC_GLOBAL) || isset($file_storage->details?->global_variables[$name])) {
                 return null;
             }
         }
@@ -520,7 +520,7 @@ final readonly class ConstantFlags
         $count = 0;
 
         foreach (FileStorageProvider::getAll() as $file_storage) {
-            if ($count_dynamic && ($file_storage->flags & FileStorage::HAS_DYNAMIC_DEFINE) !== 0) {
+            if ($count_dynamic && $file_storage->hasFlag(FileStorage::HAS_DYNAMIC_DEFINE)) {
                 return null;
             }
 
@@ -652,7 +652,7 @@ final readonly class ConstantFlags
             || isset($visited[$id])
             // static:: is the class of the call only where no class extending it can redeclare the constant: a
             // natively final class or constant (a class with a docblock @final can have one)
-            || ($scope === 'static' && !(($class->flags & ClassLikeStorage::FINAL) !== 0 && ($class->flags & ClassLikeStorage::FINAL_FROM_DOCBLOCK) === 0) && ($constant->flags & ClassConstantStorage::FINAL) === 0)
+            || ($scope === 'static' && !($class->hasFlag(ClassLikeStorage::FINAL) && !$class->hasFlag(ClassLikeStorage::FINAL_FROM_DOCBLOCK)) && !$constant->hasFlag(ClassConstantStorage::FINAL))
         ) {
             return self::UNKNOWN;
         }
@@ -682,7 +682,7 @@ final readonly class ConstantFlags
     private static function hasDynamicClassAlias(): bool
     {
         foreach (FileStorageProvider::getAll() as $file_storage) {
-            if (($file_storage->flags & FileStorage::HAS_DYNAMIC_CLASS_ALIAS) !== 0) {
+            if ($file_storage->hasFlag(FileStorage::HAS_DYNAMIC_CLASS_ALIAS)) {
                 return true;
             }
         }
@@ -743,7 +743,7 @@ final readonly class ConstantFlags
 
         $class = $provider->get($name);
 
-        if (($class->flags & ClassLikeStorage::IS_TRAIT) !== 0 || $this->getKnownDeclaration($class) === null) {
+        if ($class->hasFlag(ClassLikeStorage::IS_TRAIT) || $this->getKnownDeclaration($class) === null) {
             return null;
         }
 
@@ -770,10 +770,10 @@ final readonly class ConstantFlags
     {
         $location = $class->stmt_location;
 
-        if (($class->flags & ClassLikeStorage::USER_DEFINED) === 0
-            || ($class->flags & ClassLikeStorage::STUBBED) !== 0
+        if (!$class->hasFlag(ClassLikeStorage::USER_DEFINED)
+            || $class->hasFlag(ClassLikeStorage::STUBBED)
             // a duplicate declaration is a visitor issue
-            || ($class->flags & ClassLikeStorage::HAS_VISITOR_ISSUES) !== 0
+            || $class->hasFlag(ClassLikeStorage::HAS_VISITOR_ISSUES)
             || $location === null
         ) {
             return null;

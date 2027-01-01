@@ -1703,13 +1703,13 @@ final class UnusedCodeTest extends TestCase
         foreach (['Marker', 'SubMarker'] as $marker) {
             $storage = $classlike_storage_provider->get($marker);
 
-            self::assertTrue(($storage->flags & ClassLikeStorage::IS_MARKER_INTERFACE) !== 0);
-            self::assertTrue(($storage->flags & ClassLikeStorage::HAS_MUTATIONS_ANNOTATION) !== 0);
+            self::assertTrue($storage->hasFlag(ClassLikeStorage::IS_MARKER_INTERFACE));
+            self::assertTrue($storage->hasFlag(ClassLikeStorage::HAS_MUTATIONS_ANNOTATION));
             self::assertSame(Capabilities::NONE, $storage->capabilities);
         }
 
         foreach (['ImmutableMarker', 'Service'] as $interface) {
-            self::assertFalse(($classlike_storage_provider->get($interface)->flags & ClassLikeStorage::IS_MARKER_INTERFACE) !== 0);
+            self::assertFalse($classlike_storage_provider->get($interface)->hasFlag(ClassLikeStorage::IS_MARKER_INTERFACE));
         }
     }
 

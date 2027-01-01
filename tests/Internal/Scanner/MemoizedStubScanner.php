@@ -530,7 +530,7 @@ final class MemoizedStubScanner extends FileScanner
 
         if ($starts !== null
             || $files !== []
-            || ($file_storage->flags & FileStorage::HAS_VISITOR_ISSUES) !== 0
+            || $file_storage->hasFlag(FileStorage::HAS_VISITOR_ISSUES)
             || ($file_storage->details?->classlike_aliases ?? []) !== []
             || $codebase->taint_count !== $earlier_taint_count
             || IssueBuffer::getIssuesData() !== $earlier_issues
@@ -637,9 +637,9 @@ final class MemoizedStubScanner extends FileScanner
             $storage = $storages[$name_lc];
             $kinds[] = [
                 match (true) {
-                    ($storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0 => 'interface',
-                    ($storage->flags & ClassLikeStorage::IS_TRAIT) !== 0 => 'trait',
-                    ($storage->flags & ClassLikeStorage::IS_ENUM) !== 0 => 'enum',
+                    $storage->hasFlag(ClassLikeStorage::IS_INTERFACE) => 'interface',
+                    $storage->hasFlag(ClassLikeStorage::IS_TRAIT) => 'trait',
+                    $storage->hasFlag(ClassLikeStorage::IS_ENUM) => 'enum',
                     default => 'class',
                 },
                 $name,

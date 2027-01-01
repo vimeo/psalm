@@ -423,7 +423,7 @@ final class StringStartScanner
                         $name = substr($key, 4);
                         $target = match (true) {
                             $name !== 'self' && $name !== 'parent' => $source === $storage ? $name : null,
-                            ($storage->flags & ClassLikeStorage::IS_TRAIT) !== 0 => null,
+                            $storage->hasFlag(ClassLikeStorage::IS_TRAIT) => null,
                             $name === 'self' => $storage->name,
                             default => $storage->parent_class,
                         };
@@ -790,7 +790,7 @@ final class StringStartScanner
     {
         $properties = [];
         foreach ($class->getProperties() as $property) {
-            if (($storage->flags & ClassLikeStorage::READONLY) !== 0 || $property->isPrivate() || $property->isReadonly()) {
+            if ($storage->hasFlag(ClassLikeStorage::READONLY) || $property->isPrivate() || $property->isReadonly()) {
                 foreach ($property->props as $item) {
                     $properties[$item->name->toString()] = true;
                 }
@@ -798,7 +798,7 @@ final class StringStartScanner
         }
 
         foreach ($class->getMethod('__construct')->params ?? [] as $param) {
-            if (($param->isPrivate() || $param->isReadonly() || (($storage->flags & ClassLikeStorage::READONLY) !== 0 && $param->isPromoted()))
+            if (($param->isPrivate() || $param->isReadonly() || ($storage->hasFlag(ClassLikeStorage::READONLY) && $param->isPromoted()))
                 && $param->var instanceof Variable
                 && is_string($param->var->name)
             ) {
@@ -1056,8 +1056,8 @@ final class StringStartScanner
     ): bool {
         $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
-        return (((self::getStorage($codebase, $self)?->flags ?? 0) & ClassLikeStorage::FINAL) !== 0) === true
-            || ($method_storage->flags & FunctionLikeStorage::FINAL) !== 0
+        return self::getStorage($codebase, $self)?->hasFlag(ClassLikeStorage::FINAL) === true
+            || $method_storage->hasFlag(FunctionLikeStorage::FINAL)
             || $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
     }
 

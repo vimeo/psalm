@@ -260,7 +260,7 @@ abstract class SourceAnalyzer implements StatementsSource
                     $src->storage->cased_name === '__construct'
                     
                     // ???
-                    || ($src->storage->flags & FunctionLikeStorage::MUTATION_FREE_ASSUMED) !== 0
+                    || $src->storage->hasFlag(FunctionLikeStorage::MUTATION_FREE_ASSUMED)
                 )
             ) {
                 $mutation_level &= ~(Capabilities::WRITE_THIS_PROPS | Capabilities::WRITE_REFS);
@@ -273,7 +273,7 @@ abstract class SourceAnalyzer implements StatementsSource
             if ($src->tracking_param_defaults) {
                 // as below: only unannotated project function-likes are resolved later
                 $default_callee_id = $storage !== null
-                    && ($storage->flags & FunctionLikeStorage::HAS_MUTATIONS_ANNOTATION) === 0
+                    && !$storage->hasFlag(FunctionLikeStorage::HAS_MUTATIONS_ANNOTATION)
                     && $storage->location !== null
                     && $src->getCodebase()->config->isInProjectDirs($storage->location->file_path)
                         ? $callee_id ?? CodeUseGraph::functionLikeNodeForStorage($storage)
@@ -297,7 +297,7 @@ abstract class SourceAnalyzer implements StatementsSource
             }
 
             if ($storage !== null
-                && ($storage->flags & FunctionLikeStorage::HAS_MUTATIONS_ANNOTATION) === 0
+                && !$storage->hasFlag(FunctionLikeStorage::HAS_MUTATIONS_ANNOTATION)
                 && $storage->location !== null
                 && $src->getCodebase()->config->isInProjectDirs($storage->location->file_path)
             ) {

@@ -203,8 +203,8 @@ final class InternalCallMapHandler
                     $params = $callable->params ?? [];
 
                     return $params === []
-                        || ($params[0]->flags & FunctionLikeParameter::IS_OPTIONAL) !== 0
-                        || ($params[count($params) - 1]->flags & FunctionLikeParameter::IS_VARIADIC) !== 0;
+                        || $params[0]->hasFlag(FunctionLikeParameter::IS_OPTIONAL)
+                        || $params[count($params) - 1]->hasFlag(FunctionLikeParameter::IS_VARIADIC);
                 },
             ) ?? $callables[0];
         }
@@ -371,11 +371,11 @@ final class InternalCallMapHandler
             assert($params !== null);
 
             $last_param = $params[count($params) - 1] ?? null;
-            $variadic_param = (($last_param?->flags ?? 0) & FunctionLikeParameter::IS_VARIADIC) !== 0 ? $last_param : null;
+            $variadic_param = $last_param?->hasFlag(FunctionLikeParameter::IS_VARIADIC) === true ? $last_param : null;
 
             $mandatory_param_count = 0;
             foreach ($params as $param) {
-                if (($param->flags & FunctionLikeParameter::IS_OPTIONAL) !== 0 || ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0) {
+                if ($param->hasFlag(FunctionLikeParameter::IS_OPTIONAL) || $param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                     break;
                 }
                 $mandatory_param_count++;
@@ -407,7 +407,7 @@ final class InternalCallMapHandler
                 }
 
                 // an optional parameter takes a value that may be undefined
-                $param_type = ($param->flags & FunctionLikeParameter::IS_OPTIONAL) !== 0 ? $param->type->setPossiblyUndefined(true) : $param->type;
+                $param_type = $param->hasFlag(FunctionLikeParameter::IS_OPTIONAL) ? $param->type->setPossiblyUndefined(true) : $param->type;
                 $comparison_result = new TypeComparisonResult();
 
                 if (UnionTypeComparator::isContainedBy(

@@ -83,7 +83,7 @@ final class ShallowThenDeepScanTest extends TestCase
         [$model, $contents] = self::model();
         $file_storage = $providers->file_storage_provider->get($model);
 
-        self::assertTrue(($file_storage->flags & FileStorage::DEEP_SCAN) !== 0);
+        self::assertTrue($file_storage->hasFlag(FileStorage::DEEP_SCAN));
         self::assertSame($file_storage, $providers->file_storage_provider->cache?->getLatestFromCache($model, $contents));
         self::assertSame(
             $providers->classlike_storage_provider->get('shallowthendeep\model'),
@@ -113,7 +113,7 @@ final class ShallowThenDeepScanTest extends TestCase
             gc_collect_cycles();
 
             $cache = new FileStorageCacheProvider($config, '', CacheMode::Persistent);
-            self::assertTrue((($cache->getLatestFromCache($model, $contents)?->flags ?? 0) & FileStorage::DEEP_SCAN) !== 0);
+            self::assertTrue($cache->getLatestFromCache($model, $contents)?->hasFlag(FileStorage::DEEP_SCAN) === true);
         } finally {
             unset($cache);
             Config::removeCacheDirectory($cache_directory);

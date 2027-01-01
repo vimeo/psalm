@@ -67,7 +67,7 @@ final class ByRefArgumentAnalyzer
 
             $param = ArgumentsAnalyzer::getParamOfArg($params, $arg, $index);
 
-            if ($param === null || ($param->flags & FunctionLikeParameter::BY_REF) === 0) {
+            if ($param === null || !$param->hasFlag(FunctionLikeParameter::BY_REF)) {
                 continue;
             }
 

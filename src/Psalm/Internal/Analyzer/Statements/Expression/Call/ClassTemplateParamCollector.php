@@ -213,7 +213,7 @@ final class ClassTemplateParamCollector
         $candidate_class_storages = [$class_storage];
 
         if ($method_name !== null && ($static_class_storage->template_extended_params ?? []) !== []) {
-            $non_trait_class_storage = ($class_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0 ? $static_class_storage : $class_storage;
+            $non_trait_class_storage = $class_storage->hasFlag(ClassLikeStorage::IS_TRAIT) ? $static_class_storage : $class_storage;
             $ancestor_method_ids = $non_trait_class_storage->overridden_method_ids[$method_name] ?? [];
 
             // a constructor overrides none: the one a class inherits is found where it is declared. A trait's method is
@@ -222,7 +222,7 @@ final class ClassTemplateParamCollector
 
             if ($declaring_method_id !== null
                 && strtolower($declaring_method_id->fq_class_name) !== strtolower($non_trait_class_storage->name)
-                && ($codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)->flags & ClassLikeStorage::IS_TRAIT) === 0
+                && !$codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)->hasFlag(ClassLikeStorage::IS_TRAIT)
             ) {
                 $ancestor_method_ids[] = $declaring_method_id;
             }
@@ -262,7 +262,7 @@ final class ClassTemplateParamCollector
         ClassLikeStorage $static_class_storage,
         ?string $method_name,
     ): ClassLikeStorage {
-        if (($class_storage->flags & ClassLikeStorage::IS_TRAIT) === 0 || $class_storage === $static_class_storage || $method_name === null) {
+        if (!$class_storage->hasFlag(ClassLikeStorage::IS_TRAIT) || $class_storage === $static_class_storage || $method_name === null) {
             return $class_storage;
         }
 

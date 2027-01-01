@@ -816,7 +816,7 @@ final class AtomicStaticCallAnalyzer
                 }
             }
 
-            $trait_self_storage = (($pseudo_method_class_storage?->flags ?? 0) & ClassLikeStorage::IS_TRAIT) !== 0
+            $trait_self_storage = $pseudo_method_class_storage?->hasFlag(ClassLikeStorage::IS_TRAIT) === true
                 ? MethodComparator::getSelfStorage($codebase, $pseudo_method_class_storage, $class_storage)
                 : null;
 
@@ -1404,7 +1404,7 @@ final class AtomicStaticCallAnalyzer
         $declaring_class_storage = $declaring_method_id
             ? $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)
             : $class_storage;
-        $self_class_storage = ($declaring_class_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0
+        $self_class_storage = $declaring_class_storage->hasFlag(ClassLikeStorage::IS_TRAIT)
             ? MethodComparator::getSelfStorage($codebase, $declaring_class_storage, $static_class_storage)
             : $class_storage;
         $named_receiver = $lhs_type_part instanceof TNamedObject ? $lhs_type_part : null;
@@ -1421,14 +1421,14 @@ final class AtomicStaticCallAnalyzer
             // a subclass too when it is called on an object or through `self::`/`parent::`. For a trait tag on a
             // class-string receiver, bind only `self` and `parent` here.
             $named_receiver !== null
-                || (($declaring_class_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0 && ($lhs_type_part instanceof TClassString
+                || ($declaring_class_storage->hasFlag(ClassLikeStorage::IS_TRAIT) && ($lhs_type_part instanceof TClassString
                     || $lhs_type_part instanceof TLiteralClassString || $lhs_type_part instanceof TDependentGetClass))
                 ? static fn(MethodStorage $storage): MethodStorage => MissingMethodCallHandler::resolveStaticInParams(
                     $codebase,
                     $storage,
                     $self_class_storage,
                     $named_receiver,
-                    $named_receiver !== null && (($static_class_storage->flags & ClassLikeStorage::FINAL) !== 0
+                    $named_receiver !== null && ($static_class_storage->hasFlag(ClassLikeStorage::FINAL)
                         || ($stmt->class instanceof PhpParser\Node\Name
                             && !$named_receiver->is_static
                             && !in_array($stmt->class->toLowerString(), ['self', 'parent'], true))),
@@ -1686,7 +1686,7 @@ final class AtomicStaticCallAnalyzer
 
             $storage = $codebase->classlike_storage_provider->get($type->value);
 
-            if (($storage->flags & ClassLikeStorage::FINAL) !== 0 && ($storage->flags & ClassLikeStorage::FINAL_FROM_DOCBLOCK) === 0) {
+            if ($storage->hasFlag(ClassLikeStorage::FINAL) && !$storage->hasFlag(ClassLikeStorage::FINAL_FROM_DOCBLOCK)) {
                 return true;
             }
         }

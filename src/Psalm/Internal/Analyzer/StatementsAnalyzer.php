@@ -2024,7 +2024,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
                     if ($param->location
                         && ($original_location->raw_file_end === $param->location->raw_file_end
-                            || ($param->flags & FunctionLikeParameter::BY_REF) !== 0)
+                            || $param->hasFlag(FunctionLikeParameter::BY_REF))
                     ) {
                         continue;
                     }
@@ -2113,7 +2113,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         $file_storage = $this->codebase->file_storage_provider->get($this->file_path);
 
-        return ($file_storage->flags & FileStorage::HAS_DYNAMIC_GLOBAL) !== 0
+        return $file_storage->hasFlag(FileStorage::HAS_DYNAMIC_GLOBAL)
             || isset($file_storage->details?->global_variables[substr($var_id, 1)]);
     }
 
@@ -2139,7 +2139,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
             $destructor = $codebase->methods->getStorage($destructor_id);
 
-            if (($destructor->flags & FunctionLikeStorage::HAS_MUTATIONS_ANNOTATION) !== 0 && $destructor->capabilities === Capabilities::ALL) {
+            if ($destructor->hasFlag(FunctionLikeStorage::HAS_MUTATIONS_ANNOTATION) && $destructor->capabilities === Capabilities::ALL) {
                 return true;
             }
         }

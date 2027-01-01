@@ -645,7 +645,7 @@ final class CallableTemplates
     {
         $last_param = $params[count($params) - 1] ?? null;
 
-        return $params[$offset] ?? ((($last_param?->flags ?? 0) & FunctionLikeParameter::IS_VARIADIC) !== 0 ? $last_param : null);
+        return $params[$offset] ?? ($last_param?->hasFlag(FunctionLikeParameter::IS_VARIADIC) === true ? $last_param : null);
     }
 
     /**

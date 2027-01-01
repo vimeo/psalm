@@ -96,15 +96,15 @@ final class ReturnTypeAnalyzer
     ): bool {
         return $storage instanceof MethodStorage
             && $fq_class_name !== null
-            && ($storage->flags & FunctionLikeStorage::FINAL) === 0
+            && !$storage->hasFlag(FunctionLikeStorage::FINAL)
             && $storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
             && (
                 // a return type declared in a trait also applies to the other classes using it, final or not
                 ($storage->return_type !== null
                     && $storage->defining_fqcln !== null
-                    && ($codebase->classlike_storage_provider->get($storage->defining_fqcln)->flags & ClassLikeStorage::IS_TRAIT) !== 0)
-                || (($codebase->classlike_storage_provider->get($fq_class_name)->flags & ClassLikeStorage::FINAL) === 0
-                    && ($codebase->classlike_storage_provider->get($fq_class_name)->flags & ClassLikeStorage::ANONYMOUS) === 0)
+                    && $codebase->classlike_storage_provider->get($storage->defining_fqcln)->hasFlag(ClassLikeStorage::IS_TRAIT))
+                || (!$codebase->classlike_storage_provider->get($fq_class_name)->hasFlag(ClassLikeStorage::FINAL)
+                    && !$codebase->classlike_storage_provider->get($fq_class_name)->hasFlag(ClassLikeStorage::ANONYMOUS))
             );
     }
 
@@ -117,7 +117,7 @@ final class ReturnTypeAnalyzer
         Union $type,
     ): bool {
         if (!$storage instanceof MethodStorage
-            || ($storage->flags & FunctionLikeStorage::OVERRIDDEN_SOMEWHERE) === 0
+            || !$storage->hasFlag(FunctionLikeStorage::OVERRIDDEN_SOMEWHERE)
             || $storage->defining_fqcln === null
             || $storage->cased_name === null
         ) {
@@ -413,7 +413,7 @@ final class ReturnTypeAnalyzer
         // return_is_exit only tells a return from an exit, not whether the end is reached
         $end_is_reached = in_array(ScopeAnalyzer::ACTION_NONE, $control_actions, true);
 
-        $has_yield = $function_like_storage !== null && ($function_like_storage->flags & FunctionLikeStorage::HAS_YIELD) !== 0;
+        $has_yield = $function_like_storage !== null && $function_like_storage->hasFlag(FunctionLikeStorage::HAS_YIELD);
 
         $yield_types = [];
 
@@ -626,8 +626,8 @@ final class ReturnTypeAnalyzer
             $parent_class = $classlike_storage->parent_class;
         }
 
-        $final = ($function_like_storage instanceof MethodStorage && ($function_like_storage->flags & FunctionLikeStorage::FINAL) !== 0)
-            || ($classlike_storage && ($classlike_storage->flags & ClassLikeStorage::FINAL) !== 0);
+        $final = ($function_like_storage instanceof MethodStorage && $function_like_storage->hasFlag(FunctionLikeStorage::FINAL))
+            || ($classlike_storage && $classlike_storage->hasFlag(ClassLikeStorage::FINAL));
 
         $expand_declared = static fn(Union $type): Union => TypeExpander::expandUnion(
             $codebase,
@@ -1336,7 +1336,7 @@ final class ReturnTypeAnalyzer
             $class_storage?->parent_class,
             true,
             false,
-            (($class_storage->flags ?? 0) & ClassLikeStorage::FINAL) !== 0,
+            ($class_storage ?? null)?->hasFlag(ClassLikeStorage::FINAL) === true,
         );
     }
 
@@ -1450,9 +1450,9 @@ final class ReturnTypeAnalyzer
     {
         return !CallAnalyzer::isInTrait($source)
             && !($function_like_storage instanceof MethodStorage
-                && (($function_like_storage->flags & FunctionLikeStorage::INHERITDOC) !== 0
+                && ($function_like_storage->hasFlag(FunctionLikeStorage::INHERITDOC)
                     // an override may return any value of the declared type
-                    || ($function_like_storage->flags & FunctionLikeStorage::OVERRIDDEN_SOMEWHERE) !== 0));
+                    || $function_like_storage->hasFlag(FunctionLikeStorage::OVERRIDDEN_SOMEWHERE)));
     }
 
     /**
@@ -1490,7 +1490,7 @@ final class ReturnTypeAnalyzer
 
         return ($compatible_method_ids === []
                 && self::cannotBeOverridden($codebase, $function, $function_like_storage))
-            || ($source instanceof StatementsAnalyzer && ($function_like_storage->flags & FunctionLikeStorage::OVERRIDDEN_SOMEWHERE) === 0);
+            || ($source instanceof StatementsAnalyzer && !$function_like_storage->hasFlag(FunctionLikeStorage::OVERRIDDEN_SOMEWHERE));
     }
 
     /**
@@ -1520,7 +1520,7 @@ final class ReturnTypeAnalyzer
 
         if ($fqcln !== null && $function instanceof ClassMethod) {
             $class_storage = $codebase->classlike_storage_provider->get($fqcln);
-            $is_final = $function->isFinal() || ($class_storage->flags & ClassLikeStorage::FINAL) !== 0;
+            $is_final = $function->isFinal() || $class_storage->hasFlag(ClassLikeStorage::FINAL);
         }
 
         $allow_native_type = !$docblock_only
@@ -1748,7 +1748,7 @@ final class ReturnTypeAnalyzer
 
         $class_storage = $codebase->classlike_storage_provider->get($method_storage->defining_fqcln);
 
-        return ($class_storage->flags & ClassLikeStorage::IS_TRAIT) === 0
-            && ($function->isFinal() || (($class_storage->flags & ClassLikeStorage::FINAL) !== 0 && ($class_storage->flags & ClassLikeStorage::FINAL_FROM_DOCBLOCK) === 0));
+        return !$class_storage->hasFlag(ClassLikeStorage::IS_TRAIT)
+            && ($function->isFinal() || ($class_storage->hasFlag(ClassLikeStorage::FINAL) && !$class_storage->hasFlag(ClassLikeStorage::FINAL_FROM_DOCBLOCK)));
     }
 }

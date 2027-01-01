@@ -27,7 +27,7 @@ final class ClassLikeRescanTest extends TestCase
         );
 
         $base = $this->project_analyzer->getCodebase()->classlike_storage_provider->get('base');
-        $this->assertTrue(($base->flags & ClassLikeStorage::HAS_CHILDREN) !== 0);
+        $this->assertTrue($base->hasFlag(ClassLikeStorage::HAS_CHILDREN));
         $this->assertSame(['child' => true], $base->dependent_classlikes);
     }
 
@@ -64,8 +64,8 @@ final class ClassLikeRescanTest extends TestCase
         );
 
         $this->assertTrue(
-            ($this->project_analyzer->getCodebase()->classlike_storage_provider->get('base')->methods['name']
-                ->flags & FunctionLikeStorage::OVERRIDDEN_SOMEWHERE) !== 0,
+            $this->project_analyzer->getCodebase()->classlike_storage_provider->get('base')->methods['name']
+                ->hasFlag(FunctionLikeStorage::OVERRIDDEN_SOMEWHERE),
         );
     }
 

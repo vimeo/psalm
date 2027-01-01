@@ -192,7 +192,7 @@ final class OverloadSelector
     ): bool {
         $params = $overload->params;
         $last_offset = count($params) - 1;
-        $variadic = $last_offset >= 0 && ($params[$last_offset]->flags & FunctionLikeParameter::IS_VARIADIC) !== 0;
+        $variadic = $last_offset >= 0 && $params[$last_offset]->hasFlag(FunctionLikeParameter::IS_VARIADIC);
 
         $bound = [];
         $has_unpack = false;
@@ -249,7 +249,7 @@ final class OverloadSelector
 
             if (!$arg->name) {
                 ++$position;
-            } elseif (isset($bound[$param_offset]) && ($params[$param_offset]->flags & FunctionLikeParameter::IS_VARIADIC) === 0) {
+            } elseif (isset($bound[$param_offset]) && !$params[$param_offset]->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                 return false;
             }
 

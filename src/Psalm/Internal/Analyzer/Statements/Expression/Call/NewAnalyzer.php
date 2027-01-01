@@ -404,7 +404,7 @@ final class NewAnalyzer extends CallAnalyzer
                         // @todo maybe we can do better here
                         $fq_class_name = $class_storage->name;
 
-                        if (($class_storage->flags & ClassLikeStorage::FINAL) === 0) {
+                        if (!$class_storage->hasFlag(ClassLikeStorage::FINAL)) {
                             $can_extend = true;
                             $from_static = true;
                         }
@@ -658,7 +658,7 @@ final class NewAnalyzer extends CallAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         // a final class has no children
-        if (($storage->flags & ClassLikeStorage::PRESERVE_CONSTRUCTOR_SIGNATURE) !== 0 || ($storage->flags & ClassLikeStorage::FINAL) !== 0) {
+        if ($storage->hasFlag(ClassLikeStorage::PRESERVE_CONSTRUCTOR_SIGNATURE) || $storage->hasFlag(ClassLikeStorage::FINAL)) {
             return true;
         }
 
@@ -699,7 +699,7 @@ final class NewAnalyzer extends CallAnalyzer
         bool $args_analyzed,
     ): void {
         // whether the arguments fit an interface's constructor is only known once they are analysed
-        if ($args_analyzed !== (($storage->flags & ClassLikeStorage::PRESERVE_CONSTRUCTOR_SIGNATURE) === 0
+        if ($args_analyzed !== (!$storage->hasFlag(ClassLikeStorage::PRESERVE_CONSTRUCTOR_SIGNATURE)
             && self::getInterfaceConstructors($codebase, $storage) !== [])
         ) {
             return;
@@ -715,7 +715,7 @@ final class NewAnalyzer extends CallAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
         } elseif (self::hasTemplatesInferredByConstructor($codebase, $storage)
-            && ($storage->flags & ClassLikeStorage::ENFORCE_TEMPLATE_INHERITANCE) === 0
+            && !$storage->hasFlag(ClassLikeStorage::ENFORCE_TEMPLATE_INHERITANCE)
         ) {
             $source = $statements_analyzer->getSource();
 
@@ -865,7 +865,7 @@ final class NewAnalyzer extends CallAnalyzer
             $statements_analyzer,
             new TNamedObject(
                 $method_id->fq_class_name,
-                $is_new_static && ($codebase->classlike_storage_provider->get($method_id->fq_class_name)->flags & ClassLikeStorage::FINAL) === 0,
+                $is_new_static && !$codebase->classlike_storage_provider->get($method_id->fq_class_name)->hasFlag(ClassLikeStorage::FINAL),
             ),
             $self_class,
         );
@@ -911,7 +911,7 @@ final class NewAnalyzer extends CallAnalyzer
         }
 
         // if we're not calling this constructor via new static()
-        if (($storage->flags & ClassLikeStorage::ABSTRACT) !== 0 && !$can_extend) {
+        if ($storage->hasFlag(ClassLikeStorage::ABSTRACT) && !$can_extend) {
             if (IssueBuffer::acceptsOrRecords(
                 new AbstractInstantiation(
                     'Unable to instantiate an abstract class ' . $fq_class_name,
@@ -970,7 +970,7 @@ final class NewAnalyzer extends CallAnalyzer
 
             if (!self::isStaticOfTraitUser($statements_analyzer, $context, $fq_class_name)) {
                 $template_result->static_class_type = $fq_class_name;
-                $template_result->static_class_is_final = ($storage->flags & ClassLikeStorage::FINAL) !== 0;
+                $template_result->static_class_is_final = $storage->hasFlag(ClassLikeStorage::FINAL);
             }
 
             $args_analyzed = self::checkMethodArgs(
@@ -1246,7 +1246,7 @@ final class NewAnalyzer extends CallAnalyzer
                 static fn(): DataFlowNode => DataFlowNode::getForMethodReturn(
                     $cased_constructor_id,
                     $method_storage,
-                    $storage->isExternalMutationFree() || ($method_storage->flags & FunctionLikeStorage::SPECIALIZE_CALL) !== 0 ? $code_location : null,
+                    $storage->isExternalMutationFree() || $method_storage->hasFlag(FunctionLikeStorage::SPECIALIZE_CALL) ? $code_location : null,
                 ),
             );
         }
@@ -1271,7 +1271,7 @@ final class NewAnalyzer extends CallAnalyzer
         $parent_nodes = [$method_source->id => $method_source];
 
         // the object is what the constructor leaves in it (see FunctionLikeAnalyzer)
-        $constructor_location = $method_storage !== null && ($method_storage->flags & FunctionLikeStorage::SPECIALIZE_CALL) !== 0
+        $constructor_location = $method_storage !== null && $method_storage->hasFlag(FunctionLikeStorage::SPECIALIZE_CALL)
             ? $method_storage->location
             : null;
         if ($constructor_location) {
@@ -1668,7 +1668,7 @@ final class NewAnalyzer extends CallAnalyzer
                     $codebase->methods->getStorage($declaring_method_id),
                     null,
                     $fq_class_name,
-                    $can_extend && ($codebase->classlike_storage_provider->get($fq_class_name)->flags & ClassLikeStorage::FINAL) === 0,
+                    $can_extend && !$codebase->classlike_storage_provider->get($fq_class_name)->hasFlag(ClassLikeStorage::FINAL),
                 );
             }
 
@@ -1743,7 +1743,7 @@ final class NewAnalyzer extends CallAnalyzer
             : null;
 
         if ($class_string_class !== null) {
-            $can_extend = ($statements_analyzer->codebase->classlike_storage_provider->get($class_string_class)->flags & ClassLikeStorage::FINAL) === 0;
+            $can_extend = !$statements_analyzer->codebase->classlike_storage_provider->get($class_string_class)->hasFlag(ClassLikeStorage::FINAL);
 
             return $class_string_class;
         }
@@ -1795,7 +1795,7 @@ final class NewAnalyzer extends CallAnalyzer
         $storage = $codebase->classlike_storage_provider->get($class_string->as_type->value);
 
         // the template arguments of the constructor call would replace the ones of the class-string
-        return (($storage->flags & ClassLikeStorage::PRESERVE_CONSTRUCTOR_SIGNATURE) !== 0 || ($storage->flags & ClassLikeStorage::FINAL) !== 0) && $storage->template_types === null
+        return ($storage->hasFlag(ClassLikeStorage::PRESERVE_CONSTRUCTOR_SIGNATURE) || $storage->hasFlag(ClassLikeStorage::FINAL)) && $storage->template_types === null
             ? $class_string->as_type->value
             : null;
     }
@@ -1854,7 +1854,7 @@ final class NewAnalyzer extends CallAnalyzer
         $is_object = $class_type instanceof TNamedObject;
 
         // the object of an internal class is mostly one just created (`$o = new stdClass; new $o`)
-        if ((($storage->flags & ClassLikeStorage::USER_DEFINED) === 0 && ($is_object || $class_type instanceof TDependentGetClass))
+        if ((!$storage->hasFlag(ClassLikeStorage::USER_DEFINED) && ($is_object || $class_type instanceof TDependentGetClass))
             || self::childConstructorsAcceptArgs($statements_analyzer, $storage, $stmt->getArgs())
         ) {
             return;
@@ -2208,7 +2208,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
         } elseif ($method_storage
             && $declaring_method_id
-            && (!$from_static || ($storage->flags & ClassLikeStorage::FINAL) !== 0)
+            && (!$from_static || $storage->hasFlag(ClassLikeStorage::FINAL))
             && strtolower($declaring_method_id->fq_class_name) === strtolower($fq_class_name)
             && $method_storage->return_type
             && self::isConstructedType($method_storage->return_type)
@@ -2392,8 +2392,8 @@ final class NewAnalyzer extends CallAnalyzer
             // `public(set)` and not promoted, so it is not a channel through which the template can be constrained.
             if ($property_storage === null
                 || $property_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
-                || (($property_storage->flags & PropertyStorage::READONLY) !== 0
-                    && (($property_storage->flags & PropertyStorage::READONLY_PUBLIC_SET) === 0 || ($property_storage->flags & PropertyStorage::IS_PROMOTED) !== 0))
+                || ($property_storage->hasFlag(PropertyStorage::READONLY)
+                    && (!$property_storage->hasFlag(PropertyStorage::READONLY_PUBLIC_SET) || $property_storage->hasFlag(PropertyStorage::IS_PROMOTED)))
             ) {
                 continue;
             }

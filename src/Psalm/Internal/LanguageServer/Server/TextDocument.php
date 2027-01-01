@@ -439,7 +439,7 @@ final class TextDocument
                 continue;
             }
             $storage = $this->codebase->classlike_storage_provider->get($fq_classlike_name);
-            if (($storage->flags & ClassLikeStorage::ANONYMOUS) !== 0) {
+            if ($storage->hasFlag(ClassLikeStorage::ANONYMOUS)) {
                 continue;
             }
             $symbol = $this->getClassLikeSymbol($storage, $file_path);
@@ -537,9 +537,9 @@ final class TextDocument
             );
         }
 
-        if (($storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0) {
+        if ($storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
             $kind = DocumentSymbol::KIND_INTERFACE;
-        } elseif (($storage->flags & ClassLikeStorage::IS_ENUM) !== 0) {
+        } elseif ($storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
             $kind = DocumentSymbol::KIND_ENUM;
         } else {
             $kind = DocumentSymbol::KIND_CLASS;

@@ -225,7 +225,7 @@ final class DataFlowNode implements Stringable
     public static function getFunctionLikeId(string $cased_method_id, FunctionLikeStorage $storage): string
     {
         if ($storage instanceof FunctionStorage
-            && ($storage->flags & FunctionLikeStorage::BUILTIN) === 0
+            && !$storage->hasFlag(FunctionLikeStorage::BUILTIN)
             && $storage->cased_name !== null
             && $storage->location !== null
         ) {
@@ -755,7 +755,7 @@ final class DataFlowNode implements Stringable
     ): int {
         foreach ($storage->params as $i => $candidate) {
             if ($candidate->name === $param->name) {
-                return ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0 ? max($fallback, $i) : $i;
+                return $param->hasFlag(FunctionLikeParameter::IS_VARIADIC) ? max($fallback, $i) : $i;
             }
         }
 
@@ -1193,7 +1193,7 @@ final class DataFlowNode implements Stringable
 
         if (!$param && $storage->params) {
             $last_param = $storage->params[count($storage->params) - 1];
-            $param = ($last_param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0 ? $last_param : null;
+            $param = $last_param->hasFlag(FunctionLikeParameter::IS_VARIADIC) ? $last_param : null;
         }
 
         return $param;

@@ -330,8 +330,8 @@ final class MethodCallPurityAnalyzer
             // (and not this call, if a plugin gave its level)
             $provided_capabilities === null
                 && ($lhs_var_id === '$this'
-                    || ($method_storage->flags & FunctionLikeStorage::FINAL) !== 0
-                    || ($class_storage->flags & ClassLikeStorage::FINAL) !== 0
+                    || $method_storage->hasFlag(FunctionLikeStorage::FINAL)
+                    || $class_storage->hasFlag(ClassLikeStorage::FINAL)
                     || (!$is_implicit && $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE))
                 ? $method_storage
                 : null,
@@ -364,7 +364,7 @@ final class MethodCallPurityAnalyzer
         ClassLikeStorage $class_storage,
         array $intersection_types = [],
     ): int {
-        if (($class_storage->flags & ClassLikeStorage::HAS_MUTATIONS_ANNOTATION) === 0 || ($class_storage->flags & ClassLikeStorage::IS_MARKER_INTERFACE) !== 0) {
+        if (!$class_storage->hasFlag(ClassLikeStorage::HAS_MUTATIONS_ANNOTATION) || $class_storage->hasFlag(ClassLikeStorage::IS_MARKER_INTERFACE)) {
             return Capabilities::ALL;
         }
 
@@ -409,7 +409,7 @@ final class MethodCallPurityAnalyzer
 
             $class_storage = $codebase->classlike_storage_provider->get($type->value);
 
-            if (($class_storage->flags & ClassLikeStorage::HAS_MUTATIONS_ANNOTATION) === 0 || ($class_storage->flags & ClassLikeStorage::IS_MARKER_INTERFACE) !== 0) {
+            if (!$class_storage->hasFlag(ClassLikeStorage::HAS_MUTATIONS_ANNOTATION) || $class_storage->hasFlag(ClassLikeStorage::IS_MARKER_INTERFACE)) {
                 return Capabilities::ALL;
             }
 
@@ -628,7 +628,7 @@ final class MethodCallPurityAnalyzer
                         new UnusedMethodCall(
                             'The call to ' . $cased_method_id . (
                                 // the #[NoDiscard] check reports the same text, so that both reports are one
-                                ($method_storage->flags & FunctionLikeStorage::NO_DISCARD) !== 0
+                                $method_storage->hasFlag(FunctionLikeStorage::NO_DISCARD)
                                     ? ' is not used'
                                     : ' seems to have no effect, its result is not used'
                             ),
@@ -978,7 +978,7 @@ final class MethodCallPurityAnalyzer
 
         if ($codebase->alter_code
             // a subclass may override the getter, or redeclare its property with a hook
-            && ($method_storage->flags & FunctionLikeStorage::MUTATION_FREE_ASSUMED) === 0
+            && !$method_storage->hasFlag(FunctionLikeStorage::MUTATION_FREE_ASSUMED)
             && !UnusedAssignmentRemover::isCalledForAnEffect(
                 $codebase,
                 $method_storage,
@@ -995,7 +995,7 @@ final class MethodCallPurityAnalyzer
         // so add those of the class using the trait, and of the receiver's class, which may extend it
         if ($method_storage->defining_fqcln !== null
             && $codebase->classlike_storage_provider->has($method_storage->defining_fqcln)
-            && ($codebase->classlike_storage_provider->get($method_storage->defining_fqcln)->flags & ClassLikeStorage::IS_TRAIT) !== 0
+            && $codebase->classlike_storage_provider->get($method_storage->defining_fqcln)->hasFlag(ClassLikeStorage::IS_TRAIT)
         ) {
             $containing_class_capabilities |= $class_storage->capabilities;
 
@@ -1015,8 +1015,8 @@ final class MethodCallPurityAnalyzer
             $containing_class_capabilities,
         );
 
-        if ((($method_storage->flags & FunctionLikeStorage::MUTATION_FREE_ASSUMED) === 0
-                || ($method_storage->flags & FunctionLikeStorage::FINAL) !== 0
+        if ((!$method_storage->hasFlag(FunctionLikeStorage::MUTATION_FREE_ASSUMED)
+                || $method_storage->hasFlag(FunctionLikeStorage::FINAL)
                 || $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE)
             && ($class_is_mutation_free || $config->remember_property_assignments_after_call)
         ) {
@@ -1072,8 +1072,8 @@ final class MethodCallPurityAnalyzer
         bool $runs_override = true,
     ): void {
         // an override may do anything
-        $writes_only_this_properties = ($method_storage->flags & FunctionLikeStorage::WRITES_ONLY_THIS_PROPERTIES) !== 0
-            && !($runs_override && ($method_storage->flags & FunctionLikeStorage::OVERRIDDEN_DOWNSTREAM) !== 0);
+        $writes_only_this_properties = $method_storage->hasFlag(FunctionLikeStorage::WRITES_ONLY_THIS_PROPERTIES)
+            && !($runs_override && $method_storage->hasFlag(FunctionLikeStorage::OVERRIDDEN_DOWNSTREAM));
 
         if ($this_property_mutations !== null && $this_property_mutations !== []) {
             // Even a fresh receiver can change: the capabilities charged to the caller
@@ -1120,8 +1120,8 @@ final class MethodCallPurityAnalyzer
         ClassLikeStorage $class_storage,
         int $callee_capabilities,
     ): ?array {
-        if (($method_storage->flags & FunctionLikeStorage::BUILTIN) === 0
-            || ($method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0
+        if (!$method_storage->hasFlag(FunctionLikeStorage::BUILTIN)
+            || $method_storage->hasFlag(FunctionLikeStorage::IS_STATIC)
             || ($callee_capabilities & Capabilities::WRITE_THIS_PROPS) === 0
         ) {
             return null;
@@ -1453,7 +1453,7 @@ final class MethodCallPurityAnalyzer
                         $declaring_class_storage,
                         $property_id,
                         $receiver_type,
-                        ($class_storage->flags & ClassLikeStorage::FINAL) !== 0,
+                        $class_storage->hasFlag(ClassLikeStorage::FINAL),
                     ),
                     $receiver_type,
                     $class_storage,
@@ -1580,8 +1580,8 @@ final class MethodCallPurityAnalyzer
 
         if ($method_storage->this_property_mutations === null
             || $method_storage->this_property_mutations === []
-            || ($method_storage->flags & FunctionLikeStorage::WRITES_ONLY_THIS_PROPERTIES) === 0
-            || ($method_storage->flags & FunctionLikeStorage::OVERRIDDEN_DOWNSTREAM) !== 0
+            || !$method_storage->hasFlag(FunctionLikeStorage::WRITES_ONLY_THIS_PROPERTIES)
+            || $method_storage->hasFlag(FunctionLikeStorage::OVERRIDDEN_DOWNSTREAM)
             || !$object_type instanceof TNamedObject
             || $receiver_id === null
             || !$codebase->classlike_storage_provider->has($object_type->value)
@@ -1611,7 +1611,7 @@ final class MethodCallPurityAnalyzer
         Codebase $codebase,
         FunctionStorage $closure_storage,
     ): ?array {
-        if (($closure_storage->flags & FunctionLikeStorage::WRITES_ONLY_THIS_PROPERTIES) === 0) {
+        if (!$closure_storage->hasFlag(FunctionLikeStorage::WRITES_ONLY_THIS_PROPERTIES)) {
             return null;
         }
 
@@ -1633,7 +1633,7 @@ final class MethodCallPurityAnalyzer
 
                 $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
-                if (($method_storage->flags & FunctionLikeStorage::WRITES_ONLY_THIS_PROPERTIES) === 0 || ($method_storage->flags & FunctionLikeStorage::OVERRIDDEN_DOWNSTREAM) !== 0) {
+                if (!$method_storage->hasFlag(FunctionLikeStorage::WRITES_ONLY_THIS_PROPERTIES) || $method_storage->hasFlag(FunctionLikeStorage::OVERRIDDEN_DOWNSTREAM)) {
                     return null;
                 }
 
@@ -1880,7 +1880,7 @@ final class MethodCallPurityAnalyzer
             || $property->details?->hook_set !== null
             // a subclass may redeclare the property with a hook
             || ($in_subclasses
-                && ($class_storage->flags & ClassLikeStorage::FINAL) === 0
+                && !$class_storage->hasFlag(ClassLikeStorage::FINAL)
                 && $property->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
                 && $codebase->analysis_php_version_id >= 8_04_00)
         ) {
@@ -1913,7 +1913,7 @@ final class MethodCallPurityAnalyzer
         if (isset($class_storage->declaring_method_ids['__get'])
             || $declaring_method_id === null
             || !$codebase->classlike_storage_provider->has($declaring_method_id->fq_class_name)
-            || ($codebase->methods->getStorage($declaring_method_id)->flags & FunctionLikeStorage::OVERRIDDEN_DOWNSTREAM) !== 0
+            || $codebase->methods->getStorage($declaring_method_id)->hasFlag(FunctionLikeStorage::OVERRIDDEN_DOWNSTREAM)
         ) {
             return null;
         }

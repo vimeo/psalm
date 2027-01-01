@@ -1680,11 +1680,11 @@ final class Codebase
             return false;
         }
 
-        if (($storage->flags & ClassLikeStorage::IS_TRAIT) !== 0) {
+        if ($storage->hasFlag(ClassLikeStorage::IS_TRAIT)) {
             $this->classlikes->addFullyQualifiedTraitName($storage->name, $file_path);
-        } elseif (($storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0) {
+        } elseif ($storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
             $this->classlikes->addFullyQualifiedInterfaceName($storage->name, $file_path);
-        } elseif (($storage->flags & ClassLikeStorage::IS_ENUM) !== 0) {
+        } elseif ($storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
             $this->classlikes->addFullyQualifiedEnumName($storage->name, $file_path);
         } else {
             $this->classlikes->addFullyQualifiedClassName($storage->name, $file_path);
@@ -2567,7 +2567,7 @@ final class Codebase
 
         if ($class_storage !== null) {
             return new PHPMarkdownContent(
-                (($class_storage->flags & ClassLikeStorage::ABSTRACT) !== 0 && ($class_storage->flags & ClassLikeStorage::IS_INTERFACE) === 0 ? 'abstract ' : '')
+                ($class_storage->hasFlag(ClassLikeStorage::ABSTRACT) && !$class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE) ? 'abstract ' : '')
                     . $class_storage->getKind() . ' ' . $class_storage->name,
                 $class_storage->name,
                 $class_storage->description,
@@ -2977,7 +2977,7 @@ final class Codebase
                             }
                             $had[$method_storage->cased_name] = true;
                         }
-                        if (($method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0 || $gap === '->') {
+                        if ($method_storage->hasFlag(FunctionLikeStorage::IS_STATIC) || $gap === '->') {
                             $completion_item = new CompletionItem(
                                 $method_storage->cased_name,
                                 CompletionItemKind::METHOD,
@@ -3784,7 +3784,7 @@ final class Codebase
         [$cased_function_id, $storage] = $body;
 
         $last_param = $storage->params === [] ? null : $storage->params[count($storage->params) - 1];
-        if ($offset < 0 || (!isset($storage->params[$offset]) && ((($last_param?->flags ?? 0) & FunctionLikeParameter::IS_VARIADIC) !== 0) !== true)) {
+        if ($offset < 0 || (!isset($storage->params[$offset]) && $last_param?->hasFlag(FunctionLikeParameter::IS_VARIADIC) !== true)) {
             return null;
         }
 
@@ -3813,7 +3813,7 @@ final class Codebase
         }
 
         $storage = $body[1];
-        if (!$storage instanceof MethodStorage || ($storage->flags & FunctionLikeStorage::SPECIALIZE_CALL) === 0 || $storage->location === null) {
+        if (!$storage instanceof MethodStorage || !$storage->hasFlag(FunctionLikeStorage::SPECIALIZE_CALL) || $storage->location === null) {
             return null;
         }
 

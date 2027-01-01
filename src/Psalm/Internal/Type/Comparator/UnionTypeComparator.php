@@ -770,10 +770,10 @@ final class UnionTypeComparator
         $container_fixed_param_count = count($container_params);
         $container_required_param_count = 0;
         foreach ($container_params as $index => $container_param) {
-            if ((($container_param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0) === true) {
+            if ($container_param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                 // a variadic parameter and the optional ones before it may get no argument at all
                 $container_fixed_param_count = $container_required_param_count;
-            } elseif (($container_param->flags & FunctionLikeParameter::IS_OPTIONAL) === 0) {
+            } elseif (!$container_param->hasFlag(FunctionLikeParameter::IS_OPTIONAL)) {
                 $container_required_param_count = $index + 1;
             }
         }
@@ -785,9 +785,9 @@ final class UnionTypeComparator
         } else {
             $input_all_param_count = count($input_params);
             foreach ($input_params as $index => $input_param) {
-                if ((($input_param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0) === true) {
+                if ($input_param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                     $input_all_param_count = PHP_INT_MAX;
-                } elseif (($input_param->flags & FunctionLikeParameter::IS_OPTIONAL) === 0) {
+                } elseif (!$input_param->hasFlag(FunctionLikeParameter::IS_OPTIONAL)) {
                     $input_required_param_count = $index + 1;
                 }
             }
@@ -1167,7 +1167,7 @@ final class UnionTypeComparator
             ) {
                 $storage = $codebase->classlike_storage_provider->get($input_part->value);
 
-                if (($storage->flags & ClassLikeStorage::IS_ENUM) !== 0 && !array_diff_key($storage->details?->enum_cases ?? [], $container_cases[$input_part->value])) {
+                if ($storage->hasFlag(ClassLikeStorage::IS_ENUM) && !array_diff_key($storage->details?->enum_cases ?? [], $container_cases[$input_part->value])) {
                     foreach ($storage->details?->enum_cases ?? [] as $case_name => $_) {
                         $parts[] = new TEnumCase($input_part->value, $case_name);
                     }

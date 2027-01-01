@@ -170,11 +170,11 @@ trait CallableTrait
      */
     private static function formatParam(FunctionLikeParameter $param, string $type_string): string
     {
-        if (($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0) {
-            return $type_string . (($param->flags & FunctionLikeParameter::BY_REF) !== 0 ? ' &...$_' : '...');
+        if ($param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
+            return $type_string . ($param->hasFlag(FunctionLikeParameter::BY_REF) ? ' &...$_' : '...');
         }
 
-        return $type_string . (($param->flags & FunctionLikeParameter::BY_REF) !== 0 ? ' &$_' : '') . (($param->flags & FunctionLikeParameter::IS_OPTIONAL) !== 0 ? '=' : '');
+        return $type_string . ($param->hasFlag(FunctionLikeParameter::BY_REF) ? ' &$_' : '') . ($param->hasFlag(FunctionLikeParameter::IS_OPTIONAL) ? '=' : '');
     }
 
     /**

@@ -1561,7 +1561,7 @@ final class DatabaseTaints
             $offset ??= $index;
 
             if ($arg->unpack
-                && !(isset($params[$offset]) && ($params[$offset]->flags & FunctionLikeParameter::IS_VARIADIC) !== 0)
+                && !(isset($params[$offset]) && $params[$offset]->hasFlag(FunctionLikeParameter::IS_VARIADIC))
                 && ($values_offset === null || $offset < $values_offset)
             ) {
                 if ($values_offset !== null) {

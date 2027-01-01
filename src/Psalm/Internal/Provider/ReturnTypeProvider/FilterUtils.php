@@ -934,7 +934,7 @@ final class FilterUtils
                 return true;
             }
 
-            $may_be_stringable = $may_be_stringable || ($codebase->classlike_storage_provider->get($type->value)->flags & ClassLikeStorage::FINAL) === 0;
+            $may_be_stringable = $may_be_stringable || !$codebase->classlike_storage_provider->get($type->value)->hasFlag(ClassLikeStorage::FINAL);
         }
 
         return $may_be_stringable ? null : false;

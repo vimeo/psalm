@@ -195,8 +195,8 @@ final class CachedStorageTest extends TestCase
 
         $base_storage = $codebase->classlike_storage_provider->get('app\base');
 
-        self::assertTrue(($base_storage->methods['foo']->flags & FunctionLikeStorage::OVERRIDDEN_DOWNSTREAM) !== 0);
-        self::assertTrue(($base_storage->methods['foo']->flags & FunctionLikeStorage::OVERRIDDEN_SOMEWHERE) !== 0);
+        self::assertTrue($base_storage->methods['foo']->hasFlag(FunctionLikeStorage::OVERRIDDEN_DOWNSTREAM));
+        self::assertTrue($base_storage->methods['foo']->hasFlag(FunctionLikeStorage::OVERRIDDEN_SOMEWHERE));
         self::assertArrayHasKey('app\child', $base_storage->dependent_classlikes);
         self::assertNotEmpty($codebase->file_storage_provider->get($base)->required_by_file_paths);
     }
@@ -730,7 +730,7 @@ final class CachedStorageTest extends TestCase
                 $codebase->register_stub_files = false;
 
                 $storage = $codebase->classlike_storage_provider->get('Money');
-                $headers[] = [$storage->class_implements, ($storage->flags & ClassLikeStorage::FINAL) !== 0];
+                $headers[] = [$storage->class_implements, $storage->hasFlag(ClassLikeStorage::FINAL)];
             }
         } finally {
             self::removeDirectory($cache_directory);

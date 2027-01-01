@@ -536,7 +536,7 @@ final class InstancePropertyFetchAnalyzer
         );
 
         // what the constructor of a reflected builtin class initializes is not known
-        if (($declaring_storage->flags & ClassLikeStorage::USER_DEFINED) === 0 && ($declaring_storage->flags & ClassLikeStorage::STUBBED) === 0) {
+        if (!$declaring_storage->hasFlag(ClassLikeStorage::USER_DEFINED) && !$declaring_storage->hasFlag(ClassLikeStorage::STUBBED)) {
             return false;
         }
 
@@ -544,8 +544,8 @@ final class InstancePropertyFetchAnalyzer
 
         if ($property === null
             || $property->signature_type === null
-            || ($property->flags & PropertyStorage::HAS_DEFAULT) !== 0
-            || ($property->flags & PropertyStorage::IS_PROMOTED) !== 0
+            || $property->hasFlag(PropertyStorage::HAS_DEFAULT)
+            || $property->hasFlag(PropertyStorage::IS_PROMOTED)
             || $property->is_static
         ) {
             return false;
@@ -820,7 +820,7 @@ final class InstancePropertyFetchAnalyzer
         $property_storage = $codebase->properties->findStorage($property_id);
 
         // the get hook gives the value
-        if (((($property_storage?->flags ?? 0) & PropertyStorage::IS_VIRTUAL) !== 0) === true
+        if ($property_storage?->hasFlag(PropertyStorage::IS_VIRTUAL) === true
             && $property_storage->details?->hook_get !== null
             && !$context->inside_isset
         ) {
@@ -848,7 +848,7 @@ final class InstancePropertyFetchAnalyzer
             // writing an offset creates an uninitialized property that accepts an array, unless it is readonly
             || ($in_assignment
                 && ($written_type->hasArray() || $written_type->hasIterable() || $written_type->hasMixed())
-                && (($property_storage?->flags ?? PropertyStorage::NATIVE_READONLY) & PropertyStorage::NATIVE_READONLY) === 0
+                && $property_storage?->hasFlag(PropertyStorage::NATIVE_READONLY) === false
             )
             || ($context->inside_assignment && $stmt_type->isNullable() && $declared_nullable)
         ) {
@@ -909,7 +909,7 @@ final class InstancePropertyFetchAnalyzer
         }
 
         $class_storage = $codebase->classlike_storage_provider->get($object_type->value);
-        $override_property_visibility = !$is_class && ($class_storage->flags & ClassLikeStorage::OVERRIDE_PROPERTY_VISIBILITY) !== 0;
+        $override_property_visibility = !$is_class && $class_storage->hasFlag(ClassLikeStorage::OVERRIDE_PROPERTY_VISIBILITY);
         $property_id = $object_type->value . '::$' . $prop_name;
 
         $property_exists = $codebase->propertyExists(

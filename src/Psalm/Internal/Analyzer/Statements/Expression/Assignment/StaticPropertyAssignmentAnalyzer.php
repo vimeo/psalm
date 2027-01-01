@@ -210,9 +210,9 @@ final class StaticPropertyAssignmentAnalyzer
                 $class_storage,
                 $property_id,
                 $fq_class_name,
-                ($codebase->classlike_storage_provider->get(
+                $codebase->classlike_storage_provider->get(
                     $codebase->classlikes->getUnAliasedName($fq_class_name),
-                )->flags & ClassLikeStorage::FINAL) !== 0,
+                )->hasFlag(ClassLikeStorage::FINAL),
             );
         }
 

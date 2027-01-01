@@ -175,7 +175,7 @@ final class ExistingAtomicStaticCallAnalyzer
         }
 
         // a static call naming a class does not forward the late static binding: `static` is that class
-        $static_is_called_class = self::namesTheClass($stmt) && (($declaring_method_storage?->flags ?? 0) & FunctionLikeStorage::IS_STATIC) !== 0;
+        $static_is_called_class = self::namesTheClass($stmt) && $declaring_method_storage?->hasFlag(FunctionLikeStorage::IS_STATIC) === true;
 
         // the arguments, the hints of closure params and the conditionals of the return type are read with `static` of
         // the call only when it is that class: forwarding calls and template classes keep `static` as declared
@@ -197,7 +197,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 $method_storage->details?->overloads ?? [],
                 $method_storage,
                 $class_storage->name,
-                $static_is_called_class || ($class_storage->flags & ClassLikeStorage::FINAL) !== 0,
+                $static_is_called_class || $class_storage->hasFlag(ClassLikeStorage::FINAL),
             );
         }
 
@@ -433,7 +433,7 @@ final class ExistingAtomicStaticCallAnalyzer
             );
         }
 
-        if ((($method_storage?->flags ?? 0) & FunctionLikeStorage::HAS_YIELD) !== 0 || (($method_storage?->flags ?? 0) & FunctionLikeStorage::RETURNS_FRESH) !== 0) {
+        if ($method_storage?->hasFlag(FunctionLikeStorage::HAS_YIELD) === true || $method_storage?->hasFlag(FunctionLikeStorage::RETURNS_FRESH) === true) {
             // a generator method always returns a new generator, and `@psalm-return-fresh` a new object: nothing
             // else holds it
             $return_type_candidate = $return_type_candidate->setProperties(['reference_free' => true]);
@@ -444,7 +444,7 @@ final class ExistingAtomicStaticCallAnalyzer
         // a call on several classes returns a reference only if the method of each does
         $stmt_type = $stmt_type->setByRef(
             $method_storage !== null
-                && ($method_storage->flags & FunctionLikeStorage::RETURNS_BY_REF) !== 0
+                && $method_storage->hasFlag(FunctionLikeStorage::RETURNS_BY_REF)
                 && ($previous_stmt_type === null || $previous_stmt_type->by_ref),
         );
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
@@ -480,7 +480,7 @@ final class ExistingAtomicStaticCallAnalyzer
         CodeLocation $code_location,
     ): void {
         // a static method has no `$this` to initialise
-        if (($class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0 || (($method_storage?->flags ?? 0) & FunctionLikeStorage::IS_STATIC) !== 0) {
+        if (!$class_storage->hasFlag(ClassLikeStorage::USER_DEFINED) || $method_storage?->hasFlag(FunctionLikeStorage::IS_STATIC) === true) {
             return;
         }
 
@@ -546,10 +546,10 @@ final class ExistingAtomicStaticCallAnalyzer
         );
 
         // `parent::method()` and `Ancestor::method()` run an instance method on `$this`
-        if (($method_storage->flags & FunctionLikeStorage::IS_STATIC) === 0 && isset($context->vars_in_scope['$this'])) {
+        if (!$method_storage->hasFlag(FunctionLikeStorage::IS_STATIC) && isset($context->vars_in_scope['$this'])) {
             // it may unset one of its properties, unless its body is known to write none
             if (Capabilities::mayWriteProperties($method_storage->capabilities)
-                && !(($method_storage->flags & FunctionLikeStorage::WRITES_ONLY_THIS_PROPERTIES) !== 0
+                && !($method_storage->hasFlag(FunctionLikeStorage::WRITES_ONLY_THIS_PROPERTIES)
                     && ($method_storage->this_property_mutations ?? []) === [])
             ) {
                 $context->forgetFoundProperty('$this->{}');
@@ -772,7 +772,7 @@ final class ExistingAtomicStaticCallAnalyzer
             && !$context->inside_call
             && !$context->inside_return
             && !$context->inside_unset
-            && ($method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0
+            && $method_storage->hasFlag(FunctionLikeStorage::IS_STATIC)
             && $method_storage->isMutationFree()
             && ($declared_return_type === null
                 || !($declared_return_type->isVoid() || $declared_return_type->isNever()))
@@ -817,11 +817,11 @@ final class ExistingAtomicStaticCallAnalyzer
         } elseif ($assertion_static_class === 'static' && $context->self !== null) {
             $self_storage = $codebase->classlike_storage_provider->get($context->self);
             $assertion_static_type = ClassAnalyzer::getThisObjectType($self_storage, $context->self)
-                ->setIsStatic(($self_storage->flags & ClassLikeStorage::FINAL) === 0);
+                ->setIsStatic(!$self_storage->hasFlag(ClassLikeStorage::FINAL));
         } else {
             $assertion_static_type = new TNamedObject(
                 $fq_class_name,
-                !$static_is_called_class && ($class_storage->flags & ClassLikeStorage::FINAL) === 0,
+                !$static_is_called_class && !$class_storage->hasFlag(ClassLikeStorage::FINAL),
             );
         }
 
@@ -945,7 +945,7 @@ final class ExistingAtomicStaticCallAnalyzer
 
             // a template may stand for the `static` of the caller, which stays late static when the called class is
             // the caller's: the `static` of the signature is bound first
-            if ($final && $static_type === $context->self && ($class_storage->flags & ClassLikeStorage::FINAL) === 0) {
+            if ($final && $static_type === $context->self && !$class_storage->hasFlag(ClassLikeStorage::FINAL)) {
                 $return_type_candidate = TypeExpander::expandUnion(
                     $codebase,
                     $return_type_candidate,
@@ -1019,10 +1019,10 @@ final class ExistingAtomicStaticCallAnalyzer
 
         $method_storage = $statements_analyzer->codebase->methods->getUserMethodStorage($method_id);
 
-        if ((($method_storage?->flags ?? 0) & FunctionLikeStorage::ABSTRACT) !== 0) {
+        if ($method_storage?->hasFlag(FunctionLikeStorage::ABSTRACT) === true) {
             IssueBuffer::maybeAdd(
                 new AbstractMethodCall(
-                    'Cannot call an abstract ' . (($method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0 ? 'static ' : '')
+                    'Cannot call an abstract ' . ($method_storage->hasFlag(FunctionLikeStorage::IS_STATIC) ? 'static ' : '')
                         . 'method ' . $method_id . ' directly',
                     $code_location,
                 ),
@@ -1045,7 +1045,7 @@ final class ExistingAtomicStaticCallAnalyzer
         ClassLikeStorage $class_storage,
         CodeLocation $code_location,
     ): void {
-        if (!self::namesTheClass($stmt) || ($method_storage->flags & FunctionLikeStorage::INSTANTIATES_STATIC) === 0 || ($class_storage->flags & ClassLikeStorage::ABSTRACT) === 0) {
+        if (!self::namesTheClass($stmt) || !$method_storage->hasFlag(FunctionLikeStorage::INSTANTIATES_STATIC) || !$class_storage->hasFlag(ClassLikeStorage::ABSTRACT)) {
             return;
         }
 
@@ -1088,7 +1088,7 @@ final class ExistingAtomicStaticCallAnalyzer
         ) {
             $self_storage = $codebase->classlike_storage_provider->get($context->self);
             $static_type = ClassAnalyzer::getThisObjectType($self_storage, $context->self);
-            $context_final = ($self_storage->flags & ClassLikeStorage::FINAL) !== 0;
+            $context_final = $self_storage->hasFlag(ClassLikeStorage::FINAL);
         } elseif ($stmt->class instanceof PhpParser\Node\Expr
             && ($receiver = self::getReceiverObject($codebase, $lhs_type_part, $fq_class_name)) !== null
         ) {
@@ -1113,10 +1113,10 @@ final class ExistingAtomicStaticCallAnalyzer
         }
 
         if ($static_type instanceof TNamedObject
-            && ((self::getMethodStorage(
+            && self::getMethodStorage(
                 $codebase,
                 $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id,
-            )?->flags ?? 0) & FunctionLikeStorage::IS_STATIC) !== 0
+            )?->hasFlag(FunctionLikeStorage::IS_STATIC) === true
         ) {
             $static_type = MethodCallReturnTypeFetcher::getStaticMethodReceiver($static_type);
         }
@@ -1124,10 +1124,10 @@ final class ExistingAtomicStaticCallAnalyzer
         return [
             $static_type,
             $static_type instanceof TNamedObject
-                ? ($class_storage->flags & ClassLikeStorage::FINAL) !== 0 || $context_final
+                ? $class_storage->hasFlag(ClassLikeStorage::FINAL) || $context_final
                 : is_string($static_type)
                     && ($static_type !== $context->self
-                        || ($class_storage->flags & ClassLikeStorage::FINAL) !== 0
+                        || $class_storage->hasFlag(ClassLikeStorage::FINAL)
                         || $context_final),
         ];
     }
@@ -1220,10 +1220,10 @@ final class ExistingAtomicStaticCallAnalyzer
         return isset($context->vars_in_scope['$this'])
             && $context->self !== null
             && TypeExpander::isOrExtends($codebase, $context->self, $method_id->fq_class_name)
-            && (((self::getMethodStorage(
+            && self::getMethodStorage(
                 $codebase,
                 $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id,
-            )?->flags ?? 0) & FunctionLikeStorage::IS_STATIC) !== 0) === false;
+            )?->hasFlag(FunctionLikeStorage::IS_STATIC) !== true;
     }
 
     /**

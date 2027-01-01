@@ -127,7 +127,7 @@ final class ExtensionRequirementAnalyzer
 
             if ($class === null
                 || !$codebase->classlike_storage_provider->has($class)
-                || ($codebase->classlike_storage_provider->get($class)->flags & ClassLikeStorage::USER_DEFINED) !== 0
+                || $codebase->classlike_storage_provider->get($class)->hasFlag(ClassLikeStorage::USER_DEFINED)
             ) {
                 return [];
             }

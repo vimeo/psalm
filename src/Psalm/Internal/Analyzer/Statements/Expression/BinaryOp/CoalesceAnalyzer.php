@@ -171,7 +171,7 @@ final class CoalesceAnalyzer
         foreach (ClassAnalyzer::getWithUsedTraits($codebase, $class_storage) as $storage) {
             $location = $storage->stmt_location;
 
-            if (($storage->flags & ClassLikeStorage::IS_TRAIT) !== 0
+            if ($storage->hasFlag(ClassLikeStorage::IS_TRAIT)
                 && $location !== null
                 && $location->file_path === $code_location->file_path
                 && $location->raw_file_start <= $code_location->raw_file_start

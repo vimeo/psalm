@@ -263,7 +263,7 @@ final class FunctionCallReturnTypeFetcher
                             );
                         }
 
-                        $return_type = $return_type->setByRef(($function_storage->flags & FunctionLikeStorage::RETURNS_BY_REF) !== 0);
+                        $return_type = $return_type->setByRef($function_storage->hasFlag(FunctionLikeStorage::RETURNS_BY_REF));
                         $stmt_type = $return_type;
 
                         // only check the type locally if it's defined externally, reporting its issues at one call
@@ -1041,8 +1041,8 @@ final class FunctionCallReturnTypeFetcher
         CodeLocation $call_location,
     ): void {
         if (!$storage instanceof MethodStorage
-            || ($storage->flags & FunctionLikeStorage::SPECIALIZE_CALL) === 0
-            || ($storage->flags & FunctionLikeStorage::IS_STATIC) !== 0
+            || !$storage->hasFlag(FunctionLikeStorage::SPECIALIZE_CALL)
+            || $storage->hasFlag(FunctionLikeStorage::IS_STATIC)
             || $storage->location === null
             || !$stmt->name instanceof PhpParser\Node\Expr
             || !($callable_type = $statements_analyzer->node_data->getType($stmt->name))
@@ -1261,7 +1261,7 @@ final class FunctionCallReturnTypeFetcher
     ): bool {
         $storage = self::getCallableTarget($statements_analyzer, $callable_id)[0] ?? null;
 
-        return $storage instanceof MethodStorage && ($storage->flags & FunctionLikeStorage::SPECIALIZE_CALL) !== 0 && ($storage->flags & FunctionLikeStorage::IS_STATIC) === 0;
+        return $storage instanceof MethodStorage && $storage->hasFlag(FunctionLikeStorage::SPECIALIZE_CALL) && !$storage->hasFlag(FunctionLikeStorage::IS_STATIC);
     }
 
     /**
@@ -1865,7 +1865,7 @@ final class FunctionCallReturnTypeFetcher
         ?CodeLocation $specialization_location,
     ): void {
         foreach ($storage->params as $i => $param) {
-            if (($param->flags & FunctionLikeParameter::BY_REF) === 0) {
+            if (!$param->hasFlag(FunctionLikeParameter::BY_REF)) {
                 continue;
             }
 
@@ -2022,10 +2022,10 @@ final class FunctionCallReturnTypeFetcher
 
             if ($arg_index === null) {
                 $param = $params[$offset];
-                if (($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0) {
+                if ($param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                     continue;
                 }
-                if (($param->flags & FunctionLikeParameter::IS_OPTIONAL) === 0) {
+                if (!$param->hasFlag(FunctionLikeParameter::IS_OPTIONAL)) {
                     return null;
                 }
 
@@ -2148,13 +2148,13 @@ final class FunctionCallReturnTypeFetcher
 
         foreach ($args as $arg_index => $arg) {
             if ($arg->unpack) {
-                $given = $arg_index <= $i || ($param !== null && ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0);
+                $given = $arg_index <= $i || ($param !== null && $param->hasFlag(FunctionLikeParameter::IS_VARIADIC));
             } elseif ($param === null) {
                 $given = $arg->name === null && $arg_index === $i;
             } else {
                 $given = ArgumentsAnalyzer::getParamOffsetOfArg($params, $arg, $arg_index) === $i;
 
-                if ($given && $arg->name !== null && ($param->flags & FunctionLikeParameter::IS_VARIADIC) === 0) {
+                if ($given && $arg->name !== null && !$param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                     return [$arg_index];
                 }
             }
@@ -2185,7 +2185,7 @@ final class FunctionCallReturnTypeFetcher
         }
 
         $method = $codebase->methods->getDeclaringMethodId(new MethodIdentifier($class, $call->name->toLowerString()));
-        if ($method === null || ($codebase->methods->getStorage($method)->flags & FunctionLikeStorage::IS_STATIC) !== 0) {
+        if ($method === null || $codebase->methods->getStorage($method)->hasFlag(FunctionLikeStorage::IS_STATIC)) {
             return $call;
         }
 
@@ -2250,7 +2250,7 @@ final class FunctionCallReturnTypeFetcher
                 }
 
                 foreach ($storage->params as $i => $param) {
-                    if (($param->flags & FunctionLikeParameter::BY_REF) !== 0) {
+                    if ($param->hasFlag(FunctionLikeParameter::BY_REF)) {
                         $node = DataFlowNode::getForMethodArgumentOut($target_id, $i, $storage);
                         $nodes[$node->id] = $node;
                     }
@@ -3855,7 +3855,7 @@ final class FunctionCallReturnTypeFetcher
             $arg_indices = self::callableArgIndices($function_storage->params, $args, $i);
 
             // the node of an argument is that of its parameter, unless it is one of those a variadic one is given
-            if (($function_storage->params[$i]->flags & FunctionLikeParameter::IS_VARIADIC) === 0) {
+            if (!$function_storage->params[$i]->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                 $arg_indices = $arg_indices === [] ? [] : [$i];
             }
 

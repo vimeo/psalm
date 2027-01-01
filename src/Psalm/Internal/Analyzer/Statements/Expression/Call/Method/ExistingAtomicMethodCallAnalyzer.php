@@ -281,10 +281,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             && (strtolower($static_type->value) === strtolower($method_id->fq_class_name)
                 || $codebase->classExtendsOrImplements($static_type->value, $method_id->fq_class_name))
         ) {
-            $static_class_is_final = ($codebase->classlike_storage_provider->get($static_type->value)->flags & ClassLikeStorage::FINAL) !== 0;
+            $static_class_is_final = $codebase->classlike_storage_provider->get($static_type->value)->hasFlag(ClassLikeStorage::FINAL);
 
             // a static method has no instance: its `static` is the class of the receiver, as for the return type
-            if ($method_storage !== null && ($method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0) {
+            if ($method_storage !== null && $method_storage->hasFlag(FunctionLikeStorage::IS_STATIC)) {
                 $static_type = MethodCallReturnTypeFetcher::getStaticMethodReceiver($static_type);
             }
 
@@ -304,7 +304,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             // what a closure argument is given is an object of the mixin, whether __call() forwards the call to one or
             // the object runs the method as the mixin
             $template_result->static_class_type = $lhs_type_part;
-            $template_result->static_class_is_final = ($class_storage->flags & ClassLikeStorage::FINAL) !== 0;
+            $template_result->static_class_is_final = $class_storage->hasFlag(ClassLikeStorage::FINAL);
         }
 
         // what is read from a `*` receiver is as unknown as the receiver, and what is written to it is never
@@ -335,7 +335,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $template_result->static_class_type ?? $method_id->fq_class_name,
                 $template_result->static_class_type !== null
                     ? $template_result->static_class_is_final
-                    : ($class_storage->flags & ClassLikeStorage::FINAL) !== 0,
+                    : $class_storage->hasFlag(ClassLikeStorage::FINAL),
             );
         }
 
@@ -409,7 +409,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             }
         }
 
-        if (((($method_storage?->flags ?? 0) & FunctionLikeStorage::HAS_YIELD) !== 0 || (($method_storage?->flags ?? 0) & FunctionLikeStorage::RETURNS_FRESH) !== 0) && !$is_first_class_callable) {
+        if (($method_storage?->hasFlag(FunctionLikeStorage::HAS_YIELD) === true || $method_storage?->hasFlag(FunctionLikeStorage::RETURNS_FRESH) === true) && !$is_first_class_callable) {
             // a generator method always returns a new generator, and `@psalm-return-fresh` a new object: nothing
             // else holds it
             $return_type_candidate = $return_type_candidate->setProperties(['reference_free' => true]);
@@ -493,7 +493,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            if ($method_storage->method_details?->self_out_type && ($lhs_var_id !== null || ($method_storage->flags & FunctionLikeStorage::RETURNS_THIS) !== 0)) {
+            if ($method_storage->method_details?->self_out_type && ($lhs_var_id !== null || $method_storage->hasFlag(FunctionLikeStorage::RETURNS_THIS))) {
                 $self_out_type = self::getSelfOutType(
                     $codebase,
                     $method_storage->method_details?->self_out_type,
@@ -513,7 +513,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 }
 
                 // the object returned is the one the method changed
-                if (($method_storage->flags & FunctionLikeStorage::RETURNS_THIS) !== 0) {
+                if ($method_storage->hasFlag(FunctionLikeStorage::RETURNS_THIS)) {
                     $return_type_candidate = $self_out_type->setParentNodes($return_type_candidate->parent_nodes);
                 }
             }
@@ -585,10 +585,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             }
 
             if (!$has_packed_arg) {
-                $has_variadic_param = ($method_storage->flags & FunctionLikeStorage::VARIADIC) !== 0;
+                $has_variadic_param = $method_storage->hasFlag(FunctionLikeStorage::VARIADIC);
 
                 foreach ($method_storage->params as $param) {
-                    $has_variadic_param = $has_variadic_param || ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0;
+                    $has_variadic_param = $has_variadic_param || $param->hasFlag(FunctionLikeParameter::IS_VARIADIC);
                 }
 
                 if ($has_variadic_param || count($method_storage->params) >= count($args) || $in_call_map) {
@@ -780,7 +780,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         $assertion_static_class = $lhs_var_id === '$this'
             || ($lhs_type_part->is_static && $lhs_type_part->value === $context->self)
             ? 'static'
-            : (($class_storage->flags & ClassLikeStorage::FINAL) !== 0 ? $fq_class_name : null);
+            : ($class_storage->hasFlag(ClassLikeStorage::FINAL) ? $fq_class_name : null);
 
         // what `static` is in the types of the assertions: the type of the object, late static when the object may
         // be of a subclass

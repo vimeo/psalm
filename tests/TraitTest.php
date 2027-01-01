@@ -228,7 +228,7 @@ final class TraitTest extends TestCase
 
         $codebase->populator->populateCodebase();
 
-        self::assertFalse(($storage->constants['LIMIT']->flags & ClassConstantStorage::DEPRECATED) !== 0);
+        self::assertFalse($storage->constants['LIMIT']->hasFlag(ClassConstantStorage::DEPRECATED));
     }
 
     /**

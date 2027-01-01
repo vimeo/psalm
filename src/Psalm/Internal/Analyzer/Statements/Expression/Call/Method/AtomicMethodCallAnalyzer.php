@@ -619,7 +619,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
-        $result->check_visibility = $result->check_visibility && ($class_storage->flags & ClassLikeStorage::OVERRIDE_METHOD_VISIBILITY) === 0;
+        $result->check_visibility = $result->check_visibility && !$class_storage->hasFlag(ClassLikeStorage::OVERRIDE_METHOD_VISIBILITY);
 
         $intersection_types = $lhs_type_part->getIntersectionTypes();
         // the receiver is a member of the intersection the other members are analysed next to, even when the call
@@ -749,7 +749,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 );
 
                 if ($mixin !== null) {
-                    if ($mixin_method_exists || ($class_storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0) {
+                    if ($mixin_method_exists || $class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
                         $runs_on_mixin = !isset($class_storage->declaring_method_ids['__call']);
                         $mixin_user_class = $fq_class_name;
                         $mixin_user_type_params = $lhs_type_part instanceof TGenericObject
@@ -821,7 +821,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         if (!$naive_method_exists || !MethodAnalyzer::isMethodVisible($method_id, $context, $statements_analyzer)) {
             $interface_has_method = false;
 
-            if (($class_storage->flags & ClassLikeStorage::ABSTRACT) !== 0 && $class_storage->class_implements) {
+            if ($class_storage->hasFlag(ClassLikeStorage::ABSTRACT) && $class_storage->class_implements) {
                 foreach ($class_storage->class_implements as $interface_fqcln_lc => $_) {
                     $interface_storage = $codebase->classlikes->getStorageFor($interface_fqcln_lc);
 
@@ -1453,7 +1453,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         $mixin_method_exists = false;
-        $is_interface = ($class_storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0;
+        $is_interface = $class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE);
         $has_magic_call = isset($class_storage->declaring_method_ids['__call']);
 
         $mixin = MixinLookup::findMember(

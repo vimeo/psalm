@@ -554,7 +554,7 @@ final class Scanner
 
                 $class_storage = $classlike_storage_provider->get($class_lc);
 
-                if (($class_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0 || ($class_storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0) {
+                if ($class_storage->hasFlag(ClassLikeStorage::IS_TRAIT) || $class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
                     continue;
                 }
 
@@ -574,15 +574,15 @@ final class Scanner
                     $parent_file = $class_storage->location?->file_path;
 
                     if ($parent_file !== null
-                        && ($class_storage->flags & ClassLikeStorage::USER_DEFINED) !== 0
+                        && $class_storage->hasFlag(ClassLikeStorage::USER_DEFINED)
                         && !($this->scanned_files[$parent_file] ?? false)
                         && !isset($this->files_to_deep_scan[$parent_file])
                         && $this->config->isInProjectDirs($parent_file)
                     ) {
                         foreach ($class_storage->methods as $method_name_lc => $method_storage) {
                             if (!isset($declared[$method_name_lc])
-                                && ($method_storage->flags & FunctionLikeStorage::IS_STATIC) === 0
-                                && ($method_storage->flags & FunctionLikeStorage::ABSTRACT) === 0
+                                && !$method_storage->hasFlag(FunctionLikeStorage::IS_STATIC)
+                                && !$method_storage->hasFlag(FunctionLikeStorage::ABSTRACT)
                             ) {
                                 $this->addFileToDeepScan($parent_file);
                                 $queued = true;
@@ -952,7 +952,7 @@ final class Scanner
 
         if ($from_cache
             && $will_analyze
-            && ($file_storage->flags & FileStorage::DEEP_SCAN) === 0
+            && !$file_storage->hasFlag(FileStorage::DEEP_SCAN)
             && !$this->codebase->register_stub_files
         ) {
             // the file was scanned shallowly, as the class-likes the autoload files name are: scan it into new
@@ -971,7 +971,7 @@ final class Scanner
             }
 
             $file_storage = $this->file_storage_provider->create($file_path);
-        } elseif ($from_cache && !$will_analyze && ($file_storage->flags & FileStorage::HAS_FUNCTION_LIKE_CONSTANTS) !== 0) {
+        } elseif ($from_cache && !$will_analyze && $file_storage->hasFlag(FileStorage::HAS_FUNCTION_LIKE_CONSTANTS)) {
             // the constants of the file are those of a scan that visited its functions and methods, which a shallow
             // one doesn't: scan it shallowly, for every reader of the storage to see what a fresh scan gives, and
             // keep the storages of the deep scan in the cache
@@ -1018,7 +1018,7 @@ final class Scanner
         if ($from_cache) {
             $this->codebase->statements_provider->setUnchangedFile($file_path);
             $this->replayCachedScan($file_storage, $will_analyze);
-        } elseif (($file_storage->flags & FileStorage::HAS_VISITOR_ISSUES) === 0
+        } elseif (!$file_storage->hasFlag(FileStorage::HAS_VISITOR_ISSUES)
             && $this->file_storage_provider->cache
             && $this->isCurrentFileCacheable()
         ) {

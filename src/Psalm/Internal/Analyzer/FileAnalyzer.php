@@ -176,7 +176,7 @@ class FileAnalyzer extends SourceAnalyzer
 
         $file_storage = $codebase->file_storage_provider->get($this->file_path);
 
-        if (($file_storage->flags & FileStorage::DEEP_SCAN) === 0 && !$codebase->server_mode) {
+        if (!$file_storage->hasFlag(FileStorage::DEEP_SCAN) && !$codebase->server_mode) {
             throw new UnpreparedAnalysisException('File ' . $this->file_path . ' has not been properly scanned');
         }
 
@@ -184,7 +184,7 @@ class FileAnalyzer extends SourceAnalyzer
             IssueBuffer::maybeAdd($scan_issue);
         }
 
-        if (($file_storage->flags & FileStorage::HAS_VISITOR_ISSUES) !== 0) {
+        if ($file_storage->hasFlag(FileStorage::HAS_VISITOR_ISSUES)) {
             $this->analysis_stopped = true;
 
             return;

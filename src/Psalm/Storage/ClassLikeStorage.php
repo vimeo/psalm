@@ -526,9 +526,9 @@ final class ClassLikeStorage implements HasAttributesInterface
     public function getKind(): string
     {
         return match (true) {
-            ($this->flags & self::IS_INTERFACE) !== 0 => 'interface',
-            ($this->flags & self::IS_TRAIT) !== 0 => 'trait',
-            ($this->flags & self::IS_ENUM) !== 0 => 'enum',
+            $this->hasFlag(self::IS_INTERFACE) => 'interface',
+            $this->hasFlag(self::IS_TRAIT) => 'trait',
+            $this->hasFlag(self::IS_ENUM) => 'enum',
             default => 'class',
         };
     }
@@ -538,7 +538,7 @@ final class ClassLikeStorage implements HasAttributesInterface
      */
     public function hasSealedProperties(Config $config): bool
     {
-        return $this->magic?->sealed_properties ?? (($this->flags & self::USER_DEFINED) !== 0 ? $config->seal_all_properties : false);
+        return $this->magic?->sealed_properties ?? ($this->hasFlag(self::USER_DEFINED) ? $config->seal_all_properties : false);
     }
 
     /**
@@ -546,7 +546,7 @@ final class ClassLikeStorage implements HasAttributesInterface
      */
     public function hasSealedMethods(Config $config): bool
     {
-        return $this->magic?->sealed_methods ?? (($this->flags & self::USER_DEFINED) !== 0 ? $config->seal_all_methods : false);
+        return $this->magic?->sealed_methods ?? ($this->hasFlag(self::USER_DEFINED) ? $config->seal_all_methods : false);
     }
 
     /**
@@ -577,6 +577,15 @@ final class ClassLikeStorage implements HasAttributesInterface
             $suppressed_issues_for_template_extend_params[$offset] = $suppressed_issue;
         }
         return $suppressed_issues_for_template_extend_params;
+    }
+
+    /**
+     * @param int $flag one of the constants of this class
+     * @psalm-mutation-free
+     */
+    public function hasFlag(int $flag): bool
+    {
+        return ($this->flags & $flag) !== 0;
     }
 
     /**

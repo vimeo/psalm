@@ -255,9 +255,9 @@ final class CallPurityResolver
         // no parameter declares what func_get_args() gives
         if (($capabilities & Capabilities::WRITE_THIS_PROPS) !== 0
             && $capabilities !== Capabilities::ALL
-            && (!$storage instanceof MethodStorage || ($storage->flags & FunctionLikeStorage::IS_STATIC) !== 0)
+            && (!$storage instanceof MethodStorage || $storage->hasFlag(FunctionLikeStorage::IS_STATIC))
             && ($capabilities & Capabilities::READ_GLOBALS) === 0
-            && ($storage->flags & FunctionLikeStorage::VARIADIC) === 0
+            && !$storage->hasFlag(FunctionLikeStorage::VARIADIC)
             && !array_any(
                 $storage->params,
                 static fn(FunctionLikeParameter $param): bool => $param->type?->holdsNoObject() !== true,
@@ -306,7 +306,7 @@ final class CallPurityResolver
         $template_result = clone $template_result;
         $last_param_offset = array_key_last($storage->params);
         $last_param = $last_param_offset !== null ? $storage->params[$last_param_offset] : null;
-        $variadic_param_type = ((($last_param?->flags ?? 0) & FunctionLikeParameter::IS_VARIADIC) !== 0) === true ? $last_param->type : null;
+        $variadic_param_type = $last_param?->hasFlag(FunctionLikeParameter::IS_VARIADIC) === true ? $last_param->type : null;
 
         foreach ($storage->template_types ?? [] as $template_name => $defining_types) {
             foreach ($defining_types as $defining_class => $_) {

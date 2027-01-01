@@ -231,6 +231,6 @@ final class TaintedCall
 
         $last = count($storage->params) - 1;
 
-        return $last >= 0 && ($storage->params[$last]->flags & FunctionLikeParameter::IS_VARIADIC) !== 0 ? $last : null;
+        return $last >= 0 && $storage->params[$last]->hasFlag(FunctionLikeParameter::IS_VARIADIC) ? $last : null;
     }
 }

@@ -1766,7 +1766,7 @@ final class AssertionFinder
             if ($guarded_class !== null && $codebase->classlike_storage_provider->has($guarded_class)) {
                 $class_storage = $codebase->classlike_storage_provider->get($guarded_class);
 
-                if (($class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0 && !$codebase->isClassLikePolyfilled($class_storage->name)) {
+                if (!$class_storage->hasFlag(ClassLikeStorage::USER_DEFINED) && !$codebase->isClassLikePolyfilled($class_storage->name)) {
                     $since_php_version_id = $class_storage->details?->since_php_version_id;
                 }
             }
@@ -4826,7 +4826,7 @@ final class AssertionFinder
     {
         return $codebase !== null
             && $codebase->classlike_storage_provider->has($class_name)
-            && ($codebase->classlike_storage_provider->get($class_name)->flags & ClassLikeStorage::FINAL) !== 0;
+            && $codebase->classlike_storage_provider->get($class_name)->hasFlag(ClassLikeStorage::FINAL);
     }
 
     /**

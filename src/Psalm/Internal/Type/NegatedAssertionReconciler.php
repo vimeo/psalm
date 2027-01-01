@@ -263,7 +263,7 @@ final class NegatedAssertionReconciler extends Reconciler
             $trait_analyzer = $statements_analyzer->getClassLikeAnalyzer();
 
             if ($codebase->classlike_storage_provider->has($assertion->type)
-                && ($codebase->classlike_storage_provider->get($assertion->type)->flags & ClassLikeStorage::FINAL) !== 0
+                && $codebase->classlike_storage_provider->get($assertion->type)->hasFlag(ClassLikeStorage::FINAL)
                 && !($trait_analyzer instanceof TraitAnalyzer
                     && strtolower($assertion->type) === strtolower((string) $trait_analyzer->using_fq_class_name))
             ) {
@@ -832,7 +832,7 @@ final class NegatedAssertionReconciler extends Reconciler
             } elseif ($type::class === TNamedObject::class && $type->value === $enum_case->value) {
                 $enum_storage = $codebase->classlike_storage_provider->get($enum_case->value);
 
-                if (($enum_storage->flags & ClassLikeStorage::IS_ENUM) === 0 || !($enum_storage->details?->enum_cases ?? [])) {
+                if (!$enum_storage->hasFlag(ClassLikeStorage::IS_ENUM) || !($enum_storage->details?->enum_cases ?? [])) {
                     continue;
                 }
 

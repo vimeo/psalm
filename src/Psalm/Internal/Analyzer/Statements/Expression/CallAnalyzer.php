@@ -234,10 +234,10 @@ abstract class CallAnalyzer
             $appearing_in_self = $codebase->methods->getAppearingMethodId(
                 new MethodIdentifier($context->self, $method_name_lc),
             );
-            $is_final = ($method_storage->flags & FunctionLikeStorage::FINAL) !== 0
+            $is_final = $method_storage->hasFlag(FunctionLikeStorage::FINAL)
                 || ($appearing_in_self !== null
                     && strtolower($appearing_in_self->fq_class_name) === strtolower($context->self)
-                    && ($codebase->classlike_storage_provider->get($context->self)->flags & ClassLikeStorage::FINAL) !== 0);
+                    && $codebase->classlike_storage_provider->get($context->self)->hasFlag(ClassLikeStorage::FINAL));
 
             $visibility = $method_storage->visibility;
 
@@ -261,7 +261,7 @@ abstract class CallAnalyzer
             // a call from trait code is followed into private and final methods only: following every public chain
             // of a trait (Eloquent's attribute methods) multiplies the analysis time
             if ($class_analyzer instanceof ClassLikeAnalyzer
-                && ($method_storage->flags & FunctionLikeStorage::IS_STATIC) === 0
+                && !$method_storage->hasFlag(FunctionLikeStorage::IS_STATIC)
                 && (($context->collect_nonprivate_initializations && !$in_trait_of_self)
                     || $visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
                     || $is_final)
@@ -937,10 +937,10 @@ abstract class CallAnalyzer
                 ?? $declaring_method_id)->fq_class_name;
 
             // the class using a trait holds the docblock its method inherits
-            $documenting_class_storage = ($declaring_class_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0 ? $class_storage : $declaring_class_storage;
+            $documenting_class_storage = $declaring_class_storage->hasFlag(ClassLikeStorage::IS_TRAIT) ? $class_storage : $declaring_class_storage;
 
-            if (($declaring_class_storage->flags & ClassLikeStorage::USER_DEFINED) !== 0
-                && ($method_storage->flags & FunctionLikeStorage::HAS_DOCBLOCK_PARAM_TYPES) === 0
+            if ($declaring_class_storage->hasFlag(ClassLikeStorage::USER_DEFINED)
+                && !$method_storage->hasFlag(FunctionLikeStorage::HAS_DOCBLOCK_PARAM_TYPES)
                 && isset($documenting_class_storage->documenting_method_ids[$method_name])
             ) {
                 $documenting_method_id = $documenting_class_storage->documenting_method_ids[$method_name];
@@ -989,7 +989,7 @@ abstract class CallAnalyzer
             return false;
         }
 
-        if (($class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0) {
+        if (!$class_storage->hasFlag(ClassLikeStorage::USER_DEFINED)) {
             MethodCallProhibitionAnalyzer::checkDeprecatedArguments(
                 $statements_analyzer,
                 $class_storage->declaring_method_ids[$method_name] ?? $method_id,
@@ -1205,8 +1205,8 @@ abstract class CallAnalyzer
 
             if ($argument_counts[$i] > 1
                 || $param->type === null
-                || ($param->flags & FunctionLikeParameter::BY_REF) !== 0
-                || ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0
+                || $param->hasFlag(FunctionLikeParameter::BY_REF)
+                || $param->hasFlag(FunctionLikeParameter::IS_VARIADIC)
                 || $param->type->hasTemplate()
                 || $arg_type === null
                 || $arg_type->hasMixed()
@@ -1223,8 +1223,8 @@ abstract class CallAnalyzer
                 $other_param = ArgumentsAnalyzer::getParamOfArg($other_params, $arg, $argument_offset);
 
                 if ($other_param === null
-                    || ($other_param->flags & FunctionLikeParameter::BY_REF) !== 0
-                    || ($other_param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0
+                    || $other_param->hasFlag(FunctionLikeParameter::BY_REF)
+                    || $other_param->hasFlag(FunctionLikeParameter::IS_VARIADIC)
                     || $other_param->type?->hasTemplate()
                 ) {
                     continue;
@@ -1265,14 +1265,14 @@ abstract class CallAnalyzer
         // the method accepts the arguments each declaration does: a parameter another declaration makes optional, or
         // doesn't have, may be left out
         foreach ($method_params as $i => $param) {
-            if (($param->flags & FunctionLikeParameter::IS_OPTIONAL) !== 0) {
+            if ($param->hasFlag(FunctionLikeParameter::IS_OPTIONAL)) {
                 continue;
             }
 
             foreach ($declared_params as [, $other_params]) {
                 $other_param = $other_params[$i] ?? null;
 
-                if ($other_param === null || ($other_param->flags & FunctionLikeParameter::IS_OPTIONAL) !== 0 || ($other_param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0) {
+                if ($other_param === null || $other_param->hasFlag(FunctionLikeParameter::IS_OPTIONAL) || $other_param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                     $param = clone $param;
                     $param->setFlag(FunctionLikeParameter::IS_OPTIONAL, true);
                     $method_params[$i] = $param;
@@ -1382,7 +1382,7 @@ abstract class CallAnalyzer
                     null,
                     true,
                     false,
-                    (($calling_class_storage->flags ?? 0) & ClassLikeStorage::FINAL) !== 0,
+                    ($calling_class_storage ?? null)?->hasFlag(ClassLikeStorage::FINAL) === true,
                 );
             }
         }
@@ -1986,7 +1986,7 @@ abstract class CallAnalyzer
 
         // a method of the project (with a location, not stubbed) declares its own signature, even named like a builtin
         return $storage->defining_fqcln !== null
-            && ($storage->location === null || ($storage->flags & FunctionLikeStorage::STUBBED) !== 0)
+            && ($storage->location === null || $storage->hasFlag(FunctionLikeStorage::STUBBED))
             && InternalCallMapHandler::inCallMap($storage->defining_fqcln . '::' . $name);
     }
 
@@ -2006,7 +2006,7 @@ abstract class CallAnalyzer
 
         $param = $storage->params[$assertion->var_id];
 
-        if ($param->type === null || ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0) {
+        if ($param->type === null || $param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
             return false;
         }
 

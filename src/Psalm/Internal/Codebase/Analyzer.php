@@ -1922,7 +1922,7 @@ final class Analyzer
 
         return $method_storage === null
             || ($method_storage->location !== null
-                && ($class_storage->flags & ClassLikeStorage::IS_TRAIT) === 0
+                && !$class_storage->hasFlag(ClassLikeStorage::IS_TRAIT)
                 && $class_storage->location !== null
                 && $this->config->isInProjectDirs($class_storage->location->file_path));
     }

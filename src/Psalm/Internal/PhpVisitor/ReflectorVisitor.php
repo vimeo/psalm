@@ -537,7 +537,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             && strtolower($node->name->name) === '__tostring'
             && strtolower($classlike_storage->name) !== 'stringable'
         ) {
-            if (($classlike_storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0) {
+            if ($classlike_storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
                 $classlike_storage->parent_interfaces['stringable'] = 'Stringable';
             } else {
                 $classlike_storage->class_implements['stringable'] = 'Stringable';
@@ -557,7 +557,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     ): void {
         if ($node instanceof PhpParser\Node\Stmt\ClassMethod && $storage instanceof MethodStorage) {
             // the body of a stub is not what runs, and the caller may write through a reference the method returns
-            $may_write_only_this = $node->stmts !== null && ($storage->flags & FunctionLikeStorage::STUBBED) === 0 && ($storage->flags & FunctionLikeStorage::RETURNS_BY_REF) === 0;
+            $may_write_only_this = $node->stmts !== null && !$storage->hasFlag(FunctionLikeStorage::STUBBED) && !$storage->hasFlag(FunctionLikeStorage::RETURNS_BY_REF);
         } elseif (($node instanceof Expr\Closure || $node instanceof Expr\ArrowFunction)
             && $storage instanceof FunctionStorage
         ) {
@@ -573,7 +573,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         // an assignment to a variable captured or taken by reference writes the caller's variable
         $storage->setFlag(FunctionLikeStorage::WRITES_ONLY_THIS_PROPERTIES, $this->scan_deep
             && $may_write_only_this
-            && !array_any($storage->params, static fn(FunctionLikeParameter $param): bool => ($param->flags & FunctionLikeParameter::BY_REF) !== 0));
+            && !array_any($storage->params, static fn(FunctionLikeParameter $param): bool => $param->hasFlag(FunctionLikeParameter::BY_REF)));
     }
 
     /**
@@ -1045,7 +1045,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $storage = $this->getFunctionLikeStorage();
 
         if (!($storage instanceof MethodStorage || $storage instanceof FunctionStorage)
-            || ($storage->flags & FunctionLikeStorage::WRITES_ONLY_THIS_PROPERTIES) === 0
+            || !$storage->hasFlag(FunctionLikeStorage::WRITES_ONLY_THIS_PROPERTIES)
         ) {
             return;
         }
@@ -1285,7 +1285,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             return;
         }
 
-        if ($storage instanceof FunctionStorage && ($storage->flags & FunctionLikeStorage::WRITES_ONLY_THIS_PROPERTIES) !== 0 && $writes_property) {
+        if ($storage instanceof FunctionStorage && $storage->hasFlag(FunctionLikeStorage::WRITES_ONLY_THIS_PROPERTIES) && $writes_property) {
             $storage->this_property_mutations[$name] = true;
 
             return;
@@ -1508,7 +1508,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             StringStartScanner::scan($node, $classlike_storage, $this->aliases);
         }
 
-        if (($classlike_storage->flags & ClassLikeStorage::HAS_VISITOR_ISSUES) !== 0) {
+        if ($classlike_storage->hasFlag(ClassLikeStorage::HAS_VISITOR_ISSUES)) {
             $this->file_storage->setFlag(FileStorage::HAS_VISITOR_ISSUES, true);
         }
 
@@ -1529,7 +1529,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
         // A stub file is scanned on every run (see FileScanner::scan()), and its class-likes complete the storage
         // reflection or earlier stubs built, which the cache key doesn't cover: their cached storage is never used
-        if (($this->file_storage->flags & FileStorage::HAS_VISITOR_ISSUES) === 0
+        if (!$this->file_storage->hasFlag(FileStorage::HAS_VISITOR_ISSUES)
             && !($this->codebase->register_stub_files && $this->codebase->scanner->isStubFile($this->file_path))
             && $this->codebase->scanner->isCurrentFileCacheable()
         ) {
@@ -1586,7 +1586,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
         }
 
-        if (($storage->flags & FunctionLikeStorage::HAS_VISITOR_ISSUES) !== 0) {
+        if ($storage->hasFlag(FunctionLikeStorage::HAS_VISITOR_ISSUES)) {
             $this->file_storage->setFlag(FileStorage::HAS_VISITOR_ISSUES, true);
         }
 

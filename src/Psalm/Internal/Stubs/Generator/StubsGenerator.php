@@ -92,11 +92,11 @@ final class StubsGenerator
             }
 
             // built-in classes, and classes of stub files
-            if (($storage->flags & ClassLikeStorage::STUBBED) !== 0 || ($storage->flags & ClassLikeStorage::USER_DEFINED) === 0) {
+            if ($storage->hasFlag(ClassLikeStorage::STUBBED) || !$storage->hasFlag(ClassLikeStorage::USER_DEFINED)) {
                 continue;
             }
 
-            if (($storage->flags & ClassLikeStorage::ANONYMOUS) !== 0) {
+            if ($storage->hasFlag(ClassLikeStorage::ANONYMOUS)) {
                 continue;
             }
 
@@ -222,7 +222,7 @@ final class StubsGenerator
         return new VirtualFunction(
             $function_name,
             [
-                'byRef' => ($function_storage->flags & FunctionLikeStorage::RETURNS_BY_REF) !== 0,
+                'byRef' => $function_storage->hasFlag(FunctionLikeStorage::RETURNS_BY_REF),
                 'params' => self::getFunctionParamNodes($codebase, $function_storage),
                 'returnType' => $function_storage->signature_return_type
                     ? self::getParserTypeFromPsalmType($function_storage->signature_return_type)
@@ -318,7 +318,7 @@ final class StubsGenerator
         foreach ($method_storage->params as $param) {
             $default_type = null;
 
-            if (($param->flags & FunctionLikeParameter::IS_OPTIONAL) !== 0 && ($param->flags & FunctionLikeParameter::IS_VARIADIC) === 0) {
+            if ($param->hasFlag(FunctionLikeParameter::IS_OPTIONAL) && !$param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                 $default_type = $param->default_type instanceof UnresolvedConstantComponent
                     ? self::resolveConstant($codebase, $param->default_type)
                     : $param->default_type ?? Type::getMixed();
@@ -330,8 +330,8 @@ final class StubsGenerator
                 $param->signature_type
                     ? self::getParserTypeFromPsalmType($param->signature_type)
                     : null,
-                ($param->flags & FunctionLikeParameter::BY_REF) !== 0,
-                ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0
+                $param->hasFlag(FunctionLikeParameter::BY_REF),
+                $param->hasFlag(FunctionLikeParameter::IS_VARIADIC)
             );
         }
 

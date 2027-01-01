@@ -2627,8 +2627,8 @@ class Reconciler
 
         // a subclass may give `static::NAME` another value, of the type the constant declares
         $late_static_binding = $is_static
-            && ($class_storage->flags & ClassLikeStorage::FINAL) === 0
-            && (($constant_storage?->flags ?? 0) & ClassConstantStorage::FINAL) === 0
+            && !$class_storage->hasFlag(ClassLikeStorage::FINAL)
+            && $constant_storage?->hasFlag(ClassConstantStorage::FINAL) !== true
             && ($constant_storage?->type?->from_docblock === true
                 || ClassConstAnalyzer::hasDeclaredType($constant_storage));
 
@@ -2791,7 +2791,7 @@ class Reconciler
                 // `static` still standing for the class that uses it
                 $static_property_type = $relative_class !== null
                     && $codebase->classlike_storage_provider->has($fq_class_name)
-                    && ($codebase->classlike_storage_provider->get($fq_class_name)->flags & ClassLikeStorage::IS_TRAIT) !== 0
+                    && $codebase->classlike_storage_provider->get($fq_class_name)->hasFlag(ClassLikeStorage::IS_TRAIT)
                     ? $codebase->classlike_storage_provider->get($fq_class_name)->properties[$property_name]->type
                         ?? null
                     : self::getStaticPropertyType($codebase, $fq_class_name, $property_name);
@@ -3696,8 +3696,8 @@ class Reconciler
             ->properties[$property_name] ?? null;
 
         return $property_storage !== null
-            && ($property_storage->flags & PropertyStorage::READONLY) !== 0
-            && ($property_storage->flags & PropertyStorage::ALLOW_PRIVATE_MUTATION) === 0;
+            && $property_storage->hasFlag(PropertyStorage::READONLY)
+            && !$property_storage->hasFlag(PropertyStorage::ALLOW_PRIVATE_MUTATION);
     }
 
     /**

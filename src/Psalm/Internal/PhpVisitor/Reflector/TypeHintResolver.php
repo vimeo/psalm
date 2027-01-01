@@ -57,8 +57,8 @@ final class TypeHintResolver
             if ($lower_hint === 'self' || $lower_hint === 'parent') {
                 $class_name = $classlike_storage
                     && $analysis_php_version_id >= 8_05_00
-                    && ($classlike_storage->flags & ClassLikeStorage::IS_TRAIT) === 0
-                    && ($classlike_storage->flags & ClassLikeStorage::ANONYMOUS) === 0
+                    && !$classlike_storage->hasFlag(ClassLikeStorage::IS_TRAIT)
+                    && !$classlike_storage->hasFlag(ClassLikeStorage::ANONYMOUS)
                     ? ($lower_hint === 'self' ? $classlike_storage->name : $classlike_storage->parent_class)
                     : null;
 
@@ -220,7 +220,7 @@ final class TypeHintResolver
 
             if ($classlike_storage
                 && ($lower_hint === 'self' || $lower_hint === 'static')
-                && ($classlike_storage->flags & ClassLikeStorage::IS_TRAIT) === 0
+                && !$classlike_storage->hasFlag(ClassLikeStorage::IS_TRAIT)
             ) {
                 $fq_type_string = $classlike_storage->name;
 

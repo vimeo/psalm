@@ -620,7 +620,7 @@ final class WrittenCode
             $storage = $this->codebase->functions->findStorage(null, $function_id, $file_path, $file_path);
 
             if ($storage !== null) {
-                if (($storage->flags & FunctionLikeStorage::BUILTIN) === 0 && $storage->location !== null) {
+                if (!$storage->hasFlag(FunctionLikeStorage::BUILTIN) && $storage->location !== null) {
                     if (InternalCallMapHandler::inCallMap($function_id)
                         && !Functions::isGlobalFunction($function_id)
                         && strtolower($storage->location->file_path) !== strtolower($file_path)
@@ -656,7 +656,7 @@ final class WrittenCode
             $this->functions_by_name = [];
             foreach (FileStorageProvider::getAll() as $storage) {
                 foreach ($storage->functions as $id => $function_storage) {
-                    if (($function_storage->flags & FunctionLikeStorage::BUILTIN) === 0 && $function_storage->location !== null) {
+                    if (!$function_storage->hasFlag(FunctionLikeStorage::BUILTIN) && $function_storage->location !== null) {
                         $this->functions[DataFlowNode::getFunctionLikeId($id, $function_storage)] = $function_storage;
                         $this->functions_by_name[$id][] = $function_storage;
                     }
@@ -718,7 +718,7 @@ final class WrittenCode
             $storage = $this->getFunction((string) preg_replace('/^dispatch of /', '', $function_id));
             if (preg_match('/#(\d+)(?= |$)/', $id, $matches) === 1) {
                 $param = $storage?->params[(int) $matches[1] - 1] ?? null;
-                $type = $param === null || ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0 || str_contains($id, ' call#')
+                $type = $param === null || $param->hasFlag(FunctionLikeParameter::IS_VARIADIC) || str_contains($id, ' call#')
                     ? null
                     : $param->type ?? $param->signature_type;
             } elseif ($storage !== null) {

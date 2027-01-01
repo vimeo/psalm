@@ -622,14 +622,14 @@ final class TaintFlowGraph extends DataFlowGraph
         FunctionLikeStorage $storage,
         CodeLocation $call_location,
     ): bool {
-        if (($storage->flags & FunctionLikeStorage::SPECIALIZE_CALL) !== 0) {
+        if ($storage->hasFlag(FunctionLikeStorage::SPECIALIZE_CALL)) {
             return true;
         }
 
         // a builtin has no body: the taints flow through each of its calls as its declaration says, whether it is
         // pure or not (`reset()` moves the pointer of the array it returns an element of), unless its calls return
         // what was given to the others
-        if (($storage->flags & FunctionLikeStorage::BUILTIN) !== 0) {
+        if ($storage->hasFlag(FunctionLikeStorage::BUILTIN)) {
             return $storage instanceof MethodStorage
                 || $storage->cased_name === null
                 || !InternalCallMapHandler::keepsStateBetweenCalls($storage->cased_name);
@@ -657,9 +657,9 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public static function getSpeculativelySpecializedCallee(Codebase $codebase, FunctionLikeStorage $storage): ?string
     {
-        if (($storage->flags & FunctionLikeStorage::SPECIALIZE_CALL) !== 0
-            || ($storage->flags & FunctionLikeStorage::BUILTIN) !== 0
-            || ($storage->flags & FunctionLikeStorage::HAS_MUTATIONS_ANNOTATION) !== 0
+        if ($storage->hasFlag(FunctionLikeStorage::SPECIALIZE_CALL)
+            || $storage->hasFlag(FunctionLikeStorage::BUILTIN)
+            || $storage->hasFlag(FunctionLikeStorage::HAS_MUTATIONS_ANNOTATION)
             || $storage->location === null
         ) {
             return null;
@@ -676,8 +676,8 @@ final class TaintFlowGraph extends DataFlowGraph
 
             // an override could have side effects even if this implementation doesn't
             if ($storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
-                && ($storage->flags & FunctionLikeStorage::FINAL) === 0
-                && ($codebase->classlike_storage_provider->get($storage->defining_fqcln)->flags & ClassLikeStorage::FINAL) === 0
+                && !$storage->hasFlag(FunctionLikeStorage::FINAL)
+                && !$codebase->classlike_storage_provider->get($storage->defining_fqcln)->hasFlag(ClassLikeStorage::FINAL)
             ) {
                 return null;
             }

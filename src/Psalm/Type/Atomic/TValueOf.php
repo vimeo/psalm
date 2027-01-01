@@ -150,7 +150,7 @@ final class TValueOf extends Atomic
             ) {
                 $class_storage = $codebase->classlike_storage_provider->get($atomic_type->value);
                 $cases = $class_storage->details?->enum_cases ?? [];
-                if (($class_storage->flags & ClassLikeStorage::IS_ENUM) === 0
+                if (!$class_storage->hasFlag(ClassLikeStorage::IS_ENUM)
                     || $class_storage->details?->enum_type === null
                     || $cases === []
                     || ($atomic_type instanceof TEnumCase && !isset($cases[$atomic_type->case_name]))

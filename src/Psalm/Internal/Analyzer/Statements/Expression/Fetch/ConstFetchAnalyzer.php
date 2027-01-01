@@ -363,11 +363,11 @@ final class ConstFetchAnalyzer
         $location = $storage->stmt_location;
 
         // a class of a stub needs no constant of the analysed code
-        if (($storage->flags & ClassLikeStorage::USER_DEFINED) === 0 || !$location) {
+        if (!$storage->hasFlag(ClassLikeStorage::USER_DEFINED) || !$location) {
             return;
         }
 
-        $const_name = ($storage->flags & ClassLikeStorage::IS_ENUM) !== 0 ? null : $const_name;
+        $const_name = $storage->hasFlag(ClassLikeStorage::IS_ENUM) ? null : $const_name;
         $initializers = [];
 
         foreach (self::getInitializedMembers($codebase, $storage, $location) as $class_stmt) {

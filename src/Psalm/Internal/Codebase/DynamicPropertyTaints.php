@@ -97,11 +97,11 @@ final class DynamicPropertyTaints
                 continue;
             }
 
-            if (($class_storage->flags & ClassLikeStorage::IS_ENUM) !== 0) {
+            if ($class_storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
                 continue;
             }
 
-            if (($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) !== 0) {
+            if ($class_storage->hasFlag(ClassLikeStorage::SPECIALIZE_INSTANCE)) {
                 $object_path_types = [
                     ...$object_path_types,
                     ...ReceiverPropertyTaints::getNamePathTypes('fetch', $names),
@@ -234,19 +234,19 @@ final class DynamicPropertyTaints
                 continue;
             }
 
-            if (($class_storage->flags & ClassLikeStorage::IS_ENUM) !== 0) {
+            if ($class_storage->hasFlag(ClassLikeStorage::IS_ENUM)) {
                 continue;
             }
 
             $get_id = $class_storage->declaring_method_ids['__get'] ?? null;
 
             if (isset($class_storage->declaring_method_ids['__set'])
-                && (!$is_indirect || ($get_id !== null && ($codebase->methods->getStorage($get_id)->flags & FunctionLikeStorage::RETURNS_BY_REF) !== 0))
+                && (!$is_indirect || ($get_id !== null && $codebase->methods->getStorage($get_id)->hasFlag(FunctionLikeStorage::RETURNS_BY_REF)))
             ) {
                 self::callMagicMethod($statements_analyzer, $stmt, $atomic, '__set', $set_args, $context);
             }
 
-            if (($class_storage->flags & ClassLikeStorage::SPECIALIZE_INSTANCE) !== 0) {
+            if ($class_storage->hasFlag(ClassLikeStorage::SPECIALIZE_INSTANCE)) {
                 $object_path_types = [
                     ...$object_path_types,
                     ...ReceiverPropertyTaints::getNamePathTypes('assignment', $names),

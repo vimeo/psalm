@@ -38,7 +38,7 @@ final class ClosedInheritanceToUnion
                 );
 
                 // a class that can be instantiated is one of the objects too
-                if (($storage->flags & ClassLikeStorage::ABSTRACT) === 0 && ($storage->flags & ClassLikeStorage::IS_INTERFACE) === 0) {
+                if (!$storage->hasFlag(ClassLikeStorage::ABSTRACT) && !$storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
                     $new_types[] = $atomic_type;
                 }
 

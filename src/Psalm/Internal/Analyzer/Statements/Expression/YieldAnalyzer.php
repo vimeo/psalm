@@ -266,10 +266,10 @@ final class YieldAnalyzer
             $send_type,
             $context->self,
             $class_storage !== null
-                ? ClassAnalyzer::getThisObjectType($class_storage, $class_storage->name, ($class_storage->flags & ClassLikeStorage::FINAL) === 0)
+                ? ClassAnalyzer::getThisObjectType($class_storage, $class_storage->name, !$class_storage->hasFlag(ClassLikeStorage::FINAL))
                 : null,
             $context->parent,
-            final: $class_storage !== null && ($class_storage->flags & ClassLikeStorage::FINAL) !== 0,
+            final: $class_storage !== null && $class_storage->hasFlag(ClassLikeStorage::FINAL),
         );
     }
 

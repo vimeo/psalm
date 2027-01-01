@@ -229,7 +229,7 @@ final class Properties
      */
     public function getSelfStorage(ClassLikeStorage $declaring_class_storage, string $property_id): ClassLikeStorage
     {
-        if (($declaring_class_storage->flags & ClassLikeStorage::IS_TRAIT) === 0) {
+        if (!$declaring_class_storage->hasFlag(ClassLikeStorage::IS_TRAIT)) {
             return $declaring_class_storage;
         }
 
@@ -289,7 +289,7 @@ final class Properties
                 $setter_param_type = $storage->details?->hook_set?->param_type;
                 // a write from outside the hooks goes through the set hook, one inside them sets the backing value
                 if ($setter_param_type !== null
-                    && (($declaring_class_storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0
+                    && ($declaring_class_storage->hasFlag(ClassLikeStorage::IS_INTERFACE)
                         || !self::isInHookOf($source, $declaring_class_storage->name, $property_name))
                 ) {
                     return $setter_param_type;
@@ -372,7 +372,7 @@ final class Properties
             $storage = $this->classlike_storage_provider->get($storage->parent_class);
         }
 
-        return ($declaring_class_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0
+        return $declaring_class_storage->hasFlag(ClassLikeStorage::IS_TRAIT)
             && isset(self::getDeclaredPseudoPropertyNames($declaring_class_storage, $property_set)[$key])
                 ? $pseudo_property_type
                 : null;

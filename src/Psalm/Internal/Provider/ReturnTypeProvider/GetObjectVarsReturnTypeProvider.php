@@ -151,7 +151,7 @@ final class GetObjectVarsReturnTypeProvider implements FunctionReturnTypeProvide
      */
     public static function mayHaveUndeclaredProperties(Codebase $codebase, ClassLikeStorage $class_storage): bool
     {
-        return ($class_storage->flags & ClassLikeStorage::FINAL) === 0
+        return !$class_storage->hasFlag(ClassLikeStorage::FINAL)
             || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase);
     }
 

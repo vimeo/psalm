@@ -3624,7 +3624,7 @@ final class TypeParser
     private static function isUnpopulated(Codebase $codebase, TNamedObject $class): bool
     {
         return $codebase->classOrInterfaceOrEnumExists($class->value)
-            && (($codebase->classlikes->getStorageFor($class->value)?->flags ?? 0) & ClassLikeStorage::POPULATED) === 0;
+            && $codebase->classlikes->getStorageFor($class->value)?->hasFlag(ClassLikeStorage::POPULATED) !== true;
     }
 
     /**

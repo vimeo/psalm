@@ -156,7 +156,7 @@ final class FunctionLikeDocblockScanner
             : null;
 
         // which class they are in a trait depends on the class using it
-        $relative_classes = $classlike_storage !== null && ($classlike_storage->flags & ClassLikeStorage::IS_TRAIT) === 0
+        $relative_classes = $classlike_storage !== null && !$classlike_storage->hasFlag(ClassLikeStorage::IS_TRAIT)
             ? [
                 'self' => $classlike_storage->name,
                 'static' => $classlike_storage->name,
@@ -588,7 +588,7 @@ final class FunctionLikeDocblockScanner
         if ($storage instanceof MethodStorage) {
             $storage->setFlag(FunctionLikeStorage::HAS_DOCBLOCK_PARAM_TYPES, array_any(
                 $storage->params,
-                static fn(FunctionLikeParameter $p): bool => $p->type !== null && ($p->flags & FunctionLikeParameter::HAS_DOCBLOCK_TYPE) !== 0,
+                static fn(FunctionLikeParameter $p): bool => $p->type !== null && $p->hasFlag(FunctionLikeParameter::HAS_DOCBLOCK_TYPE),
             ));
         }
 
@@ -720,7 +720,7 @@ final class FunctionLikeDocblockScanner
 
         // merge taints from doc block to storage, enforce uniqueness and having consecutive index keys
         $storage->setTaint('taint_source_types', ($storage->taints?->taint_source_types ?? 0) | $docblock_info->taint_source_types);
-        $storage->setFlag(FunctionLikeStorage::NO_TAINT_SOURCE, ($storage->flags & FunctionLikeStorage::NO_TAINT_SOURCE) !== 0 || $docblock_info->no_taint_source);
+        $storage->setFlag(FunctionLikeStorage::NO_TAINT_SOURCE, $storage->hasFlag(FunctionLikeStorage::NO_TAINT_SOURCE) || $docblock_info->no_taint_source);
         $storage->setTaint('taint_source_keys', [...($storage->taints?->taint_source_keys ?? []), ...$docblock_info->taint_source_keys]);
 
         foreach ($docblock_info->added_taints as $taint) {
@@ -777,7 +777,7 @@ final class FunctionLikeDocblockScanner
             }
         }
 
-        $has_this = $storage instanceof MethodStorage && ($storage->flags & FunctionLikeStorage::IS_STATIC) === 0;
+        $has_this = $storage instanceof MethodStorage && !$storage->hasFlag(FunctionLikeStorage::IS_STATIC);
         $write_targets = [];
         foreach ($flows as $flow) {
             if (is_string($flow)) {
@@ -906,7 +906,7 @@ final class FunctionLikeDocblockScanner
         );
 
         if ($storage instanceof MethodStorage
-            && ($storage->flags & FunctionLikeStorage::MUTATION_FREE_ASSUMED) !== 0
+            && $storage->hasFlag(FunctionLikeStorage::MUTATION_FREE_ASSUMED)
             && $docblock_info->has_mutations_annotation
         ) {
             // a getter is assumed mutation-free from its shape alone: an explicit annotation replaces
@@ -1092,7 +1092,7 @@ final class FunctionLikeDocblockScanner
         bool $allow_assertions = false,
     ): array {
         // which class `self` and `parent` are in a trait depends on the class using it
-        if ((($classlike_storage?->flags ?? 0) & ClassLikeStorage::IS_TRAIT) !== 0) {
+        if ($classlike_storage?->hasFlag(ClassLikeStorage::IS_TRAIT) === true) {
             $classlike_storage = null;
         }
 
@@ -1432,7 +1432,7 @@ final class FunctionLikeDocblockScanner
             $native_type = $storage_param->signature_type;
 
             if (!$docblock_param_variadic
-                && ($storage_param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0
+                && $storage_param->hasFlag(FunctionLikeParameter::IS_VARIADIC)
                 && $new_param_type->hasArray()
                 && ($other_types === []
                     || ($native_type !== null
@@ -1475,7 +1475,7 @@ final class FunctionLikeDocblockScanner
                 || $storage_param->type->hasMixed()
                 || ($storage->template_types && $new_param_type->getTemplateTypes() !== [])
             ) {
-                if (($storage_param->flags & FunctionLikeParameter::IS_NULLABLE) !== 0
+                if ($storage_param->hasFlag(FunctionLikeParameter::IS_NULLABLE)
                     && !UnionTypeComparator::allowsNull($new_param_type)
                     && !$new_param_type->hasTemplate()
                 ) {
@@ -1526,7 +1526,7 @@ final class FunctionLikeDocblockScanner
 
             $new_param_type = TypeHintResolver::markNativeParts($storage_param->type, $new_param_type);
 
-            if (($storage_param->flags & FunctionLikeParameter::IS_NULLABLE) !== 0 && !UnionTypeComparator::allowsNull($new_param_type)) {
+            if ($storage_param->hasFlag(FunctionLikeParameter::IS_NULLABLE) && !UnionTypeComparator::allowsNull($new_param_type)) {
                 $new_param_type = $new_param_type->getBuilder()->addType(new TNull())->freeze();
             }
 
@@ -1536,7 +1536,7 @@ final class FunctionLikeDocblockScanner
 
         $storage->setFlag(FunctionLikeStorage::HAS_UNDERTYPED_NATIVE_PARAMETERS, array_any(
             $storage->params,
-            static fn(FunctionLikeParameter $p): bool => ($p->flags & FunctionLikeParameter::HAS_DOCBLOCK_TYPE) === 0 && (!$p->type || $p->type->hasArray()),
+            static fn(FunctionLikeParameter $p): bool => !$p->hasFlag(FunctionLikeParameter::HAS_DOCBLOCK_TYPE) && (!$p->type || $p->type->hasArray()),
         ));
         $storage->setDetail('unused_docblock_parameters', $unused_docblock_params);
     }
@@ -1604,14 +1604,14 @@ final class FunctionLikeDocblockScanner
                 $storage->setFlag(FunctionLikeStorage::HAS_DOCBLOCK_RETURN_TYPE, true);
 
                 // the type of `$this` is `static`, but the annotation also promises the receiver itself
-                if ($docblock_return_type === '$this' && ($storage->flags & FunctionLikeStorage::IS_STATIC) === 0) {
+                if ($docblock_return_type === '$this' && !$storage->hasFlag(FunctionLikeStorage::IS_STATIC)) {
                     $storage->setFlag(FunctionLikeStorage::RETURNS_THIS, true);
                 }
 
                 // a docblock declaring the result replaces the one of an earlier declaration, as in a stub
                 $storage->setMethodDetail('this_member_return_type', $docblock_return_type !== '$this'
                     && !$fake_method
-                    && ($storage->flags & FunctionLikeStorage::IS_STATIC) === 0
+                    && !$storage->hasFlag(FunctionLikeStorage::IS_STATIC)
                     && str_contains($docblock_return_type, '$this')
                     && TypeParser::hasThisUnionMember($tokens)
                         ? $docblock_return_type
@@ -1621,7 +1621,7 @@ final class FunctionLikeDocblockScanner
                 $storage->setMethodDetail('conditional_this_docblock_return_type', null);
 
                 if (!$fake_method
-                    && ($storage->flags & FunctionLikeStorage::IS_STATIC) === 0
+                    && !$storage->hasFlag(FunctionLikeStorage::IS_STATIC)
                     && $storage->return_type->isSingleAtomic()
                     && $storage->return_type->getSingleAtomic() instanceof TConditional
                     && array_any($tokens, static fn(array $token): bool => $token[0] === '$this')
@@ -1682,7 +1682,7 @@ final class FunctionLikeDocblockScanner
             // name the class itself (with its template and purity arguments)
             if ($storage instanceof MethodStorage
                 && $classlike_storage
-                && ($classlike_storage->flags & ClassLikeStorage::IS_TRAIT) === 0
+                && !$classlike_storage->hasFlag(ClassLikeStorage::IS_TRAIT)
                 && strtolower((string) $storage->cased_name) === '__construct'
             ) {
                 foreach (NewAnalyzer::getConstructedAtomics($storage->return_type) as $atomic) {
@@ -1824,7 +1824,7 @@ final class FunctionLikeDocblockScanner
 
             if ($flow->isOfProperty()) {
                 // one of a function-like without `$this` is reported by addTaintAnnotations()
-                if ($storage instanceof MethodStorage && ($storage->flags & FunctionLikeStorage::IS_STATIC) === 0) {
+                if ($storage instanceof MethodStorage && !$storage->hasFlag(FunctionLikeStorage::IS_STATIC)) {
                     ReceiverPropertyTaints::addFlow($storage, $flow);
                 }
             } elseif ($flow->kind === TaintFlowAnnotation::STORE_WRITE
@@ -2123,7 +2123,7 @@ final class FunctionLikeDocblockScanner
         $param = $storage->params[$offset] ?? null;
 
         // what the function does to a reference, or how arguments are collected, is not what the condition is on
-        if ($param === null || ($param->flags & FunctionLikeParameter::BY_REF) !== 0 || ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0) {
+        if ($param === null || $param->hasFlag(FunctionLikeParameter::BY_REF) || $param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
             return;
         }
 
@@ -2299,7 +2299,7 @@ final class FunctionLikeDocblockScanner
      */
     private static function isOffsetOfParameter(FunctionLikeParameter $param, string $target): bool
     {
-        return ($param->flags & FunctionLikeParameter::IS_VARIADIC) === 0
+        return !$param->hasFlag(FunctionLikeParameter::IS_VARIADIC)
             && str_starts_with($target, $param->name . '[')
             && !str_contains($target, '[$');
     }
@@ -2638,7 +2638,7 @@ final class FunctionLikeDocblockScanner
                 array_fill_keys($docblock_info->purity_templates, true),
                 $aliases,
                 $type_aliases,
-                $classlike_storage && ($classlike_storage->flags & ClassLikeStorage::IS_TRAIT) === 0 ? $classlike_storage->name : null,
+                $classlike_storage && !$classlike_storage->hasFlag(ClassLikeStorage::IS_TRAIT) ? $classlike_storage->name : null,
                 $classlike_storage?->parent_class,
                 $location,
                 $cased_function_id,
@@ -2655,7 +2655,7 @@ final class FunctionLikeDocblockScanner
             $storage->template_types + $template_types,
             $aliases,
             $type_aliases,
-            $classlike_storage && ($classlike_storage->flags & ClassLikeStorage::IS_TRAIT) === 0 ? $classlike_storage->name : null,
+            $classlike_storage && !$classlike_storage->hasFlag(ClassLikeStorage::IS_TRAIT) ? $classlike_storage->name : null,
             $classlike_storage?->parent_class,
             $location,
             $cased_function_id,

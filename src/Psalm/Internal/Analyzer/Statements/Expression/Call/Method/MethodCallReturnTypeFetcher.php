@@ -81,7 +81,7 @@ final class MethodCallReturnTypeFetcher
             [$static_type, ...$static_type->extra_types],
             static fn(Atomic $receiver_part): bool => $receiver_part instanceof TNamedObject
                 && $codebase->classlike_storage_provider->has($receiver_part->value)
-                && ($codebase->classlike_storage_provider->get($receiver_part->value)->flags & ClassLikeStorage::FINAL) !== 0,
+                && $codebase->classlike_storage_provider->get($receiver_part->value)->hasFlag(ClassLikeStorage::FINAL),
         );
     }
 
@@ -213,7 +213,7 @@ final class MethodCallReturnTypeFetcher
         $parent_class = $codebase->methods->getParentClassInSignature($method_id);
         $final_receiver = self::bindsStaticToReceiverClass($codebase, $static_type);
 
-        if ($static_type instanceof TNamedObject && $method_storage !== null && ($method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0) {
+        if ($static_type instanceof TNamedObject && $method_storage !== null && $method_storage->hasFlag(FunctionLikeStorage::IS_STATIC)) {
             $static_type = self::getStaticMethodReceiver($static_type);
         }
 
@@ -270,14 +270,14 @@ final class MethodCallReturnTypeFetcher
             // Enum factories and cases() need value-dependent resolution, not the interface's generic static type.
             if (Methods::isInCallMap($codebase->classlike_storage_provider, $declaring_method_id ?? $method_id)
                 && !(in_array($method_name, ['cases', 'from', 'tryfrom'], true)
-                    && ($codebase->classlike_storage_provider->get($method_id->fq_class_name)->flags & ClassLikeStorage::IS_ENUM) !== 0)
+                    && $codebase->classlike_storage_provider->get($method_id->fq_class_name)->hasFlag(ClassLikeStorage::IS_ENUM))
             ) {
                 $return_type = self::getReturnTypeOfBuiltin(
                     $statements_analyzer,
                     $stmt,
                     $method_id,
                     $call_map_id,
-                    $template_result->lower_bounds || ($class_storage->flags & ClassLikeStorage::STUBBED) !== 0 ? $method_storage?->return_type : null,
+                    $template_result->lower_bounds || $class_storage->hasFlag(ClassLikeStorage::STUBBED) ? $method_storage?->return_type : null,
                     $static_type,
                     $template_result,
                     $parent_class,
@@ -407,8 +407,8 @@ final class MethodCallReturnTypeFetcher
 
         // the closure holds the object, whose `$this` its call takes
         // (see FunctionCallReturnTypeFetcher::taintCallableReceiver())
-        if (($method_storage->flags & FunctionLikeStorage::SPECIALIZE_CALL) !== 0
-            && ($method_storage->flags & FunctionLikeStorage::IS_STATIC) === 0
+        if ($method_storage->hasFlag(FunctionLikeStorage::SPECIALIZE_CALL)
+            && !$method_storage->hasFlag(FunctionLikeStorage::IS_STATIC)
             && $statements_analyzer->getTaintFlowGraphWithSuppressed()
         ) {
             $closure_type = $closure_type->setParentNodes(
@@ -775,7 +775,7 @@ final class MethodCallReturnTypeFetcher
         MethodIdentifier $method_id,
         FunctionLikeStorage $method_storage,
     ): array {
-        return self::isSource($method_storage) || ($method_storage->flags & FunctionLikeStorage::NO_TAINT_SOURCE) !== 0
+        return self::isSource($method_storage) || $method_storage->hasFlag(FunctionLikeStorage::NO_TAINT_SOURCE)
             ? []
             : self::getOverriddenSources($codebase, $method_id, []);
     }
@@ -846,7 +846,7 @@ final class MethodCallReturnTypeFetcher
 
             $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
 
-            if (($overridden_storage->flags & FunctionLikeStorage::NO_TAINT_SOURCE) !== 0) {
+            if ($overridden_storage->hasFlag(FunctionLikeStorage::NO_TAINT_SOURCE)) {
                 $visited[(string) $overridden_method_id] = true;
             } elseif (!self::isSource($overridden_storage)) {
                 continue;
@@ -992,7 +992,7 @@ final class MethodCallReturnTypeFetcher
         );
 
         // the receiver is only tracked through calls explicitly specialized: see FunctionLikeAnalyzer
-        if ($taint_flow_graph && $specialization_location && ($method_storage->flags & FunctionLikeStorage::SPECIALIZE_CALL) !== 0) {
+        if ($taint_flow_graph && $specialization_location && $method_storage->hasFlag(FunctionLikeStorage::SPECIALIZE_CALL)) {
             self::taintSpecializedReceiver(
                 $statements_analyzer,
                 $graph,
@@ -1297,7 +1297,7 @@ final class MethodCallReturnTypeFetcher
                     ->get($body_class)
                     ->stmt_location;
 
-                if (($method_storage->flags & FunctionLikeStorage::STUBBED) !== 0
+                if ($method_storage->hasFlag(FunctionLikeStorage::STUBBED)
                     || $body_class_location === null
                     || !$statements_analyzer->codebase->config->isInProjectDirs($body_class_location->file_path)
                 ) {
@@ -1354,7 +1354,7 @@ final class MethodCallReturnTypeFetcher
     ): ?DataFlowNode {
         // a constructor is called on the class it constructs, a private method is not overridden
         if ($method_id->method_name === '__construct'
-            || ($method_storage->flags & FunctionLikeStorage::FINAL) !== 0
+            || $method_storage->hasFlag(FunctionLikeStorage::FINAL)
             || $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
         ) {
             return null;
@@ -1428,7 +1428,7 @@ final class MethodCallReturnTypeFetcher
             // own
             if (!$is_specialized
                 || $receiver_parent_nodes === []
-                || ($method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0
+                || $method_storage->hasFlag(FunctionLikeStorage::IS_STATIC)
                 || $dependent_storage->location === null
             ) {
                 continue;
@@ -1457,7 +1457,7 @@ final class MethodCallReturnTypeFetcher
      */
     private static function isDispatchSpecialized(MethodStorage $override_storage): bool
     {
-        return ($override_storage->flags & FunctionLikeStorage::SPECIALIZE_CALL) !== 0 && $override_storage->location !== null;
+        return $override_storage->hasFlag(FunctionLikeStorage::SPECIALIZE_CALL) && $override_storage->location !== null;
     }
 
     /**
@@ -1620,7 +1620,7 @@ final class MethodCallReturnTypeFetcher
 
         // a signature return type without a docblock one inherits the docblock return type of the parent, as a
         // call does
-        if ($method_storage->return_type !== null && ($method_storage->flags & FunctionLikeStorage::HAS_DOCBLOCK_RETURN_TYPE) !== 0) {
+        if ($method_storage->return_type !== null && $method_storage->hasFlag(FunctionLikeStorage::HAS_DOCBLOCK_RETURN_TYPE)) {
             $return_type = $method_storage->return_type;
             $template_types = $method_storage->template_types;
         } else {

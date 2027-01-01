@@ -659,7 +659,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $construct_fq_class_name = $construct_class_storage->name;
 
         foreach ($construct_class_storage->properties as $property_name => $property_storage) {
-            if (($property_storage->flags & PropertyStorage::IS_PROMOTED) !== 0
+            if ($property_storage->hasFlag(PropertyStorage::IS_PROMOTED)
                 && isset($context->vars_in_scope['$this->' . $property_name])
                 && self::isPropertyOf($self_storage, $property_name, $construct_class_storage)
             ) {
@@ -677,7 +677,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         // another file): the properties of its class, and of the stubbed classes it extends, the traits they use
         // included, are taken as initialized by it. A stubbed userland constructor may also initialize properties of
         // non-stubbed ancestors.
-        if (($construct_class_storage->flags & ClassLikeStorage::STUBBED) === 0) {
+        if (!$construct_class_storage->hasFlag(ClassLikeStorage::STUBBED)) {
             return;
         }
 
@@ -688,7 +688,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         foreach ([$construct_class_storage->name, ...$construct_class_storage->parent_classes] as $class_name) {
             $ancestor_class_storage = $codebase->classlike_storage_provider->get($class_name);
 
-            if (!$userland_constructor && ($ancestor_class_storage->flags & ClassLikeStorage::STUBBED) === 0) {
+            if (!$userland_constructor && !$ancestor_class_storage->hasFlag(ClassLikeStorage::STUBBED)) {
                 break;
             }
 
@@ -1119,7 +1119,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
             // a method of `$this` called through its class or a parent class (`parent::set()`): the receiver is
             // `$this`, of the class analyzed, whose properties may be kept per instance when its parent's aren't
-            if ($context !== null && ($method_storage->flags & FunctionLikeStorage::IS_STATIC) === 0 && isset($context->vars_in_scope['$this'])) {
+            if ($context !== null && !$method_storage->hasFlag(FunctionLikeStorage::IS_STATIC) && isset($context->vars_in_scope['$this'])) {
                 $return_type_candidate = ReceiverPropertyTaints::taintCall(
                     $statements_analyzer,
                     $taint_flow_graph,

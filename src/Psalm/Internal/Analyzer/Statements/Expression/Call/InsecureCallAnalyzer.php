@@ -322,7 +322,7 @@ final class InsecureCallAnalyzer
             if (!$atomic instanceof TNamedObject
                 || $atomic instanceof TEnumCase
                 || !$storage_provider->has($atomic->value)
-                || ($storage_provider->get($atomic->value)->flags & ClassLikeStorage::IS_ENUM) === 0
+                || !$storage_provider->get($atomic->value)->hasFlag(ClassLikeStorage::IS_ENUM)
             ) {
                 return false;
             }

@@ -275,7 +275,7 @@ final class ReturnAnalyzer
             );
         } elseif ($storage->signature_return_type
             && !$storage->signature_return_type->isVoid()
-            && ($storage->flags & FunctionLikeStorage::HAS_YIELD) === 0
+            && !$storage->hasFlag(FunctionLikeStorage::HAS_YIELD)
         ) {
             IssueBuffer::maybeAdd(
                 new InvalidReturnStatement(
@@ -353,7 +353,7 @@ final class ReturnAnalyzer
             $context,
         );
 
-        if (($storage->flags & FunctionLikeStorage::HAS_YIELD) !== 0) {
+        if ($storage->hasFlag(FunctionLikeStorage::HAS_YIELD)) {
             $local_return_type = self::getGeneratorReturnTypeToCheck(
                 $statements_analyzer,
                 $source,
@@ -553,12 +553,12 @@ final class ReturnAnalyzer
         Context $context,
     ): bool {
         if ($storage instanceof MethodStorage) {
-            return ($storage->flags & FunctionLikeStorage::FINAL) !== 0;
+            return $storage->hasFlag(FunctionLikeStorage::FINAL);
         }
 
         return $context->self !== null
             && $codebase->classlike_storage_provider->has($context->self)
-            && ($codebase->classlike_storage_provider->get($context->self)->flags & ClassLikeStorage::FINAL) !== 0;
+            && $codebase->classlike_storage_provider->get($context->self)->hasFlag(ClassLikeStorage::FINAL);
     }
 
     /**
@@ -1013,9 +1013,9 @@ final class ReturnAnalyzer
         string $cased_method_id,
         Context $context,
     ): void {
-        if (($storage->flags & FunctionLikeStorage::RETURNS_FRESH) === 0
+        if (!$storage->hasFlag(FunctionLikeStorage::RETURNS_FRESH)
             // a generator function returns the generator, which is always new, not what its `return` gives
-            || ($storage->flags & FunctionLikeStorage::HAS_YIELD) !== 0
+            || $storage->hasFlag(FunctionLikeStorage::HAS_YIELD)
             || $context->collect_initializations
         ) {
             return;
@@ -1081,7 +1081,7 @@ final class ReturnAnalyzer
             );
         }
 
-        if ($stmt->expr && ($storage->flags & FunctionLikeStorage::HAS_YIELD) !== 0 && $storage->return_type && !$storage->return_type->hasMixed()) {
+        if ($stmt->expr && $storage->hasFlag(FunctionLikeStorage::HAS_YIELD) && $storage->return_type && !$storage->return_type->hasMixed()) {
             $declared_type = TypeExpander::expandUnion(
                 $codebase,
                 $storage->return_type,
@@ -1255,12 +1255,12 @@ final class ReturnAnalyzer
         MethodStorage $storage,
         MethodIdentifier $method_id,
     ): bool {
-        if (($storage->flags & FunctionLikeStorage::RETURNS_THIS) !== 0) {
+        if ($storage->hasFlag(FunctionLikeStorage::RETURNS_THIS)) {
             return true;
         }
 
         foreach ($codebase->methods->getOverriddenMethodIds($method_id) as $overridden_method_id) {
-            if (($codebase->methods->getStorage($overridden_method_id)->flags & FunctionLikeStorage::RETURNS_THIS) !== 0) {
+            if ($codebase->methods->getStorage($overridden_method_id)->hasFlag(FunctionLikeStorage::RETURNS_THIS)) {
                 return true;
             }
         }
@@ -1433,7 +1433,7 @@ final class ReturnAnalyzer
             $class,
             $class,
             $class_storage->parent_class,
-            final: ($class_storage->flags & ClassLikeStorage::FINAL) !== 0,
+            final: $class_storage->hasFlag(ClassLikeStorage::FINAL),
             expand_templates: true,
         );
     }
@@ -1562,7 +1562,7 @@ final class ReturnAnalyzer
                 | ($storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0);
 
             // a generator holds what its body returns, whatever it is
-            $may_return_object_or_other = ($storage->flags & FunctionLikeStorage::HAS_YIELD) === 0
+            $may_return_object_or_other = !$storage->hasFlag(FunctionLikeStorage::HAS_YIELD)
                 && ($storage->return_type === null || ArgumentAnalyzer::mayBeObjectOrOther($storage->return_type));
 
             foreach ($inferred_type->parent_nodes as $parent_node) {
@@ -1675,7 +1675,7 @@ final class ReturnAnalyzer
             $closure_storage->return_type,
             // what a callable declared to return void gives is ignored: it may be anything
             $callables[0]->return_type?->isVoid()
-                && (($closure_storage->flags & FunctionLikeStorage::HAS_YIELD) !== 0 || self::returnsAValue($expr))
+                && ($closure_storage->hasFlag(FunctionLikeStorage::HAS_YIELD) || self::returnsAValue($expr))
                 ? Type::getMixed()->setFromDocblock(true)
                 : $callables[0]->return_type,
         );
@@ -1803,7 +1803,7 @@ final class ReturnAnalyzer
                 && ($offset_get_id = $codebase->methods->getDeclaringMethodId(
                     new MethodIdentifier($atomic_type->value, 'offsetget'),
                 ))
-                && ($codebase->classlike_storage_provider->get($offset_get_id->fq_class_name)->flags & ClassLikeStorage::USER_DEFINED) !== 0
+                && $codebase->classlike_storage_provider->get($offset_get_id->fq_class_name)->hasFlag(ClassLikeStorage::USER_DEFINED)
                 && !$codebase->methods->getMethodReturnsByRef($offset_get_id)
             ) {
                 return false;

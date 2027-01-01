@@ -132,7 +132,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 $extended_interface,
             );
 
-            if (($extended_interface_storage->flags & ClassLikeStorage::IS_INTERFACE) === 0) {
+            if (!$extended_interface_storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
                 IssueBuffer::maybeAdd(
                     new UndefinedInterface(
                         $extended_interface_name . ' is not an interface',
@@ -143,7 +143,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
-            if (($extended_interface_storage->flags & ClassLikeStorage::DEPRECATED) !== 0
+            if ($extended_interface_storage->hasFlag(ClassLikeStorage::DEPRECATED)
                 || $codebase->classlikes->isDeprecatedAlias($extended_interface_name)
             ) {
                 IssueBuffer::maybeAdd(
@@ -265,7 +265,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
 
                         $storage = $class_storage->properties[$prop->name->name] ?? null;
 
-                        if ($storage?->type && $storage->type_location && ($storage->flags & PropertyStorage::INHERITED_TYPE) === 0) {
+                        if ($storage?->type && $storage->type_location && !$storage->hasFlag(PropertyStorage::INHERITED_TYPE)) {
                             $this->checkPropertyType($class_storage, $storage, $storage->type, $storage->type_location);
 
                             if ($storage->signature_type

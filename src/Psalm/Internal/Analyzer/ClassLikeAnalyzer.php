@@ -458,7 +458,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             return false;
         }
 
-        $deprecated = ($storage->flags & ClassLikeStorage::DEPRECATED) !== 0;
+        $deprecated = $storage->hasFlag(ClassLikeStorage::DEPRECATED);
 
         if (!$deprecated && $class_node instanceof PhpParser\Node\Name) {
             $written_name = self::getFQCLNFromNameObject($class_node, $statements_analyzer->getAliases());
@@ -471,7 +471,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
         if ($deprecated) {
             IssueBuffer::maybeAdd(
-                ($storage->flags & ClassLikeStorage::IS_INTERFACE) !== 0
+                $storage->hasFlag(ClassLikeStorage::IS_INTERFACE)
                     ? new DeprecatedInterface(
                         'Interface ' . $fq_class_name . ' is marked as deprecated',
                         $code_location,
@@ -874,7 +874,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         // references no class, so attribute-class availability is not reported there.
         if ($check_classes
             && !$options->of_a_value
-            && ($class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0
+            && !$class_storage->hasFlag(ClassLikeStorage::USER_DEFINED)
             && $class_storage->details?->since_php_version_id !== null
             && ($codebase->getGuardedPhpVersionId($branch_context) ?? $codebase->analysis_php_version_id)
                 < $class_storage->details?->since_php_version_id
@@ -893,7 +893,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             );
         }
 
-        if ($check_classes && $options->required_at_runtime && ($class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0) {
+        if ($check_classes && $options->required_at_runtime && !$class_storage->hasFlag(ClassLikeStorage::USER_DEFINED)) {
             ExtensionRequirementAnalyzer::check(
                 $codebase,
                 $class_storage->name,
@@ -1150,7 +1150,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         $class_storage = $statements_analyzer->codebase->classlike_storage_provider->get($context->self);
 
         // `@final` classes and enums are final too
-        if (($class_storage->flags & ClassLikeStorage::FINAL) !== 0 || ($class_storage->flags & ClassLikeStorage::ANONYMOUS) !== 0) {
+        if ($class_storage->hasFlag(ClassLikeStorage::FINAL) || $class_storage->hasFlag(ClassLikeStorage::ANONYMOUS)) {
             return;
         }
 
@@ -1416,12 +1416,12 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         $mixins = [];
 
         foreach ($storage->getMixins() as $mixin) {
-            if (($storage->flags & ClassLikeStorage::IS_TRAIT) === 0 || !self::refersToTheClassUsingTheTrait($mixin, $storage)) {
+            if (!$storage->hasFlag(ClassLikeStorage::IS_TRAIT) || !self::refersToTheClassUsingTheTrait($mixin, $storage)) {
                 $mixins[] = $mixin;
             }
         }
 
-        if (($storage->flags & ClassLikeStorage::IS_TRAIT) === 0 && ($storage->flags & ClassLikeStorage::IS_INTERFACE) === 0) {
+        if (!$storage->hasFlag(ClassLikeStorage::IS_TRAIT) && !$storage->hasFlag(ClassLikeStorage::IS_INTERFACE)) {
             $scopes = MixinLookup::getScopes($codebase->classlikes, $storage);
 
             foreach ($scopes as $scope) {
@@ -1430,7 +1430,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 }
 
                 // the traits of the class come first, then its parent class
-                if (($scope->flags & ClassLikeStorage::IS_TRAIT) === 0) {
+                if (!$scope->hasFlag(ClassLikeStorage::IS_TRAIT)) {
                     break;
                 }
 
@@ -1729,7 +1729,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 $storage->name,
                 $storage->name,
                 $storage->parent_class,
-                final: ($storage->flags & ClassLikeStorage::FINAL) !== 0,
+                final: $storage->hasFlag(ClassLikeStorage::FINAL),
             );
 
             if (isset($parent_storage->details?->template_covariants[$i])) {
@@ -1743,7 +1743,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 );
             }
 
-            if (($parent_storage->flags & ClassLikeStorage::ENFORCE_TEMPLATE_INHERITANCE) !== 0) {
+            if ($parent_storage->hasFlag(ClassLikeStorage::ENFORCE_TEMPLATE_INHERITANCE)) {
                 self::checkEnforcedTemplate(
                     $storage,
                     $template_name,
@@ -1828,7 +1828,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
         $storage_param_count = count($storage->template_types ?? []);
 
-        if (($parent_storage->flags & ClassLikeStorage::ENFORCE_TEMPLATE_INHERITANCE) !== 0 && $expected_param_count !== $storage_param_count) {
+        if ($parent_storage->hasFlag(ClassLikeStorage::ENFORCE_TEMPLATE_INHERITANCE) && $expected_param_count !== $storage_param_count) {
             $message = $storage->name . ' requires the same number of template params as ' . $parent_storage->name
                 . ' but saw ' . $storage_param_count;
 
@@ -1966,7 +1966,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $parent_storage->parent_class,
             true,
             false,
-            ($storage->flags & ClassLikeStorage::FINAL) !== 0,
+            $storage->hasFlag(ClassLikeStorage::FINAL),
         );
 
         $problem = self::getTemplateBoundProblem(

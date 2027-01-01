@@ -295,7 +295,7 @@ final class ReturnsThisAnalyzer
     {
         foreach ($callable->params ?? [] as $callable_param) {
             if ($callable_param->type
-                && (($callable_param->flags & FunctionLikeParameter::BY_REF) !== 0 || !self::isTemplate($callable_param->type, $template))
+                && ($callable_param->hasFlag(FunctionLikeParameter::BY_REF) || !self::isTemplate($callable_param->type, $template))
                 && self::containsTemplate($callable_param->type, $template)
             ) {
                 return true;
@@ -337,7 +337,7 @@ final class ReturnsThisAnalyzer
         ?TemplateResult $template_result,
     ): bool {
         // a method without a docblock return type returns what the method documenting it declares
-        if (($storage->flags & FunctionLikeStorage::HAS_DOCBLOCK_RETURN_TYPE) === 0
+        if (!$storage->hasFlag(FunctionLikeStorage::HAS_DOCBLOCK_RETURN_TYPE)
             && ($appearing_method_id = $codebase->methods->getAppearingMethodId($method_id)) !== null
         ) {
             $documenting_method_id = $codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name)

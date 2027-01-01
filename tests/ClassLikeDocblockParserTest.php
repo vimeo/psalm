@@ -439,7 +439,7 @@ final class ClassLikeDocblockParserTest extends TestCase
         $actual = [
             'name' => $method->cased_name,
             'returnType' => (string) $method->return_type,
-            'is_static' => ($method->flags & FunctionLikeStorage::IS_STATIC) !== 0,
+            'is_static' => $method->hasFlag(FunctionLikeStorage::IS_STATIC),
             'params' => [],
         ];
         foreach ($method->params as $param) {

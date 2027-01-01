@@ -1068,7 +1068,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
 
         return $declaring_method_id !== null
-            && ($codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)->flags & ClassLikeStorage::USER_DEFINED) !== 0;
+            && $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name)->hasFlag(ClassLikeStorage::USER_DEFINED);
     }
 
     /**

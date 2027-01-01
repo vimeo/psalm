@@ -125,10 +125,10 @@ final class ClassLikeStorageProvider
                 $location = $storage->location ?? $storage->stmt_location;
                 // a project polyfill of a native class stubbed with an `@since` newer than the analysed
                 // version replaces the stub, as in ClassLikeNodeScanner
-                $is_polyfill = ($duplicate_storage->flags & ClassLikeStorage::STUBBED) !== 0
+                $is_polyfill = $duplicate_storage->hasFlag(ClassLikeStorage::STUBBED)
                     && $duplicate_storage->details?->since_php_version_id !== null
                     && $analysis_php_version_id < $duplicate_storage->details?->since_php_version_id
-                    && ($storage->flags & ClassLikeStorage::USER_DEFINED) !== 0;
+                    && $storage->hasFlag(ClassLikeStorage::USER_DEFINED);
 
                 if (!$is_polyfill
                     && $duplicate_location !== null
@@ -136,7 +136,7 @@ final class ClassLikeStorageProvider
                     && $duplicate_location->getHash() !== $location->getHash()
                 ) {
                     // a stub is no dependency alternative: a duplicate of it stays a duplicate
-                    $has_stub = ($duplicate_storage->flags & ClassLikeStorage::STUBBED) !== 0 || ($storage->flags & ClassLikeStorage::STUBBED) !== 0;
+                    $has_stub = $duplicate_storage->hasFlag(ClassLikeStorage::STUBBED) || $storage->hasFlag(ClassLikeStorage::STUBBED);
                     $is_own_code = $has_stub || $analyzer->isOwnCodeFile($location->file_path);
                     $duplicate_is_own_code = $has_stub || $analyzer->isOwnCodeFile($duplicate_location->file_path);
 

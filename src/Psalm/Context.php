@@ -3060,7 +3060,7 @@ final class Context
 
         // every class using a trait has a property of its own, which its subclasses share
         if ($declaring_class !== null
-            && ($codebase->classlike_storage_provider->get($declaring_class)->flags & ClassLikeStorage::IS_TRAIT) !== 0
+            && $codebase->classlike_storage_provider->get($declaring_class)->hasFlag(ClassLikeStorage::IS_TRAIT)
         ) {
             $class_storage = $codebase->classlike_storage_provider->get($class_name);
 

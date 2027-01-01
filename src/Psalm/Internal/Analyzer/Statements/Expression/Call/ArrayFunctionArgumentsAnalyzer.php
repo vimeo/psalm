@@ -127,7 +127,7 @@ final class ArrayFunctionArgumentsAnalyzer
             $value_param = $callable->params[0] ?? null;
             $walked_type = $array_type;
 
-            if ((($value_param?->flags ?? 0) & FunctionLikeParameter::BY_REF) !== 0) {
+            if ($value_param?->hasFlag(FunctionLikeParameter::BY_REF) === true) {
                 $value_out_type = TypeExpander::expandUnion(
                     $codebase,
                     $value_param->details?->out_type ?? $value_param->type ?? Type::getMixed(),
@@ -135,7 +135,7 @@ final class ArrayFunctionArgumentsAnalyzer
                     null,
                     null,
                 );
-                if (($value_param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0
+                if ($value_param->hasFlag(FunctionLikeParameter::IS_VARIADIC)
                     || $value_out_type->getTemplateTypes()
                     || (new ContainsStaticVisitor(true))->isIn($value_out_type)
                 ) {
@@ -1479,7 +1479,7 @@ final class ArrayFunctionArgumentsAnalyzer
         $required_param_count = 0;
 
         foreach ($params as $i => $param) {
-            if (($param->flags & FunctionLikeParameter::IS_OPTIONAL) === 0 && ($param->flags & FunctionLikeParameter::IS_VARIADIC) === 0) {
+            if (!$param->hasFlag(FunctionLikeParameter::IS_OPTIONAL) && !$param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                 $required_param_count = $i + 1;
             }
         }
@@ -1534,11 +1534,11 @@ final class ArrayFunctionArgumentsAnalyzer
         $accepts_any_count = false;
 
         foreach ($closure_params as $i => $param) {
-            $accepts_any_count = $accepts_any_count || ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0;
+            $accepts_any_count = $accepts_any_count || $param->hasFlag(FunctionLikeParameter::IS_VARIADIC);
 
             // array_map() has no callable type to compare the callback with, as the other functions do: it calls the
             // callback with values
-            if (($param->flags & FunctionLikeParameter::BY_REF) !== 0 && $i < $max_closure_param_count && $method_id === 'array_map') {
+            if ($param->hasFlag(FunctionLikeParameter::BY_REF) && $i < $max_closure_param_count && $method_id === 'array_map') {
                 IssueBuffer::maybeAdd(
                     new CallableByReferenceMismatch(
                         'The callback of ' . $method_id . ' takes parameter ' . ($i + 1) . ' by reference, but it is'
@@ -1552,10 +1552,10 @@ final class ArrayFunctionArgumentsAnalyzer
         }
 
         if (!$accepts_any_count && $closure_type instanceof TClosure && $closure_type->callable_id !== null) {
-            $accepts_any_count = (((FunctionCallReturnTypeFetcher::getClosureStorage(
+            $accepts_any_count = FunctionCallReturnTypeFetcher::getClosureStorage(
                 $statements_analyzer,
                 $closure_type->callable_id,
-            )?->flags ?? 0) & FunctionLikeStorage::VARIADIC) !== 0) === true;
+            )?->hasFlag(FunctionLikeStorage::VARIADIC) === true;
         }
 
         if (!$accepts_any_count && count($closure_params) < $min_closure_param_count) {

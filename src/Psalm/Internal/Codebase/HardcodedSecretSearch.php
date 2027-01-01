@@ -1932,7 +1932,7 @@ final class HardcodedSecretSearch
             }
 
             $last = count($params) - 1;
-            $is_variadic = $offset > $last && (((($params[$last] ?? null)?->flags ?? 0) & FunctionLikeParameter::IS_VARIADIC) !== 0) === true;
+            $is_variadic = $offset > $last && ($params[$last] ?? null)?->hasFlag(FunctionLikeParameter::IS_VARIADIC) === true;
             $flow = $flows[$is_variadic ? $last : $offset] ?? null;
             $argument = $value->with($arg->value);
 

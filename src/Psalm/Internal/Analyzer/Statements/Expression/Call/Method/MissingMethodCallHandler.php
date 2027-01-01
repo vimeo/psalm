@@ -267,7 +267,7 @@ final class MissingMethodCallHandler
             // whatever `__call()` is said to return; the `$this` of the `@method` of a mixin is the mixin
             $returns_this = $mixin === null
                 && !$runs_on_mixin
-                && ($pseudo_method_storage->flags & FunctionLikeStorage::RETURNS_THIS) !== 0
+                && $pseudo_method_storage->hasFlag(FunctionLikeStorage::RETURNS_THIS)
                 && ReturnsThisAnalyzer::mayReturnThis($stmt);
 
             self::analyzePseudoMethodPurity(
@@ -490,7 +490,7 @@ final class MissingMethodCallHandler
                         $pseudo_method_class_storage,
                     ),
                     $mixin_type,
-                    ($pseudo_method_class_storage->flags & ClassLikeStorage::FINAL) !== 0,
+                    $pseudo_method_class_storage->hasFlag(ClassLikeStorage::FINAL),
                     false,
                 );
             }
@@ -700,7 +700,7 @@ final class MissingMethodCallHandler
                 $storage,
                 $self_class_storage,
                 $static_type,
-                ($pseudo_method_class_storage->flags & ClassLikeStorage::FINAL) !== 0,
+                $pseudo_method_class_storage->hasFlag(ClassLikeStorage::FINAL),
                 // expanded once its templates are replaced
                 false,
             ),
@@ -785,7 +785,7 @@ final class MissingMethodCallHandler
             $self_class_storage->parent_class,
             true,
             false,
-            ($class_storage->flags & ClassLikeStorage::FINAL) !== 0 || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
+            $class_storage->hasFlag(ClassLikeStorage::FINAL) || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
         );
     }
 
@@ -1063,7 +1063,7 @@ final class MissingMethodCallHandler
             $self_class_storage->name,
             $static_type,
             $self_class_storage->parent_class,
-            ($class_storage->flags & ClassLikeStorage::FINAL) !== 0 || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
+            $class_storage->hasFlag(ClassLikeStorage::FINAL) || MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $static_type),
         );
     }
 

@@ -755,7 +755,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
                     $class_name = explode('::', $method_id)[0];
 
                     return !$codebase->classlike_storage_provider->has($class_name)
-                        || ($codebase->classlike_storage_provider->get($class_name)->flags & ClassLikeStorage::FINAL) === 0;
+                        || !$codebase->classlike_storage_provider->get($class_name)->hasFlag(ClassLikeStorage::FINAL);
                 },
             );
     }

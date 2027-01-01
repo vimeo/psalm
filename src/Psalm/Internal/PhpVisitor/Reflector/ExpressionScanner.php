@@ -902,7 +902,7 @@ final class ExpressionScanner
         }
 
         foreach ($storage->params as $param) {
-            if ($param->name === $name && ($param->flags & FunctionLikeParameter::IS_VARIADIC) === 0) {
+            if ($param->name === $name && !$param->hasFlag(FunctionLikeParameter::IS_VARIADIC)) {
                 return true;
             }
         }

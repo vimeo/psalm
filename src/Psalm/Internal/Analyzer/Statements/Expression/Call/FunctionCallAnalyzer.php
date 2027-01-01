@@ -417,7 +417,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         // a function requiring an instance of a class with @psalm-cli-only-instances is called with one: from the
         // command line
         if ($function_storage !== null
-            && ($function_storage->flags & FunctionLikeStorage::CLI_ONLY) !== 0
+            && $function_storage->hasFlag(FunctionLikeStorage::CLI_ONLY)
             && $function_call_info->function_id !== null
             && !CliOutput::requiresCliOnlyInstance($codebase, $function_storage)
         ) {
@@ -675,8 +675,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $arguments_analyzed,
             );
 
-            if ((($function_call_info->function_storage?->flags ?? 0) & FunctionLikeStorage::HAS_YIELD) !== 0
-                || (($function_call_info->function_storage?->flags ?? 0) & FunctionLikeStorage::RETURNS_FRESH) !== 0
+            if ($function_call_info->function_storage?->hasFlag(FunctionLikeStorage::HAS_YIELD) === true
+                || $function_call_info->function_storage?->hasFlag(FunctionLikeStorage::RETURNS_FRESH) === true
             ) {
                 // a generator function always returns a new generator, and `@psalm-return-fresh` a new object:
                 // nothing else holds it
@@ -2230,9 +2230,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         // the first-class callable of an instance method expands generic types, that of a static method doesn't,
         // and `static` is the class itself when the method was called on an object that is no `static`
-        $variants = [[true, ($class_storage->flags & ClassLikeStorage::FINAL) !== 0], [false, ($class_storage->flags & ClassLikeStorage::FINAL) !== 0]];
+        $variants = [[true, $class_storage->hasFlag(ClassLikeStorage::FINAL)], [false, $class_storage->hasFlag(ClassLikeStorage::FINAL)]];
 
-        if (($class_storage->flags & ClassLikeStorage::FINAL) === 0) {
+        if (!$class_storage->hasFlag(ClassLikeStorage::FINAL)) {
             $variants = [...$variants, [true, true], [false, true]];
         }
 
@@ -2490,7 +2490,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             }
 
             foreach ($params as $offset => $param) {
-                if (($param->flags & FunctionLikeParameter::IS_VARIADIC) === 0 && $param->name === $arg->name->name) {
+                if (!$param->hasFlag(FunctionLikeParameter::IS_VARIADIC) && $param->name === $arg->name->name) {
                     $count = max($count, $offset + 1);
                 }
             }
@@ -2936,7 +2936,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      */
     private static function isStaticClosure(StatementsAnalyzer $statements_analyzer, TClosure $closure): bool
     {
-        return (((self::getStorageOfClosureOfScope($statements_analyzer, $closure)?->flags ?? 0) & FunctionLikeStorage::IS_STATIC) !== 0) === true;
+        return self::getStorageOfClosureOfScope($statements_analyzer, $closure)?->hasFlag(FunctionLikeStorage::IS_STATIC) === true;
     }
 
     /**
@@ -3717,7 +3717,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         new UnusedFunctionCall(
                             'The call to ' . $function_call_info->function_id . (
                                 // the #[NoDiscard] check reports the same text, so that both reports are one
-                                (($function_call_info->function_storage?->flags ?? 0) & FunctionLikeStorage::NO_DISCARD) !== 0
+                                $function_call_info->function_storage?->hasFlag(FunctionLikeStorage::NO_DISCARD) === true
                                     ? ' is not used'
                                     : ' seems to have no effect, its result is not used'
                             ),
@@ -3830,7 +3830,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         foreach ($args as $offset => $arg) {
-            if (!$arg->byRef || ((ArgumentsAnalyzer::getParamOfArg($params ?? [], $arg, $offset)?->flags ?? 0) & FunctionLikeParameter::BY_REF) !== 0) {
+            if (!$arg->byRef || ArgumentsAnalyzer::getParamOfArg($params ?? [], $arg, $offset)?->hasFlag(FunctionLikeParameter::BY_REF) === true) {
                 continue;
             }
 

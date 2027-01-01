@@ -36,7 +36,7 @@ final class NoDiscardAnalyzer
         FunctionLikeStorage $storage,
         bool $is_first_class_callable,
     ): bool {
-        if (($storage->flags & FunctionLikeStorage::NO_DISCARD) === 0
+        if (!$storage->hasFlag(FunctionLikeStorage::NO_DISCARD)
             || $is_first_class_callable
             || $context->collect_initializations
             || $context->inside_unset

@@ -189,7 +189,7 @@ final class Methods
             $referenced_method_ids = [];
 
             if ((string) $method_id !== (string) $declaring_method_id
-                && ($class_storage->flags & ClassLikeStorage::USER_DEFINED) !== 0
+                && $class_storage->hasFlag(ClassLikeStorage::USER_DEFINED)
                 && isset($class_storage->inherited_method_sources[$method_name])
             ) {
                 $inheriting_storage = $class_storage;
@@ -270,7 +270,7 @@ final class Methods
             $codebase->addReferenceToClass($fq_class_name, $code_location, $calling_context, $source_file_path);
         }
 
-        if (($class_storage->flags & ClassLikeStorage::ABSTRACT) !== 0 && isset($class_storage->overridden_method_ids[$method_name])) {
+        if ($class_storage->hasFlag(ClassLikeStorage::ABSTRACT) && isset($class_storage->overridden_method_ids[$method_name])) {
             return true;
         }
 
@@ -396,7 +396,7 @@ final class Methods
 
             $declaring_method_name = $declaring_method_id->method_name ?? $method_name;
 
-            if (($class_storage->flags & ClassLikeStorage::STUBBED) === 0 || (($class_storage->methods[$declaring_method_name]->flags ?? 0) & FunctionLikeStorage::STUBBED) === 0) {
+            if (!$class_storage->hasFlag(ClassLikeStorage::STUBBED) || ($class_storage->methods[$declaring_method_name] ?? null)?->hasFlag(FunctionLikeStorage::STUBBED) !== true) {
                 $function_callables = InternalCallMapHandler::getCallablesFromCallMap((string) $callmap_id);
 
                 if ($function_callables === null) {
@@ -573,7 +573,7 @@ final class Methods
             return false;
         }
 
-        return ($this->getStorage($declaring_method_id)->flags & FunctionLikeStorage::VARIADIC) !== 0;
+        return $this->getStorage($declaring_method_id)->hasFlag(FunctionLikeStorage::VARIADIC);
     }
 
     /**
@@ -670,7 +670,7 @@ final class Methods
         $appearing_method_id = $this->getAppearingMethodId($method_id);
 
         if (!$appearing_method_id) {
-            if (($original_class_storage->flags & ClassLikeStorage::ABSTRACT) !== 0
+            if ($original_class_storage->hasFlag(ClassLikeStorage::ABSTRACT)
                 && isset($original_class_storage->overridden_method_ids[$original_method_name])
             ) {
                 $appearing_method_id = reset($original_class_storage->overridden_method_ids[$original_method_name]);
@@ -686,14 +686,14 @@ final class Methods
         $appearing_fq_class_storage = $this->classlike_storage_provider->get($appearing_fq_class_name);
 
         if ($appearing_fq_class_name === 'UnitEnum'
-            && ($original_class_storage->flags & ClassLikeStorage::IS_ENUM) !== 0
+            && $original_class_storage->hasFlag(ClassLikeStorage::IS_ENUM)
             && $original_method_name === 'cases'
         ) {
             return self::getTypeOfEnumCases($codebase, $original_class_storage);
         }
 
         if ($appearing_fq_class_name === 'BackedEnum'
-            && ($original_class_storage->flags & ClassLikeStorage::IS_ENUM) !== 0
+            && $original_class_storage->hasFlag(ClassLikeStorage::IS_ENUM)
             && $original_class_storage->details?->enum_type
             && ($original_method_name === 'from' || $original_method_name === 'tryfrom')
             && $source_analyzer
@@ -715,8 +715,8 @@ final class Methods
             return $types !== [] ? new Union($types) : Type::getNever();
         }
 
-        if (($appearing_fq_class_storage->flags & ClassLikeStorage::USER_DEFINED) === 0
-            && ($appearing_fq_class_storage->flags & ClassLikeStorage::STUBBED) === 0
+        if (!$appearing_fq_class_storage->hasFlag(ClassLikeStorage::USER_DEFINED)
+            && !$appearing_fq_class_storage->hasFlag(ClassLikeStorage::STUBBED)
             && InternalCallMapHandler::inCallMap((string) $appearing_method_id)
         ) {
             $callmap_callables = InternalCallMapHandler::getCallablesFromCallMap((string) $appearing_method_id);
@@ -764,7 +764,7 @@ final class Methods
             // a method that only documents its params says nothing more of the return type than its signature, which
             // the signature of the overriding method already fits
             if ($overridden_return_type
-                && (($overridden_storage->flags & FunctionLikeStorage::HAS_DOCBLOCK_RETURN_TYPE) !== 0 || !$candidate_type)
+                && ($overridden_storage->hasFlag(FunctionLikeStorage::HAS_DOCBLOCK_RETURN_TYPE) || !$candidate_type)
             ) {
                 // a docblock `@return null` stands for void, a native `null` return type is a type of its own
                 if ($overridden_return_type->isNull()
@@ -796,7 +796,7 @@ final class Methods
                     $overridden_class_storage->parent_class,
                     true,
                     false,
-                    ($storage->flags & FunctionLikeStorage::FINAL) !== 0,
+                    $storage->hasFlag(FunctionLikeStorage::FINAL),
                 );
 
                 $old_contained_by_new = UnionTypeComparator::isContainedBy(
@@ -1183,7 +1183,7 @@ final class Methods
     ): bool {
         return InternalCallMapHandler::inCallMap((string) $method_id)
             && !($classlike_storage_provider->has($method_id->fq_class_name)
-                && ($classlike_storage_provider->get($method_id->fq_class_name)->flags & ClassLikeStorage::USER_DEFINED) !== 0);
+                && $classlike_storage_provider->get($method_id->fq_class_name)->hasFlag(ClassLikeStorage::USER_DEFINED));
     }
 
     /**
@@ -1201,7 +1201,7 @@ final class Methods
             return false;
         }
 
-        return ($this->getStorage($method_id)->flags & FunctionLikeStorage::RETURNS_BY_REF) !== 0;
+        return $this->getStorage($method_id)->hasFlag(FunctionLikeStorage::RETURNS_BY_REF);
     }
 
     /**
@@ -1225,7 +1225,7 @@ final class Methods
 
         // if function exists in stubs and in analyzed code
         // use the return type location of the analyzed code instead of the stubbed location
-        if (($storage->flags & FunctionLikeStorage::STUBBED) !== 0) {
+        if ($storage->hasFlag(FunctionLikeStorage::STUBBED)) {
             return null;
         }
 
@@ -1235,7 +1235,7 @@ final class Methods
             foreach ($overridden_method_ids as $overridden_method_id) {
                 $overridden_storage = $this->getStorage($overridden_method_id);
 
-                if ($overridden_storage->return_type_location && ($overridden_storage->flags & FunctionLikeStorage::STUBBED) === 0) {
+                if ($overridden_storage->return_type_location && !$overridden_storage->hasFlag(FunctionLikeStorage::STUBBED)) {
                     $defined_location = $overridden_storage->return_type_location;
                     $location_storage = $overridden_storage;
                     break;
@@ -1341,7 +1341,7 @@ final class Methods
             return $class_storage->declaring_method_ids[$method_name];
         }
 
-        if (($class_storage->flags & ClassLikeStorage::ABSTRACT) !== 0 && isset($class_storage->overridden_method_ids[$method_name])) {
+        if ($class_storage->hasFlag(ClassLikeStorage::ABSTRACT) && isset($class_storage->overridden_method_ids[$method_name])) {
             assert(!empty($class_storage->overridden_method_ids[$method_name]));
 
             return reset($class_storage->overridden_method_ids[$method_name]);
@@ -1446,7 +1446,7 @@ final class Methods
             $this->classlikes->getUnAliasedName($declaring_method_id->fq_class_name),
         );
 
-        if (($class_storage->flags & ClassLikeStorage::IS_TRAIT) !== 0) {
+        if ($class_storage->hasFlag(ClassLikeStorage::IS_TRAIT)) {
             $appearing_method_id = $this->getAppearingMethodId($method_id);
 
             if ($appearing_method_id !== null) {

@@ -89,7 +89,7 @@ final class PropertyHookResolver
                 $hook->body === null,
             );
 
-            if (($hook_storage->flags & PropertyHookStorage::IS_GET) !== 0) {
+            if ($hook_storage->hasFlag(PropertyHookStorage::IS_GET)) {
                 $property_storage->setDetail('hook_get', $hook_storage);
             } else {
                 $property_storage->setDetail('hook_set', $hook_storage);

@@ -77,8 +77,8 @@ final class ReflectionTest extends TestCase
         $reflection->registerClass(new ReflectionClass(Directory::class));
         $property = $codebase->classlike_storage_provider->get(Directory::class)->properties['path'];
 
-        self::assertTrue(($property->flags & PropertyStorage::READONLY) !== 0);
-        self::assertTrue(($property->flags & PropertyStorage::NATIVE_READONLY) !== 0);
+        self::assertTrue($property->hasFlag(PropertyStorage::READONLY));
+        self::assertTrue($property->hasFlag(PropertyStorage::NATIVE_READONLY));
         self::assertFalse($property->is_static);
         // a write is reported once, as for a readonly property of the project
         self::assertSame(ClassLikeAnalyzer::VISIBILITY_PUBLIC, $property->set_visibility);

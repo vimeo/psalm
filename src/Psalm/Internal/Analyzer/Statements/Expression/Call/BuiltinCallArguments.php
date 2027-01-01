@@ -201,7 +201,7 @@ final class BuiltinCallArguments
             foreach ($callable->params ?? [] as $offset => $param) {
                 $names[$offset] ??= $param->name;
 
-                if (($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0 || $names[$offset] !== $param->name) {
+                if ($param->hasFlag(FunctionLikeParameter::IS_VARIADIC) || $names[$offset] !== $param->name) {
                     $agreed_count = min($agreed_count, $offset);
                 }
             }
@@ -227,7 +227,7 @@ final class BuiltinCallArguments
 
                 if ($arg->getAttribute(self::FROM_LITERAL) === true
                     && $param !== null
-                    && (($param->flags & FunctionLikeParameter::BY_REF) !== 0 && ($param === ($params[$position] ?? null) || ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0))
+                    && ($param->hasFlag(FunctionLikeParameter::BY_REF) && ($param === ($params[$position] ?? null) || $param->hasFlag(FunctionLikeParameter::IS_VARIADIC)))
                 ) {
                     return true;
                 }
@@ -300,7 +300,7 @@ final class BuiltinCallArguments
 
         foreach (InternalCallMapHandler::getCallablesFromCallMap($function_id) ?? [] as $callable) {
             foreach ($callable->params ?? [] as $param) {
-                if (($param->flags & FunctionLikeParameter::BY_REF) !== 0
+                if ($param->hasFlag(FunctionLikeParameter::BY_REF)
                     || $param->type === null
                     || !array_all(
                         $param->type->getAtomicTypes(),

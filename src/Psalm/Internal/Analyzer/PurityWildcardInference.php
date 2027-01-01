@@ -311,7 +311,7 @@ final class PurityWildcardInference
         if ($expr instanceof Expr\Variable && is_string($expr->name)) {
             foreach ($source->getStorage()->params as $param) {
                 if ($param->name === $expr->name) {
-                    return ($param->flags & FunctionLikeParameter::BY_REF) === 0 && $param->type !== null && !$source->isParamReassigned($param->name)
+                    return !$param->hasFlag(FunctionLikeParameter::BY_REF) && $param->type !== null && !$source->isParamReassigned($param->name)
                         ? [$param->name, '']
                         : null;
                 }
