@@ -1996,9 +1996,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
     /**
      * The types a part of the type of a callee is called as, before and after the other parts: those a template
-     * stands for, the arrays of each method a callable array may name, the generic callable of an object of that
-     * type, which infers its templates, the member an object shape or an iterable is called as. Null if it is
-     * called as it is.
+     * stands for, the arrays of each method a callable array may name, the callable arrays a shape may be, the generic
+     * callable of an object of that type, which infers its templates, the member an object shape or an iterable is
+     * called as. Null if it is called as it is.
      *
      * @return array{list<Atomic>, list<Atomic>}|null
      */
@@ -2013,7 +2013,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         if ($type instanceof TKeyedArray) {
-            $callable_arrays = self::splitCallableArrayByMethodName($type);
+            $callable_arrays = count($type->properties) === 2
+                ? self::splitCallableArrayByMethodName($type)
+                : (CallableTypeComparator::getPossibleCallableArrays($statements_analyzer->codebase, $type) ?: null);
 
             return $callable_arrays === null ? null : [$callable_arrays, []];
         }
