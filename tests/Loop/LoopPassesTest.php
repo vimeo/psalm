@@ -76,7 +76,7 @@ final class LoopPassesTest extends TestCase
                     }
                     return $catalog;
                 }',
-            3,
+            4,
         );
     }
 
@@ -164,7 +164,7 @@ final class LoopPassesTest extends TestCase
                         }
                     }
                 }',
-            4,
+            2,
         ];
         yield 'nestedWhileDefiningVariablesByReference' => [
             '<?php
@@ -184,7 +184,7 @@ final class LoopPassesTest extends TestCase
                         }
                     }
                 }',
-            4,
+            2,
         ];
         yield 'nestedWhileInSwitchCasesDefiningVariablesByReference' => [
             '<?php
@@ -212,7 +212,7 @@ final class LoopPassesTest extends TestCase
                         }
                     }
                 }',
-            4,
+            2,
         ];
         yield 'nestedLoopsWritingThroughAReference' => [
             '<?php
@@ -234,6 +234,30 @@ final class LoopPassesTest extends TestCase
                 }',
             2,
         ];
+        yield 'nestedLoopsForgettingAProperty' => [
+            '<?php
+                function counted(): void {}
+
+                final class A {
+                    public ?string $name = null;
+                }
+
+                /** @param list<list<list<int>>> $list */
+                function f(array $list, A $p): void {
+                    $clear = static function () use ($p): void { $p->name = null; };
+                    foreach ($list as $l) {
+                        foreach ($l as $m) {
+                            $p->name = "a";
+                            foreach ($m as $_) {
+                                counted();
+                                echo $p->name === null ? "b" : "c";
+                                $clear();
+                            }
+                        }
+                    }
+                }',
+            2,
+        ];
         yield 'nestedForeachDefiningAVariable' => [
             '<?php
                 function counted(): void {}
@@ -249,7 +273,7 @@ final class LoopPassesTest extends TestCase
                         }
                     }
                 }',
-            4,
+            2,
         ];
         yield 'nestedLoopWithABreakStartsOver' => [
             '<?php
@@ -268,7 +292,7 @@ final class LoopPassesTest extends TestCase
                         unset($previous);
                     }
                 }',
-            4,
+            3,
         ];
         yield 'foreachValueNarrowedByABreak' => [
             '<?php
@@ -423,7 +447,7 @@ final class LoopPassesTest extends TestCase
                         }
                     }
                 }',
-            3,
+            2,
         ];
         yield 'nestedDoWhileDefiningAVariable' => [
             '<?php

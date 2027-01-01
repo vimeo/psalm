@@ -81,7 +81,123 @@ final class CarriedFlowTest extends TestCase
         $file_path = self::$src_dir_path . 'somefile.php';
         $this->addFile($file_path, $code);
         $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->expectNotToPerformAssertions();
         $this->analyzeFile($file_path, new Context());
+    }
+
+    /**
+     * The issues are expected on the lines ending with their type, and only there
+     */
+    #[DataProvider('providerCarriedIssues')]
+    public function testCarriedIssue(string $body): void
+    {
+        $code = '<?php
+            final class Box { public ?string $p = null; }
+            interface Runner { public function run(Box $o): void; }
+            final class NoRunner implements Runner {
+                /** @psalm-mutation-free */
+                public function run(Box $o): void {}
+            }
+            final class Clearer implements Runner {
+                public function run(Box $o): void { $o->p = null; }
+            }
+            /** @param list<list<int>> $rows */
+            function f(array $rows, Box $o, bool $b): void {
+                $nothing = static function (): void {};
+                $clear = static function () use ($o): void { $o->p = null; };
+                ' . $body . '
+            }';
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $expected = [];
+
+        foreach (explode("\n", $code) as $i => $line) {
+            if (str_contains($line, '; // ')) {
+                $expected[] = ($i + 1) . ' ' . explode('; // ', $line)[1];
+            }
+        }
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => $issue->line_from . ' ' . $issue->type,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        );
+        sort($issues);
+
+        self::assertSame($expected, $issues);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerCarriedIssues(): array
+    {
+        return [
+            'propertyForgottenByTheSecondIterationOfTheInnerLoop' => ['
+                if ($o->p === null) { return; }
+                $f = $nothing;
+                foreach ($rows as $row) {
+                    foreach ($row as $_) {
+                        echo strlen($o->p); // PossiblyNullArgument
+                        foreach ($row as $_) { $f(); $f = $clear; }
+                        $f = $nothing;
+                    }
+                }'],
+            'propertyForgottenByAMethodCalledInTheSecondIteration' => ['
+                if ($o->p === null) { return; }
+                foreach ($rows as $row) {
+                    echo strlen($o->p); // PossiblyNullArgument
+                    $r = new NoRunner();
+                    foreach ($row as $_) { $r->run($o); $r = new Clearer(); }
+                }'],
+            'conditionOnAPropertyForgottenByTheSecondIteration' => ['
+                if ($o->p === null && !$b) { return; }
+                $f = $nothing;
+                foreach ($rows as $row) {
+                    if (!$b) {
+                        echo strlen($o->p); // PossiblyNullArgument
+                    }
+                    foreach ($row as $_) { $f(); $f = $clear; }
+                    $f = $nothing;
+                }'],
+            'propertyForgottenByTheFirstIterationOfTheInnerLoop' => ['
+                foreach ($rows as $row) {
+                    $o->p = "x";
+                    foreach ($row as $_) {
+                        echo strlen($o->p); // PossiblyNullArgument
+                        $clear();
+                    }
+                }'],
+            'conditionOnAPropertyForgottenByTheFirstIteration' => ['
+                foreach ($rows as $row) {
+                    if ($o->p === null && !$b) { continue; }
+                    foreach ($row as $_) {
+                        if (!$b) {
+                            echo strlen($o->p); // PossiblyNullArgument
+                        }
+                        $clear();
+                    }
+                }'],
+            'referenceBoundAgainAfterTheInnerLoop' => ['
+                $a = "";
+                $c = "";
+                $r = &$a;
+                foreach ($rows as $row) {
+                    echo strlen($c);
+                    foreach ($row as $i) {
+                        echo strlen($a);
+                        $r = $i;
+                    }
+                    $r = "";
+                    unset($r);
+                    $r = &$c;
+                }'],
+        ];
     }
 
     /**
@@ -362,6 +478,16 @@ final class CarriedFlowTest extends TestCase
                         $r = $b;
                         $b = src();
                     }
+                }'],
+            'propertyWrittenByTheSecondIterationOfTheInnerLoop' => ['
+                $nothing = static function (string $_v): void {};
+                $set = static function (string $v) use ($o): void { $o->p = $v; };
+                $o->p = "";
+                $f = $nothing;
+                foreach ($rows as $row) {
+                    echo $o->p; // tainted
+                    foreach ($row as $_) { $f(src()); $f = $set; }
+                    $f = $nothing;
                 }'],
             'propertyAndItem' => ['
                 $o->p = "";

@@ -369,11 +369,11 @@ final class LoopAnalyzer
                 : null;
 
             if ($known_first_pass !== null
-                && ($known_first_pass[4] !== $loop_context->references_in_scope
-                    || $known_first_pass[5] !== $loop_context->references_to_external_scope
+                && ($known_first_pass['references_in_scope'] !== $loop_context->references_in_scope
+                    || $known_first_pass['references_to_external_scope'] !== $loop_context->references_to_external_scope
                     // `++$i` would keep the `mixed` it started from
                     || array_any(
-                        $known_first_pass[6],
+                        $known_first_pass['mixed_var_ids'],
                         static fn(string $var_id): bool
                             => ($loop_context->vars_in_scope[$var_id] ?? null)?->hasMixed() !== true,
                     ))
@@ -387,19 +387,17 @@ final class LoopAnalyzer
                 && self::hasLoop($stmts);
 
             if ($known_first_pass !== null) {
-                [$types_left, $var_ids_forgotten, $var_ids_changed, $list_key_bound_lists] = $known_first_pass;
-                $continue_context->list_key_bound_lists += $list_key_bound_lists;
+                $continue_context->list_key_bound_lists += $known_first_pass['list_key_bound_lists'];
 
-                foreach ($types_left as $var_id => $type) {
+                foreach ($known_first_pass['types_left'] as $var_id => $type) {
                     $continue_context->vars_in_scope[$var_id] = $type;
-                    $continue_context->vars_possibly_in_scope[$var_id] = true;
                 }
 
-                foreach ($var_ids_forgotten as $var_id => $_) {
+                foreach ($known_first_pass['forgotten_var_ids'] as $var_id => $_) {
                     unset($continue_context->vars_in_scope[$var_id]);
                 }
 
-                $continue_context->markVarsChanged($var_ids_changed);
+                $continue_context->markVarsChanged($known_first_pass['changed_var_ids']);
                 $first_assigned_after_stop = [];
             } else {
                 $loop_scope->is_draft = $is_in_draft || $starts_with_draft;
@@ -444,7 +442,6 @@ final class LoopAnalyzer
             $max_passes = $is_in_draft ? ($known_first_pass === null ? 0 : 1) : $assignment_depth;
             $draft_pass_added = !$starts_with_draft && $known_first_pass === null;
             $data_flow_pass_added = false;
-            $ends_as_started = false;
             $widening_passes = 0;
             $string_passes = 0;
             $growing_string_var_ids = [];
@@ -992,20 +989,19 @@ final class LoopAnalyzer
                         ARRAY_FILTER_USE_KEY,
                     );
 
-                    if (self::getChangedVarIds(
+                    // a property or an item their iterations forgot is no longer known where the next one starts
+                    $forgotten_vars = array_diff_key(
+                        $pass_start_types,
+                        $continue_context->vars_in_scope,
+                        array_flip($always_assigned_before_loop_body_vars),
+                    );
+
+                    if ($forgotten_vars !== [] || self::getChangedVarIds(
                         array_fill_keys(array_keys($vars_at_end), true),
                         $pass_start_types,
                         $vars_at_end,
-                    ) !== [] || ($known_first_pass !== null && self::startedWithMore(
-                        array_intersect_key($known_first_pass[0], $vars_at_end),
-                        $pass_start_types,
-                        $vars_at_end,
-                        $original_parent_context->vars_in_scope,
-                        $loop_context->vars_in_scope,
-                    ))) {
+                    ) !== []) {
                         ++$max_passes;
-                    } else {
-                        $ends_as_started = true;
                     }
                 }
 
@@ -1051,17 +1047,9 @@ final class LoopAnalyzer
                     $continue_context,
                     $pre_loop_context,
                     $always_assigned_before_loop_body_vars,
-                    $settled || $is_in_draft || $ends_as_started,
                 );
 
-                if ($is_in_draft) {
-                    $outermost_loop_scope->inner_loop_start_vars[$loop_id] = self::getStartVarsAfterDraft(
-                        $continue_context,
-                        $loop_scope,
-                        $original_parent_context,
-                        $always_assigned_before_loop_body_vars,
-                    );
-                } elseif ($unset_in_loop_vars
+                if ($unset_in_loop_vars
                     || (!$settled && !self::doLoopVarsEndAsTheyStarted(
                         $continue_context,
                         $loop_scope,
@@ -2846,10 +2834,8 @@ final class LoopAnalyzer
         Context $continue_context,
         Context $pre_loop_context,
         array $always_assigned_before_loop_body_vars,
-        bool $is_usable,
     ): ?array {
-        if (!$is_usable
-            || $statements_analyzer->analysis_stopped
+        if ($statements_analyzer->analysis_stopped
             || $continue_context->has_returned
             || $continue_context->references_in_scope !== $pre_loop_context->references_in_scope
             || $continue_context->references_to_external_scope !== $pre_loop_context->references_to_external_scope
@@ -2900,95 +2886,14 @@ final class LoopAnalyzer
         }
 
         return [
-            $types_left,
-            array_fill_keys(array_keys($var_ids_forgotten), true),
-            $var_ids_changed,
-            $continue_context->list_key_bound_lists,
-            $pre_loop_context->references_in_scope,
-            $pre_loop_context->references_to_external_scope,
-            $mixed_var_ids,
+            'types_left' => $types_left,
+            'forgotten_var_ids' => array_fill_keys(array_keys($var_ids_forgotten), true),
+            'changed_var_ids' => $var_ids_changed,
+            'list_key_bound_lists' => $continue_context->list_key_bound_lists,
+            'references_in_scope' => $pre_loop_context->references_in_scope,
+            'references_to_external_scope' => $pre_loop_context->references_to_external_scope,
+            'mixed_var_ids' => $mixed_var_ids,
         ];
-    }
-
-    /**
-     * Whether a pass started with more in one of the variables than what an iteration leaves in it, and what it held
-     * before the loop
-     *
-     * @param array<string, Union> $known_types
-     * @param array<string, Union> $vars_at_start
-     * @param array<string, Union> $vars_at_end
-     * @param array<string, Union> $vars_before_loop
-     * @param array<string, Union> $vars_after_condition
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    private static function startedWithMore(
-        array $known_types,
-        array $vars_at_start,
-        array $vars_at_end,
-        array $vars_before_loop,
-        array $vars_after_condition,
-    ): bool {
-        foreach ($known_types as $var_id => $_) {
-            if (!isset($vars_at_start[$var_id])) {
-                continue;
-            }
-
-            $type = Type::combineUnionTypes($vars_at_end[$var_id], $vars_before_loop[$var_id] ?? null);
-            $type = Type::combineUnionTypes($type, $vars_after_condition[$var_id] ?? null);
-
-            if (!isset($vars_before_loop[$var_id])) {
-                $type = $type->setPossiblyUndefined($vars_at_start[$var_id]->possibly_undefined);
-            }
-
-            if (self::differ($type, $vars_at_start[$var_id])) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * What the variables a loop defines hold where its second iteration starts, and those only possibly defined there
-     *
-     * @param array<string> $always_assigned_before_loop_body_vars
-     * @return array{array<string, Union>, array<string, true>}
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    private static function getStartVarsAfterDraft(
-        Context $continue_context,
-        LoopScope $loop_scope,
-        Context $original_parent_context,
-        array $always_assigned_before_loop_body_vars,
-    ): array {
-        $types = $continue_context->has_returned ? [] : $continue_context->vars_in_scope;
-        $start_types = [];
-
-        foreach ($types + $loop_scope->possibly_defined_loop_vars as $var_id => $_) {
-            if (self::isLoopVar($var_id)
-                && !isset($original_parent_context->vars_in_scope[$var_id])
-                && !isset($continue_context->references_in_scope[$var_id])
-                && !in_array($var_id, $always_assigned_before_loop_body_vars, true)
-            ) {
-                $start_types[$var_id] = Type::combineUnionTypes(
-                    $types[$var_id] ?? null,
-                    $loop_scope->possibly_defined_loop_vars[$var_id] ?? null,
-                )->setPossiblyUndefined(false);
-            }
-        }
-
-        $possibly_defined = [];
-
-        foreach ($continue_context->vars_possibly_in_scope as $var_id => $_) {
-            if (!isset($continue_context->vars_in_scope[$var_id])
-                && !isset($original_parent_context->vars_possibly_in_scope[$var_id])
-                && self::isLoopVar($var_id)
-            ) {
-                $possibly_defined[$var_id] = true;
-            }
-        }
-
-        return [$start_types, $possibly_defined];
     }
 
     /**
