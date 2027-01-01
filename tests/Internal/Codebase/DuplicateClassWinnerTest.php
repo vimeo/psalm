@@ -611,6 +611,7 @@ final class LAZY {}',
 
     /**
      * @return array<string, list<string>> the messages by file name
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function getMessages(): array
     {
