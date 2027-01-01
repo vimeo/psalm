@@ -4108,7 +4108,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             return true;
         }
 
-        foreach ($codebase->classlike_storage_provider->getAll() as $class_storage) {
+        foreach ($codebase->classlike_storage_provider->getAllWithMethod($method_name) as $class_storage) {
             $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
 
             if ($declaring_method_id === null) {
