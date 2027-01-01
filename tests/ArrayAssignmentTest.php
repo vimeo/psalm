@@ -5149,6 +5149,88 @@ final class ArrayAssignmentTest extends TestCase
                     '$continued===' => 'array{a?: 1, b?: 1}',
                 ],
             ],
+            'writeInALoopOverKnownItemsSetsEachKeyOfAnArrayBoundByReference' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, mixed>> $info */
+                    function alias(array &$info): int {
+                        $info["x"]["raw"] = [];
+                        $raw = &$info["x"]["raw"];
+                        foreach (["a", "b"] as $k) {
+                            $raw[$k] = strlen($k);
+                        }
+
+                        return $raw["a"];
+                    }
+
+                    /** @param-out array{a: int, b: int} $r */
+                    function parameter(?array &$r): void {
+                        $r = [];
+                        foreach (["a", "b"] as $k) {
+                            $r[$k] = 1;
+                        }
+                    }
+
+                    /** @return array{row: array{a: int, b: int}} */
+                    function holder(): array {
+                        $all = [];
+                        $row = &$all["row"];
+                        $row = [];
+                        foreach (["a", "b"] as $k) {
+                            $row[$k] = 1;
+                        }
+
+                        return $all;
+                    }
+
+                    function captured(): int {
+                        $r = [];
+                        $count = function () use (&$r): int {
+                            return count($r);
+                        };
+                        foreach (["a", "b"] as $k) {
+                            $r[$k] = 1;
+                        }
+
+                        return $r["a"] + $count();
+                    }
+
+                    function emptiedThroughAReference(): string {
+                        $r = [];
+                        $alias = &$r;
+                        foreach (["a", "b"] as $k) {
+                            $alias = [];
+                            $r[$k] = 1;
+                        }
+
+                        return isset($r["a"]) ? "a" : "no a";
+                    }',
+            ],
+            'writeInEachBranchOfALoopOverKnownItemsSetsEachKey' => [
+                'code' => '<?php
+                    $branches = [];
+                    foreach (["a", "b"] as $k) {
+                        if (rand(0, 1)) {
+                            $branches[$k] = 1;
+                        } else {
+                            $branches[$k] = "s";
+                        }
+                    }
+
+                    $switch = [];
+                    foreach (["a", "b"] as $k) {
+                        switch ($k) {
+                            case "a":
+                                $switch[$k] = 1;
+                                break;
+                            default:
+                                $switch[$k] = 2;
+                        }
+                    }',
+                'assertions' => [
+                    '$branches===' => "array{a: 's'|1, b: 's'|1}",
+                    '$switch===' => 'array{a: 1, b: 1|2}|array{a: 1|2, b: 2}',
+                ],
+            ],
             'writeInALoopOverKnownItemsSetsEachKey' => [
                 'code' => '<?php
                     enum Suit: string {

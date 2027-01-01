@@ -7,13 +7,17 @@ namespace Psalm\Internal\Analyzer\Statements\Block;
 use PhpParser;
 use PhpParser\Node\Expr\ArrayDimFetch;
 use PhpParser\NodeFinder;
+use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\LoopScope;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Type;
+use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
@@ -123,20 +127,34 @@ final class KeysWrittenByForeach
             }
         }
 
+        $holds_shared_item = static fn(string $var_id): bool => array_any(
+            array_keys($context->referenced_counts + $context->references_in_scope),
+            static fn(string $bound_id): bool => str_starts_with($bound_id, $var_id . '['),
+        );
+
         foreach ($chains as $root_id => $chains_of_root) {
-            if ($is_shared($root_id)
-                || array_any(
-                    array_keys($depths),
-                    static fn(string $written_id): bool => str_starts_with($root_id, $written_id . '->'),
-                )
-            ) {
-                continue;
+            $depth = $depths[$root_id];
+            $has_other_writes = false;
+
+            foreach ($depths as $written_id => $written_depth) {
+                if ($written_id === $root_id) {
+                    continue;
+                }
+
+                // another name of the array
+                if ($is_shared($root_id) && ($is_shared($written_id) || $holds_shared_item($written_id))) {
+                    $has_other_writes = true;
+                    $depth = $holds_shared_item($written_id) ? 0 : min($depth, $written_depth);
+                } elseif (str_starts_with($root_id, $written_id . '->')) {
+                    $depth = 0;
+                }
             }
 
             self::markKeysOfChains(
                 $statements_analyzer,
                 $chains_of_root,
-                $depths[$root_id],
+                $depth,
+                $has_other_writes,
                 $items,
                 $inner_loop_context,
                 $context,
@@ -146,12 +164,14 @@ final class KeysWrittenByForeach
 
     /**
      * @param non-empty-list<non-empty-list<PhpParser\Node\Expr>> $chains the writes to one variable or property
+     * @param bool $has_other_writes whether the body may write to it through a reference
      * @param array<string, list<Union>> $items
      */
     private static function markKeysOfChains(
         StatementsAnalyzer $statements_analyzer,
         array $chains,
         int $depth,
+        bool $has_other_writes,
         array $items,
         Context $inner_loop_context,
         Context $context,
@@ -167,12 +187,16 @@ final class KeysWrittenByForeach
                 }
 
                 $item_id = ExpressionIdentifier::getExtendedVarId($item, $class_name, $statements_analyzer);
-                $item_type = $item_id === null ? null : $inner_loop_context->vars_in_scope[$item_id] ?? null;
+
+                if ($item_id === null || isset($marked[$item_id])) {
+                    continue;
+                }
+
+                $item_type = $inner_loop_context->vars_in_scope[$item_id] ?? null;
 
                 if ($item_type === null
                     || $item_type->possibly_undefined
                     || $item_type->possibly_undefined_from_try
-                    || isset($marked[$item_id])
                 ) {
                     continue;
                 }
@@ -185,7 +209,7 @@ final class KeysWrittenByForeach
                 }
 
                 // another write may change the item of an earlier iteration
-                $is_only_write = !array_any(
+                $is_only_write = !$has_other_writes && !array_any(
                     $chains,
                     static fn(array $other): bool => !isset($other[$i])
                         || ExpressionIdentifier::getExtendedVarId(
@@ -219,35 +243,49 @@ final class KeysWrittenByForeach
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
         );
-        $array_type = $array_id === null ? null : $context->vars_in_scope[$array_id] ?? null;
 
-        if ($array_type === null) {
+        if ($array_id === null || !isset($context->vars_in_scope[$array_id])) {
             return;
         }
 
+        $array_type = $context->vars_in_scope[$array_id];
         $types = [];
 
         foreach ($array_type->getAtomicTypes() as $atomic) {
-            if ($atomic instanceof TKeyedArray) {
-                $properties = $atomic->properties;
-
-                foreach ($keys as $key => $item_type) {
-                    $property = $properties[$key] ?? null;
-
-                    if ($property !== null && ($property->possibly_undefined || count($keys) === 1)) {
-                        $properties[$key] = ($item_type?->addParentNodes($property->parent_nodes) ?? $property)
-                            ->setPossiblyUndefined(false);
-                    }
-                }
-
-                $atomic = $atomic->setProperties($properties);
+            if (!$atomic instanceof TKeyedArray) {
+                $types[] = $atomic;
+                continue;
             }
 
-            $types[] = $atomic;
+            $shapes = [];
+
+            foreach ($atomic->getDisjointMembers() as $shape) {
+                // the loop leaves an item
+                if ($shape instanceof TKeyedArray) {
+                    $shapes[] = self::setKeysOfShape($shape, $keys);
+                }
+            }
+
+            $types = [
+                ...$types,
+                ...(count($shapes) > 1
+                    ? array_values(TypeCombiner::combine($shapes, $statements_analyzer->codebase)->getAtomicTypes())
+                    : $shapes),
+            ];
+        }
+
+        if ($types === []) {
+            return;
         }
 
         $array_type = $array_type->setTypes($types);
         $context->vars_in_scope[$array_id] = $array_type;
+        ArrayAssignmentAnalyzer::updateArraysHoldingBoundItem(
+            $statements_analyzer,
+            $context,
+            $array_id,
+            new CodeLocation($statements_analyzer, $array),
+        );
 
         // the array holding this one under a known key
         $dim_type = $array instanceof ArrayDimFetch && $array->dim !== null
@@ -258,6 +296,26 @@ final class KeysWrittenByForeach
         if ($array instanceof ArrayDimFetch && ($key instanceof TLiteralInt || $key instanceof TLiteralString)) {
             self::setKeys($statements_analyzer, $array->var, [$key->value => $array_type], $context);
         }
+    }
+
+    /**
+     * @param array<int|string, ?Union> $keys
+     * @psalm-capabilities read-props
+     */
+    private static function setKeysOfShape(TKeyedArray $shape, array $keys): TKeyedArray|TArray
+    {
+        $properties = $shape->properties;
+
+        foreach ($keys as $key => $item_type) {
+            $property = $properties[$key] ?? null;
+
+            if ($property !== null && ($property->possibly_undefined || count($keys) === 1)) {
+                $properties[$key] = ($item_type?->addParentNodes($property->parent_nodes) ?? $property)
+                    ->setPossiblyUndefined(false);
+            }
+        }
+
+        return $shape->setProperties($properties);
     }
 
     /**
@@ -286,12 +344,15 @@ final class KeysWrittenByForeach
         $items = $stmt->byRef ? [] : self::getItemsOfTarget($stmt->valueVar, array_values($properties));
 
         if ($stmt->keyVar instanceof PhpParser\Node\Expr\Variable && is_string($stmt->keyVar->name)) {
-            $items['$' . $stmt->keyVar->name] = array_map(
-                static fn(int|string $key): Union => is_int($key)
+            $keys = [];
+
+            foreach ($properties as $key => $_) {
+                $keys[] = is_int($key)
                     ? Type::getInt(false, $key)
-                    : new Union([Type::getAtomicStringFromLiteral($key)]),
-                array_keys($properties),
-            );
+                    : new Union([Type::getAtomicStringFromLiteral($key)]);
+            }
+
+            $items['$' . $stmt->keyVar->name] = $keys;
         }
 
         return $items;
@@ -300,7 +361,7 @@ final class KeysWrittenByForeach
     /**
      * @param list<Union> $items
      * @return array<string, list<Union>>
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function getItemsOfTarget(PhpParser\Node\Expr $target, array $items): array
     {
@@ -332,7 +393,7 @@ final class KeysWrittenByForeach
     }
 
     /**
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function getLiteralKey(?PhpParser\Node\Expr $dim): int|string|null
     {
@@ -346,7 +407,7 @@ final class KeysWrittenByForeach
      *
      * @param list<Union> $items
      * @return list<Union>
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function getItemsAt(array $items, int|string $key): array
     {
@@ -385,7 +446,7 @@ final class KeysWrittenByForeach
      * The expression after the arrays it is an item of, the variable or property first
      *
      * @return non-empty-list<PhpParser\Node\Expr>
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function getChain(PhpParser\Node\Expr $expr): array
     {
@@ -411,13 +472,17 @@ final class KeysWrittenByForeach
         PhpParser\Node\Expr $dim,
         array $items,
     ): array {
-        $property = $dim instanceof PhpParser\Node\Expr\PropertyFetch && $dim->name instanceof PhpParser\Node\Identifier
-            ? $dim->name->name
-            : null;
+        $property = null;
+
+        if ($dim instanceof PhpParser\Node\Expr\PropertyFetch && $dim->name instanceof PhpParser\Node\Identifier) {
+            $property = $dim->name->name;
+            $dim = $dim->var;
+        }
+
         $codebase = $statements_analyzer->codebase;
         $keys = [];
 
-        foreach (self::getItemsOfExpr($property === null ? $dim : $dim->var, $items) as $item) {
+        foreach (self::getItemsOfExpr($dim, $items) as $item) {
             $atomic = $item->isSingleAtomic() ? $item->getSingleAtomic() : null;
 
             if ($atomic instanceof TEnumCase && $property === 'name') {
@@ -440,7 +505,7 @@ final class KeysWrittenByForeach
     /**
      * @param array<string, list<Union>> $items
      * @return list<Union>
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function getItemsOfExpr(PhpParser\Node\Expr $expr, array $items): array
     {
@@ -448,7 +513,11 @@ final class KeysWrittenByForeach
             return is_string($expr->name) ? $items['$' . $expr->name] ?? [] : [];
         }
 
-        $key = $expr instanceof ArrayDimFetch ? self::getLiteralKey($expr->dim) : null;
+        if (!$expr instanceof ArrayDimFetch) {
+            return [];
+        }
+
+        $key = self::getLiteralKey($expr->dim);
 
         return $key === null ? [] : self::getItemsAt(self::getItemsOfExpr($expr->var, $items), $key);
     }
