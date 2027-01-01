@@ -38,14 +38,17 @@ final class UnusedAssignmentRemover
     public const REMOVABLE_CALL_ATTRIBUTE = 'removable_call';
 
     /**
-     * Records whether an analysis of the call found that it does nothing but return a value. The same call is analysed
-     * for each pass of a loop and each path to a `finally`: one analysis where it may have an effect is enough to keep
-     * it.
+     * Records whether an analysis of the call, or of the read of an offset, found that it does nothing but return a
+     * value. The same call is analysed for each pass of a loop and each path to a `finally`: one analysis where it may
+     * have an effect is enough to keep it.
      */
     public static function markCall(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
-        PhpParser\Node\Expr\FuncCall|PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\New_ $call,
+        PhpParser\Node\Expr\FuncCall
+        |PhpParser\Node\Expr\MethodCall
+        |PhpParser\Node\Expr\New_
+        |PhpParser\Node\Expr\ArrayDimFetch $call,
         bool $may_have_effect,
     ): void {
         // collecting initializations doesn't look at the purity of the calls
@@ -53,7 +56,11 @@ final class UnusedAssignmentRemover
             return;
         }
 
-        $callee = $call instanceof PhpParser\Node\Expr\New_ ? $call->class : $call->name;
+        $callee = match (true) {
+            $call instanceof PhpParser\Node\Expr\New_ => $call->class,
+            $call instanceof PhpParser\Node\Expr\ArrayDimFetch => null,
+            default => $call->name,
+        };
 
         // `if ($f !== null) { $f(); }` in the first pass of a loop that sets `$f` later: the call doesn't run
         if ($callee instanceof PhpParser\Node\Expr

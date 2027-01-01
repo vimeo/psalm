@@ -1098,6 +1098,66 @@ final class UnusedVariableManipulationTest extends FileManipulationTestCase
                 'safe_types' => true,
             ],
 
+            'removeUnusedCompoundAssignmentOfAnOffsetOfAnUnusedArray' => [
+                'input' => '<?php
+                    /** @return array{int, int} */
+                    function totals(): array {
+                        return [1, 2];
+                    }
+
+                    function run(): string {
+                        $sum = 0;
+                        $paid = totals();
+                        $sum += $paid[1];
+
+                        return "done";
+                    }',
+                'output' => '<?php
+                    /** @return array{int, int} */
+                    function totals(): array {
+                        return [1, 2];
+                    }
+
+                    function run(): string {
+                        totals();
+
+                        return "done";
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+
+            'keepOnlyTheOffsetReadsThatCallOffsetGetOrAFunction' => [
+                'input' => '<?php
+                    function f(): int {
+                        echo "f";
+                        return 1;
+                    }
+
+                    /** @param ArrayAccess<int, int> $o */
+                    function g(ArrayAccess $o, array $a, string $s): void {
+                        $x = $o[1];
+                        $y = $a[1];
+                        $z = $s[0];
+                        $w = $a[f()];
+                    }',
+                'output' => '<?php
+                    function f(): int {
+                        echo "f";
+                        return 1;
+                    }
+
+                    /** @param ArrayAccess<int, int> $o */
+                    function g(ArrayAccess $o, array $a, string $s): void {
+                        $o[1];
+                        $a[f()];
+                    }',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedVariable'],
+                'safe_types' => true,
+            ],
+
             'removeEmptyArrayAssign' => [
                 'input' => '<?php
                     function foo($b) : void {

@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
+use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\PropertyBagTaints;
@@ -74,6 +75,7 @@ use Psalm\Node\VirtualIdentifier;
 use Psalm\Node\VirtualName;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TBool;
@@ -240,6 +242,26 @@ final class ArrayFetchAnalyzer
     }
 
     /**
+     * Whether an offset of a value of this type is read without a call: it holds no object, whose offsetGet() would run
+     *
+     * @psalm-mutation-free
+     */
+    private static function isReadWithoutCall(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TArray
+                && !$atomic_type instanceof TKeyedArray
+                && !$atomic_type instanceof Scalar
+                && !$atomic_type instanceof TNull
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * Whether nothing is known of the items of the array
      *
      * @psalm-capabilities read-props
@@ -336,6 +358,15 @@ final class ArrayFetchAnalyzer
         }
 
         $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
+
+        // an offset of anything but an object is read without calling offsetGet(), and one taken by reference is
+        // created
+        UnusedAssignmentRemover::markCall(
+            $statements_analyzer,
+            $context,
+            $stmt,
+            $was_inside_by_ref_offset || $stmt_var_type === null || !self::isReadWithoutCall($stmt_var_type),
+        );
 
         if ($keyed_array_var_id !== null
             && $context->hasVariable($keyed_array_var_id)
