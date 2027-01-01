@@ -365,14 +365,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'array<array-key, resource>|false',
+        0 => 'false|list{resource, resource}',
         'domain' => 'int',
         'type' => 'int',
         'protocol' => 'int',
       ),
       'new' => 
       array (
-        0 => 'array<array-key, resource>|false',
+        0 => 'false|list{resource, resource}',
         'domain' => 'int',
         'type' => 'int',
         'protocol' => 'int',

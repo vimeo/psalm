@@ -11,7 +11,7 @@ comparison takes learns how much of the secret their input matches. Use `hash_eq
 
 $body = (string) file_get_contents('php://input');
 $given = (string) $_SERVER['HTTP_X_SIGNATURE'];
-$expected = hash_hmac('sha256', $body, 'key');
+$expected = hash_hmac('sha256', $body, (string) getenv('WEBHOOK_KEY'));
 
 if ($expected === $given) {}                     // TaintedTimingComparison
 if (strcmp($expected, $given) === 0) {}          // TaintedTimingComparison

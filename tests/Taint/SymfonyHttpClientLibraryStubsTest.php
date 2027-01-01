@@ -53,6 +53,26 @@ final class SymfonyHttpClientLibraryStubsTest extends LibraryStubsTestCase
                 }
             }
 
+            namespace Symfony\Component\HttpClient {
+                use Symfony\Component\HttpClient\Response\MockResponse;
+                use Symfony\Contracts\HttpClient\HttpClientInterface;
+                use Symfony\Contracts\HttpClient\ResponseInterface;
+                use Symfony\Contracts\HttpClient\ResponseStreamInterface;
+
+                final class MockHttpClient implements HttpClientInterface {
+                    public function request(string $method, string $url, array $options = []): ResponseInterface {
+                        return new MockResponse();
+                    }
+
+                    public function stream(
+                        ResponseInterface|iterable $responses,
+                        ?float $timeout = null,
+                    ): ResponseStreamInterface {
+                        throw new \BadMethodCallException();
+                    }
+                }
+            }
+
             namespace Symfony\Component\HttpClient\Response {
                 final class MockResponse implements \Symfony\Contracts\HttpClient\ResponseInterface {
                     public function __construct(private string $body = "") {}
@@ -94,6 +114,35 @@ final class SymfonyHttpClientLibraryStubsTest extends LibraryStubsTestCase
                     }',
                 [
                     'TaintedSSRF on line 5',
+                ],
+            ],
+            'requestBaseUri' => [
+                '<?php
+                    use Symfony\Contracts\HttpClient\HttpClientInterface;
+
+                    function fetch(HttpClientInterface $client): void {
+                        $url = (string) $_GET["url"];
+                        $client->request("GET", "path", ["base_uri" => $url]);
+                        $client->request("GET", "path", ["base_uri" => "https://example.com", "timeout" => $url]);
+                    }',
+                [
+                    'TaintedSSRF on line 6',
+                ],
+            ],
+            'requestBaseUriImplementation' => [
+                '<?php
+                    use Symfony\Component\HttpClient\MockHttpClient;
+
+                    function fetch(MockHttpClient $client): void {
+                        $url = (string) $_GET["url"];
+                        $options = ["base_uri" => $url];
+                        $client->request("GET", "path", $options);
+                        $client->request(method: "GET", url: "path", options: ["base_uri" => $url]);
+                        $client->request("GET", "path", ["timeout" => $url]);
+                    }',
+                [
+                    'TaintedSSRF on line 7',
+                    'TaintedSSRF on line 8',
                 ],
             ],
             'response' => [

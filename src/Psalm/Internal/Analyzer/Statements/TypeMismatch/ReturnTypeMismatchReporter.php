@@ -6,8 +6,11 @@ namespace Psalm\Internal\Analyzer\Statements\TypeMismatch;
 
 use Override;
 use Psalm\CodeLocation;
+use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\FalsableReturnStatement;
 use Psalm\Issue\InvalidReturnStatement;
@@ -15,9 +18,14 @@ use Psalm\Issue\LessSpecificReturnStatement;
 use Psalm\Issue\MixedReturnStatement;
 use Psalm\Issue\MixedReturnTypeCoercion;
 use Psalm\Issue\NullableReturnStatement;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
-use function implode;
+use function array_filter;
+use function array_values;
 
 /**
  * Reports how the value of a return statement fits the declared return type
@@ -38,18 +46,31 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
         CodeLocation $location,
         private readonly Union $returned_type,
         private readonly string $cased_method_id,
-        private readonly bool $strict_types,
+        private readonly Context $context,
     ) {
         parent::__construct($statements_analyzer, $value_type, $expected_type, $location);
     }
 
     /**
-     * @psalm-capabilities read-props
+     * PHP checks a callable where it is returned
      */
+    #[Override]
+    protected function isMatchAccepted(bool $type_match_found): bool
+    {
+        return $type_match_found
+            && CallableTypeComparator::getNonStaticMethodsNotCallableInScope(
+                $this->statements_analyzer,
+                $this->value_type,
+                $this->expected_type,
+                $this->context,
+            ) === [];
+    }
+
     #[Override]
     protected function mixedCoercion(TypeComparisonResult $result): ?CodeIssue
     {
-        if ($result->type_coerced_from_as_mixed) {
+        // the mixed part is reported on its own
+        if ($result->type_coerced_from_as_mixed || $this->hasAMixedPartAndAPartThatFits()) {
             return null;
         }
 
@@ -57,16 +78,25 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
             return new MixedReturnStatement('Could not infer a return type', $this->location);
         }
 
-        return new MixedReturnTypeCoercion($this->getMoreGeneralMessage(), $this->location);
+        $after = $this->getMoreGeneralMessageEnd();
+        $explanation = $this->explain();
+        $issue = new MixedReturnTypeCoercion(
+            'The type \'' . $this->getTypeId($this->returned_type) . $after . $explanation->lines,
+            $this->location,
+        );
+        return self::explained($issue, $explanation, 'The type \'', $after);
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
-    protected function coercion(): ?CodeIssue
+    protected function coercion(): CodeIssue
     {
-        return new LessSpecificReturnStatement($this->getMoreGeneralMessage(), $this->location);
+        $after = $this->getMoreGeneralMessageEnd();
+        $explanation = $this->explain();
+        $issue = new LessSpecificReturnStatement(
+            'The type \'' . $this->getTypeId($this->returned_type) . $after . $explanation->lines,
+            $this->location,
+        );
+        return self::explained($issue, $explanation, 'The type \'', $after);
     }
 
     /**
@@ -80,45 +110,41 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
         return null;
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
-    protected function mismatch(TypeComparisonResult $result, bool $possibly): ?CodeIssue
+    protected function mismatch(TypeComparisonResult $result): ?CodeIssue
     {
-        return new InvalidReturnStatement(
-            'The inferred type \'' . $this->value_type->getId()
-                . '\' does not match the declared return type \'' . $this->expected_type->getId()
-                . '\' for ' . $this->cased_method_id
-                . ($result->missing_shape_fields
-                    ? ' due to additional array shape fields (' . implode(', ', $result->missing_shape_fields) . ')'
-                    : ''),
+        // the mixed part is reported on its own, and the value may be another part
+        if ($this->hasAMixedPartAndAPartThatFits()) {
+            return null;
+        }
+
+        $after = '\' does not match the declared return type \'' . $this->expected_type->getId()
+            . '\' for ' . $this->cased_method_id;
+        $explanation = $this->explain();
+
+        $issue = new InvalidReturnStatement(
+            'The inferred type \'' . $this->getValueTypeId() . $after . $explanation->lines,
             $this->location,
         );
+        return self::explained($issue, $explanation, 'The inferred type \'', $after);
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
-    protected function possiblyNullIssue(): ?CodeIssue
+    protected function possiblyNullIssue(): CodeIssue
     {
         return new NullableReturnStatement(
             'The declared return type \'' . $this->expected_type->getId() . '\' for ' . $this->cased_method_id
-                . ' is not nullable, but the function returns \'' . $this->value_type->getId() . '\'',
+                . ' is not nullable, but the function returns \'' . $this->getValueTypeId() . '\'',
             $this->location,
         );
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
-    protected function possiblyFalseIssue(): ?CodeIssue
+    protected function possiblyFalseIssue(): CodeIssue
     {
         return new FalsableReturnStatement(
             'The declared return type \'' . $this->expected_type->getId() . '\' for ' . $this->cased_method_id
-                . ' does not allow false, but the function returns \'' . $this->value_type->getId() . '\'',
+                . ' does not allow false, but the function returns \'' . $this->getValueTypeId() . '\'',
             $this->location,
         );
     }
@@ -129,30 +155,50 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     #[Override]
     protected function isStrict(): bool
     {
-        return $this->strict_types && !$this->expected_type->from_docblock;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    #[Override]
-    protected function reportsPossiblyInvalid(): bool
-    {
-        return false;
+        return $this->context->strict_types && !$this->expected_type->from_docblock;
     }
 
     #[Override]
     protected function acceptsNull(): bool
     {
-        return parent::acceptsNull() || $this->expected_type->hasTemplate();
+        return parent::acceptsNull() || $this->expected_type->hasUnconstrainedMixedTemplate();
+    }
+
+    /**
+     * Whether the value is a mixed or one of its other parts, at least one of which fits the expected type (its null
+     * and false have their own issues)
+     */
+    private function hasAMixedPartAndAPartThatFits(): bool
+    {
+        $atomic_types = $this->value_type->getAtomicTypes();
+
+        if (!isset($atomic_types['mixed'])) {
+            return false;
+        }
+
+        $other_types = array_values(array_filter(
+            $atomic_types,
+            static fn(Atomic $type): bool => !$type instanceof TMixed
+                && !$type instanceof TNull
+                && !$type instanceof TFalse,
+        ));
+
+        return $other_types !== [] && UnionTypeComparator::canBeContainedBy(
+            $this->statements_analyzer->getCodebase(),
+            new Union($other_types),
+            $this->expected_type,
+            true,
+            true,
+            coerced_parts_match: true,
+        );
     }
 
     /**
      * @psalm-capabilities read-props
      */
-    private function getMoreGeneralMessage(): string
+    private function getMoreGeneralMessageEnd(): string
     {
-        return 'The type \'' . $this->returned_type->getId() . '\' is more general than the declared return type \''
-            . $this->expected_type->getId() . '\' for ' . $this->cased_method_id;
+        return '\' is more general than the declared return type \'' . $this->expected_type->getId() . '\' for '
+            . $this->cased_method_id;
     }
 }

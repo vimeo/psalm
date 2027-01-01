@@ -14,12 +14,25 @@ final class FunctionStorage extends FunctionLikeStorage
     public array $byref_uses = [];
 
     /**
-     * Of a closure: the variables of the enclosing scope it captures, by `use` or as an arrow function
+     * Whether only command-line processes load the function (see ClassLikeStorage::$cli_only_loaded)
+     */
+    public bool $cli_only_loaded = false;
+
+    /**
+     * Of a closure: the variables of the enclosing scope it captures, by `use` or as an arrow function, and
+     * `this` unless it is static
      *
      * @internal
      * @var array<string, true>
      */
     public array $captured_vars = [];
+
+    /**
+     * Of a closure: the class-like it is written in
+     *
+     * @internal
+     */
+    public ?string $defining_fqcln = null;
 
     /**
      * How what the function returns starts, for the names of the keyed stores (see StringStartScanner)
@@ -35,6 +48,14 @@ final class FunctionStorage extends FunctionLikeStorage
      * @var ?array<string, bool>
      */
     public ?array $this_property_mutations = null;
+
+    /**
+     * The static properties the body assigns (see MethodStorage::$static_property_mutations)
+     *
+     * @internal
+     * @var ?array<string, bool>
+     */
+    public ?array $static_property_mutations = null;
 
     /**
      * Of a closure: the methods of `$this` its body calls, by lowercase name

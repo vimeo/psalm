@@ -41,6 +41,13 @@ abstract class CodeIssue
     public ?string $group_key = null;
 
     /**
+     * Said after the message, see IssueBuffer::setIssueNote()
+     *
+     * @internal
+     */
+    public ?string $note = null;
+
+    /**
      * @psalm-mutation-free
      */
     public function __construct(
@@ -103,7 +110,7 @@ abstract class CodeIssue
             $location->getLineNumber(),
             $location->getEndLineNumber(),
             static::getIssueType(),
-            $this->message,
+            $this->note === null ? $this->message : $this->message . ' (' . $this->note . ')',
             $location->file_name,
             $location->file_path,
             $location->getSnippet(),

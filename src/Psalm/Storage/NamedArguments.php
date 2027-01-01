@@ -13,7 +13,7 @@ namespace Psalm\Storage;
  */
 enum NamedArguments
 {
-    /** `@no-named-arguments`, or internal code when `allowInternalNamedArgumentsCalls` is off: names may change */
+    /** `@no-named-arguments`, or internal code when `allowInternalNamedArgumentCalls` is off: names may change */
     case NOT_ALLOWED;
 
     /** `@arguments-by-name`: every argument is passed by name, so parameter order may change */

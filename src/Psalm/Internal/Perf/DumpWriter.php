@@ -89,7 +89,7 @@ final class DumpWriter
             : self::write(
                 $path,
                 [
-                    'schema' => 1,
+                    'schema' => 2,
                     'env' => self::env($project_analyzer),
                     'counts' => $counts,
                 ] + $measurements,
@@ -371,6 +371,7 @@ final class DumpWriter
                 ? hash_file('sha256', $config->source_filename)
                 : null,
             'pid' => (int) getmypid(),
+            'start_unix_ns' => Collector::startUnixNs(),
             'restarted' => XdebugHandler::getRestartSettings() !== null,
             'options' => Collector::optionNames(),
         ];
