@@ -1760,6 +1760,17 @@ final class UnusedVariableTest extends TestCase
                     }
                     example("a");',
             ],
+            'variableNamingAGlobalIsUsed' => [
+                'code' => '<?php
+                    function bindByParam(string $name): void {
+                        global $$name;
+                    }
+
+                    function bindByExpression(): void {
+                        $prefix = "x";
+                        global ${$prefix . "y"};
+                    }',
+            ],
             'globalReadInAFileWithANamespace' => [
                 'code' => '<?php
                     namespace Foo;
@@ -6296,6 +6307,13 @@ final class UnusedVariableTest extends TestCase
                     }
                 ',
                 'error_message' => 'UnusedVariable',
+            ],
+            'undefinedVariableNamingAGlobal' => [
+                'code' => '<?php
+                    function bind(): void {
+                        global $$missing;
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:33 - Cannot find referenced variable $missing',
             ],
             'unusedLocalVariableNamedLikeAGlobal' => [
                 'code' => '<?php
