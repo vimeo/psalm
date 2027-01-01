@@ -1,5 +1,6 @@
 <?php
 
+// @psalm-package-version ^5
 // The taints amphp/http-client 5 passes along: the URI a request is sent to is an SSRF sink, the path of a file a
 // form uploads a file sink, and what the server sends back, the headers and the body of a response, an input source.
 // Loaded when the analysed code uses the package, refining its classes (see Config::visitStubFiles()).

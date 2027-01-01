@@ -7,9 +7,6 @@ namespace Psalm\Tests\FileManipulation;
 use Override;
 use Psalm\Tests\TestConfig;
 
-/**
- * @psalm-immutable
- */
 final class ThrowsBlockAdditionTest extends FileManipulationTestCase
 {
     /**
@@ -162,6 +159,30 @@ final class ThrowsBlockAdditionTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingThrowsDocblock'],
                 'safe_types' => true,
             ],
+            'addThrowsAnnotationAndReturnTypeToFunction' => [
+                'input' => '<?php
+                    function foo(string $s) {
+                        if("" === $s) {
+                            throw new \InvalidArgumentException();
+                        }
+                        return 5;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @throws InvalidArgumentException
+                     *
+                     * @psalm-return 5
+                     */
+                    function foo(string $s): int {
+                        if("" === $s) {
+                            throw new \InvalidArgumentException();
+                        }
+                        return 5;
+                    }',
+                'php_version' => '7.4',
+                'issues_to_fix' => ['MissingThrowsDocblock', 'MissingReturnType'],
+                'safe_types' => true,
+            ],
             'addMultipleThrowsAnnotationToFunction' => [
                 'input' => '<?php
                     function foo(string $s): string {
@@ -245,6 +266,66 @@ final class ThrowsBlockAdditionTest extends FileManipulationTestCase
                         return $s;
                     }',
                 'php_version' => '7.4',
+                'issues_to_fix' => ['MissingThrowsDocblock'],
+                'safe_types' => true,
+            ],
+            'addTheThrowsOfEveryClassUsingATrait' => [
+                'input' => '<?php
+                    trait T {
+                        public function foo(): void {
+                            $this->bar();
+                        }
+
+                        abstract public function bar(): void;
+                    }
+
+                    final class A {
+                        use T;
+
+                        /** @throws LogicException */
+                        public function bar(): void {
+                            throw new LogicException();
+                        }
+                    }
+
+                    final class B {
+                        use T;
+
+                        /** @throws RuntimeException */
+                        public function bar(): void {
+                            throw new RuntimeException();
+                        }
+                    }',
+                'output' => '<?php
+                    trait T {
+                        /**
+                         * @throws LogicException|RuntimeException
+                         */
+                        public function foo(): void {
+                            $this->bar();
+                        }
+
+                        abstract public function bar(): void;
+                    }
+
+                    final class A {
+                        use T;
+
+                        /** @throws LogicException */
+                        public function bar(): void {
+                            throw new LogicException();
+                        }
+                    }
+
+                    final class B {
+                        use T;
+
+                        /** @throws RuntimeException */
+                        public function bar(): void {
+                            throw new RuntimeException();
+                        }
+                    }',
+                'php_version' => '8.0',
                 'issues_to_fix' => ['MissingThrowsDocblock'],
                 'safe_types' => true,
             ],

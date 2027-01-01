@@ -20,7 +20,7 @@ final class IsClassEqual extends Assertion
     }
 
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): IsClassNotEqual
     {
         return new IsClassNotEqual($this->type);
     }

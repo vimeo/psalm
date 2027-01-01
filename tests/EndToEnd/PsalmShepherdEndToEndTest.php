@@ -190,6 +190,11 @@ final class PsalmShepherdEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame('feature', $report['build']['CI_BRANCH']);
         $this->assertSame('7', $report['build']['CI_PR_NUMBER']);
         $this->assertSame($head_of_checkout, $report['git']['head']['id']);
+        // without the token of the URL
+        $this->assertSame(
+            [['name' => 'origin', 'url' => 'https://github.com/psalm/example.git']],
+            $report['git']['remotes'],
+        );
     }
 
     public function testPsalmSendsTheReportOfAnAzurePipelinesJob(): void
@@ -312,6 +317,24 @@ final class PsalmShepherdEndToEndTest extends PsalmEndToEndTestCase
         $this->assertSame(0, $process->getExitCode());
     }
 
+    public function testPsalmReportsInvalidUtf8ToShepherdAndWritesTheOtherReports(): void
+    {
+        $this->initProject();
+        file_put_contents(
+            self::$tmpDir . '/src/Latin1.php',
+            "<?php\nfunction latin1(): int\n{\n    return 'caf\xe9';\n}\n",
+        );
+
+        $report = $this->runPsalmAndReadTheRawReport(
+            ['--no-cache', '--report=' . self::$tmpDir . '/issues.json', self::$tmpDir . '/src/Latin1.php'],
+            self::githubActions(),
+        );
+
+        $this->assertStringContainsString("return 'caf\\ufffd';", $report);
+        // written after the report is sent
+        $this->assertFileExists(self::$tmpDir . '/issues.json');
+    }
+
     /**
      * Google Apps Script answers the POST with a 302 to the result, which curl fetches with a GET.
      * Google rejects that GET with HTTP 400 when it still carries the Content-Length of the POST body.
@@ -324,19 +347,7 @@ final class PsalmShepherdEndToEndTest extends PsalmEndToEndTestCase
         $address = stream_socket_get_name($server, false);
         $this->assertIsString($address);
 
-        $process = self::newProcess(
-            [
-                PHP_BINARY,
-                $this->psalm,
-                '-c=' . self::$tmpDir . '/psalm.xml',
-                '--no-cache',
-                self::$tmpDir . '/src/Clean.php',
-                '--shepherd=http://' . $address . '/exec',
-            ],
-            self::$tmpDir,
-            self::githubActions() + self::ciEnvVarsToUnset() + self::agentEnvVarsToUnset(),
-        );
-        $process->start();
+        $process = $this->startPsalmWithShepherd('http://' . $address . '/exec');
 
         try {
             [$connection, $post] = self::acceptRequest($server, $process);
@@ -356,6 +367,55 @@ final class PsalmShepherdEndToEndTest extends PsalmEndToEndTestCase
 
         $this->assertStringContainsString('Results sent to Shepherd (127.0.0.1)', $process->getErrorOutput());
         $this->assertStringNotContainsString('Results not sent to Shepherd', $process->getErrorOutput());
+    }
+
+    public function testPsalmTellsWhyARedirectOfTheReportFails(): void
+    {
+        $this->initProject();
+        $server = stream_socket_server('tcp://127.0.0.1:0', $error_code, $error_message);
+        $this->assertNotFalse($server, $error_message);
+        $address = stream_socket_get_name($server, false);
+        $this->assertIsString($address);
+
+        $process = $this->startPsalmWithShepherd('http://' . $address);
+
+        try {
+            [$connection] = self::acceptRequest($server, $process);
+            fwrite(
+                $connection,
+                "HTTP/1.1 302 Found\r\nLocation: http://" . self::UNREACHABLE_HOST
+                    . "/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            fclose($connection);
+            $process->wait();
+        } finally {
+            fclose($server);
+        }
+
+        // the message of curl, not the redirect
+        $this->assertMatchesRegularExpression(
+            '/Results not sent to Shepherd \(127\.0\.0\.1\): .*connect/',
+            $process->getErrorOutput(),
+        );
+    }
+
+    private function startPsalmWithShepherd(string $endpoint): Process
+    {
+        $process = self::newProcess(
+            [
+                PHP_BINARY,
+                $this->psalm,
+                '-c=' . self::$tmpDir . '/psalm.xml',
+                '--no-cache',
+                self::$tmpDir . '/src/Clean.php',
+                '--shepherd=' . $endpoint,
+            ],
+            self::$tmpDir,
+            self::githubActions() + self::ciEnvVarsToUnset() + self::agentEnvVarsToUnset(),
+        );
+        $process->start();
+
+        return $process;
     }
 
     /**
@@ -460,7 +520,7 @@ final class PsalmShepherdEndToEndTest extends PsalmEndToEndTestCase
      * @param array<string, string> $env
      * @return array{
      *     build: array<string, string>,
-     *     git: array{head: array{id: string}},
+     *     git: array{head: array{id: string}, remotes: list<array{name: string, url: string}>},
      *     analysis: array{full: bool, file_count: int},
      * }
      */
@@ -468,7 +528,7 @@ final class PsalmShepherdEndToEndTest extends PsalmEndToEndTestCase
     {
         $this->initProject();
 
-        /** @var array{build: array<string, string>, git: array{head: array{id: string}}, analysis: array{full: bool, file_count: int}} */
+        /** @var array{build: array<string, string>, git: array{head: array{id: string}, remotes: list<array{name: string, url: string}>}, analysis: array{full: bool, file_count: int}} */
         return self::decode(
             $this->runPsalmAndReadTheRawReport(['--no-cache', self::$tmpDir . '/src/Clean.php'], $env),
         );

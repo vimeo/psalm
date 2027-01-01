@@ -13,12 +13,12 @@ use function lz4_compress;
 use function lz4_uncompress;
 
 /** @internal */
-final class Lz4Serializer implements Serializer
+final readonly class Lz4Serializer implements Serializer
 {
     /**
      * @psalm-mutation-free
      */
-    public function __construct(private readonly Serializer $serializer)
+    public function __construct(private Serializer $serializer)
     {
     }
 

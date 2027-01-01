@@ -12,6 +12,7 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type\Atomic;
+use Psalm\Type\CallableTemplateParam;
 use Psalm\Type\Union;
 
 /**
@@ -37,6 +38,7 @@ final class TCallable extends Atomic
      *                                        known. It does not affect the structural type, but keeps the
      *                                        callables of different functions apart in a union, and is used to
      *                                        re-dispatch taint sinks/sources on invocation.
+     * @param non-empty-list<CallableTemplateParam>|null $templates see {@see CallableTrait::$templates}
      */
     public function __construct(
         ?array $params = null,
@@ -44,10 +46,12 @@ final class TCallable extends Atomic
         int|Union $purity = Capabilities::ALL,
         bool $from_docblock = false,
         public ?string $callable_id = null,
+        ?array $templates = null,
     ) {
         $this->params = $params;
         $this->return_type = $return_type;
         $this->purity = self::purityFrom($purity);
+        $this->templates = $templates;
         parent::__construct($from_docblock);
     }
 
@@ -57,7 +61,7 @@ final class TCallable extends Atomic
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        $key = $this->getPurityString() . $this->getParamString() . $this->getReturnTypeString();
+        $key = $this->getSignatureKey();
 
         return $this->callable_id === null ? $key : $key . '#' . $this->callable_id;
     }
@@ -93,27 +97,22 @@ final class TCallable extends Atomic
             && $this->getCapabilities() === Capabilities::ALL;
     }
 
-    /**
-     * @return static
-     */
     #[Override]
-    public function replaceTemplateTypesWithArgTypes(TemplateResult $template_result, ?Codebase $codebase): self
+    public function replaceTemplateTypesWithArgTypes(TemplateResult $template_result, ?Codebase $codebase): static
     {
         $replaced = $this->replaceCallableTemplateTypesWithArgTypes($template_result, $codebase);
         if (!$replaced) {
             return $this;
         }
-        return new static(
+        return new self(
             $replaced[0],
             $replaced[1],
             $replaced[2],
             $this->from_docblock,
             $this->callable_id,
+            $this->templates,
         );
     }
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithStandins(
         TemplateResult $template_result,
@@ -126,7 +125,7 @@ final class TCallable extends Atomic
         bool $replace = true,
         bool $add_lower_bound = false,
         int $depth = 0,
-    ): self {
+    ): static {
         $replaced = $this->replaceCallableTemplateTypesWithStandins(
             $template_result,
             $codebase,
@@ -142,12 +141,13 @@ final class TCallable extends Atomic
         if (!$replaced) {
             return $this;
         }
-        return new static(
+        return new self(
             $replaced[0],
             $replaced[1],
             $replaced[2],
             $this->from_docblock,
             $this->callable_id,
+            $this->templates,
         );
     }
 

@@ -28,6 +28,13 @@ final class CallableTree extends ParseTree
     public ?ParseTree $purity = null;
 
     /**
+     * The templates the callable declares in `<...>` after the keyword and purity, if any
+     *
+     * @var non-empty-list<CallableTemplateTree>|null
+     */
+    public ?array $templates = null;
+
+    /**
      * @psalm-mutation-free
      */
     public function __construct(public string $value, ?ParseTree $parent = null)
