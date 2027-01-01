@@ -113,7 +113,7 @@ final class SwitchAnalyzer
                 $original_context,
                 $case_exit_type,
                 $case_actions,
-                $i === $last_index,
+                !ScopeAnalyzer::leavesScope($case_actions) && $i !== $last_index,
                 $switch_scope,
             ) === false
                 || $statements_analyzer->analysis_stopped
