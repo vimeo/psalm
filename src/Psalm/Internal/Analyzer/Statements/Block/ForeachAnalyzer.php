@@ -31,6 +31,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -113,7 +114,6 @@ use UnexpectedValueException;
 use function array_any;
 use function array_diff;
 use function array_filter;
-use function array_intersect;
 use function array_keys;
 use function array_map;
 use function array_pop;
@@ -125,7 +125,6 @@ use function assert;
 use function count;
 use function implode;
 use function in_array;
-use function is_int;
 use function is_string;
 use function preg_match;
 use function reset;
@@ -325,6 +324,10 @@ final class ForeachAnalyzer
         $entry_vars_in_scope = $context->vars_in_scope;
 
         $foreach_context = clone $context;
+        $array_keys_source = self::getArrayKeysSourceId($statements_analyzer, $stmt->expr);
+        if ($array_keys_source !== null) {
+            $foreach_context->list_key_bound_lists[$array_keys_source] = true;
+        }
 
         self::narrowIteratedVariable($statements_analyzer, $stmt->expr, $foreach_context);
 
@@ -350,44 +353,16 @@ final class ForeachAnalyzer
             IssueBuffer::startRecording();
         }
 
-        self::releaseValueVariable($statements_analyzer, $stmt, $value_type, $context, $foreach_context);
-
-        self::markDestructuredKeysChangedByLoop($statements_analyzer, $stmt, $foreach_context);
-
-        // PHP evaluates the iterated expression once, and it is analysed already
-        $statements_analyzer->node_data->markEvaluated([$stmt->expr]);
-
-        try {
-            AssignmentAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->valueVar,
-                $stmt->expr,
-                $value_type,
-                $foreach_context,
-                $doc_comment,
-                // the @var of another variable is checked before the iterated expression
-                AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar),
-            );
-        } finally {
-            $statements_analyzer->node_data->unmarkEvaluated([$stmt->expr]);
-        }
-
-        self::bindToAnItem($statements_analyzer, $stmt, $var_id, $context, $foreach_context);
-
-        // PHP evaluates the iterated expression once, before it assigns the value and then a key of the same name
-        if ($stmt->keyVar) {
-            $key_type ??= Type::getMixed();
-
-            AssignmentAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->keyVar,
-                null,
-                $key_type,
-                $foreach_context,
-                $doc_comment,
-                AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar),
-            );
-        }
+        self::assignIterationVariables(
+            $statements_analyzer,
+            $stmt,
+            $value_type,
+            $key_type,
+            $var_id,
+            $context,
+            $foreach_context,
+            $doc_comment,
+        );
 
         self::applyVarCommentsOfAssignedVars($statements_analyzer, $var_comments, $foreach_context);
 
@@ -398,14 +373,15 @@ final class ForeachAnalyzer
             $foreach_context,
         );
 
-        self::trackItemsOfEveryIteration($statements_analyzer, $stmt, $foreach_context);
-
-        $loop_scope = new LoopScope($foreach_context, $context);
-        $loop_scope->body_start = ($stmt->keyVar ?? $stmt->valueVar)->getStartFilePos();
-        $loop_scope->iteration_var_ids = AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar)
-            + ($stmt->keyVar ? AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar) : []);
-
-        $loop_scope->protected_var_ids = $context->protected_var_ids;
+        $loop_scope = self::createLoopScope(
+            $statements_analyzer,
+            $stmt,
+            $foreach_context,
+            $context,
+            $var_id,
+            $iterator_type,
+            $array_keys_source,
+        );
 
         $stmt->setAttribute('alwaysEntered', $iterator_type !== null && $always_non_empty_array);
 
@@ -444,6 +420,7 @@ final class ForeachAnalyzer
         );
 
         self::addOffsetsOfEveryItem($statements_analyzer, $stmt, $inner_loop_context, $loop_scope);
+        KeysWrittenByForeach::markAsSet($statements_analyzer, $stmt, $inner_loop_context, $loop_scope);
 
         LoopAnalyzer::leaveLoop(
             $statements_analyzer,
@@ -456,6 +433,154 @@ final class ForeachAnalyzer
         );
 
         return null;
+    }
+
+    private static function assignIterationVariables(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+        Union $value_type,
+        ?Union $key_type,
+        ?string $var_id,
+        Context $context,
+        Context $foreach_context,
+        ?PhpParser\Comment\Doc $doc_comment,
+    ): void {
+        self::releaseValueVariable($statements_analyzer, $stmt, $value_type, $context, $foreach_context);
+
+        self::markDestructuredKeysChangedByLoop($statements_analyzer, $stmt, $foreach_context);
+
+        // PHP evaluates the iterated expression once, and it is analysed already
+        $statements_analyzer->node_data->markEvaluated([$stmt->expr]);
+
+        try {
+            AssignmentAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->valueVar,
+                $stmt->expr,
+                $value_type,
+                $foreach_context,
+                $doc_comment,
+                // the @var of another variable is checked before the iterated expression
+                AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar),
+            );
+        } finally {
+            $statements_analyzer->node_data->unmarkEvaluated([$stmt->expr]);
+        }
+
+        self::bindToAnItem($statements_analyzer, $stmt, $var_id, $context, $foreach_context);
+
+        // The key is written after the value, including when both use the same variable.
+        if ($stmt->keyVar !== null) {
+            AssignmentAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->keyVar,
+                null,
+                $key_type ?? Type::getMixed(),
+                $foreach_context,
+                $doc_comment,
+                AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar),
+            );
+        }
+    }
+
+    /**
+     * @param non-falsy-string|null $array_keys_source
+     */
+    private static function createLoopScope(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+        Context $foreach_context,
+        Context $context,
+        ?string $var_id,
+        ?Union $iterator_type,
+        ?string $array_keys_source,
+    ): LoopScope {
+        $loop_scope = new LoopScope($foreach_context, $context);
+        $loop_scope->body_start = ($stmt->keyVar ?? $stmt->valueVar)->getStartFilePos();
+        $loop_scope->iteration_var_ids = AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar)
+            + ($stmt->keyVar ? AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar) : []);
+
+        $key_var_id = self::getPlainVarId($stmt->keyVar);
+        $var_id ??= self::getIteratedArrayId($statements_analyzer, $stmt->expr);
+        if ($array_keys_source !== null
+            && ($foreach_context->parent_remove_vars['#keys ' . $array_keys_source] ?? null)
+                === ($context->parent_remove_vars['#keys ' . $array_keys_source] ?? null)
+        ) {
+            $var_id = $array_keys_source;
+            $key_var_id = self::getPlainVarId($stmt->valueVar);
+            if ($key_var_id === self::getPlainVarId($stmt->keyVar)) {
+                // The list index is assigned after the value when both use the same variable.
+                $key_var_id = null;
+            }
+        }
+        if ($var_id !== null
+            && $key_var_id !== null
+            && $iterator_type?->isArray()
+            && isset($foreach_context->list_key_bound_lists[$var_id])
+            && !isset($loop_scope->iteration_var_ids[$var_id])
+        ) {
+            $loop_scope->iterated_array_key = [
+                $var_id,
+                $key_var_id,
+                $foreach_context->parent_remove_vars['#keys ' . $var_id] ?? null,
+                $foreach_context->parent_remove_vars[$key_var_id] ?? null,
+            ];
+        }
+
+        $loop_scope->protected_var_ids = $context->protected_var_ids;
+
+        return $loop_scope;
+    }
+
+    /**
+     * A foreach over an array or that array coalesced with [] takes its keys from the same array.
+     *
+     * @return non-falsy-string|null
+     */
+    private static function getIteratedArrayId(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+    ): ?string {
+        return ExpressionIdentifier::getExtendedVarId(
+            $expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+                && $expr->right instanceof PhpParser\Node\Expr\Array_
+                && $expr->right->items === []
+                ? $expr->left
+                : $expr,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+    }
+
+    /**
+     * The source array of an array_keys() snapshot, whose keys are valid until the source changes.
+     *
+     * @return non-falsy-string|null
+     */
+    private static function getArrayKeysSourceId(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+    ): ?string {
+        if (!$expr instanceof PhpParser\Node\Expr\FuncCall
+            || !$expr->name instanceof PhpParser\Node\Name
+            || $expr->isPartialFunctionApplication()
+            || $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                $expr->name,
+                $statements_analyzer,
+                ['array_keys'],
+            ) === null
+        ) {
+            return null;
+        }
+
+        $args = $expr->getArgs();
+        if (count($args) !== 1 || $args[0]->unpack
+            || !$statements_analyzer->node_data->getType($args[0]->value)?->isArray()
+        ) {
+            return null;
+        }
+
+        return self::getIteratedArrayId($statements_analyzer, $args[0]->value);
     }
 
     /**
@@ -546,6 +671,7 @@ final class ForeachAnalyzer
                 $comment_type = $comment_type->setProperties([
                     'parent_nodes' => $existing_var_type->parent_nodes,
                     'by_ref' => $existing_var_type->by_ref,
+                    'from_global_state' => $existing_var_type->from_global_state,
                 ]);
             }
 
@@ -658,6 +784,14 @@ final class ForeachAnalyzer
             ));
         $foreach_context->forgetReferencesPossiblyBound($value_var_id);
 
+        if (isset($foreach_context->vars_in_scope[$value_var_id])) {
+            $foreach_context->vars_in_scope[$value_var_id] = GlobalStateAnalyzer::propagateToItem(
+                $foreach_context->vars_in_scope[$value_var_id],
+                $statements_analyzer->node_data->getType($stmt->expr),
+                true,
+            );
+        }
+
         // what is written to the value is written to an item of the property
         $item_type = $array_var_id !== null
             ? AssignmentAnalyzer::getReferencedPropertyItemType($statements_analyzer, $stmt->expr, $foreach_context)
@@ -736,147 +870,6 @@ final class ForeachAnalyzer
                 $finder->findFirst($key, $is_changeable) !== null,
             );
         }
-    }
-
-    /**
-     * Sets Context::$items_of_every_iteration for the variables the loop assigns
-     */
-    private static function trackItemsOfEveryIteration(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Stmt\Foreach_ $stmt,
-        Context $foreach_context,
-    ): void {
-        $iterator_type = $statements_analyzer->node_data->getType($stmt->expr);
-        $array = $iterator_type?->isSingleAtomic() ? $iterator_type->getSingleAtomic() : null;
-
-        if (!$array instanceof TKeyedArray) {
-            return;
-        }
-
-        $properties = array_filter(
-            $array->properties,
-            static fn(Union $property): bool => !$property->possibly_undefined,
-        );
-
-        if ($properties === []) {
-            return;
-        }
-
-        // a reference to the item may change it
-        $items = $stmt->byRef ? [] : self::getItemsOfTargets($stmt->valueVar, array_values($properties));
-        $key_var_id = self::getPlainVarId($stmt->keyVar);
-
-        if ($key_var_id !== null) {
-            $items[$key_var_id] = array_map(
-                static fn(int|string $key): Union => is_int($key)
-                    ? Type::getInt(false, $key)
-                    : new Union([Type::getAtomicStringFromLiteral($key)]),
-                array_keys($properties),
-            );
-        }
-
-        if ($items === []
-            || ScopeAnalyzer::containsGoto($stmt->stmts)
-            || array_intersect(
-                ScopeAnalyzer::getControlActions(
-                    $stmt->stmts,
-                    $statements_analyzer->node_data,
-                    ['loop'],
-                    is_analysed: false,
-                ),
-                // a `break` or `continue` of a loop around this one leaves this one too
-                [ScopeAnalyzer::ACTION_LEAVE_LOOP, ScopeAnalyzer::ACTION_BREAK, ScopeAnalyzer::ACTION_CONTINUE],
-            ) !== []
-            || (new NodeFinder())->findFirst($stmt->stmts, ExpressionIdentifier::mayWriteAnyVariable(...)) !== null
-        ) {
-            return;
-        }
-
-        $written_var_ids = FormulaGenerator::getRootVarIds(
-            FormulaGenerator::getWrittenExprs($stmt->stmts, false, $statements_analyzer->node_data),
-            $statements_analyzer->getFQCLN(),
-        );
-
-        foreach ($items as $var_id => $items_of_var) {
-            if (!isset($written_var_ids[$var_id])
-                && !$statements_analyzer->isCapturedByReference($var_id)
-                && !isset($foreach_context->references_in_scope[$var_id])
-                && !isset($foreach_context->references_to_external_scope[$var_id])
-                && ($foreach_context->referenced_counts[$var_id] ?? 0) === 0
-            ) {
-                $foreach_context->items_of_every_iteration[$var_id] = $items_of_var;
-            }
-        }
-    }
-
-    /**
-     * What the variables of a target take from each of the items
-     *
-     * @param list<Union> $items
-     * @return array<string, list<Union>>
-     * @psalm-capabilities read-props
-     */
-    private static function getItemsOfTargets(PhpParser\Node\Expr $target, array $items): array
-    {
-        if ($items === []) {
-            return [];
-        }
-
-        $var_id = self::getPlainVarId($target);
-
-        if ($var_id !== null) {
-            return [$var_id => $items];
-        }
-
-        if (!$target instanceof PhpParser\Node\Expr\List_ && !$target instanceof PhpParser\Node\Expr\Array_) {
-            return [];
-        }
-
-        $items_of_targets = [];
-
-        foreach ($target->items as $index => $item) {
-            if ($item === null || $item->byRef) {
-                continue;
-            }
-
-            $key = match (true) {
-                $item->key === null => $index,
-                $item->key instanceof PhpParser\Node\Scalar\String_,
-                $item->key instanceof PhpParser\Node\Scalar\Int_ => $item->key->value,
-                default => null,
-            };
-
-            if ($key !== null) {
-                // a variable assigned twice ends with the last item
-                $items_of_targets = self::getItemsOfTargets($item->value, self::getItemsAt($items, $key))
-                    + $items_of_targets;
-            }
-        }
-
-        return $items_of_targets;
-    }
-
-    /**
-     * What the items that surely have the key hold under it
-     *
-     * @param list<Union> $items
-     * @return list<Union>
-     * @psalm-pure
-     */
-    public static function getItemsAt(array $items, int|string $key): array
-    {
-        $items_at_key = [];
-
-        foreach ($items as $item) {
-            $array = $item->isSingleAtomic() ? $item->getSingleAtomic() : null;
-            $item_at_key = $array instanceof TKeyedArray ? $array->properties[$key] ?? null : null;
-
-            if ($item_at_key !== null && !$item_at_key->possibly_undefined) {
-                $items_at_key[] = $item_at_key;
-            }
-        }
-
-        return $items_at_key;
     }
 
     /**
@@ -1967,16 +1960,7 @@ final class ForeachAnalyzer
                         $always_non_empty_array = false;
                     }
 
-                    $iterated_var_id = ExpressionIdentifier::getExtendedVarId(
-                        // the keys of `$list ?? []` are those of $list
-                        $expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
-                            && $expr->right instanceof PhpParser\Node\Expr\Array_
-                            && $expr->right->items === []
-                            ? $expr->left
-                            : $expr,
-                        $statements_analyzer->getFQCLN(),
-                        $statements_analyzer,
-                    );
+                    $iterated_var_id = self::getIteratedArrayId($statements_analyzer, $expr);
 
                     $iterator_atomic_type = $iterator_atomic_type->getGenericArrayType($iterated_var_id);
 
@@ -2206,8 +2190,18 @@ final class ForeachAnalyzer
             );
         }
 
-        $key_type = $key_type ? TypeVariableResolver::resolveTopLevel($key_type, $codebase) : null;
-        $value_type = $value_type ? TypeVariableResolver::resolveTopLevel($value_type, $codebase) : null;
+        $key_type = $key_type
+            ? GlobalStateAnalyzer::propagateToItem(
+                TypeVariableResolver::resolveTopLevel($key_type, $codebase),
+                $iterator_type,
+            )
+            : null;
+        $value_type = $value_type
+            ? GlobalStateAnalyzer::propagateToItem(
+                TypeVariableResolver::resolveTopLevel($value_type, $codebase),
+                $iterator_type,
+            )
+            : null;
 
         return null;
     }
