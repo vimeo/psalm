@@ -2121,6 +2121,59 @@ final class MethodSignatureTest extends TestCase
                         }
                     }',
             ],
+            'overrideWithATypeWhoseParentIsUnknown' => [
+                'code' => '<?php
+                    class Response {}
+                    final class Post extends Vendor\Model {}
+                    final class Report implements Vendor\Sized {}
+
+                    interface Exporter {
+                        public function export(): Vendor\Response;
+                        public function respond(): ?Response;
+                        public function model(): Vendor\Model;
+                        public function rows(): iterable;
+                        public function size(): Countable;
+                        public function save(Post $post): void;
+                        /** @return Vendor\Model */
+                        public function documented();
+                        /** @param Post $post */
+                        public function documentedParam($post): void;
+                    }
+
+                    final class CsvExporter implements Exporter {
+                        public function export(): Vendor\StreamedResponse {
+                            throw new Exception();
+                        }
+
+                        public function respond(): ?Vendor\StreamedResponse {
+                            return null;
+                        }
+
+                        public function model(): Post {
+                            throw new Exception();
+                        }
+
+                        public function rows(): Vendor\Collection {
+                            throw new Exception();
+                        }
+
+                        public function size(): Report {
+                            throw new Exception();
+                        }
+
+                        public function save(Vendor\Model $post): void {}
+
+                        /** @return Post */
+                        public function documented() {
+                            throw new Exception();
+                        }
+
+                        /** @param Vendor\Model $post */
+                        public function documentedParam($post): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'UndefinedDocblockClass', 'MissingDependency'],
+            ],
             'allowVoidToNullConversion' => [
                 'code' => '<?php
                     class A {
@@ -5281,6 +5334,292 @@ final class MethodSignatureTest extends TestCase
                         }
                     }',
                 'error_message' => 'MethodSignatureMismatch',
+            ],
+            'overrideWithATypeWhoseParentIsUnknownForAScalar' => [
+                'code' => '<?php
+                    final class Post extends Vendor\Model {}
+
+                    interface Exporter {
+                        public function export(): string;
+                    }
+
+                    final class CsvExporter implements Exporter {
+                        public function export(): Post {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
+            ],
+            'overrideWithATypeWhoseParentIsUnknownOrAScalar' => [
+                'code' => '<?php
+                    final class Post extends Vendor\Model {}
+
+                    interface Exporter {
+                        public function export(): Vendor\Model;
+                    }
+
+                    final class CsvExporter implements Exporter {
+                        public function export(): Post|string {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
+                'php_version' => '8.0',
+            ],
+            'overrideWithATypeWhoseParentIsUnknownBeforePhp74' => [
+                'code' => '<?php
+                    final class Post extends Vendor\Model {}
+
+                    interface Exporter {
+                        public function export(): Vendor\Model;
+                    }
+
+                    final class CsvExporter implements Exporter {
+                        public function export(): Post {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
+                'php_version' => '7.3',
+            ],
+            'overrideWithATypeWhoseParentIsUnknownForAFinalClass' => [
+                'code' => '<?php
+                    final class Response {}
+
+                    interface Exporter {
+                        public function export(): Response;
+                    }
+
+                    final class CsvExporter implements Exporter {
+                        public function export(): Vendor\StreamedResponse {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
+            ],
+            'overrideWithATypeWhoseParentIsUnknownForAClassExtendingIt' => [
+                'code' => '<?php
+                    class Post extends Vendor\Model {}
+
+                    interface Exporter {
+                        public function export(): Post;
+                    }
+
+                    final class CsvExporter implements Exporter {
+                        public function export(): Vendor\Model {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
+            ],
+            'overrideWithATypeWhoseParentIsUnknownForAClassImplementingIt' => [
+                'code' => '<?php
+                    class Post implements Vendor\HasId {}
+
+                    interface Exporter {
+                        public function export(): Post;
+                    }
+
+                    final class CsvExporter implements Exporter {
+                        public function export(): Vendor\HasId {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
+            ],
+            'overrideWithATypeWhoseInterfaceIsUnknownForAClass' => [
+                'code' => '<?php
+                    class Response {}
+                    final class Report implements Vendor\HasId {}
+
+                    interface Exporter {
+                        public function export(): Response;
+                    }
+
+                    final class CsvExporter implements Exporter {
+                        public function export(): Report {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
+            ],
+            'overrideWithATypeWhoseParentIsUnknownForASiblingClass' => [
+                'code' => '<?php
+                    class Model extends Vendor\Model {}
+                    class User extends Model {}
+                    class Post extends Model {}
+
+                    interface Exporter {
+                        public function export(): User;
+                    }
+
+                    final class CsvExporter implements Exporter {
+                        public function export(): Post {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => ['UndefinedClass', 'UndefinedDocblockClass', 'MissingDependency'],
+            ],
+            'overrideWithATypeWhoseInterfaceIsUnknownForAnotherInterfaceExtendingIt' => [
+                'code' => '<?php
+                    interface Named extends Vendor\HasId {}
+                    class Report implements Vendor\HasId {}
+
+                    interface Exporter {
+                        public function export(): Named;
+                    }
+
+                    final class CsvExporter implements Exporter {
+                        public function export(): Report {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => ['UndefinedClass', 'UndefinedDocblockClass', 'MissingDependency'],
+            ],
+            'overrideWithATypeWhoseInterfaceIsUnknownForItsOwnChildInterface' => [
+                'code' => '<?php
+                    interface Broad extends Vendor\HasId {}
+                    interface Narrow extends Broad {}
+
+                    interface Exporter {
+                        public function export(): Narrow;
+                    }
+
+                    final class CsvExporter implements Exporter {
+                        public function export(): Broad {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
+            ],
+            'overrideWithATypeWhoseParentIsUnknownForStatic' => [
+                'code' => '<?php
+                    interface Exporter {
+                        public function export(): static;
+                    }
+
+                    final class CsvExporter implements Exporter {
+                        public function export(): Vendor\StreamedResponse {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => ['UndefinedClass', 'UndefinedDocblockClass', 'MissingDependency'],
+                'php_version' => '8.0',
+            ],
+            'overrideWithATypeWhoseParentIsUnknownForAnIntersection' => [
+                'code' => '<?php
+                    interface Marker {}
+                    class Response {}
+                    final class Report implements Vendor\HasId {}
+
+                    interface Exporter {
+                        public function export(): Marker&Response;
+                    }
+
+                    final class CsvExporter implements Exporter {
+                        public function export(): Report {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => ['UndefinedClass', 'UndefinedDocblockClass', 'MissingDependency'],
+                'php_version' => '8.1',
+            ],
+            'overrideWithATypeWhoseParentIsUnknownWithOtherTypeParams' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box extends Vendor\Model {}
+
+                    interface Exporter {
+                        /** @return Box<string> */
+                        public function export(): Box;
+                    }
+
+                    final class CsvExporter implements Exporter {
+                        /** @return Box<int> */
+                        public function export(): Box {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'ImplementedReturnTypeMismatch',
+                'error_levels' => ['UndefinedClass', 'UndefinedDocblockClass', 'MissingDependency'],
+            ],
+            'overrideWithAnUnknownTypeWithOtherTypeParams' => [
+                'code' => '<?php
+                    interface Exporter {
+                        /** @return Vendor\Collection<string> */
+                        public function export(): Vendor\Collection;
+                    }
+
+                    final class CsvExporter implements Exporter {
+                        /** @return Vendor\Collection<int> */
+                        public function export(): Vendor\Collection {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'ImplementedReturnTypeMismatch',
+                'error_levels' => ['UndefinedClass', 'UndefinedDocblockClass'],
+            ],
+            'overrideWithATypeWhoseParentIsUnknownWithOtherTypeParamsOfAKnownInterface' => [
+                'code' => '<?php
+                    /** @implements IteratorAggregate<int, int> */
+                    abstract class Rows extends Vendor\Model implements IteratorAggregate {}
+
+                    interface Exporter {
+                        /** @return Traversable<int, string> */
+                        public function export(): Traversable;
+                    }
+
+                    final class CsvExporter implements Exporter {
+                        /** @return Rows */
+                        public function export(): Rows {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'ImplementedReturnTypeMismatch',
+                'error_levels' => ['UndefinedClass', 'UndefinedDocblockClass', 'MissingDependency'],
+            ],
+            'overrideWithAParamTypeWhoseParentIsUnknownForASiblingClass' => [
+                'code' => '<?php
+                    class User extends Vendor\Model {}
+                    class Post extends Vendor\Model {}
+
+                    interface Exporter {
+                        public function save(User $model): void;
+                    }
+
+                    final class CsvExporter implements Exporter {
+                        public function save(Post $model): void {}
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => ['UndefinedClass', 'MissingDependency', 'ImplementedParamTypeMismatch'],
+            ],
+            'overrideWithATypeWhoseParentsAreKnownForAnUnknownClass' => [
+                'code' => '<?php
+                    final class Post {}
+
+                    interface Exporter {
+                        public function export(): Vendor\Model;
+                    }
+
+                    final class CsvExporter implements Exporter {
+                        public function export(): Post {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => ['UndefinedClass', 'MissingDependency'],
             ],
             'narrowerBoolParamOfANativeMethod' => [
                 'code' => '<?php
