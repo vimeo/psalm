@@ -17,9 +17,6 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 
-use function assert;
-use function is_int;
-
 /**
  * @internal
  */
@@ -29,19 +26,22 @@ final class EchoAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Echo_ $stmt,
         Context $context,
-    ): bool {
+    ): void {
         $echo_param = new FunctionLikeParameter(
             'var',
             false,
         );
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         foreach ($stmt->exprs as $i => $expr) {
-            assert(is_int($i));
             $context->inside_call = true;
-            ExpressionAnalyzer::analyze($statements_analyzer, $expr, $context);
+            $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $expr, $context);
             $context->inside_call = false;
+
+            if ($analyzed === false) {
+                break;
+            }
 
             $expr_type = $statements_analyzer->node_data->getType($expr);
 
@@ -52,11 +52,11 @@ final class EchoAnalyzer
                     $statements_analyzer->taint_flow_graph,
                     'echo',
                     $i,
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 );
             }
 
-            if (ArgumentAnalyzer::verifyType(
+            ArgumentAnalyzer::verifyType(
                 $statements_analyzer,
                 $expr_type ?? Type::getMixed(),
                 Type::getString(),
@@ -64,19 +64,17 @@ final class EchoAnalyzer
                 'echo',
                 null,
                 $i,
-                new CodeLocation($statements_analyzer->getSource(), $expr),
+                new CodeLocation($statements_analyzer, $expr),
                 $expr,
                 $context,
                 null,
                 $echo_param,
-                false,
+                null,
                 null,
                 true,
                 true,
                 new CodeLocation($statements_analyzer, $stmt),
-            ) === false) {
-                return false;
-            }
+            );
         }
 
         if (isset($codebase->config->forbidden_functions['echo'])) {
@@ -96,7 +94,5 @@ final class EchoAnalyzer
             ImpureFunctionCall::class,
             $stmt,
         );
-
-        return true;
     }
 }

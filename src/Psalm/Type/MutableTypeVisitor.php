@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Psalm\Type;
 
+use Psalm\Type\Atomic\TTypeAlias;
+
 /**
  * @api
  */
@@ -26,6 +28,11 @@ abstract class MutableTypeVisitor
      */
     public function traverse(TypeNode &$node): bool
     {
+        // what its aliases name holds nothing to replace
+        if ($node instanceof RecursiveUnion) {
+            return $this->traverseRecursive($node);
+        }
+
         $nodeOrig = $node;
         $result = $this->enterNode($node);
 
@@ -38,6 +45,36 @@ abstract class MutableTypeVisitor
         }
 
         return $node::visitMutable($this, $node, $node !== $nodeOrig);
+    }
+
+    /**
+     * @param-out Union $node
+     */
+    private function traverseRecursive(RecursiveUnion &$node): bool
+    {
+        $result = true;
+        $changed = false;
+        $parts = $node->getRecursiveParts();
+        foreach ($parts as &$part) {
+            // an alias can't hold a template, or anything else to replace: only the types next to it can
+            if ($part instanceof TTypeAlias) {
+                continue;
+            }
+
+            $part_orig = $part;
+            $result = $this->traverse($part);
+            $changed = $changed || $part_orig !== $part;
+            if (!$result) {
+                break;
+            }
+        }
+        unset($part);
+
+        if ($changed) {
+            $node = $node->setRecursiveParts($parts);
+        }
+
+        return $result;
     }
 
     /**

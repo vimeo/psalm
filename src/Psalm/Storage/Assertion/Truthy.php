@@ -19,7 +19,7 @@ final class Truthy extends Assertion
      * @psalm-pure
      */
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): Falsy
     {
         return new Falsy();
     }

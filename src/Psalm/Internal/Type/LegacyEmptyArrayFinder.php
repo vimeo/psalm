@@ -63,7 +63,9 @@ final class LegacyEmptyArrayFinder
                 }
 
                 continue;
-            } elseif ($tag_name === 'type' || str_contains($tag_name, 'template')) {
+            }
+
+            if ($tag_name === 'type' || str_contains($tag_name, 'template')) {
                 // the type follows the name of the alias or template, and `=`, `of`, `as` or `super`
                 $name = self::matchAt('/[\w\\\\]+\s*(?:(?:=|of\s|as\s|super\s)\s*)?/A', $docblock, $offset);
 
@@ -100,7 +102,7 @@ final class LegacyEmptyArrayFinder
                 $char = $docblock[$i];
 
                 if ($char === '\'' || $char === '"') {
-                    $i = self::skipString($docblock, $i);
+                    $i = TypeTokenizer::findClosingQuote($docblock, $i);
                 } elseif ($char === '<' || $char === '{' || $char === '(' || $char === '[') {
                     $depth++;
                 } elseif ($char === '>' || $char === '}' || $char === ')' || $char === ']') {
@@ -137,7 +139,7 @@ final class LegacyEmptyArrayFinder
             $char = $docblock[$i];
 
             if ($char === '\'' || $char === '"') {
-                $i = self::skipString($docblock, $i);
+                $i = TypeTokenizer::findClosingQuote($docblock, $i);
             } elseif ($char === '<' || $char === '{' || $char === '(' || $char === '[') {
                 $depth++;
             } elseif ($char === '>' || $char === '}' || $char === ')' || $char === ']') {
@@ -189,7 +191,7 @@ final class LegacyEmptyArrayFinder
             $char = $docblock[$i];
 
             if ($char === '\'' || $char === '"') {
-                $i = self::skipString($docblock, $i);
+                $i = TypeTokenizer::findClosingQuote($docblock, $i);
             } elseif ($char === '<' || $char === '{' || $char === '(' || $char === '[') {
                 $depth++;
             } elseif ($char === '>' || $char === '}' || $char === ')' || $char === ']' || $char === ',') {
@@ -218,24 +220,6 @@ final class LegacyEmptyArrayFinder
         }
 
         return null;
-    }
-
-    /**
-     * @return int the offset of the quote closing the string opened at $offset
-     * @psalm-pure
-     */
-    private static function skipString(string $docblock, int $offset): int
-    {
-        $quote = $docblock[$offset];
-        $length = strlen($docblock);
-
-        for ($i = $offset + 1; $i < $length && $docblock[$i] !== $quote; $i++) {
-            if ($docblock[$i] === '\\') {
-                $i++;
-            }
-        }
-
-        return $i;
     }
 
     /**

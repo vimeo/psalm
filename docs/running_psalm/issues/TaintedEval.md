@@ -2,7 +2,7 @@
 
 This is a **security issue**, reported by [security analysis](https://psalm.dev/docs/security_analysis/): it flags a potential vulnerability.
 
-Emitted when user-controlled input can be passed into an `eval` call.
+Emitted when user-controlled input can be passed into an `eval` call, or into the code an interpreter is given on its command line.
 
 ## Risk
 
@@ -22,9 +22,20 @@ function evalCode(string $name) {
 }
 ```
 
+```php
+<?php
+
+$name = (string) $_GET["name"];
+
+proc_open(["php", "-r", "echo $name;"], [], $pipes); // TaintedEval
+proc_open(["python3", "-c", "print($name)"], [], $pipes); // TaintedEval
+proc_open(["python3", "script.py", $name], [], $pipes); // no issue
+```
+
 ## Mitigations
 
 - Don't use `eval`; use data formats (JSON) or an allowlist of operations instead.
+- Run a script (`python3 script.py`) instead of code given to an interpreter (`python3 -c`), and pass it the values as arguments.
 - If it cannot be avoided, never put user input in the evaluated string.
 
 ## Further resources

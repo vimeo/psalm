@@ -8,6 +8,7 @@ use Closure;
 use LogicException;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -19,8 +20,11 @@ use function array_pop;
 use function array_unique;
 use function array_values;
 use function hash;
+use function ltrim;
 use function str_contains;
+use function strlen;
 use function strpos;
+use function strrpos;
 use function strtolower;
 use function substr;
 
@@ -90,6 +94,18 @@ final class CodeUseGraph
     public const EDGE_IMPLICIT_CALL = 'implicit-call';
 
     /**
+     * A use met while the body of a method is analyzed once more for a class inheriting it, for its taints. Its regular
+     * analysis records what it uses, except the members only an object of that class has: running the body on such an
+     * object doesn't use the class, so these edges are only followed once the class of the target is used.
+     */
+    public const EDGE_REPLAY = 'replay';
+
+    /**
+     * A replayed use (see EDGE_REPLAY) from a closure or a first-class callable (see EDGE_ESCAPE)
+     */
+    public const EDGE_REPLAY_ESCAPE = 'replay-escape';
+
+    /**
      * Edge types derived from the class storages rather than from the analysed
      * code: recomputed on every run instead of being cached.
      */
@@ -105,9 +121,12 @@ final class CodeUseGraph
     private const KIND_RETURN = 'return';
     private const KIND_PROPERTY = 'property';
     private const KIND_CONSTANT = 'const';
+    private const KIND_GLOBAL_CONSTANT = 'global-const';
     private const KIND_MISSING_METHOD = 'missing-method';
     private const KIND_MISSING_PROPERTY = 'missing-property';
     private const KIND_MISSING_CONSTANT = 'missing-constant';
+    private const KIND_MISSING_CLASS = 'missing-class';
+    private const KIND_CHILD_CONSTRUCTOR = 'child-constructor';
     private const KIND_USE_ALIAS = 'use-alias';
     private const KIND_FILE = 'file';
 
@@ -121,6 +140,7 @@ final class CodeUseGraph
         self::KIND_RETURN => true,
         self::KIND_PROPERTY => true,
         self::KIND_CONSTANT => true,
+        self::KIND_GLOBAL_CONSTANT => true,
         self::KIND_MISSING_METHOD => true,
         self::KIND_MISSING_PROPERTY => true,
         self::KIND_MISSING_CONSTANT => true,
@@ -223,6 +243,17 @@ final class CodeUseGraph
     /** How many closures or first-class callables the code being analyzed is in (see enterEscapingCode()) */
     private int $escaping_code_depth = 0;
 
+    /** How many bodies replayed for a class the code being analyzed is in (see enterReplayedCode()) */
+    private int $replay_depth = 0;
+
+    /**
+     * While edges aren't recorded, the nodes the edges to which still are: all CliOutput::getCliOnlyMethods() reads of
+     * the graph
+     *
+     * @var array<string, true>|null
+     */
+    public ?array $recorded_targets = null;
+
     /**
      * @psalm-mutation-free
      */
@@ -286,6 +317,33 @@ final class CodeUseGraph
     }
 
     /**
+     * A global or namespaced constant, whether declared or not.
+     *
+     * @psalm-pure
+     */
+    public static function constantNode(string $const_name): string
+    {
+        return self::KIND_GLOBAL_CONSTANT . ' ' . self::constantMemberId($const_name);
+    }
+
+    /**
+     * The member id of a global or namespaced constant.
+     *
+     * The namespace of a constant is case-insensitive, its short name is not.
+     *
+     * @psalm-pure
+     */
+    public static function constantMemberId(string $const_name): string
+    {
+        $const_name = ltrim($const_name, '\\');
+        $separator = strrpos($const_name, '\\');
+
+        return $separator === false
+            ? $const_name
+            : strtolower(substr($const_name, 0, $separator)) . substr($const_name, $separator);
+    }
+
+    /**
      * @param lowercase-string $method_id_lc
      * @psalm-pure
      */
@@ -314,6 +372,29 @@ final class CodeUseGraph
     }
 
     /**
+     * A class-like name that no class-like, class_alias() included, has
+     *
+     * @param lowercase-string $fq_class_name_lc
+     * @psalm-pure
+     */
+    public static function missingClassNode(string $fq_class_name_lc): string
+    {
+        return self::KIND_MISSING_CLASS . ' ' . $fq_class_name_lc;
+    }
+
+    /**
+     * The constructors `new $class()` or `new static()` may run for the children of a class-like. Not the constructor
+     * of the class-like, which `new Foo()` and a call of the constructor of a child refer to.
+     *
+     * @param lowercase-string $fq_class_name_lc
+     * @psalm-pure
+     */
+    public static function childConstructorNode(string $fq_class_name_lc): string
+    {
+        return self::KIND_CHILD_CONSTRUCTOR . ' ' . $fq_class_name_lc;
+    }
+
+    /**
      * The function-like node of a method or named function, from its storage.
      * Closures have no name: their node is derived from their closure id.
      *
@@ -333,7 +414,7 @@ final class CodeUseGraph
             return null;
         }
 
-        return self::functionLikeNode(strtolower($storage->cased_name));
+        return self::functionLikeNode(DataFlowNode::getFunctionLikeId($storage->cased_name, $storage));
     }
 
     /**
@@ -426,6 +507,37 @@ final class CodeUseGraph
     }
 
     /**
+     * The lowercase id of the method or function of a function-like node, or null for other nodes
+     *
+     * @psalm-pure
+     */
+    public static function getFunctionLikeId(string $node_id): ?string
+    {
+        if (self::getKind($node_id) !== self::KIND_FUNCTION_LIKE) {
+            return null;
+        }
+
+        return substr($node_id, strlen(self::KIND_FUNCTION_LIKE) + 1);
+    }
+
+    /**
+     * The lowercase name of the class-like of a node of its class-level code, like an `extends` or the default of a
+     * property, or null for other nodes
+     *
+     * @return lowercase-string|null
+     * @psalm-pure
+     */
+    public static function getClassLevelNodeClass(string $node_id): ?string
+    {
+        if (self::getKind($node_id) !== self::KIND_CLASS) {
+            return null;
+        }
+
+        /** @var lowercase-string */
+        return substr($node_id, strlen(self::KIND_CLASS) + 1);
+    }
+
+    /**
      * Whether a node is a root of the usage search: a root is always alive.
      *
      * @param Closure[_](string): bool $is_external whether a node belongs to code outside of the project
@@ -460,19 +572,28 @@ final class CodeUseGraph
      */
     public function addEdge(string $source_node, string $target_node, string $type = self::EDGE_USE): void
     {
-        if (!$this->record_edges || $source_node === $target_node) {
+        if (!$this->recordsEdgeTo($target_node) || $source_node === $target_node) {
             return;
         }
 
         if (isset($this->forward_edges[$source_node][$target_node])) {
             $existing_type = $this->forward_edges[$source_node][$target_node];
 
-            // a write never downgrades a read, nor a use from a closure one from anywhere else
+            // a write never downgrades a read, nor a replayed use another one, nor a use from a closure one from
+            // anywhere else
             if ($existing_type === $type
                 || $type === self::EDGE_WRITE
-                || ($type === self::EDGE_USE && $existing_type === self::EDGE_ESCAPE)
+                || ($type === self::EDGE_REPLAY && $existing_type !== self::EDGE_WRITE)
+                || (($type === self::EDGE_USE || $type === self::EDGE_REPLAY_ESCAPE)
+                    && $existing_type === self::EDGE_ESCAPE)
             ) {
                 return;
+            }
+
+            if (($type === self::EDGE_REPLAY_ESCAPE && $existing_type === self::EDGE_USE)
+                || ($type === self::EDGE_USE && $existing_type === self::EDGE_REPLAY_ESCAPE)
+            ) {
+                $type = self::EDGE_ESCAPE;
             }
         }
 
@@ -480,6 +601,24 @@ final class CodeUseGraph
         $this->backward_edges[$target_node][$source_node] = $type;
         $this->used = null;
         $this->class_referencing_nodes = null;
+    }
+
+    /**
+     * Whether any edges are recorded: all of them, or those CliOutput::getCliOnlyMethods() reads
+     *
+     * @psalm-mutation-free
+     */
+    public function recordsEdges(): bool
+    {
+        return $this->record_edges || $this->recorded_targets !== null;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function recordsEdgeTo(string $target_node): bool
+    {
+        return $this->record_edges || isset($this->recorded_targets[$target_node]);
     }
 
     /**
@@ -500,6 +639,23 @@ final class CodeUseGraph
     }
 
     /**
+     * Starts the analysis of a body for a class inheriting it: until the matching leaveReplayedCode(), the uses
+     * addReference() records are replayed ones (see EDGE_REPLAY)
+     *
+     * @psalm-external-mutation-free
+     */
+    public function enterReplayedCode(): void
+    {
+        $this->replay_depth++;
+    }
+
+    /** @psalm-external-mutation-free */
+    public function leaveReplayedCode(): void
+    {
+        $this->replay_depth--;
+    }
+
+    /**
      * Records a reference to $target_node from the code element described by
      * $context (the calling method or function, or the class for class-level
      * code), falling back to the top-level code of the file of $location
@@ -516,7 +672,7 @@ final class CodeUseGraph
         string $type = self::EDGE_USE,
         ?string $file_path = null,
     ): void {
-        if (!$this->record_edges) {
+        if (!$this->recordsEdgeTo($target_node)) {
             return;
         }
 
@@ -538,11 +694,16 @@ final class CodeUseGraph
             return;
         }
 
-        $this->addEdge(
-            $source_node,
-            $target_node,
-            $type === self::EDGE_USE && $this->escaping_code_depth > 0 ? self::EDGE_ESCAPE : $type,
-        );
+        if ($type === self::EDGE_USE) {
+            $type = match (true) {
+                $this->replay_depth > 0 && $this->escaping_code_depth > 0 => self::EDGE_REPLAY_ESCAPE,
+                $this->replay_depth > 0 => self::EDGE_REPLAY,
+                $this->escaping_code_depth > 0 => self::EDGE_ESCAPE,
+                default => $type,
+            };
+        }
+
+        $this->addEdge($source_node, $target_node, $type);
 
         if ($file_path !== null) {
             $this->noteNodeFile($source_node, $file_path);
@@ -663,10 +824,8 @@ final class CodeUseGraph
             : $info;
         $this->mutation_levels = null;
 
-        if (!$this->record_edges) {
-            // stale info is pruned by file, which addReference() notes only while edges are recorded
-            $this->noteNodeFile($node_id, $info['location']->file_path);
-        }
+        // stale info is pruned by file, which addReference() notes only for nodes with outgoing edges
+        $this->noteNodeFile($node_id, $info['location']->file_path);
     }
 
     /**
@@ -843,7 +1002,10 @@ final class CodeUseGraph
                     continue;
                 }
 
-                if ($type === self::EDGE_OVERRIDE) {
+                if ($type === self::EDGE_OVERRIDE
+                    || $type === self::EDGE_REPLAY
+                    || $type === self::EDGE_REPLAY_ESCAPE
+                ) {
                     $owner_class = self::getOwnerClass($target_node);
 
                     // An override edge is normally only followed once the
@@ -943,6 +1105,18 @@ final class CodeUseGraph
     // Queries
 
     /**
+     * Whether $source_node uses $target_node as soon as it is reached
+     *
+     * @psalm-mutation-free
+     */
+    public function hasUse(string $source_node, string $target_node): bool
+    {
+        $type = $this->forward_edges[$source_node][$target_node] ?? null;
+
+        return $type === self::EDGE_USE || $type === self::EDGE_ESCAPE;
+    }
+
+    /**
      * The nodes the nodes of $through reach, but that the rest of the code
      * doesn't: what is used from the entry points that $is_entry_point accepts
      * without going through a node of $through, or from a closure. Unlike
@@ -974,7 +1148,7 @@ final class CodeUseGraph
         // a closure may be called anywhere
         foreach ($this->forward_edges as $targets) {
             foreach ($targets as $target_node => $type) {
-                if ($type === self::EDGE_ESCAPE) {
+                if ($type === self::EDGE_ESCAPE || $type === self::EDGE_REPLAY_ESCAPE) {
                     $outside[$target_node] = true;
                 }
             }
@@ -1030,7 +1204,7 @@ final class CodeUseGraph
 
     /**
      * Returns the nodes referencing $node_id, optionally only through edges
-     * of the given type (an escape is a use too).
+     * of the given type (an escape and a replayed use are uses too).
      *
      * @return array<string, true>
      * @psalm-mutation-free
@@ -1042,7 +1216,10 @@ final class CodeUseGraph
         foreach ($this->backward_edges[$node_id] ?? [] as $source_node => $edge_type) {
             if ($type === null
                 || $edge_type === $type
-                || ($type === self::EDGE_USE && $edge_type === self::EDGE_ESCAPE)
+                || ($type === self::EDGE_USE
+                    && ($edge_type === self::EDGE_ESCAPE
+                        || $edge_type === self::EDGE_REPLAY
+                        || $edge_type === self::EDGE_REPLAY_ESCAPE))
             ) {
                 $references[$source_node] = true;
             }
@@ -1110,6 +1287,25 @@ final class CodeUseGraph
     }
 
     /**
+     * Class member node id => referencing node id => edge type
+     *
+     * @return array<string, array<string, string>>
+     * @psalm-mutation-free
+     */
+    public function getReferencesToMembers(): array
+    {
+        $result = [];
+
+        foreach ($this->backward_edges as $target_node => $sources) {
+            if (self::getOwnerClass($target_node) !== null && str_contains($target_node, '::')) {
+                $result[$target_node] = $sources;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
      * Returns, for each referenced class member id (in the statement differ
      * format), the ids of the function-likes referencing it. Used to find the
      * methods to re-analyse when a member changes.
@@ -1129,7 +1325,11 @@ final class CodeUseGraph
             }
 
             foreach ($sources as $source_node => $type) {
-                if (($type === self::EDGE_USE || $type === self::EDGE_ESCAPE || $type === self::EDGE_WRITE)
+                if (($type === self::EDGE_USE
+                        || $type === self::EDGE_ESCAPE
+                        || $type === self::EDGE_REPLAY
+                        || $type === self::EDGE_REPLAY_ESCAPE
+                        || $type === self::EDGE_WRITE)
                     && self::getKind($source_node) === self::KIND_FUNCTION_LIKE
                 ) {
                     $result[$member_id][substr($source_node, 5)] = true;
@@ -1315,7 +1515,8 @@ final class CodeUseGraph
     {
         $edges = [];
 
-        foreach ($this->forward_edges as $source_node => $targets) {
+        // the edges to the recorded targets only are no use to a later run
+        foreach ($this->record_edges ? $this->forward_edges : [] as $source_node => $targets) {
             foreach ($targets as $target_node => $type) {
                 if (!isset(self::STRUCTURAL_EDGES[$type])) {
                     $edges[$source_node][$target_node] = $type;

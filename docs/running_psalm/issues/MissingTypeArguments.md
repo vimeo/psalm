@@ -1,0 +1,24 @@
+# MissingTypeArguments
+
+Emitted when the declared type of a parameter, a return value or a property names a [templated class](../../annotating_code/templated_annotations.md) without its type arguments. Closures, `@param-out`, `@property`, `@method` and type aliases imported with `@psalm-import-type` are not checked. A type taken from an overridden method or property is reported where the parent class declares it.
+
+```php
+<?php
+/**
+ * @template TKey of array-key
+ * @template TValue
+ */
+final class Collection {}
+
+function a(Collection $c): void {} // MissingTypeArguments
+
+/** @param Collection<int, string> $c */
+function b(Collection $c): void {} // no issue
+
+/** @param Collection<*, *> $c */
+function c(Collection $c): void {} // no issue
+```
+
+## How to fix
+
+Write the type arguments in the docblock, or `*` for each one that can be anything (see [star projection](../../annotating_code/templated_annotations.md#star-projection)). Templates with a [default](../../annotating_code/templated_annotations.md#template-defaults) can be left out.

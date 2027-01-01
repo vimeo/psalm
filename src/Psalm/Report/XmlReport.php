@@ -11,7 +11,7 @@ use Psalm\Report;
 use Spatie\ArrayToXml\ArrayToXml;
 
 use function array_map;
-use function get_object_vars;
+use function array_replace;
 use function implode;
 
 /**
@@ -25,36 +25,19 @@ final class XmlReport extends Report
         $xml = ArrayToXml::convert(
             [
                 'item' => array_map(
-                    static function (IssueData $issue_data): array {
-                        $issue_data = get_object_vars($issue_data);
-                        unset($issue_data['dupe_key'], $issue_data['group_key'], $issue_data['is_fixable']);
-
-                        if (null !== $issue_data['taint_trace']) {
-                            $issue_data['taint_trace'] = array_map(
-                                static fn($trace): array => (array) $trace,
-                                $issue_data['taint_trace'],
-                            );
-                        }
-
-                        // replace null values, as XML serializers tend to have problems with them
-                        $issue_data['taint_trace'] ??= '';
-
-                        $issue_data['is_security'] = $issue_data['is_security'] ? 'true' : 'false';
-
-                        $issue_data['cwe_ids'] = implode(',', $issue_data['cwe_ids']);
-
-                        if (null !== $issue_data['other_references']) {
-                            $issue_data['other_references'] = array_map(
-                                static fn(DataFlowNodeData $reference): array => (array) $reference,
-                                $issue_data['other_references'],
-                            );
-                        }
-
-                        // replace null values, as XML serializers tend to have problems with them
-                        $issue_data['other_references'] ??= '';
-
-                        return $issue_data;
-                    },
+                    // XML serializers tend to have problems with null and boolean values
+                    static fn(IssueData $issue_data): array => array_replace($issue_data->toReportArray(), [
+                        'taint_trace' => $issue_data->taint_trace === null ? '' : array_map(
+                            static fn(DataFlowNodeData|array $trace): array => (array) $trace,
+                            $issue_data->taint_trace,
+                        ),
+                        'other_references' => $issue_data->other_references === null ? '' : array_map(
+                            static fn(DataFlowNodeData $reference): array => (array) $reference,
+                            $issue_data->other_references,
+                        ),
+                        'is_security' => $issue_data->is_security ? 'true' : 'false',
+                        'cwe_ids' => implode(',', $issue_data->cwe_ids),
+                    ]),
                     $this->issues_data,
                 ),
             ],

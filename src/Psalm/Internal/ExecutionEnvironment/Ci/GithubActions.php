@@ -12,15 +12,13 @@ use Psalm\Internal\ExecutionEnvironment\Repository;
 use Psalm\SourceControl\Git\CommitInfo;
 use Psalm\SourceControl\Git\GitInfo;
 
-use function assert;
 use function file_get_contents;
 use function in_array;
+use function is_array;
 use function json_decode;
 use function str_starts_with;
 use function strtotime;
 use function substr;
-
-use const JSON_THROW_ON_ERROR;
 
 /**
  * GitHub Actions: "GITHUB_ACTIONS" must be set.
@@ -51,35 +49,19 @@ final class GithubActions implements CiProvider
             return null;
         }
 
-        $ref = $env->get(self::REF) ?? '';
-        $branch = self::getBranch($ref);
+        $branch = self::getBranch($env->get(self::REF) ?? '');
+        $event_data = self::readEvent($env->get(self::EVENT_PATH));
 
-        $is_pull_request_event = in_array($env->get(self::EVENT_NAME), self::PULL_REQUEST_EVENTS, true);
+        if (in_array($env->get(self::EVENT_NAME), self::PULL_REQUEST_EVENTS, true)) {
+            $pull_request = self::getPullRequest($event_data);
+            $git = self::getPullRequestGit($event_data);
 
-        $git = null;
-        $pull_request = null;
-
-        $event_path = $env->get(self::EVENT_PATH);
-        if ($event_path !== null) {
-            $event_json = file_get_contents($event_path);
-            assert($event_json !== false);
-            /** @var array */
-            $event_data = json_decode($event_json, true, 512, JSON_THROW_ON_ERROR);
-
+            // GITHUB_REF is the merge commit ("pull_request") or the base branch ("pull_request_target"),
+            // so the branch the pull request comes from is sent instead
+            $branch = $pull_request === null ? null : ($env->get(self::HEAD_REF) ?? $branch);
+        } else {
+            $pull_request = null;
             $git = self::getHeadCommitGit($event_data, $branch);
-
-            if ($is_pull_request_event) {
-                $pull_request = self::getPullRequest($event_data);
-
-                if ($pull_request !== null) {
-                    $git = self::getPullRequestGit($event_data) ?? $git;
-
-                    // GITHUB_REF is the merge commit ("pull_request") or the base branch ("pull_request_target"),
-                    // so the branch the pull request comes from is sent instead. Shepherd compares the branch with the
-                    // default one when no CI_PR_REPO_* is sent, so a pull request from a deleted fork sends none.
-                    $branch = $pull_request->head === null ? null : ($env->get(self::HEAD_REF) ?? $branch);
-                }
-            }
         }
 
         return new BuildInfo(
@@ -91,6 +73,19 @@ final class GithubActions implements CiProvider
             raw: $env->pick(self::FLAG, self::REF),
             git: $git,
         );
+    }
+
+    /**
+     * The event that started the workflow, or an empty array when its file can't be read: a container may get the
+     * variables of the runner without the file.
+     */
+    private static function readEvent(?string $path): array
+    {
+        $json = $path === null ? false : @file_get_contents($path);
+        /** @var mixed $event_data */
+        $event_data = $json === false ? null : json_decode($json, true);
+
+        return is_array($event_data) ? $event_data : [];
     }
 
     /**

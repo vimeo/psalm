@@ -11,19 +11,16 @@ use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\TypeNode;
-use Psalm\Type\TypeVisitor;
 
 /**
  * Finds a type computed from templates, as `T[K]` or `(T is string ? A : B)`, rather than a template itself
  *
  * @internal
  */
-final class ContainsTemplateExpressionVisitor extends TypeVisitor
+final class ContainsTemplateExpressionVisitor extends TypeFinder
 {
-    private bool $contains_template_expression = false;
-
     /**
-     * @psalm-external-mutation-free
+     * @psalm-pure
      */
     #[Override]
     protected function enterNode(TypeNode $type): ?int
@@ -34,18 +31,9 @@ final class ContainsTemplateExpressionVisitor extends TypeVisitor
             || $type instanceof TTemplateValueOf
             || $type instanceof TTemplatePropertiesOf
         ) {
-            $this->contains_template_expression = true;
             return self::STOP_TRAVERSAL;
         }
 
         return null;
-    }
-
-    /**
-     * @psalm-mutation-free
-     */
-    public function matches(): bool
-    {
-        return $this->contains_template_expression;
     }
 }

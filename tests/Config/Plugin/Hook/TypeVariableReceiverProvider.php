@@ -18,8 +18,6 @@ use Psalm\Type\Union;
  * knows arrays and objects, so a receiver (or a type parameter of it) that is
  * anything else — e.g. an unresolved class-template type variable — makes the
  * result `mixed`.
- *
- * @psalm-suppress UnusedClass registered as a plugin via test config, instantiated by reflection
  */
 final class TypeVariableReceiverProvider implements MethodReturnTypeProviderInterface
 {

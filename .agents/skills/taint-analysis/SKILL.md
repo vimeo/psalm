@@ -97,8 +97,10 @@ metadata:
   method writing a static property.
 - Two `@psalm-taint-escape (cond ? ...)` annotations on one function make every call
   remove both kinds, whatever the arguments.
-- `@psalm-suppress TaintedHtml` (or any specific `Tainted*`) in a docblock does nothing.
-  Only `@psalm-suppress TaintedInput` (it cuts the graph in that scope) and config
+- `@psalm-suppress TaintedHtml` (or any specific `Tainted*`) in a docblock only suppresses
+  the issue where it is reported (`TaintFlowGraph::addSuppressions()`): on the code with
+  the sink, not on a caller of a function with a sink of its own. For that, only
+  `@psalm-suppress TaintedInput` (it cuts the graph in that scope) and config
   `<issueHandlers>` work.
 - Under `GITHUB_WORKFLOW` with generated reports, `IssueBuffer::finish()` skips its
   `exit(2)` when taint analysis ran. End-to-end tests asserting exit 2 set

@@ -78,6 +78,6 @@ final class ClassConstantByWildcardResolverTest extends TestCase
         self::assertCount(1, $resolved);
         $type = reset($resolved);
         self::assertInstanceOf(TLiteralString::class, $type);
-        self::assertTrue($type->value === 'qoo');
+        self::assertSame('qoo', $type->value);
     }
 }

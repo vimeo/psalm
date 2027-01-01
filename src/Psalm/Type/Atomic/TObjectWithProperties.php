@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Type\Atomic;
 
+use Closure;
 use Override;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -13,8 +14,6 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
-use function array_keys;
-use function array_map;
 use function count;
 use function implode;
 
@@ -47,10 +46,46 @@ final class TObjectWithProperties extends TObject
     ) {
         $this->extra_types = $extra_types;
 
-        $this->is_stringable_object_only =
-            $this->properties === [] && $this->methods === ['__tostring' => 'string'];
+        $this->is_stringable_object_only = self::isStringableOnly($properties, $methods);
 
         parent::__construct($from_docblock);
+    }
+
+    /**
+     * @param array<string|int, Union> $properties
+     * @param array<lowercase-string, string> $methods
+     * @psalm-pure
+     */
+    private static function isStringableOnly(array $properties, array $methods): bool
+    {
+        return $properties === [] && $methods === ['__tostring' => 'string'];
+    }
+
+    #[Override]
+    public function isCallableType(): bool
+    {
+        return $this->getCallableMember() !== null;
+    }
+
+    /** @internal */
+    public function getIntersectionWithClassFirst(bool $allow_template = false): TNamedObject|TTemplateParam|null
+    {
+        $extra_types = $this->extra_types;
+
+        foreach ($extra_types as $key => $extra_type) {
+            if ($extra_type instanceof TNamedObject || ($allow_template && $extra_type instanceof TTemplateParam)) {
+                unset($extra_types[$key]);
+                $shape = $this->setIntersectionTypes([]);
+
+                return $extra_type->setIntersectionTypes([
+                    ...$extra_type->getIntersectionTypes(),
+                    $shape->getKey() => $shape,
+                    ...$extra_types,
+                ]);
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -64,8 +99,7 @@ final class TObjectWithProperties extends TObject
         $cloned = clone $this;
         $cloned->properties = $properties;
 
-        $cloned->is_stringable_object_only =
-            $cloned->properties === [] && $cloned->methods === ['__tostring' => 'string'];
+        $cloned->is_stringable_object_only = self::isStringableOnly($cloned->properties, $cloned->methods);
 
         return $cloned;
     }
@@ -95,8 +129,7 @@ final class TObjectWithProperties extends TObject
         $cloned = clone $this;
         $cloned->methods = $methods;
 
-        $cloned->is_stringable_object_only =
-            $cloned->properties === [] && $cloned->methods === ['__tostring' => 'string'];
+        $cloned->is_stringable_object_only = self::isStringableOnly($cloned->properties, $cloned->methods);
 
         return $cloned;
     }
@@ -106,35 +139,29 @@ final class TObjectWithProperties extends TObject
     {
         $extra_types = $this->getIntersectionTypesId($exact);
 
-        $properties_string = implode(
-            ', ',
-            array_map(
-                /**
-                 * @psalm-pure
-                 * @param  string|int $name
-                 */
-                static fn($name, Union $type): string => $name . ($type->possibly_undefined ? '?' : '') . ':'
-                    . $type->getId($exact),
-                array_keys($this->properties),
-                $this->properties,
-            ),
-        );
+        $members = $this->formatProperties(static fn(Union $type): string => $type->getId($exact), false);
 
-        $methods_string = implode(
-            ', ',
-            array_map(
-                /**
-                 * @psalm-pure
-                 */
-                static fn(string $name): string => $name . '()',
-                array_keys($this->methods),
-            ),
-        );
+        foreach ($this->methods as $name => $_) {
+            $members[] = $name . '()';
+        }
 
-        return 'object{'
-            . $properties_string . ($methods_string && $properties_string ? ', ' : '')
-            . $methods_string
-            . '}' . $extra_types;
+        return 'object{' . implode(', ', $members) . '}' . $extra_types;
+    }
+
+    /**
+     * @param Closure[read-props](Union): string $to_string
+     * @return list<string>
+     */
+    private function formatProperties(Closure $to_string, bool $quote_names): array
+    {
+        $properties = [];
+
+        foreach ($this->properties as $name => $type) {
+            $properties[] = ($quote_names ? TKeyedArray::escapeAndQuote($name) : $name)
+                . ($type->possibly_undefined ? '?' : '') . ':' . $to_string($type);
+        }
+
+        return $properties;
     }
 
     /**
@@ -151,29 +178,19 @@ final class TObjectWithProperties extends TObject
             return 'object';
         }
 
-        return 'object{' .
-                implode(
-                    ', ',
-                    array_map(
-                        /**
-                         * @psalm-pure
-                         * @param  string|int $name
-                         */
-                        static fn($name, Union $type): string =>
-                            $name .
-                            ($type->possibly_undefined ? '?' : '')
-                            . ':'
-                            . $type->toNamespacedString(
-                                $namespace,
-                                $aliased_classes,
-                                $this_class,
-                                false,
-                            ),
-                        array_keys($this->properties),
-                        $this->properties,
-                    ),
-                ) .
-                '}';
+        $properties = $this->formatProperties(
+            static fn(Union $type): string => $type->toNamespacedString(
+                $namespace,
+                $aliased_classes,
+                $this_class,
+                false,
+            ),
+            true,
+        );
+
+        // a docblock has no syntax for the methods of an object shape, so they are left out
+        return 'object{' . implode(', ', $properties) . '}'
+            . $this->getNamespacedIntersectionTypes($namespace, $aliased_classes, $this_class, false);
     }
 
     /**
@@ -215,9 +232,6 @@ final class TObjectWithProperties extends TObject
         return true;
     }
 
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithStandins(
         TemplateResult $template_result,
@@ -230,17 +244,12 @@ final class TObjectWithProperties extends TObject
         bool $replace = true,
         bool $add_lower_bound = false,
         int $depth = 0,
-    ): self {
+    ): static {
         $properties = [];
+        $input_properties = $input_type instanceof self ? $input_type->properties : [];
 
         foreach ($this->properties as $offset => $property) {
-            $input_type_param = null;
-
-            if ($input_type instanceof TObjectWithProperties
-                && isset($input_type->properties[$offset])
-            ) {
-                $input_type_param = $input_type->properties[$offset];
-            }
+            $input_type_param = $input_properties[$offset] ?? null;
 
             $properties[$offset] = TemplateStandinTypeReplacer::replace(
                 $property,
@@ -273,17 +282,17 @@ final class TObjectWithProperties extends TObject
         if ($properties === $this->properties && !$intersection) {
             return $this;
         }
-        return new static($properties, $this->methods, $intersection ?? $this->extra_types);
+        // the types a condition narrowed may name templates that are not replaced here
+        return $this->setProperties($properties)
+            ->setNarrowedFrom([])
+            ->setIntersectionTypes($intersection ?? $this->extra_types);
     }
 
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithArgTypes(
         TemplateResult $template_result,
         ?Codebase $codebase,
-    ): self {
+    ): static {
         $properties = $this->properties;
         foreach ($properties as $offset => $property) {
             $properties[$offset] = TemplateInferredTypeReplacer::replace(
@@ -296,14 +305,13 @@ final class TObjectWithProperties extends TObject
             $template_result,
             $codebase,
         );
-        if ($properties === $this->properties && !$intersection) {
+        if ($properties === $this->properties && $intersection === null) {
             return $this;
         }
-        return new static(
-            $properties,
-            $this->methods,
-            $intersection ?? $this->extra_types,
-        );
+        // the types a condition narrowed may name templates that are not replaced here
+        return $this->setProperties($properties)
+            ->setNarrowedFrom([])
+            ->setIntersectionTypes($intersection ?? $this->extra_types);
     }
 
     /**
