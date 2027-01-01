@@ -35,6 +35,7 @@ use function hrtime;
 use function implode;
 use function in_array;
 use function is_array;
+use function is_object;
 use function json_decode;
 use function json_encode;
 use function ksort;
@@ -1513,13 +1514,18 @@ final class TaintFlowGraphTest extends TestCase
         $graph->endAnalysis($included_outer_paths);
         $graph->addNode($a);
         $graph->addNode($c);
-        $graph->addSink($c);
+
+        $property = new ReflectionProperty(TaintFlowGraph::class, 'nodes');
+        /** @var array<string, string|DataFlowNode> $nodes */
+        $nodes = $property->getValue($graph);
+        $this->assertSame([$a->id => $a, $c->id => $c], array_filter($nodes, is_object(...)));
+
         $graph->endAnalysis($outer_paths);
 
         /** @var array<string, string|DataFlowNode> $nodes */
-        $nodes = (new ReflectionProperty(TaintFlowGraph::class, 'nodes'))->getValue($graph);
+        $nodes = $property->getValue($graph);
         $this->assertSame([$a->id, $b->id, $c->id], array_keys($nodes));
-        $this->assertContainsOnlyString($nodes);
+        $this->assertSame([], array_filter($nodes, is_object(...)));
     }
 
     /**
