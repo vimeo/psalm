@@ -139,6 +139,17 @@ final class TypeVariableResolver extends MutableTypeVisitor
     }
 
     /**
+     * Replaces the variables of the results of calls with the values they stand for so far, to compare the type: a
+     * variable met again in its own bounds is kept, as `mixed` would compare differently
+     */
+    public static function resolveCallResults(Union $type, Codebase $codebase): Union
+    {
+        (new self($codebase, construction_site_only: false, from_call: true))->traverse($type);
+
+        return $type;
+    }
+
+    /**
      * The type as a message shows it: `Box<int>` for a `Box<`_0>` a call returned, whose variable holds an int, and
      * `Box<Box<mixed>>` for a box that holds itself, as in the docblocks Psalter writes
      *

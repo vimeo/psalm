@@ -3547,12 +3547,9 @@ abstract class CallAnalyzer
                     }
 
                     // type variables of different instantiations that stand for the same type are one type
-                    $equality_types = array_map(
-                        static fn(TemplateBound $bound): Union => TypeVariableResolver::resolveForMessage(
-                            TypeVariableTracker::resolveTypeVariables(
-                                $bound->type,
-                                $statements_analyzer->codebase,
-                            ),
+                    $resolved_types = array_map(
+                        static fn(TemplateBound $bound): Union => TypeVariableTracker::resolveTypeVariables(
+                            $bound->type,
                             $statements_analyzer->codebase,
                         ),
                         $bounds_with_equality,
@@ -3561,11 +3558,23 @@ abstract class CallAnalyzer
                     $are_compatible = self::areEqualityBoundsCompatible(
                         $statements_analyzer->codebase,
                         $bounds_with_equality,
-                        $equality_types,
+                        array_map(
+                            static fn(Union $type): Union => TypeVariableResolver::resolveCallResults(
+                                $type,
+                                $statements_analyzer->codebase,
+                            ),
+                            $resolved_types,
+                        ),
                     );
 
                     $equality_types = array_unique(
-                        array_map(static fn(Union $type): string => $type->getId(), $equality_types),
+                        array_map(
+                            static fn(Union $type): string => TypeVariableResolver::resolveForMessage(
+                                $type,
+                                $statements_analyzer->codebase,
+                            )->getId(),
+                            $resolved_types,
+                        ),
                     );
 
                     if (!$are_compatible) {
