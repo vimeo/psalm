@@ -7744,55 +7744,36 @@ final class FunctionCallTest extends TestCase
                     'ignored_issues' => [],
                     'php_version' => '7.4',
             ],
-            'replaceFunctionsTakeTheScalarsAndNullsPhpConvertsToStrings' => [
+            'replaceCallbacksMayReturnWhatPhpConvertsToAString' => [
                 'code' => '<?php
-                    function replaceItems(?string $a, bool $b, string $text): string {
-                        return str_replace([$a, $b], [$a, $b], $text);
+                    function countMatches(string $text): ?string {
+                        return preg_replace_callback("/a+/", static fn(array $match): int => count($match), $text);
                     }
 
-                    /** @return array<string> */
-                    function replaceInItems(?string $a): array {
-                        return str_replace("a", "b", [$a, true]);
-                    }
-
-                    /** @return array<string>|null */
-                    function countMatches(string $text): ?array {
-                        return preg_replace_callback("/a+/", static fn(array $match): int => count($match), [$text, null]);
+                    function halfMatches(string $text): ?string {
+                        return preg_replace_callback("/a+/", static fn(array $match): float => count($match) / 2, $text);
                     }
 
                     function describeMatches(string $text): ?string {
                         return preg_replace_callback("/a+/", static fn(array $match): Stringable => new Exception(), $text);
                     }
 
-                    /** @return array<string>|null */
-                    function countEachMatch(string $text): ?array {
+                    function countEachMatch(string $text): ?string {
+                        return preg_replace_callback_array(["/a+/" => static fn(array $match): int => count($match)], $text);
+                    }
+
+                    function halfEachMatch(string $text): ?string {
                         return preg_replace_callback_array(
-                            ["/a+/" => static fn(array $match): ?int => count($match) ?: null],
-                            [$text, false],
+                            ["/a+/" => static fn(array $match): float => count($match) / 2],
+                            $text,
                         );
                     }
 
-                    /**
-                     * @param array<string, ?int> $subjects
-                     * @return array<string, string>
-                     */
-                    function replaceInEach(array $subjects, ?string $a): array {
-                        return str_ireplace([$a, false], [$a, 1.5], $subjects);
-                    }
-
-                    /** @return array<string>|null */
-                    function replaceByPattern(?float $a, string $text): ?array {
-                        return preg_replace(["/a/"], [$a], [$text, null]);
-                    }
-
-                    /** @return array<string> */
-                    function replaceMatching(bool $a): array {
-                        return preg_filter(["/a/"], [$a], [$a, null, 1]);
-                    }
-
-                    /** @return array<string> */
-                    function replaceParts(): array {
-                        return substr_replace([1, null, true], ["x", 2.5, null], 0);
+                    function describeEachMatch(string $text): ?string {
+                        return preg_replace_callback_array(
+                            ["/a+/" => static fn(array $match): Stringable => new Exception()],
+                            $text,
+                        );
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -14935,6 +14916,36 @@ final class FunctionCallTest extends TestCase
                 'code' => '<?php
                     function replaceItems(string $text): string {
                         return str_replace(["a"], [["b"]], $text);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'strReplaceWithABoolItem' => [
+                'code' => '<?php
+                    function replaceItems(bool $b, string $text): string {
+                        return str_replace(["a"], [$b], $text);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'strReplaceWithANullItem' => [
+                'code' => '<?php
+                    function replaceItems(?string $a, string $text): string {
+                        return str_replace(["a"], [$a], $text);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'pregReplaceCallbackReturningNull' => [
+                'code' => '<?php
+                    function replace(string $text): ?string {
+                        return preg_replace_callback("/a+/", static fn(array $m): ?string => $m[0] === "a" ? null : "b", $text);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'pregReplaceCallbackWithoutReturn' => [
+                'code' => '<?php
+                    function replace(string $text): ?string {
+                        return preg_replace_callback("/a+/", static function (array $m): void {
+                            strtoupper($m[0]);
+                        }, $text);
                     }',
                 'error_message' => 'InvalidArgument',
             ],
