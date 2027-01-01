@@ -154,7 +154,9 @@ final class IfConditionalAnalyzer
         // `$a || $b`, and `$a` in `$a && $b`, are analysed once, for the body of the if and for the code after it
         $analyzes_first_operand_once = !$if_context_follows_cond
             && AndAnalyzer::getFirstOperand($cond) === $externally_applied_if_cond_expr
-            && !self::startsWithNegatedOrComparedCondition($externally_applied_if_cond_expr);
+            && !self::startsWithNegatedOrComparedCondition($externally_applied_if_cond_expr)
+            // what the operands of a negated `&&` change stays out of the body
+            && ExpressionAnalyzer::passesIfBodyContext($cond, $outer_context->inside_negation);
 
         if ($analyzes_first_operand_once) {
             $outer_context->calculateClauseNegations();
