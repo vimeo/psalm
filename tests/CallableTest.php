@@ -3488,6 +3488,29 @@ final class CallableTest extends TestCase
                         echo call_user_func([$m, "make"], "a", 1);
                     }',
             ],
+            'callCallableArrayOfAStaticMethodTagRedeclaringTheMethodTagOfAnInterface' => [
+                'code' => '<?php
+                    /** @method int make(int $i) */
+                    interface Maker {}
+
+                    /** @method static int make(string $s) */
+                    final class Model implements Maker {
+                        /** @param array<mixed> $a */
+                        public function __call(string $n, array $a): int { return count($a); }
+
+                        /** @param array<mixed> $a */
+                        public static function __callStatic(string $n, array $a): int { return count($a); }
+                    }
+
+                    echo Model::make("a");
+                    echo call_user_func([Model::class, "make"], "a");
+                    echo call_user_func("Model::make", "a");
+
+                    function f(Model $m): void {
+                        echo $m->make(1);
+                        echo call_user_func([$m, "make"], 1);
+                    }',
+            ],
             'callCallableArrayOfAStaticMethodTagRedeclaringAnInheritedMethod' => [
                 'code' => '<?php
                     class Model {

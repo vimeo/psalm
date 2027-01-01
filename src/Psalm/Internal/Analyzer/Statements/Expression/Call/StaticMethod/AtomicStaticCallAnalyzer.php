@@ -1890,21 +1890,6 @@ final class AtomicStaticCallAnalyzer
             return [$pseudo_method_storage, $static_class_storage];
         }
 
-        return self::findPseudoStaticMethodInImplements($codebase, $static_class_storage, $method_name_lc);
-    }
-
-    /**
-     * The `@method static` of an interface the class implements
-     *
-     * @param lowercase-string $method_name_lc
-     * @return array{MethodStorage, ClassLikeStorage}|null
-     * @psalm-mutation-free
-     */
-    public static function findPseudoStaticMethodInImplements(
-        Codebase $codebase,
-        ClassLikeStorage $static_class_storage,
-        string $method_name_lc,
-    ): ?array {
         foreach ($static_class_storage->class_implements as $fq_class_name => $_) {
             $class_storage = $codebase->classlikes->getStorageFor($fq_class_name);
 

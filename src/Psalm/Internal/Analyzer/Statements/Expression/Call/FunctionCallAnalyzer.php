@@ -1627,7 +1627,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         // a `@method` has no method storage: its own, and the class whose docblock declares it, stand for them
-        $pseudo = $method_storage === null ? self::findPseudoMethod($codebase, $class_storage, $method_id) : null;
+        $pseudo = $method_storage === null
+            ? self::findPseudoMethod($codebase, $class_storage, $method_id, $object !== null)
+            : null;
 
         $class_template_params = ClassTemplateParamCollector::collect(
             $codebase,
@@ -1737,27 +1739,27 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         Codebase $codebase,
         ClassLikeStorage $class_storage,
         MethodIdentifier $method_id,
+        bool $on_object,
     ): ?array {
         $name = $method_id->method_name;
+        $static = $class_storage->pseudo_static_methods[$name] ?? null;
 
-        $found = MissingMethodCallHandler::findPseudoMethodAndClassStorages($codebase, $class_storage, $name);
+        // a call on a class takes the `@method static` when there is also a non-static one, a call on an object doesn't
+        $found = $on_object || $static === null
+            ? MissingMethodCallHandler::findPseudoMethodAndClassStorages($codebase, $class_storage, $name)
+            : null;
 
         if ($found !== null) {
             return [$found[0], $found[1], $found[1]->pseudo_method_overloads[$name] ?? null];
         }
 
-        $own = $class_storage->pseudo_static_methods[$name] ?? null;
-        $static = $own !== null
-            ? [$own, $class_storage]
-            : AtomicStaticCallAnalyzer::findPseudoStaticMethodInImplements($codebase, $class_storage, $name);
-
-        if ($static !== null) {
-            $declaring = AtomicStaticCallAnalyzer::getDeclaringPseudoStaticStorage($codebase, $static[1], $name);
-
-            return [$static[0], $declaring, $declaring->pseudo_static_method_overloads[$name] ?? null];
+        if ($static === null) {
+            return null;
         }
 
-        return null;
+        $declaring = AtomicStaticCallAnalyzer::getDeclaringPseudoStaticStorage($codebase, $class_storage, $name);
+
+        return [$static, $declaring, $declaring->pseudo_static_method_overloads[$name] ?? null];
     }
 
     /**
