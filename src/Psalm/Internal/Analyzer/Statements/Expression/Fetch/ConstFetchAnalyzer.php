@@ -1101,9 +1101,10 @@ final class ConstFetchAnalyzer
                 foreach ([$includer->getRootFilePath(), $checked_file_path] as $file_path) {
                     $file_path = $file_storage_provider->get($file_path)->declaring_constants[$const_name] ?? null;
 
-                    if ($file_path !== null) {
-                        $file_storage = $file_storage_provider->get($file_path);
+                    $file_storage = $file_path !== null ? $file_storage_provider->find($file_path) : null;
 
+                    // the declaring file may have been scanned again without the constant, or deleted
+                    if (isset($file_storage->constants[$const_name])) {
                         return [
                             'type' => $file_storage->constants[$const_name],
                             'unresolved' => $file_storage->unresolved_constants[$const_name] ?? null,
