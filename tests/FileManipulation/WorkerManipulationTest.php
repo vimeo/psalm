@@ -212,6 +212,49 @@ final class WorkerManipulationTest extends DeferredAnalyzerTestCase
     /**
      * @param list<string> $file_names
      */
+    #[DataProvider('providerOrdersOfIncluders')]
+    public function testReturnTypeIsTheOneOfTheLastFileIncludingTheFunction(
+        array $file_names,
+        string $return_type,
+    ): void {
+        $this->project_analyzer = $this->createProjectAnalyzer(['MissingReturnType']);
+        $library = '<?php
+            function get_id()%s {
+                global $id;
+
+                return $id;
+            }';
+        $this->addFile(self::$src_dir_path . 'library.php', sprintf($library, ''));
+
+        foreach (['int' => '1', 'other_int' => '1', 'string' => '"a"', 'other_string' => '"a"'] as $name => $id) {
+            $this->addFile(self::$src_dir_path . $name . '.php', '<?php
+                $id = ' . $id . ';
+                require_once __DIR__ . "/library.php";');
+        }
+
+        $this->analyzeFilesTogether($file_names);
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->analyzer->updateFile(self::$src_dir_path . 'library.php', false);
+
+        $this->assertSame(
+            sprintf($library, ': ' . $return_type),
+            $codebase->getFileContents(self::$src_dir_path . 'library.php'),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string}>
+     * @psalm-pure
+     */
+    public static function providerOrdersOfIncluders(): iterable
+    {
+        yield 'string last' => [['string.php', 'int.php', 'other_string.php'], 'string'];
+        yield 'int last' => [['int.php', 'string.php', 'other_int.php'], 'int'];
+    }
+
+    /**
+     * @param list<string> $file_names
+     */
     private function analyzeFilesTogether(array $file_names): void
     {
         $codebase = $this->project_analyzer->getCodebase();

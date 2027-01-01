@@ -132,6 +132,11 @@ final class IncludedBodies
             return;
         }
 
+        // the last analysis of the body decides on its fixes: an earlier one can't stand for it
+        if ($source->getCodebase()->alter_code) {
+            unset(self::$analyses[$body_id]);
+        }
+
         // recorded issues may be discarded
         if (IssueBuffer::isRecording()) {
             $analyze();
