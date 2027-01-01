@@ -5,12 +5,77 @@ declare(strict_types=1);
 namespace Psalm\Tests\FileManipulation;
 
 use Override;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Provider\Providers;
+use Psalm\Progress\Progress;
 use Psalm\Tests\TestConfig;
 
 use function dirname;
+use function str_starts_with;
 
 final class ParamTypeManipulationTest extends FileManipulationTestCase
 {
+    public function testFileIsNotParsedAgainForEachParam(): void
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $parsed = 0;
+
+        $progress = $this->createStub(Progress::class);
+        $progress->method('debug')->willReturnCallback(
+            static function (string $message) use ($file_path, &$parsed): void {
+                if (str_starts_with($message, 'Parsing ' . $file_path)) {
+                    ++$parsed;
+                }
+            },
+        );
+
+        $this->project_analyzer = new ProjectAnalyzer(
+            new TestConfig(),
+            new Providers($this->file_provider),
+            progress: $progress,
+        );
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->setIssuesToFix(['MissingParamType' => true]);
+        $this->project_analyzer->alterCodeAfterCompletion(false, false);
+
+        $this->addFile($file_path, '<?php
+            final class Api {
+                public function a($id, $name): void { echo $id, $name; }
+                public function b($id): void { echo $id; }
+                public function c($id): void { echo $id; }
+            }
+
+            function call(Api $api, int $i, string $s): void {
+                $api->a($i, $s);
+                $api->b($i);
+                $api->c($s);
+            }');
+        $this->analyzeFile($file_path, new Context());
+
+        $parsed = 0;
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        // the statements of a file are kept from its second fetch
+        $this->assertSame(2, $parsed);
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->analyzer->updateFile($file_path, false);
+
+        $this->assertSame('<?php
+            final class Api {
+                public function a(int $id, string $name): void { echo $id, $name; }
+                public function b(int $id): void { echo $id; }
+                public function c(string $id): void { echo $id; }
+            }
+
+            function call(Api $api, int $i, string $s): void {
+                $api->a($i, $s);
+                $api->b($i);
+                $api->c($s);
+            }', $codebase->getFileContents($file_path));
+    }
+
     /**
      * @psalm-pure
      */

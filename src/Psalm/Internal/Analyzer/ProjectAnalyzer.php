@@ -2058,7 +2058,8 @@ final class ProjectAnalyzer
      * Parsed statements of files whose methods analyzeInFileOfClassLike() analyzed again, least recently used first.
      * Inlining $this->method() and parent::method() calls made by a constructor fetched the declaring file
      * every time: a full unserialize from the parser cache when arrayCache is off, and for vendor files, which
-     * StatementsProvider keeps serialized, whatever arrayCache says.
+     * StatementsProvider keeps serialized, whatever arrayCache says. getFunctionLikeAnalyzer() fetches the file of a
+     * method for each param psalter adds a type to.
      *
      * @var array<string, array{list<Stmt>, int}>
      */
@@ -2244,11 +2245,7 @@ final class ProjectAnalyzer
             $this->config->shortenFileName($file_path),
         );
 
-        $stmts = $this->codebase->getStatementsForFile(
-            $file_analyzer->getFilePath(),
-        );
-
-        $file_analyzer->populateCheckers($stmts, false);
+        $file_analyzer->populateCheckers($this->getStatementsForMutations($file_analyzer->getFilePath()), false);
 
         $function_analyzer = $file_analyzer->getFunctionLikeAnalyzer($method_id);
 
