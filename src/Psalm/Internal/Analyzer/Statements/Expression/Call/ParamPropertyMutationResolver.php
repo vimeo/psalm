@@ -44,11 +44,11 @@ final class ParamPropertyMutationResolver
      * Of the file being analyzed ($resolved_file): a function called by name resolves to the declaration that file
      * sees
      *
-     * By the lowercase $receiver_class of getParamPropertyMutations(), or ''
+     * By the class of getReceiverKey()
      *
-     * @var array<string, WeakMap<FunctionLikeStorage, array<string, array<string, bool>>>>
+     * @var ?WeakMap<FunctionLikeStorage, array<string, array<string, array<string, bool>>>>
      */
-    private static array $resolved = [];
+    private static ?WeakMap $resolved = null;
 
     private static ?string $resolved_file = null;
 
@@ -57,7 +57,7 @@ final class ParamPropertyMutationResolver
      */
     public static function clearCache(): void
     {
-        self::$resolved = [];
+        self::$resolved = null;
         self::$resolved_file = null;
     }
 
@@ -79,30 +79,18 @@ final class ParamPropertyMutationResolver
 
         $file_key = IncludedBodies::getMemoKey($statements_analyzer);
 
-        if (self::$resolved_file !== $file_key) {
-            self::$resolved = [];
+        if (self::$resolved === null || self::$resolved_file !== $file_key) {
+            /** @var WeakMap<FunctionLikeStorage, array<string, array<string, array<string, bool>>>> */
+            self::$resolved = new WeakMap();
             self::$resolved_file = $file_key;
         }
 
-        if ($receiver_class !== null
-            && (!$storage instanceof MethodStorage
-                || CalledOverridesResolver::getOverrides(
-                    $statements_analyzer->codebase,
-                    $storage,
-                    $receiver_class,
-                ) === [])
-        ) {
-            $receiver_class = null;
-        }
-
-        $resolved_key = strtolower($receiver_class ?? '');
-
-        if (!isset(self::$resolved[$resolved_key])) {
-            /** @var WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> */
-            self::$resolved[$resolved_key] = new WeakMap();
-        }
-
-        return self::resolve($statements_analyzer, $storage, self::$resolved[$resolved_key], $receiver_class);
+        return self::resolve(
+            $statements_analyzer,
+            $storage,
+            self::getReceiverKey($statements_analyzer->codebase, $storage, $receiver_class),
+            self::$resolved,
+        );
     }
 
     /**
@@ -118,7 +106,11 @@ final class ParamPropertyMutationResolver
         ?ClassLikeStorage $receiver_storage = null,
     ): ?array {
         $mutations = $storage->this_property_mutations;
-        $more = self::getParamPropertyMutations($statements_analyzer, $storage)['this'] ?? [];
+        $more = self::getParamPropertyMutations(
+            $statements_analyzer,
+            $storage,
+            $receiver_storage?->name,
+        )['this'] ?? [];
 
         if ($receiver_storage !== null) {
             $more = self::mergeWrites(
@@ -171,7 +163,11 @@ final class ParamPropertyMutationResolver
         ClassLikeStorage $receiver_storage,
     ): array {
         $codebase = $statements_analyzer->codebase;
-        $mutations = self::getParamPropertyMutations($statements_analyzer, $storage)['this'] ?? [];
+        $mutations = self::getParamPropertyMutations(
+            $statements_analyzer,
+            $storage,
+            $receiver_storage->name,
+        )['this'] ?? [];
 
         foreach (CalledOverridesResolver::getOverrides(
             $codebase,
@@ -301,9 +297,11 @@ final class ParamPropertyMutationResolver
 
             if (!str_starts_with($callee_id, '$')) {
                 // `parent::method()` runs on `$this`
-                $callee_storage = $var_name === 'this' && $arg === null && $context->self !== null
-                    ? GlobalAnalyzer::getCalleeStorage($codebase, $statements_analyzer, $callee_id)
-                    : null;
+                if ($var_name !== 'this' || $arg !== null || $context->self === null) {
+                    continue;
+                }
+
+                $callee_storage = GlobalAnalyzer::getCalleeStorage($codebase, $statements_analyzer, $callee_id);
 
                 if ($callee_storage instanceof MethodStorage) {
                     $mutations['this'] = self::mergeWrites(
@@ -331,8 +329,8 @@ final class ParamPropertyMutationResolver
                     $context->vars_in_scope['$' . $captured_name] ?? null,
                     $method_name,
                     $arg === null,
-                ) as $method_storage) {
-                    /** @var WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> */
+                ) as [$method_storage, $receiver_class, $override_name]) {
+                    /** @var WeakMap<FunctionLikeStorage, array<string, array<string, array<string, bool>>>> */
                     $resolved = new WeakMap();
                     $param_name = self::getParamName($method_storage, $arg);
 
@@ -340,8 +338,22 @@ final class ParamPropertyMutationResolver
                         $property !== null => self::getPassedPropertyMutations($method_storage, $arg, $property),
                         $arg === null => self::getReceiverPropertyMutations($statements_analyzer, $method_storage),
                         $param_name === null => [],
-                        default => self::resolve($statements_analyzer, $method_storage, $resolved)[$param_name] ?? [],
+                        default => self::resolve(
+                            $statements_analyzer,
+                            $method_storage,
+                            self::getReceiverKey($codebase, $method_storage, $receiver_class),
+                            $resolved,
+                        )[$param_name] ?? [],
                     };
+
+                    if ($override_name !== null) {
+                        $written = self::withoutPrivatePropertiesOfAncestor(
+                            $codebase,
+                            $written,
+                            $override_name,
+                            $codebase->classlike_storage_provider->get($receiver_class),
+                        );
+                    }
 
                     foreach ($written as $name => $writes_property) {
                         $mutations[$var_name][$name] = $writes_property || ($mutations[$var_name][$name] ?? false);
@@ -434,16 +446,33 @@ final class ParamPropertyMutationResolver
     }
 
     /**
-     * @param WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> $resolved
+     * The class a method is called on if it has overrides of what the method calls, which changes what it writes. Empty
+     * otherwise.
+     */
+    private static function getReceiverKey(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        ?string $receiver_class,
+    ): string {
+        return $receiver_class !== null
+            && $receiver_class !== ''
+            && $storage instanceof MethodStorage
+            && CalledOverridesResolver::getOverrides($codebase, $storage, $receiver_class) !== []
+                ? strtolower($receiver_class)
+                : '';
+    }
+
+    /**
+     * @param WeakMap<FunctionLikeStorage, array<string, array<string, array<string, bool>>>> $resolved
      * @return array<string, array<string, bool>>
      */
     private static function resolve(
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeStorage $storage,
+        string $receiver_key,
         WeakMap $resolved,
-        ?string $receiver_class = null,
     ): array {
-        $memoized = $resolved[$storage] ?? null;
+        $memoized = $resolved[$storage][$receiver_key] ?? null;
 
         if ($memoized !== null) {
             return $memoized;
@@ -453,49 +482,49 @@ final class ParamPropertyMutationResolver
             return self::getOwnParamPropertyMutations($statements_analyzer->codebase, $storage);
         }
 
-        /** @var WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> */
+        /** @var WeakMap<FunctionLikeStorage, array<string, array<string, array<string, bool>>>> */
         $found = new WeakMap();
 
         // calls may go back into a function-like being resolved: every one reached is resolved again with what
         // was found for the others, until nothing is added
         do {
             $changed = false;
-            /** @var WeakMap<FunctionLikeStorage, true> */
+            /** @var WeakMap<FunctionLikeStorage, array<string, true>> */
             $visited = new WeakMap();
             $mutations = self::resolveOnce(
                 $statements_analyzer,
                 $storage,
+                $receiver_key,
                 $resolved,
                 $found,
                 $visited,
                 $changed,
-                $receiver_class,
             );
         } while ($changed);
 
         foreach ($found as $found_storage => $found_mutations) {
-            $resolved[$found_storage] = $found_mutations;
+            $resolved[$found_storage] = $found_mutations + ($resolved[$found_storage] ?? []);
         }
 
         return $mutations;
     }
 
     /**
-     * @param WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> $resolved
-     * @param WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> $found what the passes found so far
-     * @param WeakMap<FunctionLikeStorage, true> $visited in this pass
+     * @param WeakMap<FunctionLikeStorage, array<string, array<string, array<string, bool>>>> $resolved
+     * @param WeakMap<FunctionLikeStorage, array<string, array<string, array<string, bool>>>> $found
+     * @param WeakMap<FunctionLikeStorage, array<string, true>> $visited in this pass
      * @return array<string, array<string, bool>>
      */
     private static function resolveOnce(
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeStorage $storage,
+        string $receiver_key,
         WeakMap $resolved,
         WeakMap $found,
         WeakMap $visited,
         bool &$changed,
-        ?string $receiver_class,
     ): array {
-        $memoized = $resolved[$storage] ?? null;
+        $memoized = $resolved[$storage][$receiver_key] ?? null;
 
         if ($memoized !== null) {
             return $memoized;
@@ -505,14 +534,14 @@ final class ParamPropertyMutationResolver
             return self::getOwnParamPropertyMutations($statements_analyzer->codebase, $storage);
         }
 
-        $found_before = $found[$storage]
+        $found_before = $found[$storage][$receiver_key]
             ?? self::getOwnParamPropertyMutations($statements_analyzer->codebase, $storage);
 
-        if (isset($visited[$storage])) {
+        if (isset($visited[$storage][$receiver_key])) {
             return $found_before;
         }
 
-        $visited[$storage] = true;
+        $visited[$storage] = [$receiver_key => true] + ($visited[$storage] ?? []);
         $mutations = $found_before;
 
         foreach ($storage->param_calls as [$param_name, $callee_id, $arg, $property]) {
@@ -526,8 +555,13 @@ final class ParamPropertyMutationResolver
                 $storage,
                 $callee_id,
                 $arg === null,
-                $receiver_class,
-            ) as $callee_storage) {
+                $receiver_key,
+            ) as [$callee_storage, $callee_receiver_class, $override_name]) {
+                $callee_receiver_key = self::getReceiverKey(
+                    $statements_analyzer->codebase,
+                    $callee_storage,
+                    $callee_receiver_class,
+                );
                 $callee_param_name = self::getParamName($callee_storage, $arg);
 
                 $written = match (true) {
@@ -540,11 +574,11 @@ final class ParamPropertyMutationResolver
                             self::resolveOnce(
                                 $statements_analyzer,
                                 $callee_storage,
+                                $callee_receiver_key,
                                 $resolved,
                                 $found,
                                 $visited,
                                 $changed,
-                                $receiver_class,
                             )['this'] ?? [],
                         )
                         : [],
@@ -552,13 +586,22 @@ final class ParamPropertyMutationResolver
                     default => self::resolveOnce(
                         $statements_analyzer,
                         $callee_storage,
+                        $callee_receiver_key,
                         $resolved,
                         $found,
                         $visited,
                         $changed,
-                        $receiver_class,
                     )[$callee_param_name] ?? [],
                 };
+
+                if ($override_name !== null) {
+                    $written = self::withoutPrivatePropertiesOfAncestor(
+                        $statements_analyzer->codebase,
+                        $written,
+                        $override_name,
+                        $statements_analyzer->codebase->classlike_storage_provider->get($callee_receiver_class),
+                    );
+                }
 
                 foreach ($written as $name => $writes_property) {
                     $mutations[$param_name][$name] = $writes_property || ($mutations[$param_name][$name] ?? false);
@@ -571,7 +614,9 @@ final class ParamPropertyMutationResolver
             $changed = true;
         }
 
-        return $found[$storage] = $mutations;
+        $found[$storage] = [$receiver_key => $mutations] + ($found[$storage] ?? []);
+
+        return $mutations;
     }
 
     /**
@@ -647,36 +692,39 @@ final class ParamPropertyMutationResolver
     }
 
     /**
+     * The function-likes a call runs, as getMethodStorages() gives them
+     *
      * @param lowercase-string $callee_id
-     * @param bool $with_overrides see getMethodStorages()
-     * @return list<FunctionLikeStorage>
+     * @param bool $is_receiver whether the variable is the object the method is called on, not one of its arguments
+     * @param string $receiver_key that of $storage
+     * @return list<array{FunctionLikeStorage, string, ?lowercase-string}>
      */
     private static function getCalleeStorages(
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeStorage $storage,
         string $callee_id,
-        bool $with_overrides,
-        ?string $receiver_class,
+        bool $is_receiver,
+        string $receiver_key,
     ): array {
         $codebase = $statements_analyzer->codebase;
 
         if (!str_starts_with($callee_id, '$')) {
             $callee_storage = GlobalAnalyzer::getCalleeStorage($codebase, $statements_analyzer, $callee_id);
 
-            $callee_storages = $callee_storage === null ? [] : [$callee_storage];
+            $run_storage = $receiver_key !== '' && $storage instanceof MethodStorage
+                ? CalledOverridesResolver::getRunStorage($codebase, $storage, $callee_id, $receiver_key)
+                : null;
+
+            // a call of another object, or of a function
+            if ($run_storage === null) {
+                return $callee_storage === null ? [] : [[$callee_storage, '', null]];
+            }
+
+            $callee_storages = $callee_storage === null ? [] : [[$callee_storage, $receiver_key, null]];
 
             // what it writes of `$this` is in getThisPropertyMutationsOfOverrides()
-            if ($receiver_class !== null && !$with_overrides && $storage instanceof MethodStorage) {
-                $run_storage = CalledOverridesResolver::getRunStorage(
-                    $codebase,
-                    $storage,
-                    $callee_id,
-                    $receiver_class,
-                );
-
-                if ($run_storage !== null && $run_storage !== $callee_storage) {
-                    $callee_storages[] = $run_storage;
-                }
+            if (!$is_receiver && $run_storage !== $callee_storage) {
+                $callee_storages[] = [$run_storage, $receiver_key, null];
             }
 
             return $callee_storages;
@@ -699,7 +747,7 @@ final class ParamPropertyMutationResolver
                     ? self::getPropertyType($codebase, $storage, substr($param_name, 6))
                     : null,
                 $method_name,
-                $with_overrides,
+                $is_receiver,
             );
         }
 
@@ -710,7 +758,7 @@ final class ParamPropertyMutationResolver
             }
         }
 
-        return self::getMethodStorages($codebase, $param_type, $method_name, $with_overrides);
+        return self::getMethodStorages($codebase, $param_type, $method_name, $is_receiver);
     }
 
     /**
@@ -740,16 +788,16 @@ final class ParamPropertyMutationResolver
     }
 
     /**
-     * The method of each class a variable of type $type may hold
+     * The method of each class a variable of type $type may hold, with the class, and, for what is written of the
+     * object itself, the overrides of the class that run instead of what the method calls, with their names
      *
-     * @param bool $with_overrides whether to add the overrides of the class that run instead of what the method calls
-     * @return list<MethodStorage>
+     * @return list<array{MethodStorage, string, ?lowercase-string}>
      */
     private static function getMethodStorages(
         Codebase $codebase,
         ?Union $type,
         string $method_name,
-        bool $with_overrides,
+        bool $is_receiver,
     ): array {
         $method_storages = [];
 
@@ -766,15 +814,15 @@ final class ParamPropertyMutationResolver
 
             if ($declaring_method_id !== null) {
                 $method_storage = $codebase->methods->getStorage($declaring_method_id);
-                $method_storages[] = $method_storage;
+                $method_storages[] = [$method_storage, $atomic_type->value, null];
 
-                if ($with_overrides) {
+                if ($is_receiver) {
                     foreach (CalledOverridesResolver::getOverrides(
                         $codebase,
                         $method_storage,
                         $atomic_type->value,
-                    ) as $override) {
-                        $method_storages[] = $override;
+                    ) as $override_name => $override) {
+                        $method_storages[] = [$override, $atomic_type->value, $override_name];
                     }
                 }
             }

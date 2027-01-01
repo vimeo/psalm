@@ -10,7 +10,9 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\MethodStorage;
 use WeakMap;
 
+use function array_any;
 use function array_pop;
+use function array_values;
 use function explode;
 use function str_starts_with;
 use function strtolower;
@@ -164,16 +166,35 @@ final class CalledOverridesResolver
      */
     private static function getClassUsingTrait(Codebase $codebase, string $trait_name, string $class_name): string
     {
-        foreach ($codebase->classlike_storage_provider->get($class_name)->parent_classes as $parent_class) {
-            if ($codebase->classlike_storage_provider->has($parent_class)
-                && isset($codebase->classlike_storage_provider->get($parent_class)->used_traits[$trait_name])
-                && !isset($codebase->classlike_storage_provider->get($class_name)->used_traits[$trait_name])
-            ) {
-                return $parent_class;
+        $parent_classes = $codebase->classlike_storage_provider->get($class_name)->parent_classes;
+
+        foreach ([$class_name, ...array_values($parent_classes)] as $using_class) {
+            if (self::usesTrait($codebase, $using_class, $trait_name)) {
+                return $using_class;
             }
         }
 
         return $class_name;
+    }
+
+    /**
+     * Whether the class or trait uses the trait, itself or through another trait
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function usesTrait(Codebase $codebase, string $class_name, string $trait_name): bool
+    {
+        if (!$codebase->classlike_storage_provider->has($class_name)) {
+            return false;
+        }
+
+        $used_traits = $codebase->classlike_storage_provider->get($class_name)->used_traits;
+
+        return isset($used_traits[$trait_name])
+            || array_any(
+                $used_traits,
+                static fn(string $used_trait): bool => self::usesTrait($codebase, $used_trait, $trait_name),
+            );
     }
 
     /**
