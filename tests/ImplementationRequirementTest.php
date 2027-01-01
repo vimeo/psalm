@@ -97,6 +97,18 @@ final class ImplementationRequirementTest extends TestCase
                     }
                 ',
             ],
+            'implementsRequirementWithADescription' => [
+                'code' => '<?php
+                    use ImplementationRequirements\Base\A;
+
+                    /** @psalm-require-implements A for its methods */
+                    trait ImposesDescribedRequirement { }
+
+                    class Valid implements A {
+                        use ImposesDescribedRequirement;
+                    }
+                ',
+            ],
             'implementsGenericRequirement' => [
                 'code' => '<?php
                     use ImplementationRequirements\Generic\GenericA;

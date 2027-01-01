@@ -13,6 +13,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_map;
 use function sort;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -37,6 +38,17 @@ final class PropertyTypeInvarianceTest extends TestCase
                         public function onCreate(): bool {
                             return true;
                         }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'streamFilterChangesTheDataOfABucket' => [
+                'code' => '<?php
+                    function shout(StreamBucket $bucket): void {
+                        $bucket->data = strtoupper($bucket->data);
+                        $bucket->datalen = strlen($bucket->data);
+                        $bucket->dataLength = strlen($bucket->data);
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -678,6 +690,16 @@ final class PropertyTypeInvarianceTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.6',
             ],
+            'streamFilterChangesTheResourceOfABucket' => [
+                'code' => '<?php
+                    /** @param resource $resource */
+                    function replace(StreamBucket $bucket, $resource): void {
+                        $bucket->bucket = $resource;
+                    }',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'typedRedeclarationOfAnUntypedPropertyOfAReflectedBuiltinClass' => [
                 'code' => '<?php
                     final class TypedStream extends php_user_filter {
@@ -728,6 +750,26 @@ final class PropertyTypeInvarianceTest extends TestCase
                     {
                         /** @var string */
                         protected $mightExist = "";
+                    }',
+                'error_message' => 'NonInvariantDocblockPropertyType',
+            ],
+            'variantClosurePropertiesDifferingAfterTheAbbreviationOfALongLiteral' => [
+                'code' => '<?php
+                    class ParentClass
+                    {
+                        /** @var Closure(): \'' . str_repeat('a', 80) . '1\' */
+                        public Closure $f;
+
+                        public function __construct()
+                        {
+                            $this->f = fn(): string => \'' . str_repeat('a', 80) . '1\';
+                        }
+                    }
+
+                    final class ChildClass extends ParentClass
+                    {
+                        /** @var Closure(): \'' . str_repeat('a', 80) . '2\' */
+                        public Closure $f;
                     }',
                 'error_message' => 'NonInvariantDocblockPropertyType',
             ],
@@ -902,6 +944,9 @@ final class PropertyTypeInvarianceTest extends TestCase
                         use T;
                     }',
                 'error_message' => 'NonInvariantDocblockPropertyType',
+                'error_levels' => [],
+                // before 8.5, PHP refuses a trait redeclaring a property of the parent with another default value
+                'php_version' => '8.5',
             ],
             'propertyTypeComputedFromTemplatesIsNotInherited' => [
                 'code' => '<?php
@@ -984,7 +1029,7 @@ final class PropertyTypeInvarianceTest extends TestCase
                     final class ChildClass extends ParentClass {
                         public function __construct(public ?Dep $dep) {}
                     }',
-                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:53',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:60',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

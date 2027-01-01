@@ -7,7 +7,6 @@ declare(strict_types=1);
  */
 function runConfig(array $args): int
 {
-    $libraryPlugins = !in_array('--no-library-plugins', $args, true);
     $options = parseOptions(array_values(array_diff($args, ['--no-library-plugins'])), ['corpus', 'project']);
     requireOptions($options, ['corpus', 'project']);
     $corpus = readJsonFile($options['corpus']);
@@ -16,6 +15,7 @@ function runConfig(array $args): int
         throw new RuntimeException("unknown project '{$options['project']}'");
     }
 
+    $libraryPlugins = !in_array('--no-library-plugins', $args, true) || ($project['library_plugins'] ?? false) === true;
     echo buildConfig($project, $libraryPlugins);
 
     return 0;
@@ -40,9 +40,10 @@ function buildConfig(array $project, bool $libraryPlugins = true): string
         throw new RuntimeException('project has no psalm.dirs');
     }
 
-    $directories = static fn(array $dirs, string $indent): string => implode('', array_map(
-        static fn(string $dir): string => "{$indent}<directory name=\"" . xmlAttr($dir) . "\"/>\n",
-        $dirs,
+    $paths = static fn(array $paths, string $indent): string => implode('', array_map(
+        static fn(string $path): string => $indent . (str_ends_with($path, '.php') ? '<file' : '<directory')
+            . ' name="' . xmlAttr($path) . "\"/>\n",
+        $paths,
     ));
 
     $attributes = [
@@ -68,9 +69,9 @@ function buildConfig(array $project, bool $libraryPlugins = true): string
         ))
         . ">\n"
         . "    <projectFiles>\n"
-        . $directories($psalm['dirs'], '        ')
+        . $paths($psalm['dirs'], '        ')
         . "        <ignoreFiles allowMissingFiles=\"true\">\n"
-        . $directories([...($psalm['ignore'] ?? []), 'vendor'], '            ')
+        . $paths([...($psalm['ignore'] ?? []), 'vendor'], '            ')
         . "        </ignoreFiles>\n"
         . "    </projectFiles>\n"
         . ($extensions === '' ? '' : "    <fileExtensions>\n{$extensions}    </fileExtensions>\n")

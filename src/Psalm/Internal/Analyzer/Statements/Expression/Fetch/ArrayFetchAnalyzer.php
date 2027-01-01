@@ -10,10 +10,14 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
@@ -34,6 +38,7 @@ use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
+use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
@@ -60,13 +65,13 @@ use Psalm\Issue\PossiblyNullArrayOffset;
 use Psalm\Issue\PossiblyUndefinedArrayOffset;
 use Psalm\Issue\PossiblyUndefinedIntArrayOffset;
 use Psalm\Issue\PossiblyUndefinedStringArrayOffset;
+use Psalm\Issue\PossiblyUndefinedStringOffset;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Node\VirtualName;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -77,10 +82,13 @@ use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
+use Psalm\Type\Atomic\TClosedResource;
+use Psalm\Type\Atomic\TDecimalIntString;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -91,9 +99,13 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonDecimalIntString;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
+use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TSingleLetter;
 use Psalm\Type\Atomic\TString;
@@ -105,20 +117,28 @@ use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTraitString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeVariable;
-use Psalm\Type\MutableUnion;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_all;
+use function array_any;
+use function array_diff_key;
+use function array_filter;
+use function array_find;
+use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function array_pop;
+use function array_push;
 use function array_values;
 use function assert;
 use function count;
 use function implode;
 use function in_array;
 use function is_int;
+use function is_numeric;
+use function is_string;
+use function max;
 use function preg_match;
 use function reset;
 use function spl_object_id;
@@ -132,17 +152,23 @@ use function strtolower;
 final class ArrayFetchAnalyzer
 {
     /**
-     * What a message names as the array: the variable or, as an expression with no variable id,
-     * its constant, else a placeholder
-     *
-     * @psalm-capabilities read-props
+     * What a message names as the array: the variable, an item by its offsets or, as an expression with no
+     * variable id, its constant, else a placeholder
      */
     private static function describeArrayVar(
+        StatementsAnalyzer $statements_analyzer,
         ?string $extended_var_id,
         PhpParser\Node\Expr\ArrayDimFetch $stmt,
     ): string {
         if ($extended_var_id !== null) {
-            return $extended_var_id;
+            return NullsafeAnalyzer::getDisplayName($extended_var_id, $statements_analyzer->getFilePath());
+        }
+
+        // an item under a computed offset, named as a write names it (`$a[int]`)
+        if ($stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && ($array_var_id = self::getItemVarId($statements_analyzer, $stmt->var)) !== null
+        ) {
+            return NullsafeAnalyzer::getDisplayName($array_var_id, $statements_analyzer->getFilePath());
         }
 
         if ($stmt->var instanceof PhpParser\Node\Expr\ConstFetch) {
@@ -157,6 +183,81 @@ final class ArrayFetchAnalyzer
         }
 
         return '(expression)';
+    }
+
+    /**
+     * The id of an item from its root variable and its offsets, as a write names them: one under an append has none
+     */
+    private static function getItemVarId(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $item,
+    ): ?string {
+        $var_id_additions = '';
+
+        while ($item instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            if ($item->dim === null || !($dim_type = $statements_analyzer->node_data->getType($item->dim))) {
+                return null;
+            }
+
+            $var_id_additions = ArrayAssignmentAnalyzer::getArrayAssignmentOffsetType(
+                $statements_analyzer,
+                $item,
+                $dim_type,
+            )[1] . $var_id_additions;
+            $item = $item->var;
+        }
+
+        $root_var_id = ExpressionIdentifier::getExtendedVarId(
+            $item,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        return $root_var_id === null ? null : $root_var_id . $var_id_additions;
+    }
+
+    /**
+     * What the messages say of the offset after the word "offset": the expression of the offset when it has a name,
+     * then the type given, if any
+     */
+    private static function describeOffset(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        ?string $type = null,
+    ): string {
+        $offset_id = $stmt->dim === null ? null : ExpressionIdentifier::getExtendedVarId(
+            $stmt->dim,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+        $offset_id = NullsafeAnalyzer::getDisplayName($offset_id, $statements_analyzer->getFilePath());
+
+        if ($offset_id === null) {
+            return $type === null ? '' : ' ' . $type;
+        }
+
+        return ' ' . $offset_id . ($type === null ? '' : ' of type ' . $type);
+    }
+
+    /**
+     * Whether nothing is known of the items of the array
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function holdsOnlyMixed(TArray|TKeyedArray|TClassStringMap $array_type): bool
+    {
+        if ($array_type instanceof TClassStringMap) {
+            return true;
+        }
+
+        if ($array_type instanceof TArray) {
+            return $array_type->type_params[1]->isMixed();
+        }
+
+        // the value type of the whole shape is costly, and only mixed if some item is
+        return (array_any($array_type->properties, static fn(Union $property): bool => $property->hasMixed())
+                || ($array_type->fallback_params !== null && $array_type->fallback_params[1]->hasMixed()))
+            && $array_type->getGenericValueType()->isMixed();
     }
 
     public static function analyze(
@@ -185,22 +286,16 @@ final class ArrayFetchAnalyzer
             $was_inside_by_ref_offset = $context->inside_by_ref_offset;
             $context->inside_by_ref_offset = false;
 
-            if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->dim, $context) === false) {
-                $context->inside_isset = $was_inside_isset;
-                $context->inside_unset = $was_inside_unset;
-                $context->inside_general_use = $was_inside_general_use;
-                $context->inside_by_ref_offset = $was_inside_by_ref_offset;
-
-                return false;
-            }
+            $dim_analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $stmt->dim, $context);
 
             $context->inside_isset = $was_inside_isset;
-
+            $context->inside_unset = $was_inside_unset;
+            $context->inside_general_use = $was_inside_general_use;
             $context->inside_by_ref_offset = $was_inside_by_ref_offset;
 
-            $context->inside_unset = $was_inside_unset;
-
-            $context->inside_general_use = $was_inside_general_use;
+            if ($dim_analyzed === false) {
+                return false;
+            }
         }
 
         $keyed_array_var_id = ExpressionIdentifier::getExtendedVarId(
@@ -212,17 +307,9 @@ final class ArrayFetchAnalyzer
         $dim_var_id = null;
         $new_offset_type = null;
 
-        if ($stmt->dim) {
-            $used_key_type = $statements_analyzer->node_data->getType($stmt->dim) ?? Type::getMixed();
-
-            $dim_var_id = ExpressionIdentifier::getExtendedVarId(
-                $stmt->dim,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-        } else {
-            $used_key_type = Type::getInt();
-        }
+        $used_key_type = $stmt->dim
+            ? $statements_analyzer->node_data->getType($stmt->dim) ?? Type::getMixed()
+            : Type::getInt();
 
         // PHP creates the offsets passed by reference along the arrays only, not inside what the root is fetched from
         $was_inside_by_ref_offset = $context->inside_by_ref_offset;
@@ -233,6 +320,13 @@ final class ArrayFetchAnalyzer
             $statements_analyzer,
             $stmt->var,
             $context,
+            // PHP creates the array too, where the variable is not defined; a superglobal is, and another file may
+            // define a global variable
+            $was_inside_by_ref_offset
+                && $stmt->var instanceof PhpParser\Node\Expr\Variable
+                && is_string($stmt->var->name)
+                && !VariableFetchAnalyzer::isSuperGlobal('$' . $stmt->var->name)
+                && !$context->is_global,
         );
 
         $context->inside_by_ref_offset = $was_inside_by_ref_offset;
@@ -242,8 +336,6 @@ final class ArrayFetchAnalyzer
         }
 
         $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
-
-        $codebase = $statements_analyzer->getCodebase();
 
         if ($keyed_array_var_id !== null
             && $context->hasVariable($keyed_array_var_id)
@@ -258,6 +350,17 @@ final class ArrayFetchAnalyzer
         ) {
             $stmt_type = $context->vars_in_scope[$keyed_array_var_id];
 
+            if ($stmt_type->possibly_missing_offset) {
+                // a value read from the item is there, whether or not the array has the item
+                $stmt_type = $stmt_type->setProperties(['possibly_missing_offset' => false]);
+
+                if ($context->inside_isset) {
+                    $stmt_type = $stmt_type->getBuilder()->addType(new TNull())->freeze();
+                } else {
+                    $context->vars_in_scope[$keyed_array_var_id] = $stmt_type;
+                }
+            }
+
             self::taintArrayFetch(
                 $statements_analyzer,
                 $stmt->var,
@@ -265,18 +368,26 @@ final class ArrayFetchAnalyzer
                 $stmt_type,
                 $used_key_type,
                 $context,
-                key_prefix_path_suffix: self::getKeyPrefixPathSuffix($statements_analyzer, $stmt->dim),
+                key_prefix_path_suffix: $statements_analyzer->data_flow_graph
+                    ? self::getKeyPrefixPathSuffix($statements_analyzer, $stmt->dim)
+                    : null,
                 may_fetch_character: true,
             );
 
-            // what is written through a reference to the item doesn't flow through the array
-            if (isset($context->referenced_counts[$keyed_array_var_id])) {
+            // what is written through a reference to the item doesn't flow through the array, and what a method of an
+            // ArrayAccess object returned for it doesn't flow through the object
+            if (isset($context->referenced_counts[$keyed_array_var_id]) || $stmt_var_type->hasObjectType()) {
                 $stmt_type = $stmt_type->addParentNodes($context->vars_in_scope[$keyed_array_var_id]->parent_nodes);
             }
 
-            if ($stmt->dim && $statements_analyzer->node_data->getType($stmt->dim)) {
-                $statements_analyzer->node_data->setType($stmt->dim, $used_key_type);
+            // PHP calls the offset methods of an ArrayAccess object whatever is known of the item
+            if ($stmt->dim && $stmt_var_type->hasObjectType()) {
+                $stmt_type = $stmt_type->addParentNodes(
+                    self::callOffsetMethodsOfRememberedItem($statements_analyzer, $stmt, $stmt_var_type, $context),
+                );
             }
+
+            self::setKeyType($statements_analyzer, $stmt->dim, $used_key_type);
 
             $statements_analyzer->node_data->setType(
                 $stmt,
@@ -289,8 +400,11 @@ final class ArrayFetchAnalyzer
         $can_store_result = false;
         $chain_state = NullsafeChainState::None;
         $own_type = null;
+        $offset_call_nodes = [];
 
         if ($stmt_var_type) {
+            $codebase = $statements_analyzer->codebase;
+
             if ($stmt_var_type->isNull()) {
                 // an offset passed by reference turns null into an array
                 if (!$context->inside_isset
@@ -300,8 +414,8 @@ final class ArrayFetchAnalyzer
                     IssueBuffer::maybeAdd(
                         new NullArrayAccess(
                             'Cannot access array value on null variable ' .
-                                self::describeArrayVar($extended_var_id, $stmt),
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                                self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -335,6 +449,7 @@ final class ArrayFetchAnalyzer
                     $extended_var_id,
                     $context,
                     null,
+                    offset_call_nodes: $offset_call_nodes,
                 ),
                 $codebase,
             );
@@ -345,37 +460,29 @@ final class ArrayFetchAnalyzer
             if ($stmt->dim
                 && $keyed_array_var_id !== null
                 && !$context->inside_isset
-                && $stmt_var_type->hasArray()
+                && ($stmt_var_type->hasArray() || $stmt_var_type->getCallableTypes())
             ) {
-                if ($context->inside_assignment) {
-                    $can_store_result = true;
-                } else {
-                    $array_type = $stmt_var_type->getArray();
-
-                    if ($array_type instanceof TClassStringMap) {
-                        $array_value_type = Type::getMixed();
-                    } elseif ($array_type instanceof TArray) {
-                        $array_value_type = $array_type->type_params[1];
-                    } else {
-                        $array_value_type = $array_type->getGenericValueType();
-                    }
-
-                    if (!$array_value_type->isMixed()) {
-                        $can_store_result = true;
-                    }
-                }
+                $can_store_result = $context->inside_assignment
+                    || !$stmt_var_type->hasArray()
+                    || !self::holdsOnlyMixed($stmt_var_type->getArray());
             }
 
             // an item of a value that cannot be is not there to be missing either
             if ($context->inside_isset && !$stmt_type->hasMixed() && !$stmt_var_type->isNever()) {
-                // a key of a sealed shape is there, unlike one of an array of unknown keys
+                // a required key of a shape is there, unlike one of an array of unknown keys, if the shape is
                 $dim_type = $stmt->dim ? $statements_analyzer->node_data->getType($stmt->dim) : null;
                 $key_is_declared = !$stmt_type->possibly_undefined
+                    && !$stmt_var_type->possibly_undefined
+                    && !$stmt_var_type->possibly_undefined_from_try
                     && $dim_type !== null
-                    && ($dim_type->isSingleStringLiteral() || $dim_type->isSingleIntLiteral())
                     && $stmt_var_type->isSingleAtomic()
                     && ($var_atomic = $stmt_var_type->getSingleAtomic()) instanceof TKeyedArray
-                    && $var_atomic->fallback_params === null;
+                    && (($dim_type->isSingleStringLiteral()
+                            && ($var_atomic->properties[$dim_type->getSingleStringLiteral()->value] ?? null)
+                                ?->possibly_undefined === false)
+                        || ($dim_type->isSingleIntLiteral()
+                            && ($var_atomic->properties[$dim_type->getSingleIntLiteral()->value] ?? null)
+                                ?->possibly_undefined === false));
 
                 if (!$key_is_declared) {
                     $stmt_type = Type::combineUnionTypes($stmt_type, Type::getNull());
@@ -402,7 +509,13 @@ final class ArrayFetchAnalyzer
                     $const_array_key_type = $array_type->getGenericKeyType();
                 }
 
-                if ($dim_var_id
+                $dim_var_id = ExpressionIdentifier::getExtendedVarId(
+                    $stmt->dim,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                );
+
+                if ($dim_var_id !== null
                     && !$const_array_key_type->hasMixed()
                     && !$stmt_dim_type->hasMixed()
                 ) {
@@ -447,22 +560,27 @@ final class ArrayFetchAnalyzer
             $stmt_type = Type::getMixed();
         } else {
             if ($stmt_type->possibly_undefined
-                && !$context->inside_isset
-                && !$context->inside_unset
-                && !$context->inside_by_ref_offset
-                && ($stmt_var_type && !$stmt_var_type->hasMixed())
+                && ($context->inside_isset
+                    || $context->inside_unset
+                    || $context->inside_by_ref_offset
+                    || !$stmt_var_type
+                    || $stmt_var_type->hasMixed()
+                    || IssueBuffer::acceptsOrRecords(
+                        new PossiblyUndefinedArrayOffset(
+                            'Possibly undefined array key '
+                                . ExpressionIdentifier::getNameForMessage(
+                                    NullsafeAnalyzer::getDisplayName(
+                                        $keyed_array_var_id,
+                                        $statements_analyzer->getFilePath(),
+                                    ),
+                                    $stmt,
+                                )
+                                . ' on ' . $stmt_var_type->getId(),
+                            new CodeLocation($statements_analyzer, $stmt),
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    ))
             ) {
-                if (IssueBuffer::accepts(
-                    new PossiblyUndefinedArrayOffset(
-                        'Possibly undefined array key ' . $keyed_array_var_id
-                            . ' on ' . $stmt_var_type->getId(),
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                )) {
-                    $stmt_type = $stmt_type->getBuilder()->addType(new TNull())->freeze();
-                }
-            } elseif ($stmt_type->possibly_undefined) {
                 $stmt_type = $stmt_type->getBuilder()->addType(new TNull())->freeze();
             }
 
@@ -474,7 +592,7 @@ final class ArrayFetchAnalyzer
             $stmt_type = Type::combineUnionTypes($stmt_type, Type::getNull());
         }
 
-        if ($context->inside_isset && $dim_var_id && $new_offset_type && !$new_offset_type->isUnionEmpty()) {
+        if ($dim_var_id !== null && $new_offset_type && !$new_offset_type->isUnionEmpty()) {
             $context->vars_in_scope[$dim_var_id] = $new_offset_type;
         }
 
@@ -485,17 +603,23 @@ final class ArrayFetchAnalyzer
             $stmt_type,
             $used_key_type,
             $context,
-            key_prefix_path_suffix: self::getKeyPrefixPathSuffix($statements_analyzer, $stmt->dim),
+            key_prefix_path_suffix: $statements_analyzer->data_flow_graph
+                ? self::getKeyPrefixPathSuffix($statements_analyzer, $stmt->dim)
+                : null,
             may_fetch_character: true,
+            taint_key: false,
         );
+
+        // an item of an ArrayAccess object is what the method called for it returns, not a part of the object
+        if ($offset_call_nodes) {
+            $stmt_type = $stmt_type->addParentNodes($offset_call_nodes);
+        }
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
-        if ($stmt->dim && $statements_analyzer->node_data->getType($stmt->dim)) {
-            $statements_analyzer->node_data->setType($stmt->dim, $used_key_type);
-        }
+        self::setKeyType($statements_analyzer, $stmt->dim, $used_key_type);
 
-        if ($keyed_array_var_id && !$context->inside_isset && $can_store_result) {
+        if ($can_store_result && $keyed_array_var_id !== null) {
             $context->vars_in_scope[$keyed_array_var_id] = $stmt_type;
             $context->vars_possibly_in_scope[$keyed_array_var_id] = true;
 
@@ -541,18 +665,22 @@ final class ArrayFetchAnalyzer
         $key = $offset_type->isSingleStringLiteral() && !$offset_type->isFromTypeVariable()
             ? $offset_type->getSingleStringLiteral()->value
             : null;
+        $whole_removed_taints = 0;
+
         if ($var instanceof PhpParser\Node\Expr\Variable && $var->name === '_SERVER') {
             if ($key !== null && !ServerVariableTaints::isUserControlled($key)) {
                 return;
             }
 
             $label = $key === null ? '$_SERVER[]' : '$_SERVER[\'' . $key . '\']';
+            $whole_removed_taints = $key === null ? 0 : ServerVariableTaints::getTaintsRemovedWhileWhole($key);
         } elseif (ServerVariableTaints::isServerParamsCall($statements_analyzer, $var)) {
             if ($key !== null && !ServerVariableTaints::isUserControlled($key)) {
                 return;
             }
 
             $label = 'getServerParams()' . ($key === null ? '[]' : '[\'' . $key . '\']');
+            $whole_removed_taints = $key === null ? 0 : ServerVariableTaints::getTaintsRemovedWhileWhole($key);
         } elseif ($var instanceof PhpParser\Node\Expr\ArrayDimFetch
             && $var->var instanceof PhpParser\Node\Expr\Variable
             && $var->var->name === '_FILES'
@@ -568,8 +696,9 @@ final class ArrayFetchAnalyzer
 
         $taint_source = DataFlowNode::getForTaint(
             $label,
-            new CodeLocation($statements_analyzer->getSource(), $var),
-            $statements_analyzer->getCodebase()->getInputTaints(),
+            new CodeLocation($statements_analyzer, $var),
+            $statements_analyzer->codebase->getInputTaints() & ~$whole_removed_taints
+                | TaintShadows::of($whole_removed_taints),
         );
         $graph->addSource($taint_source);
 
@@ -577,9 +706,9 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * The key of the path of a fetch whose key is one of a few literals (two to eight, as for assignments, see
-     * ArrayAssignmentAnalyzer::MAX_KEY_VALUES): each quoted, separated by '|' (see
-     * TaintFlowResolution::getFetchedKeys()). What it fetches is what is under one of them. Null if the key isn't
+     * The key of the path of a fetch whose key is one of a few literals (at least two, and as many as for assignments,
+     * see ArrayAssignmentAnalyzer::MAX_KEY_VALUES): each quoted, separated by '|' (see
+     * DataFlowGraph::fetchMayTake()). What it fetches is what is under one of them. Null if the key isn't
      * one of a few literals, or if one of them has a quote or a '|', which would split it.
      *
      * @psalm-pure
@@ -590,7 +719,10 @@ final class ArrayFetchAnalyzer
         $int_literals = $offset_type->getLiteralInts();
         $count = count($string_literals) + count($int_literals);
 
-        if ($count < 2 || $count > 8 || $count !== count($offset_type->getAtomicTypes())) {
+        if ($count < 2
+            || $count > ArrayAssignmentAnalyzer::MAX_KEY_VALUES
+            || $count !== count($offset_type->getAtomicTypes())
+        ) {
             return null;
         }
 
@@ -617,6 +749,7 @@ final class ArrayFetchAnalyzer
      *
      * @param ?string $key_prefix_path_suffix how the paths encode the key, if only its start is known (see
      *                                        getKeyPrefixPathSuffix())
+     * @param non-falsy-string|null $keyed_array_var_id
      */
     public static function taintArrayFetch(
         StatementsAnalyzer $statements_analyzer,
@@ -629,6 +762,7 @@ final class ArrayFetchAnalyzer
         ?string $key_prefix_path_suffix = null,
         ?string $foreach_marker = null,
         bool $may_fetch_character = false,
+        bool $taint_key = true,
     ): void {
         if ($statements_analyzer->data_flow_graph
             && ($stmt_var_type = $var_type ?? $statements_analyzer->node_data->getType($var))
@@ -641,7 +775,7 @@ final class ArrayFetchAnalyzer
                 return;
             }
 
-            $var_location = new CodeLocation($statements_analyzer->getSource(), $var);
+            $var_location = new CodeLocation($statements_analyzer, $var);
 
             $new_parent_node = DataFlowNode::getForAssignment(
                 $keyed_array_var_id ?: 'arrayvalue-fetch',
@@ -652,11 +786,7 @@ final class ArrayFetchAnalyzer
             $removed_taints = 0;
 
             if ($context) {
-                $codebase = $statements_analyzer->getCodebase();
-                $event = new AddRemoveTaintsEvent($var, $context, $statements_analyzer, $codebase);
-
-                $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-                $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+                [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($var, $context);
 
                 $taints = $added_taints & ~$removed_taints;
                 if ($taints !== 0 && !$graph instanceof VariableUseGraph) {
@@ -676,7 +806,7 @@ final class ArrayFetchAnalyzer
                     ? $offset_type->getSingleIntLiteral()->value
                     : null);
 
-            if ($keyed_array_var_id === null && $dim_value === null) {
+            if ($taint_key && $keyed_array_var_id === null && $dim_value === null) {
                 $array_key_node = DataFlowNode::getForAssignment(
                     'arraykey-fetch',
                     $var_location,
@@ -689,22 +819,25 @@ final class ArrayFetchAnalyzer
                 ? '-\'' . $dim_value . '\''
                 : $key_prefix_path_suffix ?? '';
 
-            // the taint flow graph tells the element values a foreach loop fetches (see ForeachAnalyzer)
+            // the variable use graph only knows the key is one of several, and nothing of characters
             $taint_graph = $graph instanceof CombinedFlowGraph ? $graph->taint_flow_graph : $graph;
-            $marks_elements = $foreach_marker !== null
-                && $key_path_suffix === ''
-                && $taint_graph instanceof TaintFlowGraph;
+            $is_taint_graph = $taint_graph instanceof TaintFlowGraph;
 
-            // a key that is one of a few literals fetches what is under one of them (see getFetchedKeys()): the
-            // variable use graph, and an assignment through a reference, only know the key is one of them
-            $fetched_keys = $dim_value === null && $is_known_key && !$marks_elements
+            // the taint flow graph tells the element values a foreach loop fetches (see ForeachAnalyzer)
+            $marks_elements = $is_taint_graph && $foreach_marker !== null && $key_path_suffix === '';
+
+            // a key that is one of a few literals fetches what is under one of them (see getFetchedKeys()): an
+            // assignment through a reference only knows the key is one of them
+            $fetched_keys = $is_taint_graph && $dim_value === null && $is_known_key && !$marks_elements
                 ? self::getFetchedKeys($offset_type)
                 : null;
 
             $parent_nodes = $stmt_var_type->parent_nodes;
 
             // a character of a string is a part of it: a value after a URL start can be one alone (see TaintShadows)
-            $restored_taints = $may_fetch_character && self::mayBeCharacterOffset($stmt_var_type, $offset_type)
+            $restored_taints = $is_taint_graph
+                && $may_fetch_character
+                && self::mayBeCharacterOffset($stmt_var_type, $offset_type)
                 ? TaintShadows::ALL
                 : 0;
 
@@ -721,32 +854,21 @@ final class ArrayFetchAnalyzer
                 }
             }
 
-            foreach ($parent_nodes as $parent_node) {
-                if ($marks_elements && $taint_graph instanceof TaintFlowGraph) {
-                    $taint_graph->addPath(
-                        $parent_node,
-                        $new_parent_node,
-                        'arrayvalue-fetch@' . $foreach_marker,
-                        $added_taints,
-                        $removed_taints,
-                        0,
-                        $restored_taints,
-                    );
+            $path_type = 'arrayvalue-fetch' . $key_path_suffix;
+            $taint_path_type = $path_type;
 
-                    if ($graph instanceof CombinedFlowGraph) {
-                        $graph->variable_use_graph->addPath(
-                            $parent_node,
-                            $new_parent_node,
-                            'arrayvalue-fetch',
-                            $added_taints,
-                            $removed_taints,
-                        );
-                    }
-                } elseif ($fetched_keys !== null && $graph instanceof CombinedFlowGraph) {
+            if ($marks_elements) {
+                $taint_path_type = 'arrayvalue-fetch@' . $foreach_marker;
+            } elseif ($fetched_keys !== null) {
+                $taint_path_type = 'arrayvalue-fetch-' . $fetched_keys;
+            }
+
+            foreach ($parent_nodes as $parent_node) {
+                if ($graph instanceof CombinedFlowGraph && $taint_path_type !== $path_type) {
                     $graph->taint_flow_graph->addPath(
                         $parent_node,
                         $new_parent_node,
-                        'arrayvalue-fetch-' . $fetched_keys,
+                        $taint_path_type,
                         $added_taints,
                         $removed_taints,
                         0,
@@ -755,7 +877,7 @@ final class ArrayFetchAnalyzer
                     $graph->variable_use_graph->addPath(
                         $parent_node,
                         $new_parent_node,
-                        'arrayvalue-fetch' . $key_path_suffix,
+                        $path_type,
                         $added_taints,
                         $removed_taints,
                     );
@@ -763,9 +885,7 @@ final class ArrayFetchAnalyzer
                     $graph->addPath(
                         $parent_node,
                         $new_parent_node,
-                        $fetched_keys !== null && !$graph instanceof VariableUseGraph
-                            ? 'arrayvalue-fetch-' . $fetched_keys
-                            : 'arrayvalue-fetch' . $key_path_suffix,
+                        $taint_path_type,
                         $added_taints,
                         $removed_taints,
                         0,
@@ -773,7 +893,11 @@ final class ArrayFetchAnalyzer
                     );
                 }
 
-                if ($stmt_type->by_ref) {
+                // only taking the item by reference can write through it into the array it was fetched from
+                if ($stmt_type->by_ref
+                    && $context !== null
+                    && $context->inside_by_ref_offset
+                ) {
                     $graph->addPath(
                         $new_parent_node,
                         $parent_node,
@@ -811,6 +935,23 @@ final class ArrayFetchAnalyzer
     }
 
     /**
+     * Gives the key of a fetch the type it was used with. A key evaluated before the fetch (`??=`, `++`,
+     * by-reference writes) keeps its own type.
+     */
+    private static function setKeyType(
+        StatementsAnalyzer $statements_analyzer,
+        ?PhpParser\Node\Expr $dim,
+        Union $used_key_type,
+    ): void {
+        if ($dim
+            && $statements_analyzer->node_data->getType($dim)
+            && !$statements_analyzer->node_data->isEvaluated($dim)
+        ) {
+            $statements_analyzer->node_data->setType($dim, $used_key_type);
+        }
+    }
+
+    /**
      * Whether an offset of $offset_type of a value of $type may be a character of a string
      *
      * @psalm-pure
@@ -827,34 +968,7 @@ final class ArrayFetchAnalyzer
             return false;
         }
 
-        return self::mayBeString($type);
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function mayBeString(Union $type): bool
-    {
-        foreach ($type->getAtomicTypes() as $atomic) {
-            if ($atomic instanceof TTemplateParam) {
-                if (self::mayBeString($atomic->as)) {
-                    return true;
-                }
-            } elseif (!$atomic instanceof TArray
-                && !$atomic instanceof TKeyedArray
-                && !$atomic instanceof TClassStringMap
-                && !$atomic instanceof TNamedObject
-                && !$atomic instanceof TObject
-                && !$atomic instanceof TNull
-                && !$atomic instanceof TBool
-                && !$atomic instanceof TInt
-                && !$atomic instanceof TFloat
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+        return CastAnalyzer::mayBeString($type);
     }
 
     /**
@@ -889,7 +1003,7 @@ final class ArrayFetchAnalyzer
      *
      * @psalm-capabilities read-props
      */
-    private static function getLiteralStart(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): ?string
+    public static function getLiteralStart(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): ?string
     {
         $type = $statements_analyzer->node_data->getType($expr);
 
@@ -927,9 +1041,38 @@ final class ArrayFetchAnalyzer
     }
 
     /**
+     * The offset of a write without its null, which PHP casts to an empty string
+     *
+     * @psalm-external-mutation-free
+     */
+    private static function replaceNull(Union $offset_type, bool $with_empty_string): Union
+    {
+        $empty_string = new Union([TLiteralString::make('')]);
+
+        if ($offset_type->isNull()) {
+            return $empty_string;
+        }
+
+        $offset_type = $offset_type->getBuilder();
+        $offset_type->removeType('null');
+        $offset_type = $offset_type->freeze();
+
+        return $with_empty_string ? Type::combineUnionTypes($offset_type, $empty_string) : $offset_type;
+    }
+
+    /**
      * @psalm-suppress ComplexMethod to be refactored.
      * Good type/bad type behaviour could be mutualised with ArrayAnalyzer
      * @param bool $by_reference whether the item is written by a call it is passed to by reference
+     * @param array<string, DataFlowNode> $offset_call_nodes
+     * @param-out array<string, DataFlowNode> $offset_call_nodes the nodes of what the methods called to read an item
+     *      of an object return
+     * @param bool $has_array_access set to whether some type of the array has offsets
+     * @param-out bool $has_array_access
+     * @param bool $defer_non_array_report set the types without offsets in $deferred_non_array_types instead of
+     *     reporting them, for the caller to report with its own
+     * @param array{non_array: list<string>, non_indexable: list<string>} $deferred_non_array_types
+     * @param-out array{non_array: list<string>, non_indexable: list<string>} $deferred_non_array_types
      */
     public static function getArrayAccessTypeGivenOffset(
         StatementsAnalyzer $statements_analyzer,
@@ -942,10 +1085,14 @@ final class ArrayFetchAnalyzer
         ?PhpParser\Node\Expr $assign_value = null,
         ?Union $replacement_type = null,
         bool $by_reference = false,
+        array &$offset_call_nodes = [],
+        bool &$has_array_access = false,
+        bool $defer_non_array_report = false,
+        array &$deferred_non_array_types = ['non_array' => [], 'non_indexable' => []],
     ): Union {
-        $offset_type = $offset_type_original->getBuilder();
+        $offset_type = $offset_type_original;
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         // A bare type variable minted for a class template stands for the shape
         // inferred at its construction site; resolve it so the array it holds is
@@ -1001,25 +1148,25 @@ final class ArrayFetchAnalyzer
 
         $array_access_type = null;
 
-        $only_array_access_objects = array_all(
+        // only read for a null offset
+        $only_array_access_objects = $offset_type->isNullable() && array_all(
             $array_type->getAtomicTypes(),
-            static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject
-                && self::isKnownArrayAccessObject($codebase, $atomic),
+            static fn(Atomic $atomic): bool => $atomic->hasArrayAccessInterface($codebase),
         );
 
         if ($offset_type->isNull() && !$only_array_access_objects) {
             IssueBuffer::maybeAdd(
                 new NullArrayOffset(
                     'Cannot access value on variable ' .
-                        self::describeArrayVar($extended_var_id, $stmt) . ' using null offset',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt) . ' using null offset'
+                        . self::describeOffset($statements_analyzer, $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
 
             if ($in_assignment) {
-                $offset_type->removeType('null');
-                $offset_type->addType(Type::getAtomicStringFromLiteral(''));
+                $offset_type = self::replaceNull($offset_type, true);
             }
         }
 
@@ -1036,31 +1183,25 @@ final class ArrayFetchAnalyzer
             if (!$offset_type->ignore_nullable_issues && !$only_array_access_objects) {
                 IssueBuffer::maybeAdd(
                     new PossiblyNullArrayOffset(
-                        'Cannot access value on variable ' . self::describeArrayVar($extended_var_id, $stmt)
-                            . ' using possibly null offset ' . $offset_type,
-                        new CodeLocation($statements_analyzer->getSource(), $stmt->var),
+                        'Cannot access value on variable ' .
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                            . ' using possibly null offset'
+                            . self::describeOffset($statements_analyzer, $stmt, $offset_type->getId()),
+                        new CodeLocation($statements_analyzer, $stmt->var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
             }
 
             if ($in_assignment) {
-                $offset_type->removeType('null');
-
-                if (!$offset_type->ignore_nullable_issues) {
-                    $offset_type->addType(Type::getAtomicStringFromLiteral(''));
-                }
+                $offset_type = self::replaceNull($offset_type, !$offset_type->ignore_nullable_issues);
             }
         }
 
         if ($array_type->isArray()) {
-            $has_valid_absolute_offset = self::checkArrayOffsetType(
-                $offset_type,
-                $offset_type->getAtomicTypes(),
-                $codebase,
-            );
+            $has_valid_absolute_offset = self::canBeAnArrayKey($offset_type->getAtomicTypes(), $codebase);
 
-            if ($has_valid_absolute_offset === false) {
+            if (!$has_valid_absolute_offset) {
                 //we didn't find a single type that could be valid
                 $expected_offset_types[] = 'array-key';
             } elseif ($in_assignment && self::hasOffsetTypeThatIsNotAKey($offset_type, $codebase)) {
@@ -1074,11 +1215,12 @@ final class ArrayFetchAnalyzer
             $has_valid_absolute_offset = true;
         }
 
-        // an iterable is read and written as the array and the Traversable it may be
-        $types = AtomicParts::splitIterables($array_type->getAtomicTypes(), $codebase);
+        // an iterable is read and written as the array and the Traversable it may be, a callable as the string, the
+        // array and the object; an array-key, a numeric or a scalar (or a template bounded by one) is read as each kind
+        // of value it may be, but stays whole in the type
+        $types = AtomicParts::splitIterablesAndCallables($array_type->getAtomicTypes(), $codebase);
         $changed = false;
-        foreach ($types as $type_string => $type) {
-            $original_type_real = $type;
+        foreach (AtomicParts::splitKinds($types, true) as $type_string => $type) {
             $original_type = $type;
 
             if ($type instanceof TTypeVariable) {
@@ -1097,13 +1239,15 @@ final class ArrayFetchAnalyzer
                 if ($resolved->isSingleAtomic()) {
                     $type = $resolved->getSingleAtomic();
                     $original_type = $type;
-                    $original_type_real = $type;
                 }
             }
 
             // a value that cannot be has no item either
             if ($type instanceof TNever) {
-                $array_access_type = Type::combineUnionTypes($array_access_type, Type::getNever());
+                $array_access_type = Type::combineUnionTypes(
+                    $array_access_type,
+                    CastAnalyzer::getNeverFrom($array_type),
+                );
                 $has_valid_expected_offset = true;
 
                 continue;
@@ -1112,76 +1256,115 @@ final class ArrayFetchAnalyzer
             // the item read from or written to a template is the one each type of its bound gives
             if ($type instanceof TTemplateParam
                 && !$type->as->isMixed()
-                && (!$type->as->isSingleAtomic() || $type->as->hasIterable())
+                && (!$type->as->isSingleAtomic() || $type->as->hasIterable() || $type->as->getCallableTypes())
             ) {
                 $bound_type = $type->as;
-                $bound_offset_type = $offset_type->freeze();
+                $bound_offset_type = $offset_type;
+                $bound_has_array_access = false;
+                $bound_non_array_types = ['non_array' => [], 'non_indexable' => []];
 
-                $array_access_type = Type::combineUnionTypes(
-                    $array_access_type,
-                    self::getArrayAccessTypeGivenOffset(
-                        $statements_analyzer,
-                        $stmt,
-                        $bound_type,
-                        $bound_offset_type,
-                        $in_assignment,
-                        $extended_var_id,
-                        $context,
-                        $assign_value,
-                        $replacement_type,
-                        $by_reference,
-                    ),
+                $bound_item_type = self::getArrayAccessTypeGivenOffset(
+                    $statements_analyzer,
+                    $stmt,
+                    $bound_type,
+                    $bound_offset_type,
+                    $in_assignment,
+                    $extended_var_id,
+                    $context,
+                    $assign_value,
+                    $replacement_type,
+                    $by_reference,
+                    $offset_call_nodes,
+                    $bound_has_array_access,
+                    true,
+                    $bound_non_array_types,
                 );
 
+                // a bound without offsets has no item (mixed), unless it holds null: the report of the types without
+                // offsets is the caller's
+                if ($bound_has_array_access || !$bound_item_type->isMixed()) {
+                    $array_access_type = Type::combineUnionTypes($array_access_type, $bound_item_type);
+                }
+
+                $non_array_types = [...$non_array_types, ...$bound_non_array_types['non_array']];
+                $non_indexable_object_types = [
+                    ...$non_indexable_object_types,
+                    ...$bound_non_array_types['non_indexable'],
+                ];
+
+                $has_array_access = $has_array_access || $bound_has_array_access;
                 $has_valid_expected_offset = true;
 
                 continue;
             }
 
-            if ($type instanceof TMixed
-                || $type instanceof TTemplateParam
-            ) {
-                if (!$type instanceof TTemplateParam || $type->as->isMixed()) {
-                    $array_access_type = self::handleMixedArrayAccess(
-                        $context,
-                        $statements_analyzer,
-                        $in_assignment,
-                        $extended_var_id,
-                        $stmt,
-                        $array_access_type,
-                        $type,
-                        $by_reference,
-                    );
+            if ($type instanceof TMixed || ($type instanceof TTemplateParam && $type->as->isMixed())) {
+                $array_access_type = self::handleMixedArrayAccess(
+                    $context,
+                    $statements_analyzer,
+                    $in_assignment,
+                    $extended_var_id,
+                    $stmt,
+                    $array_access_type,
+                    $type,
+                    $by_reference,
+                );
 
-                    $has_valid_expected_offset = true;
+                $has_array_access = true;
+                $has_valid_expected_offset = true;
 
-                    continue;
-                }
+                continue;
+            }
 
+            if ($type instanceof TTemplateParam) {
                 $type = $type->as->getSingleAtomic();
-                $original_type = $type;
+            }
+
+            // the offsets of `object{a: int}&ArrayAccess` are those of the ArrayAccess
+            if ($type instanceof TObjectWithProperties) {
+                $type = array_find(
+                    $type->extra_types,
+                    static fn(Atomic $part): bool => $part instanceof TNamedObject
+                        && self::isIndexableObject($codebase, $part, !$in_assignment && !$context->inside_unset),
+                ) ?? $type;
             }
 
             if ($type instanceof TNull) {
-                if ($array_type->ignore_nullable_issues) {
+                if ($array_type->ignore_nullable_issues && !$array_type->isNull()) {
                     continue;
                 }
 
                 if ($in_assignment) {
                     if ($replacement_type) {
+                        // the write makes an array of the null, which has the keys of an array
+                        $key_type = self::replaceTemplatesWithBounds($offset_type);
+                        $invalid_offset_types = self::getUncastableOffsetTypes($key_type);
+
+                        if ($invalid_offset_types !== []) {
+                            $expected_offset_types[] = 'array-key';
+
+                            if (count($invalid_offset_types) < count($key_type->getAtomicTypes())) {
+                                $has_valid_expected_offset = true;
+                            }
+                        }
+
                         $array_access_type = Type::combineUnionTypes($array_access_type, $replacement_type);
                     } else {
                         IssueBuffer::maybeAdd(
                             new PossiblyNullArrayAssignment(
                                 'Cannot access array value on possibly null variable ' .
-                                    self::describeArrayVar($extended_var_id, $stmt) .
+                                    self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt) .
                                     ' of type ' . $array_type,
-                                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                                new CodeLocation($statements_analyzer, $stmt),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
                         );
 
-                        $array_access_type = new Union([new TNever]);
+                        // the array the write makes of the null doesn't have the item
+                        $array_access_type = Type::combineUnionTypes(
+                            $array_access_type,
+                            Type::getNever()->setPossiblyUndefined(true),
+                        );
                     }
                 } else {
                     if (!$context->inside_isset
@@ -1191,9 +1374,9 @@ final class ArrayFetchAnalyzer
                         IssueBuffer::maybeAdd(
                             new PossiblyNullArrayAccess(
                                 'Cannot access array value on possibly null variable ' .
-                                    self::describeArrayVar($extended_var_id, $stmt) .
+                                    self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt) .
                                     ' of type ' . $array_type,
-                                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                                new CodeLocation($statements_analyzer, $stmt),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
                         );
@@ -1218,10 +1401,30 @@ final class ArrayFetchAnalyzer
                 continue;
             }
 
+            // next to an object or a string that may have the offset, the empty array only lacks it
+            if ($type instanceof TArray
+                && $type->isEmptyArray()
+                && !$in_assignment
+                && !$context->inside_unset
+                && !$context->inside_by_ref_offset
+                && self::hasOffsetsOutsideArrays($codebase, $array_type, $offset_type)
+            ) {
+                $has_array_access = true;
+                $has_valid_expected_offset = true;
+                $array_access_type = Type::combineUnionTypes(
+                    $array_access_type,
+                    Type::getNever()->setPossiblyUndefined(true),
+                );
+
+                continue;
+            }
+
             if ($type instanceof TArray
                 || $type instanceof TKeyedArray
                 || $type instanceof TClassStringMap
             ) {
+                $has_array_access = true;
+                $accessed_type = $type;
                 self::handleArrayAccessOnArray(
                     $in_assignment,
                     $type,
@@ -1230,18 +1433,24 @@ final class ArrayFetchAnalyzer
                     $stmt,
                     $replacement_type,
                     $offset_type,
-                    $original_type_real,
+                    $original_type,
                     $codebase,
                     $extended_var_id,
                     $context,
                     $statements_analyzer,
                     $expected_offset_types,
                     $array_access_type,
-                    $has_array_access,
                     $has_valid_expected_offset,
                 );
 
-                if ($type !== $original_type) {
+                if ($type !== $accessed_type
+                    // the array a write makes is not one of the template: its shapes replace it
+                    || ($in_assignment
+                        && $key_values
+                        && $original_type instanceof TTemplateParam
+                        && $type instanceof TKeyedArray
+                        && $type->disjoint_shapes !== null)
+                ) {
                     $changed = true;
                     unset($types[$type_string]);
                     $types[$type->getKey()] = $type;
@@ -1251,6 +1460,21 @@ final class ArrayFetchAnalyzer
             }
 
             if ($type instanceof TString) {
+                $has_array_access = true;
+                $string_offset_type = self::getOffsetOfStringAsInt($offset_type);
+
+                if ($codebase->config->ensure_string_offsets_exist && !$in_assignment) {
+                    self::checkLiteralIntStringOffset(
+                        $codebase,
+                        $type,
+                        $string_offset_type,
+                        $extended_var_id,
+                        $stmt,
+                        $context,
+                        $statements_analyzer,
+                    );
+                }
+
                 self::handleArrayAccessOnString(
                     $statements_analyzer,
                     $codebase,
@@ -1259,7 +1483,7 @@ final class ArrayFetchAnalyzer
                     $context,
                     $replacement_type,
                     $type,
-                    $offset_type,
+                    $string_offset_type,
                     $expected_offset_types,
                     $array_access_type,
                     $has_valid_expected_offset,
@@ -1285,7 +1509,29 @@ final class ArrayFetchAnalyzer
                     );
                 }
 
-                self::handleArrayAccessOnNamedObject(
+                $has_array_access = true;
+
+                // offsetSet() may take a key that the other types don't
+                if ($in_assignment && $type->hasArrayAccessInterface($codebase)) {
+                    $has_valid_expected_offset = true;
+                }
+
+                // the object may have the item that the arrays before it lack
+                if (!$in_assignment
+                    && self::canBeAnArrayKey($offset_type->getAtomicTypes(), $codebase)
+                    && self::getUncastableOffsetTypes(self::replaceTemplatesWithBounds($offset_type)) === []
+                ) {
+                    if ($expected_offset_types !== []
+                        && !$has_valid_expected_offset
+                        && $array_access_type?->isMixed()
+                    ) {
+                        $array_access_type = null;
+                    }
+
+                    $has_valid_expected_offset = true;
+                }
+
+                $array_access_type = self::handleArrayAccessOnNamedObject(
                     $statements_analyzer,
                     $stmt,
                     $type,
@@ -1293,32 +1539,37 @@ final class ArrayFetchAnalyzer
                     $in_assignment,
                     $assign_value,
                     $array_access_type,
-                    $has_array_access,
-                    // nothing replaces an item an assignment writes into, which is modified in place as well
-                    $by_reference || $replacement_type === null,
+                    $by_reference,
                     $offset_call_receiver_type,
                     $replacement_type,
+                    $offset_call_nodes,
                 );
             } elseif (!$array_type->hasMixed()) {
                 $non_array_types[] = (string)$type;
 
-                if ($type instanceof TNamedObject) {
+                if ($type instanceof TNamedObject || $type instanceof TObject) {
                     $non_indexable_object_types[] = (string)$type;
                 }
             }
         }
         if ($changed) {
-            $array_type = $array_type->getBuilder()->setTypes($types)->freeze();
+            $array_type = $array_type->setTypes($types);
         }
 
-        if ($non_array_types) {
+        if ($defer_non_array_report) {
+            $deferred_non_array_types = [
+                'non_array' => $non_array_types,
+                'non_indexable' => $non_indexable_object_types,
+            ];
+        } elseif ($non_array_types !== []) {
             if ($has_array_access) {
                 if ($in_assignment) {
                     IssueBuffer::maybeAdd(
                         new PossiblyInvalidArrayAssignment(
                             'Cannot access array value on non-array variable ' .
-                            self::describeArrayVar($extended_var_id, $stmt) . ' of type ' . $non_array_types[0],
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                            . ' of type ' . $non_array_types[0],
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1326,9 +1577,9 @@ final class ArrayFetchAnalyzer
                     IssueBuffer::maybeAdd(
                         new PossiblyInvalidArrayAccess(
                             'Cannot access array value on non-array variable ' .
-                            self::describeArrayVar($extended_var_id, $stmt) . ' of type '
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt) . ' of type '
                                 . ($context->inside_isset ? $non_indexable_object_types[0] : $non_array_types[0]),
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1338,8 +1589,9 @@ final class ArrayFetchAnalyzer
                     IssueBuffer::maybeAdd(
                         new InvalidArrayAssignment(
                             'Cannot access array value on non-array variable ' .
-                            self::describeArrayVar($extended_var_id, $stmt) . ' of type ' . $non_array_types[0],
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                            . ' of type ' . $non_array_types[0],
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1347,8 +1599,9 @@ final class ArrayFetchAnalyzer
                     IssueBuffer::maybeAdd(
                         new InvalidArrayAccess(
                             'Cannot access array value on non-array variable ' .
-                            self::describeArrayVar($extended_var_id, $stmt) . ' of type ' . $non_array_types[0],
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                            . ' of type ' . $non_array_types[0],
+                            new CodeLocation($statements_analyzer, $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
@@ -1371,8 +1624,9 @@ final class ArrayFetchAnalyzer
                 IssueBuffer::maybeAdd(
                     new MixedArrayOffset(
                         'Cannot access value on variable ' .
-                            self::describeArrayVar($extended_var_id, $stmt) . ' using mixed offset',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                            . ' using mixed offset' . self::describeOffset($statements_analyzer, $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1380,41 +1634,47 @@ final class ArrayFetchAnalyzer
         } else {
             $statements_analyzer->countMixed($context, false);
 
-            if ($expected_offset_types) {
+            if ($expected_offset_types !== [] && $offset_type->isNever()) {
+                if (!$offset_reported) {
+                    $statements_analyzer->node_data->markOffsetChecked($stmt);
+
+                    ExpressionAnalyzer::reportNoValue($statements_analyzer, $offset_type, $stmt, 'offset');
+                }
+            } elseif ($expected_offset_types !== []) {
                 $invalid_offset_type = $expected_offset_types[0];
 
-                $used_offset = 'using a ' . $offset_type->getId() . ' offset';
+                $offset_name = self::describeOffset($statements_analyzer, $stmt);
+                $used_offset = 'using a ' . $offset_type->getId() . ' offset' . $offset_name;
 
-                if ($key_values) {
-                    $used_offset = "using offset value of '" .
-                        implode('|', array_map(static fn(Atomic $atomic_type)
+                if ($key_values !== []) {
+                    $used_offset = 'using offset' . ($offset_name === '' ? ' value of ' : $offset_name . ' of value ')
+                        . "'" . implode('|', array_map(static fn(Atomic $atomic_type)
                             => $atomic_type->value, $key_values)) . "'";
                 }
 
-                if ($has_valid_expected_offset && $has_valid_absolute_offset && $context->inside_isset) {
-                    // do nothing
-                } elseif ($has_valid_expected_offset && $has_valid_absolute_offset) {
-                    if (!$context->inside_unset && !$offset_reported) {
+                if ($has_valid_expected_offset && $has_valid_absolute_offset) {
+                    if (!$context->inside_isset && !$context->inside_unset && !$offset_reported) {
                         $statements_analyzer->node_data->markOffsetChecked($stmt);
 
                         IssueBuffer::maybeAdd(
                             new PossiblyInvalidArrayOffset(
                                 'Cannot access value on variable ' .
-                                    self::describeArrayVar($extended_var_id, $stmt) . ' ' . $used_offset
+                                    self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                                    . ' ' . $used_offset
                                     . ', expecting ' . $invalid_offset_type,
-                                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                                new CodeLocation($statements_analyzer, $stmt),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
                         );
                     }
                 } else {
-                    [$bad_types, $good_types] = self::splitInvalidOffsetTypes($offset_type->freeze());
+                    [$bad_types, $good_types] = self::splitInvalidOffsetTypes($offset_type);
 
                     if ($bad_types && $good_types) {
-                        $offset_type->substitute(
+                        $offset_type = $offset_type->getBuilder()->substitute(
                             TypeCombiner::combine($bad_types, $codebase),
                             TypeCombiner::combine($good_types, $codebase),
-                        );
+                        )->freeze();
                     }
 
                     if (!$offset_reported) {
@@ -1423,9 +1683,10 @@ final class ArrayFetchAnalyzer
                         IssueBuffer::maybeAdd(
                             new InvalidArrayOffset(
                                 'Cannot access value on variable ' .
-                                    self::describeArrayVar($extended_var_id, $stmt) . ' ' . $used_offset
+                                    self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                                    . ' ' . $used_offset
                                     . ', expecting ' . $invalid_offset_type,
-                                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                                new CodeLocation($statements_analyzer, $stmt),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
                         );
@@ -1442,9 +1703,11 @@ final class ArrayFetchAnalyzer
 
                 IssueBuffer::maybeAdd(
                     new PossiblyInvalidArrayOffset(
-                        'Cannot access value on variable ' . self::describeArrayVar($extended_var_id, $stmt)
-                            . ' using possibly false offset ' . $offset_type->getId() . ', which is 0',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        'Cannot access value on variable ' .
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                            . ' using possibly false offset'
+                            . self::describeOffset($statements_analyzer, $stmt, $offset_type->getId()) . ', which is 0',
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1470,19 +1733,21 @@ final class ArrayFetchAnalyzer
 
                 IssueBuffer::maybeAdd(
                     new MixedArrayOffset(
-                        'Cannot access value on variable ' . self::describeArrayVar($extended_var_id, $stmt)
-                            . ' using an offset of type ' . $offset_type->getId() . ', which may be anything',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        'Cannot access value on variable ' .
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                            . ' using an offset' . self::describeOffset($statements_analyzer, $stmt)
+                            . ' of type ' . $offset_type->getId() . ', which may be anything',
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
             }
         }
 
-        $offset_type_original = $offset_type->freeze();
+        $offset_type_original = $offset_type;
 
         if ($array_access_type === null) {
-            // shouldn’t happen, but don’t crash
+            // no part of the type can be read at this offset
             return Type::getMixed();
         }
 
@@ -1523,7 +1788,7 @@ final class ArrayFetchAnalyzer
      *
      * @psalm-pure
      */
-    private static function hasTemplateOfAnyType(MutableUnion $offset_type, ?Union $array_type = null): bool
+    private static function hasTemplateOfAnyType(Union $offset_type, ?Union $array_type = null): bool
     {
         $key_templates = [];
 
@@ -1553,154 +1818,146 @@ final class ArrayFetchAnalyzer
         return false;
     }
 
-    private static function checkLiteralIntArrayOffset(
-        MutableUnion $offset_type,
-        Union $expected_offset_type,
-        ?string $extended_var_id,
-        PhpParser\Node\Expr\ArrayDimFetch $stmt,
-        Context $context,
-        StatementsAnalyzer $statements_analyzer,
-    ): bool {
-        if ($context->inside_isset || $context->inside_unset || !$offset_type->hasLiteralInt()) {
+    /**
+     * Whether each of the literal offsets of the array is known to be set
+     *
+     * @param array<TLiteralInt|TLiteralString> $offsets
+     * @psalm-capabilities read-props
+     */
+    private static function areKnownToBeSet(?string $array_var_id, array $offsets, Context $context): bool
+    {
+        if ($array_var_id === null) {
             return false;
         }
 
-        // the offset is known to be set when each of the ints it may be is
-        $all_set = $extended_var_id !== null;
+        foreach ($offsets as $offset) {
+            $item_var_id = $array_var_id . '[' . ExpressionIdentifier::getLiteralOffsetId($offset->value) . ']';
 
-        foreach ($offset_type->getAtomicTypes() as $offset_type_part) {
-            if ($all_set
-                && $offset_type_part instanceof TLiteralInt
-                && !(isset($context->vars_in_scope[$extended_var_id . '[' . $offset_type_part->value . ']'])
-                    && !$context->vars_in_scope[$extended_var_id . '[' . $offset_type_part->value . ']']
-                        ->possibly_undefined)
+            if (!isset($context->vars_in_scope[$item_var_id])
+                || $context->vars_in_scope[$item_var_id]->possibly_undefined
             ) {
-                $all_set = false;
+                return false;
             }
         }
-
-        if ($all_set) {
-            return false;
-        }
-
-        if ($context->inside_by_ref_offset) {
-            return true;
-        }
-
-        IssueBuffer::maybeAdd(
-            new PossiblyUndefinedIntArrayOffset(
-                'Possibly undefined array offset \''
-                    . $offset_type->getId() . '\' '
-                    . 'is risky given expected type \''
-                    . $expected_offset_type->getId() . '\'.'
-                    . ' Consider using isset beforehand.',
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
-            ),
-            $statements_analyzer->getSuppressedIssues(),
-        );
 
         return true;
     }
 
     /**
-     * Whether the offset may be missing: reported, but where PHP creates it when it is
+     * Like a non-literal int, a range beside literal ints makes them unchecked
+     *
+     * @psalm-pure
      */
-    private static function checkLiteralStringArrayOffset(
-        MutableUnion $offset_type,
-        Union $expected_offset_type,
-        ?string $extended_var_id,
-        PhpParser\Node\Expr\ArrayDimFetch $stmt,
-        Context $context,
-        StatementsAnalyzer $statements_analyzer,
-    ): bool {
-        if ($context->inside_isset || $context->inside_unset) {
-            return false;
-        }
-
-        if ($offset_type->hasLiteralString() && !$expected_offset_type->hasLiteralClassString()) {
-            // the offset is known to be set when each of the strings it may be is
-            $found_match = $extended_var_id !== null;
-
-            foreach ($offset_type->getAtomicTypes() as $offset_type_part) {
-                if (!$found_match || !$offset_type_part instanceof TLiteralString) {
-                    continue;
-                }
-
-                $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt(
-                    $offset_type_part->value,
-                );
-
-                $literal_access = $string_to_int === false
-                    ? ExpressionIdentifier::quoteOffset($offset_type_part->value)
-                    : $string_to_int;
-                if (!isset(
-                    $context->vars_in_scope[
-                        $extended_var_id . '[' . $literal_access . ']'
-                    ],
-                ) || $context->vars_in_scope[
-                        $extended_var_id . '[' . $literal_access . ']'
-                    ]->possibly_undefined
-                ) {
-                    $found_match = false;
-                }
-            }
-
-            if (!$found_match) {
-                if ($context->inside_by_ref_offset) {
-                    return true;
-                }
-
-                IssueBuffer::maybeAdd(
-                    new PossiblyUndefinedStringArrayOffset(
-                        'Possibly undefined array offset \''
-                            . $offset_type->getId() . '\' '
-                            . 'is risky given expected type \''
-                            . $expected_offset_type->getId() . '\'.'
-                            . ' Consider using isset beforehand.',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-
-                return true;
-            }
-        }
-
-        return false;
+    private static function hasNonLiteralInt(Union $offset_type): bool
+    {
+        return array_any(
+            $offset_type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TInt && !$atomic instanceof TLiteralInt,
+        );
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * Whether a literal offset, which the array can have, may be missing: reported if the config asks for it, but
+     * where PHP creates it when it is
+     */
+    private static function checkLiteralArrayOffset(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Union $offset_type,
+        TArray|TKeyedArray $array_type,
+        ?string $extended_var_id,
+        Context $context,
+    ): bool {
+        $config = $statements_analyzer->codebase->config;
+
+        if ((!$config->ensure_array_string_offsets_exist && !$config->ensure_array_int_offsets_exist)
+            || $context->inside_isset
+            || $context->inside_unset
+        ) {
+            return false;
+        }
+
+        if ($array_type instanceof TArray) {
+            $key_type = $array_type->type_params[0]->hasMixed() ? Type::getArrayKey() : $array_type->type_params[0];
+
+            // the only key a non-empty array can have is there
+            if ($array_type instanceof TNonEmptyArray
+                && ($key_type->isSingleStringLiteral() || $key_type->isSingleIntLiteral())
+            ) {
+                return false;
+            }
+        } else {
+            $key_type = $array_type->getGenericKeyType();
+        }
+
+        $string_offset_may_be_missing = $config->ensure_array_string_offsets_exist
+            && $offset_type->hasLiteralString()
+            && !$key_type->hasLiteralClassString()
+            && !self::areKnownToBeSet($extended_var_id, $offset_type->getLiteralStrings(), $context);
+
+        $int_offset_may_be_missing = $config->ensure_array_int_offsets_exist
+            && $offset_type->hasLiteralInt()
+            && !self::hasNonLiteralInt($offset_type)
+            && !self::areKnownToBeSet($extended_var_id, $offset_type->getLiteralInts(), $context);
+
+        if (!$context->inside_by_ref_offset && ($string_offset_may_be_missing || $int_offset_may_be_missing)) {
+            $message = 'Possibly undefined array offset \'' . $offset_type->getId()
+                . '\' is risky given expected type \'' . $key_type->getId()
+                . '\'. Consider using isset beforehand.';
+            $location = new CodeLocation($statements_analyzer, $stmt);
+
+            if ($string_offset_may_be_missing) {
+                IssueBuffer::maybeAdd(
+                    new PossiblyUndefinedStringArrayOffset($message, $location),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
+
+            if ($int_offset_may_be_missing) {
+                IssueBuffer::maybeAdd(
+                    new PossiblyUndefinedIntArrayOffset($message, $location),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
+        }
+
+        return $string_offset_may_be_missing || $int_offset_may_be_missing;
+    }
+
+    /**
+     * @psalm-pure
      */
     public static function replaceOffsetTypeWithInts(Union $offset_type): Union
     {
-        $offset_type = ArrayAnalyzer::castArrayKeyType($offset_type)->getBuilder();
-        $offset_types = $offset_type->getAtomicTypes();
+        $offset_type = ArrayAnalyzer::castArrayKeyType($offset_type);
 
-        foreach ($offset_types as $key => $offset_type_part) {
-            if ($offset_type_part instanceof TBool) {
-                if ($offset_type_part instanceof TFalse) {
-                    if (!$offset_type->ignore_falsable_issues) {
-                        $offset_type->addType(new TLiteralInt(0));
-                        $offset_type->removeType($key);
-                    }
-                } elseif ($offset_type_part instanceof TTrue) {
-                    $offset_type->addType(new TLiteralInt(1));
-                    $offset_type->removeType($key);
-                } else {
-                    $offset_type->addType(new TLiteralInt(0));
-                    $offset_type->addType(new TLiteralInt(1));
-                    $offset_type->removeType($key);
-                }
+        if (!$offset_type->hasBool()) {
+            return $offset_type;
+        }
+
+        $offset_type = $offset_type->getBuilder();
+
+        foreach ($offset_type->getAtomicTypes() as $key => $offset_type_part) {
+            if (!$offset_type_part instanceof TBool
+                || ($offset_type_part instanceof TFalse && $offset_type->ignore_falsable_issues)
+            ) {
+                continue;
             }
+
+            foreach (self::getOffsetCastTypes($offset_type_part) as $cast_type) {
+                $offset_type->addType($cast_type);
+            }
+
+            $offset_type->removeType($key);
         }
 
         return $offset_type->freeze();
     }
 
     /**
-     * The key a write gives the array: PHP casts a float offset to an int and null to an empty string, and throws
-     * for an object or an array, so those are not keys the array can get
+     * The key a write gives the array: PHP casts a float or resource offset to an int and null to an empty string, and
+     * throws for an object or an array, so those are not keys the array can get. Neither is the false that
+     * replaceOffsetTypeWithInts() leaves, whose issues are ignored
      *
      * @psalm-pure
      */
@@ -1716,16 +1973,25 @@ final class ArrayFetchAnalyzer
                     ? new TInt($atomic_type->from_docblock)
                     : new TLiteralInt($int, $atomic_type->from_docblock);
                 $changed = true;
-            } elseif ($atomic_type instanceof TFloat) {
+            } elseif ($atomic_type instanceof TFloat
+                || $atomic_type instanceof TResource
+                || $atomic_type instanceof TClosedResource
+            ) {
                 $atomic_type = new TInt($atomic_type->from_docblock);
+                $changed = true;
+            } elseif ($atomic_type instanceof TNumeric) {
+                $atomic_types['int'] ??= new TInt($atomic_type->from_docblock);
+                $atomic_type = new TNumericString($atomic_type->from_docblock);
                 $changed = true;
             } elseif ($atomic_type instanceof TNull) {
                 $atomic_type = TLiteralString::make('', $atomic_type->from_docblock);
                 $changed = true;
-            } elseif ($atomic_type instanceof TObject
+            } elseif ($atomic_type instanceof TFalse
+                || $atomic_type instanceof TObject
                 || $atomic_type instanceof TNamedObject
                 || $atomic_type instanceof TArray
                 || $atomic_type instanceof TKeyedArray
+                || $atomic_type instanceof TIterable
             ) {
                 $changed = true;
                 continue;
@@ -1752,7 +2018,7 @@ final class ArrayFetchAnalyzer
     /**
      * @param  TMixed|TTemplateParam $type
      */
-    public static function handleMixedArrayAccess(
+    private static function handleMixedArrayAccess(
         Context $context,
         StatementsAnalyzer $statements_analyzer,
         bool $in_assignment,
@@ -1765,13 +2031,16 @@ final class ArrayFetchAnalyzer
         $statements_analyzer->countMixed($context, true);
 
         // an item passed by reference was reported as accessed when the argument was read
-        if (!$context->inside_isset && !$by_reference) {
+        if (!$context->inside_isset
+            && !$by_reference
+            && $stmt->getAttribute(CoalesceAnalyzer::COALESCED_OFFSET_ATTRIBUTE) !== true
+        ) {
             if ($in_assignment) {
                 IssueBuffer::maybeAdd(
                     new MixedArrayAssignment(
                         'Cannot access array value on mixed variable ' .
-                            self::describeArrayVar($extended_var_id, $stmt),
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1779,8 +2048,8 @@ final class ArrayFetchAnalyzer
                 IssueBuffer::maybeAdd(
                     new MixedArrayAccess(
                         'Cannot access array value on mixed variable ' .
-                            self::describeArrayVar($extended_var_id, $stmt),
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -1789,28 +2058,27 @@ final class ArrayFetchAnalyzer
 
         if (($graph = $statements_analyzer->getDataFlowGraphWithSuppressed())
             && ($stmt_var_type = $statements_analyzer->node_data->getType($stmt->var))
+            && $stmt_var_type->parent_nodes
         ) {
-            if ($stmt_var_type->parent_nodes) {
-                $var_location = new CodeLocation($statements_analyzer->getSource(), $stmt->var);
+            $var_location = new CodeLocation($statements_analyzer, $stmt->var);
 
-                $new_parent_node = DataFlowNode::getForAssignment('mixed-var-array-access', $var_location);
+            $new_parent_node = DataFlowNode::getForAssignment('mixed-var-array-access', $var_location);
 
-                $graph->addNode($new_parent_node);
+            $graph->addNode($new_parent_node);
 
-                foreach ($stmt_var_type->parent_nodes as $parent_node) {
-                    $graph->addPath($parent_node, $new_parent_node, '=');
+            foreach ($stmt_var_type->parent_nodes as $parent_node) {
+                $graph->addPath($parent_node, $new_parent_node, '=');
 
-                    $graph->addPath(
-                        $parent_node,
-                        DataFlowNode::getForVariableUse(),
-                        'variable-use',
-                    );
-                }
-
-                $statements_analyzer->node_data->setType($stmt->var, $stmt_var_type->setParentNodes([
-                    $new_parent_node->id => $new_parent_node,
-                ]));
+                $graph->addPath(
+                    $parent_node,
+                    DataFlowNode::getForVariableUse(),
+                    'variable-use',
+                );
             }
+
+            $statements_analyzer->node_data->setType($stmt->var, $stmt_var_type->setParentNodes([
+                $new_parent_node->id => $new_parent_node,
+            ]));
         }
 
         return Type::combineUnionTypes(
@@ -1824,7 +2092,7 @@ final class ArrayFetchAnalyzer
      *
      * @psalm-pure
      */
-    private static function getValueOfTemplateAtItsKey(Atomic $array_type, MutableUnion $offset_type): ?TTemplateValueOf
+    private static function getValueOfTemplateAtItsKey(Atomic $array_type, Union $offset_type): ?TTemplateValueOf
     {
         $offset_atomic_types = $offset_type->getAtomicTypes();
         $key_of = reset($offset_atomic_types);
@@ -1842,20 +2110,81 @@ final class ArrayFetchAnalyzer
     }
 
     /**
+     * `T[K]` for `$arr[$k]` with `$arr: T` and `$k: K` where `K as key-of<T>`, as for a generic array bound: an item of
+     * `T` at the key `K`, which the literal keys of a shape bound can't tell. Of several such templates, `T[K|L]`.
+     * A null offset is reported on its own.
+     *
+     * @psalm-pure
+     */
+    private static function getIndexedAccessOfTemplateAtItsKey(
+        Atomic $array_type,
+        Union $offset_type,
+    ): ?TTemplateIndexedAccess {
+        if (!$array_type instanceof TTemplateParam) {
+            return null;
+        }
+
+        $keys = [];
+        foreach ($offset_type->getAtomicTypes() as $key) {
+            if ($key instanceof TNull) {
+                continue;
+            }
+
+            $key_of = $key instanceof TTemplateParam && $key->as->isSingleAtomic() ? $key->as->getSingleAtomic() : null;
+
+            if (!$key_of instanceof TTemplateKeyOf
+                || $key_of->param_name !== $array_type->param_name
+                || $key_of->defining_class !== $array_type->defining_class
+            ) {
+                return null;
+            }
+
+            $keys[] = $key;
+        }
+
+        if ($keys === []) {
+            return null;
+        }
+
+        return new TTemplateIndexedAccess(
+            $array_type->param_name,
+            new Union($keys),
+            $array_type->defining_class,
+            false,
+            new Union([$array_type]),
+        );
+    }
+
+    /**
+     * Whether the offset can be read from an object or a string the type may be
+     */
+    private static function hasOffsetsOutsideArrays(Codebase $codebase, Union $array_type, Union $offset_type): bool
+    {
+        // the offsets of a string are integers
+        $offset_type = self::getOffsetOfStringAsInt($offset_type);
+        $may_be_in_string = $offset_type->hasInt() || $offset_type->hasMixed();
+
+        return array_any(
+            self::replaceTemplatesWithBounds($array_type)->getAtomicTypes(),
+            static fn(Atomic $type): bool => ($type instanceof TString && $may_be_in_string)
+                || ($type instanceof TNamedObject && self::isIndexableObject($codebase, $type, true)),
+        );
+    }
+
+    /**
      * @param list<string> $expected_offset_types
      * @param TArray|TKeyedArray|TClassStringMap $type
      * @param-out TArray|TKeyedArray|TClassStringMap $type
      * @param list<TLiteralInt|TLiteralString> $key_values
-     * @psalm-suppress ConflictingReferenceConstraint Ignore
      */
     private static function handleArrayAccessOnArray(
         bool $in_assignment,
         Atomic &$type,
-        array &$key_values,
+        array $key_values,
         bool $hasMixed,
         PhpParser\Node\Expr\ArrayDimFetch $stmt,
         ?Union $replacement_type,
-        MutableUnion $offset_type,
+        Union $offset_type,
         Atomic $original_type,
         Codebase $codebase,
         ?string $extended_var_id,
@@ -1863,11 +2192,8 @@ final class ArrayFetchAnalyzer
         StatementsAnalyzer $statements_analyzer,
         array &$expected_offset_types,
         ?Union &$array_access_type,
-        bool &$has_array_access,
         bool &$has_valid_offset,
     ): void {
-        $has_array_access = true;
-
         if ($in_assignment) {
             if ($type instanceof TArray) {
                 $from_empty_array = $type->isEmptyArray();
@@ -1893,12 +2219,9 @@ final class ArrayFetchAnalyzer
                         $from_empty_array ? null : $type->type_params,
                     );
                 } elseif (!$stmt->dim && $from_empty_array && $replacement_type) {
-                    $type = TKeyedArray::make(
-                        [$replacement_type],
-                        null,
-                        null,
-                        true,
-                    );
+                    $type = $type->next_key === null
+                        ? TKeyedArray::make([$replacement_type], null, null, true)
+                        : new TNonEmptyArray([Type::getListKey(), $replacement_type]);
                     return;
                 }
             } elseif ($type instanceof TKeyedArray
@@ -1914,16 +2237,19 @@ final class ArrayFetchAnalyzer
             }
         }
 
-        $offset_type = self::replaceOffsetTypeWithInts($offset_type->freeze())->getBuilder();
+        $offset_type = self::replaceOffsetTypeWithInts($offset_type);
 
-        if ($type instanceof TKeyedArray
+        $reads_any_item_of_the_list = $type instanceof TKeyedArray
             && $type->is_list
-            && ($original_type instanceof TTemplateParam
+            // a template bound to a list reads the item of a key the list surely has, any other key the union of them
+            && (($original_type instanceof TTemplateParam
+                    && ($in_assignment || !self::knowsWhichKeysTheListHas($type, $key_values)))
                 || (!(($in_assignment || $context->inside_by_ref_offset)
                         && self::knowsWhichKeysTheListHas($type, $key_values))
-                    && (($in_assignment && $stmt->dim) || !$offset_type->isInt())))
-        ) {
-            $temp = $type->getGenericArrayType();
+                    && (($in_assignment && $stmt->dim) || !$offset_type->isInt())));
+
+        if ($type instanceof TArray || ($type instanceof TKeyedArray && $reads_any_item_of_the_list)) {
+            $generic_array_type = $type instanceof TArray ? $type : $type->getGenericArrayType();
             self::handleArrayAccessOnTArray(
                 $statements_analyzer,
                 $codebase,
@@ -1931,7 +2257,7 @@ final class ArrayFetchAnalyzer
                 $stmt,
                 $hasMixed,
                 $extended_var_id,
-                $temp,
+                $generic_array_type,
                 $offset_type,
                 $in_assignment,
                 $expected_offset_types,
@@ -1939,22 +2265,11 @@ final class ArrayFetchAnalyzer
                 $original_type,
                 $has_valid_offset,
             );
-        } elseif ($type instanceof TArray) {
-            self::handleArrayAccessOnTArray(
-                $statements_analyzer,
-                $codebase,
-                $context,
-                $stmt,
-                $hasMixed,
-                $extended_var_id,
-                $type,
-                $offset_type,
-                $in_assignment,
-                $expected_offset_types,
-                $array_access_type,
-                $original_type,
-                $has_valid_offset,
-            );
+
+            // a list stays one
+            if ($type instanceof TArray) {
+                $type = $generic_array_type;
+            }
         } elseif ($type instanceof TClassStringMap) {
             self::handleArrayAccessOnClassStringMap(
                 $codebase,
@@ -1967,6 +2282,12 @@ final class ArrayFetchAnalyzer
             && ($value_of = self::getValueOfTemplateAtItsKey($original_type, $offset_type)) !== null
         ) {
             $array_access_type = Type::combineUnionTypes($array_access_type, new Union([$value_of]));
+
+            $has_valid_offset = true;
+        } elseif (!$in_assignment
+            && ($indexed_access = self::getIndexedAccessOfTemplateAtItsKey($original_type, $offset_type)) !== null
+        ) {
+            $array_access_type = Type::combineUnionTypes($array_access_type, new Union([$indexed_access]));
 
             $has_valid_offset = true;
         } else {
@@ -1986,10 +2307,6 @@ final class ArrayFetchAnalyzer
                 $expected_offset_types,
                 $has_valid_offset,
             );
-        }
-
-        if ($context->inside_isset) {
-            $offset_type->ignore_isset = true;
         }
     }
 
@@ -2029,7 +2346,7 @@ final class ArrayFetchAnalyzer
         bool $hasMixed,
         ?string $extended_var_id,
         TArray &$type,
-        MutableUnion $offset_type,
+        Union $offset_type,
         bool $in_assignment,
         array &$expected_offset_types,
         ?Union &$array_access_type,
@@ -2044,14 +2361,14 @@ final class ArrayFetchAnalyzer
                 $type = $type->setTypeParams([
                     $offset_type->hasMixed()
                         ? Type::getArrayKey()
-                        : self::castOffsetTypeOfAWrite($offset_type->freeze()),
+                        : self::castOffsetTypeOfAWrite($offset_type),
                     $type->type_params[1],
                 ]);
             }
 
-            $invalid_offset_types = self::getUncastableOffsetTypes($offset_type->freeze());
+            $invalid_offset_types = self::getUncastableOffsetTypes($offset_type);
 
-            if ($invalid_offset_types) {
+            if ($invalid_offset_types !== []) {
                 $expected_offset_types[] = 'array-key';
 
                 if (count($invalid_offset_types) < count($offset_type->getAtomicTypes())) {
@@ -2061,48 +2378,23 @@ final class ArrayFetchAnalyzer
                 $has_valid_offset = true;
             }
         } elseif (!$type->isEmptyArray()) {
-            $expected_offset_type = $type->type_params[0]->hasMixed()
-                ? new Union([new TArrayKey])
-                : $type->type_params[0];
-
-            $templated_offset_type = null;
-
-            foreach ($offset_type->getAtomicTypes() as $offset_atomic_type) {
-                if ($offset_atomic_type instanceof TTemplateParam) {
-                    $templated_offset_type = $offset_atomic_type;
-                }
-            }
-
-            $union_comparison_results = new TypeComparisonResult();
-
             if ($value_of = self::getValueOfTemplateAtItsKey($original_type, $offset_type)) {
                 $type = $type->setTypeParams([$type->type_params[0], new Union([$value_of])]);
 
                 $has_valid_offset = true;
-            } elseif ($original_type instanceof TTemplateParam && $templated_offset_type) {
-                foreach ($templated_offset_type->as->getAtomicTypes() as $offset_as) {
-                    if ($offset_as instanceof TTemplateKeyOf
-                        && $offset_as->param_name === $original_type->param_name
-                        && $offset_as->defining_class === $original_type->defining_class
-                    ) {
-                        $type = $type->setTypeParams([
-                            $type->type_params[0],
-                            new Union([
-                                new TTemplateIndexedAccess(
-                                    $offset_as->param_name,
-                                    $templated_offset_type->param_name,
-                                    $offset_as->defining_class,
-                                ),
-                            ]),
-                        ]);
+            } elseif ($indexed_access = self::getIndexedAccessOfTemplateAtItsKey($original_type, $offset_type)) {
+                $type = $type->setTypeParams([$type->type_params[0], new Union([$indexed_access])]);
 
-                        $has_valid_offset = true;
-                    }
-                }
+                $has_valid_offset = true;
             } else {
+                $expected_offset_type = $type->type_params[0]->hasMixed()
+                    ? new Union([new TArrayKey])
+                    : $type->type_params[0];
+                $union_comparison_results = new TypeComparisonResult();
+
                 $offset_type_contained_by_expected = UnionTypeComparator::isContainedBy(
                     $codebase,
-                    $offset_type->freeze(),
+                    $offset_type,
                     $expected_offset_type,
                     true,
                     $offset_type->ignore_falsable_issues,
@@ -2110,36 +2402,18 @@ final class ArrayFetchAnalyzer
                 )
                     // isset() of a string that is numeric looks for the int key it reads as
                     || ($context->inside_isset
-                        && self::mayReadAsAnIntKey($codebase, $offset_type->freeze(), $expected_offset_type));
+                        && self::mayReadAsAnIntKey($codebase, $offset_type, $expected_offset_type))
+                    || self::mayBeAHiddenIntKey($codebase, $context, $stmt, $offset_type, $expected_offset_type);
 
-                if ($codebase->config->ensure_array_string_offsets_exist
-                    && $offset_type_contained_by_expected
-                ) {
-                    //we already know we found a match, so if the array is non-empty and the key is a literal,
-                    //then no need to check for PossiblyUndefinedStringArrayOffset
-                    if (!$type instanceof TNonEmptyArray || !$type->type_params[0]->isSingleStringLiteral()) {
-                        $offset_possibly_missing = self::checkLiteralStringArrayOffset(
-                            $offset_type,
-                            $expected_offset_type,
-                            $extended_var_id,
-                            $stmt,
-                            $context,
-                            $statements_analyzer,
-                        );
-                    }
-                }
-
-                if ($codebase->config->ensure_array_int_offsets_exist
-                    && $offset_type_contained_by_expected
-                ) {
-                    $offset_possibly_missing = self::checkLiteralIntArrayOffset(
-                        $offset_type,
-                        $expected_offset_type,
-                        $extended_var_id,
-                        $stmt,
-                        $context,
+                if ($offset_type_contained_by_expected) {
+                    $offset_possibly_missing = self::checkLiteralArrayOffset(
                         $statements_analyzer,
-                    ) || $offset_possibly_missing;
+                        $stmt,
+                        $offset_type,
+                        $type,
+                        $extended_var_id,
+                        $context,
+                    );
                 }
 
                 if ((!$offset_type_contained_by_expected
@@ -2158,7 +2432,7 @@ final class ArrayFetchAnalyzer
                             new MixedArrayTypeCoercion(
                                 'Coercion from array offset type \'' . $offset_type->getId() . '\' '
                                 . 'to the expected type \'' . $expected_offset_type->getId() . '\'',
-                                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                                new CodeLocation($statements_analyzer, $stmt),
                             ),
                             $statements_analyzer->getSuppressedIssues(),
                         );
@@ -2168,7 +2442,7 @@ final class ArrayFetchAnalyzer
 
                     if (UnionTypeComparator::canExpressionTypesBeIdentical(
                         $codebase,
-                        $offset_type->freeze(),
+                        $offset_type,
                         $expected_offset_type,
                     )) {
                         $has_valid_offset = true;
@@ -2211,16 +2485,19 @@ final class ArrayFetchAnalyzer
             && !$hasMixed
             && !$in_assignment
             && !$context->inside_isset
+            // unsetting an offset an array doesn't have does nothing
+            && !$context->inside_unset
         ) {
             IssueBuffer::maybeAdd(
                 new EmptyArrayAccess(
-                    'Cannot access value on empty array variable ' . self::describeArrayVar($extended_var_id, $stmt),
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    'Cannot access value on empty array variable ' .
+                        self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
 
-            if (!IssueBuffer::isRecording()) {
+            if (!IssueBuffer::isRecordingRepeatedAnalysis()) {
                 $array_access_type = Type::getMixed(true);
             }
         }
@@ -2229,7 +2506,7 @@ final class ArrayFetchAnalyzer
     private static function handleArrayAccessOnClassStringMap(
         Codebase $codebase,
         TClassStringMap &$type,
-        MutableUnion $offset_type,
+        Union $offset_type,
         ?Union $replacement_type,
         ?Union &$array_access_type,
     ): void {
@@ -2252,15 +2529,7 @@ final class ArrayFetchAnalyzer
                         [],
                         [
                             $type->param_name => [
-                                'class-string-map' => new Union([
-                                    new TTemplateParam(
-                                        $offset_type_part->param_name,
-                                        $offset_type_part->as_type
-                                            ? new Union([$offset_type_part->as_type])
-                                            : Type::getObject(),
-                                        $offset_type_part->defining_class,
-                                    ),
-                                ]),
+                                'class-string-map' => new Union([$offset_type_part->getTemplateParam()]),
                             ],
                         ],
                     );
@@ -2337,6 +2606,37 @@ final class ArrayFetchAnalyzer
     }
 
     /**
+     * Whether isset() or unset() of an int offset can find an item of an array with string keys: PHP turns the key
+     * `'5'` into 5
+     */
+    private static function mayBeAHiddenIntKey(
+        Codebase $codebase,
+        Context $context,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Union $offset_type,
+        Union $key_type,
+    ): bool {
+        if (!$context->inside_isset && !UnsetAnalyzer::isOnTargetChain($context, $stmt)) {
+            return false;
+        }
+
+        $offset_type = self::replaceTemplatesWithBounds($offset_type);
+
+        return $offset_type->hasInt()
+            && array_any(
+                self::replaceTemplatesWithBounds($key_type)->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => ArrayAnalyzer::mayHideIntKey(new Union([$atomic])),
+            )
+            && UnionTypeComparator::isContainedBy(
+                $codebase,
+                $offset_type,
+                $key_type->getBuilder()->addType(new TInt())->freeze(),
+                true,
+                $offset_type->ignore_falsable_issues,
+            );
+    }
+
+    /**
      * Whether isset() of the offset can find an int key: the strings it may be are numeric ones, read as ints
      */
     private static function mayReadAsAnIntKey(Codebase $codebase, Union $offset_type, Union $key_type): bool
@@ -2380,79 +2680,75 @@ final class ArrayFetchAnalyzer
         Union $value_type,
         bool $appends = false,
         bool $key_exists = false,
+        bool $holds_nested_write = false,
     ): ?TKeyedArray {
         // a shape that may be empty is no longer once written: only a shape whose keys say it can't be keeps its items
         $has_an_item = $type->isNonEmpty() && !$type->is_non_empty;
 
+        if ($holds_nested_write) {
+            $value_type = self::withoutTypesOfANestedWrite($value_type) ?? $value_type;
+        }
+
         $existing_keys = $appends || !$has_an_item ? null : self::getItemKeysOfAWrittenKey($type, $key_type);
 
-        if ($existing_keys !== null || ($key_exists && !$appends && $has_an_item)) {
-            [$can_be_int, $can_be_string] = self::getKindsOfAWrittenKey($key_type);
+        $keeps_keys = $existing_keys !== null || ($key_exists && !$appends && $has_an_item);
 
-            $properties = $type->properties;
-
-            foreach ($properties as $key => $property) {
-                if ($existing_keys !== null
-                    ? in_array($key, $existing_keys, true)
-                    : (is_int($key) ? $can_be_int : $can_be_string)
-                ) {
-                    $properties[$key] = Type::combineUnionTypes(
-                        $property,
-                        $value_type,
-                        null,
-                        false,
-                        true,
-                        TypeCombiner::LITERAL_LIMIT,
-                        $property->possibly_undefined,
-                    );
-                }
-            }
-
-            $shape = TKeyedArray::make(
-                $properties,
-                $type->class_strings,
-                $type->fallback_params === null || $existing_keys !== null
-                    ? $type->fallback_params
-                    : [$type->fallback_params[0], Type::combineUnionTypes($type->fallback_params[1], $value_type)],
-                $type->is_list,
-                $type->from_docblock,
-            );
-
-            return $shape instanceof TKeyedArray ? $shape->setNonEmpty() : null;
-        }
-
-        if ($type->is_list || !$has_an_item) {
+        if (!$keeps_keys && ($type->is_list || !$has_an_item)) {
             return null;
         }
+
+        $last_int_key = null;
 
         // an append is under the int key after the largest one, none of which is negative unless one is
         if ($appends) {
             $key_type = Type::getListKey();
 
-            foreach ($type->properties as $key => $_) {
+            foreach ($type->properties as $key => $property) {
                 if (is_int($key) && $key < 0) {
                     $key_type = Type::getInt();
+                }
+
+                if (is_int($key) && !$property->possibly_undefined) {
+                    $last_int_key = max($last_int_key ?? $key, $key);
                 }
             }
         }
 
-        [$can_be_int, $can_be_string] = $appends ? [false, false] : self::getKindsOfAWrittenKey($key_type);
+        [$can_be_int, $can_be_string] = self::getKindsOfAWrittenKey($key_type);
 
-        $properties = [];
+        $properties = $type->properties;
 
-        foreach ($type->properties as $key => $property) {
-            // an item the write may not have reached may still be missing
-            $properties[$key] = (is_int($key) ? $can_be_int : $can_be_string)
-                ? Type::combineUnionTypes(
+        foreach ($properties as $key => $property) {
+            $may_be_written = match (true) {
+                // an append may fill a missing item after the last int key, if the key before it can be the last one
+                $appends => is_int($key)
+                    && $property->possibly_undefined
+                    && ($last_int_key === null || $key > $last_int_key)
+                    && ($key === 0 || isset($type->properties[$key - 1])),
+                $existing_keys !== null => in_array($key, $existing_keys, true),
+                default => is_int($key) ? $can_be_int : $can_be_string,
+            };
+
+            if ($may_be_written && (!$holds_nested_write || self::canHoldANestedWrite($property))) {
+                // an item the write may not have reached may still be missing
+                $properties[$key] = Type::combineUnionTypes(
                     $property,
                     $value_type,
-                    null,
-                    false,
-                    true,
-                    TypeCombiner::LITERAL_LIMIT,
-                    $property->possibly_undefined,
-                )
-                : $property;
+                    literal_limit: TypeCombiner::LITERAL_LIMIT,
+                    possibly_undefined: $property->possibly_undefined,
+                );
+            }
+        }
+
+        if ($keeps_keys) {
+            $shape = $type->setIsCallable(false)->withItems(
+                $properties,
+                $type->fallback_params === null || $existing_keys !== null
+                    ? $type->fallback_params
+                    : [$type->fallback_params[0], Type::combineUnionTypes($type->fallback_params[1], $value_type)],
+            );
+
+            return $shape instanceof TKeyedArray ? $shape->setNonEmpty() : null;
         }
 
         $shape = TKeyedArray::make(
@@ -2467,6 +2763,85 @@ final class ArrayFetchAnalyzer
         );
 
         return $shape instanceof TKeyedArray ? $shape->setNonEmpty() : null;
+    }
+
+    /**
+     * The array a shape is after a write under a key whose value isn't known, or an append to a shape that is no list
+     */
+    private static function writeUnknownKeyOfAnArray(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        TKeyedArray $type,
+        Union $offset_type,
+        Union $value_type,
+    ): TArray|TKeyedArray {
+        $written_key_type = $offset_type->hasMixed()
+            ? Type::getArrayKey()
+            : self::castOffsetTypeOfAWrite($offset_type);
+
+        $offset_atomic_types = $offset_type->getAtomicTypes();
+        $offset_atomic_type = reset($offset_atomic_types);
+
+        $shape = self::writeUnknownKeyOfAShape(
+            $type,
+            $written_key_type,
+            $value_type,
+            !$stmt->dim,
+            // a key of the list from a foreach over it
+            count($offset_atomic_types) === 1
+                && $offset_atomic_type instanceof TIntRange
+                && $offset_atomic_type->dependent_list_key !== null
+                && $offset_atomic_type->dependent_list_key === ExpressionIdentifier::getExtendedVarId(
+                    $stmt->var,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                ),
+        );
+
+        if ($shape) {
+            return $shape;
+        }
+
+        $type_params = [
+            Type::combineUnionTypes($type->getGenericKeyType(), $written_key_type),
+            Type::combineUnionTypes($type->getGenericValueType(), $value_type),
+        ];
+        $min_count = $type->getMinCount() + ($stmt->dim ? 0 : 1);
+
+        return $min_count ? new TNonEmptyArray($type_params, null, $min_count) : new TArray($type_params);
+    }
+
+    /**
+     * An item that is a string, a number or true is not written under: the write throws, and an item of another type
+     * is the one that gets it. An item that may be missing may be created by it.
+     *
+     * @psalm-pure
+     */
+    private static function canHoldANestedWrite(Union $item_type): bool
+    {
+        return $item_type->possibly_undefined || self::withoutTypesOfANestedWrite($item_type) !== null;
+    }
+
+    /**
+     * What an item is after a nested write went through it: the types that are not written under are gone
+     *
+     * @psalm-pure
+     */
+    private static function withoutTypesOfANestedWrite(Union $item_type): ?Union
+    {
+        $kept = [];
+
+        foreach ($item_type->getAtomicTypes() as $key => $atomic_type) {
+            if (!$atomic_type instanceof TString
+                && !$atomic_type instanceof TInt
+                && !$atomic_type instanceof TFloat
+                && !$atomic_type instanceof TTrue
+            ) {
+                $kept[$key] = $atomic_type;
+            }
+        }
+
+        return $kept === [] ? null : $item_type->setTypes($kept);
     }
 
     /**
@@ -2531,7 +2906,8 @@ final class ArrayFetchAnalyzer
                 $can_be_int = true;
             } elseif ($key_atomic_type instanceof TLiteralString) {
                 $can_be_string = true;
-                $can_be_int = $can_be_int || (string) (int) $key_atomic_type->value === $key_atomic_type->value;
+                $can_be_int = $can_be_int
+                    || ArrayAnalyzer::getLiteralArrayKeyInt($key_atomic_type->value) !== false;
             } elseif ($key_atomic_type instanceof TClassString) {
                 $can_be_string = true;
             } else {
@@ -2551,12 +2927,12 @@ final class ArrayFetchAnalyzer
     private static function handleArrayAccessOnKeyedArray(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-        array &$key_values,
+        array $key_values,
         ?Union $replacement_type,
         ?Union &$array_access_type,
         bool $in_assignment,
         PhpParser\Node\Expr\ArrayDimFetch $stmt,
-        MutableUnion $offset_type,
+        Union $offset_type,
         ?string $extended_var_id,
         Context $context,
         TKeyedArray &$type,
@@ -2587,6 +2963,11 @@ final class ArrayFetchAnalyzer
                 $written_shapes[] = $shape;
             }
 
+            // reading the array a nested write goes through leaves its shapes as they are
+            if ($written_shapes === $type->disjoint_shapes) {
+                return;
+            }
+
             $written_type = TypeCombiner::combine($written_shapes, $codebase)->getSingleAtomic();
             assert($written_type instanceof TKeyedArray || $written_type instanceof TArray);
             $type = $written_type;
@@ -2594,22 +2975,41 @@ final class ArrayFetchAnalyzer
             return;
         }
 
-        $generic_key_type = $type->getGenericKeyType();
-
-        // a list already as long as a shape gets is appended to as any list is
-        if (!$stmt->dim
-            && $type->fallback_params === null
-            && $type->is_list
-            && count($type->properties) < $codebase->config->max_shaped_array_size
-        ) {
-            $key_values[] = new TLiteralInt(count($type->properties));
-        } elseif (!$stmt->dim && $type->fallback_params === null && $type->is_list) {
-            Perf\Collector::cap('shaped_array.size');
+        // unset() removed the last items: the item may be under a key after the next one, which makes it no list
+        if (!$stmt->dim && $type->next_key !== null) {
+            $type = TKeyedArray::make(
+                $type->properties,
+                $type->class_strings,
+                $type->fallback_params,
+                false,
+                $type->from_docblock,
+            );
+            assert($type instanceof TKeyedArray);
         }
 
-        if ($key_values) {
+        if (!$stmt->dim && $type->fallback_params === null && $type->is_list) {
+            if (count($type->properties) < $codebase->config->max_shaped_array_size) {
+                $key_values = [new TLiteralInt(count($type->properties))];
+            } else {
+                // a list already as long as a shape gets is appended to as any list is
+                Perf\Collector::cap('shaped_array.size');
+            }
+        }
+
+        if ($key_values !== []) {
             $properties = $type->properties;
-            $missing_key_in_isset = false;
+            $is_key_missing = false;
+            $distinct_keys = [];
+            foreach ($key_values as $key_value) {
+                $distinct_keys[$key_value->value] = true;
+            }
+            $has_several_keys = count($distinct_keys) > 1;
+            // a write into the item of a listed key is checked against its type
+            $has_listed_key = array_intersect_key($distinct_keys, $properties) !== [];
+            // another of the keys may be the one written
+            $unwritten_item_type = Type::getNever()->setPossiblyUndefined($has_several_keys);
+            $creates_missing_offset = $context->inside_by_ref_offset
+                || ($context->inside_isset && $stmt->getAttribute('coalesceAssignmentTarget') === true);
             foreach ($key_values as $key_value) {
                 $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt($key_value->value);
                 $key_value = $string_to_int === false ? $key_value : new TLiteralInt($string_to_int);
@@ -2619,8 +3019,7 @@ final class ArrayFetchAnalyzer
 
                 // a write creates the offset, so does a read by reference (as null)
                 if ($is_no_key_of_the_list && !$in_assignment && !$context->inside_by_ref_offset) {
-                    $expected_offset_types[] = $type->getGenericKeyType();
-                    $has_valid_offset = false;
+                    $expected_offset_types[] = $type->getGenericKeyType()->getId();
                 } elseif ((isset($properties[$key_value->value]) && !(
                     $key_value->value === 0 && AtomicTypeComparator::isLegacyTListLike($type)
                 ))
@@ -2628,7 +3027,9 @@ final class ArrayFetchAnalyzer
                 ) {
                     $has_valid_offset = true;
 
-                    if ($replacement_type) {
+                    if ($replacement_type && $has_several_keys && !isset($properties[$key_value->value])) {
+                        $properties[$key_value->value] = $unwritten_item_type;
+                    } elseif ($replacement_type) {
                         $properties[$key_value->value] = Type::combineUnionTypes(
                             $properties[$key_value->value] ?? null,
                             $replacement_type,
@@ -2658,55 +3059,72 @@ final class ArrayFetchAnalyzer
                         }
                     }
 
+                    $item_type = $properties[$key_value->value];
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $properties[$key_value->value],
+                        $item_type === $unwritten_item_type ? Type::getNever() : $item_type,
                     );
                 } elseif ($in_assignment) {
-                    $properties[$key_value->value] = new Union([new TNever]);
+                    $properties[$key_value->value] = $unwritten_item_type;
 
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $properties[$key_value->value],
+                        // the item may be there with any type, as for a single key
+                        !$has_listed_key
+                            && $type->fallback_params !== null
+                            && $type->fallback_params[1]->isMixed()
+                            && UnionTypeComparator::canExpressionTypesBeIdentical(
+                                $codebase,
+                                new Union([$key_value]),
+                                $type->fallback_params[0],
+                            )
+                            ? Type::getMixed()
+                            : Type::getNever(),
                     );
                 } elseif ($type->fallback_params !== null && !$is_no_key_of_the_list) {
-                    $offset_possibly_missing = false;
+                    $key_type = new Union([$key_value]);
+                    $rest_key_type = $type->fallback_params[0];
+                    $item_type = $type->fallback_params[1];
 
-                    if ($codebase->config->ensure_array_string_offsets_exist) {
-                        $offset_possibly_missing = self::checkLiteralStringArrayOffset(
-                            $offset_type,
-                            $type->getGenericKeyType(),
-                            $extended_var_id,
-                            $stmt,
-                            $context,
+                    if (UnionTypeComparator::isContainedBy($codebase, $key_type, $rest_key_type)) {
+                        $has_valid_offset = true;
+
+                        if (self::checkLiteralArrayOffset(
                             $statements_analyzer,
+                            $stmt,
+                            $offset_type,
+                            $type,
+                            $extended_var_id,
+                            $context,
+                        ) && $context->inside_by_ref_offset) {
+                            // PHP creates the missing offset, as null
+                            $item_type = Type::combineUnionTypes($item_type, Type::getNull());
+                        }
+                    } else {
+                        $may_be_a_key = UnionTypeComparator::canExpressionTypesBeIdentical(
+                            $codebase,
+                            $key_type,
+                            $rest_key_type,
                         );
+
+                        if (self::mayBeAHiddenIntKey($codebase, $context, $stmt, $key_type, $rest_key_type)) {
+                            $may_be_a_key = true;
+                        } elseif ($creates_missing_offset) {
+                            // PHP creates the missing offset, as null
+                            $item_type = Type::combineUnionTypes($may_be_a_key ? $item_type : null, Type::getNull());
+                        } else {
+                            $expected_offset_types[] = $type->getGenericKeyType()->getId();
+                        }
+
+                        $has_valid_offset = $has_valid_offset || $may_be_a_key || $creates_missing_offset;
                     }
 
-                    if ($codebase->config->ensure_array_int_offsets_exist) {
-                        $offset_possibly_missing = self::checkLiteralIntArrayOffset(
-                            $offset_type,
-                            $type->getGenericKeyType(),
-                            $extended_var_id,
-                            $stmt,
-                            $context,
-                            $statements_analyzer,
-                        ) || $offset_possibly_missing;
-                    }
-
-                    $properties[$key_value->value] = $type->fallback_params[1];
-
-                    $array_access_type = $offset_possibly_missing && $context->inside_by_ref_offset
-                        // PHP creates the missing offset, as null
-                        ? Type::combineUnionTypes($type->fallback_params[1], Type::getNull())
-                        : $type->fallback_params[1];
+                    $array_access_type = Type::combineUnionTypes($array_access_type, $item_type);
                 } elseif ($hasMixed) {
                     $has_valid_offset = true;
 
                     $array_access_type = Type::getMixed();
-                } elseif ($context->inside_by_ref_offset
-                    || ($context->inside_isset && $stmt->getAttribute('coalesceAssignmentTarget') === true)
-                ) {
+                } elseif ($creates_missing_offset) {
                     // PHP creates the missing offset, as null
                     $has_valid_offset = true;
 
@@ -2718,7 +3136,7 @@ final class ArrayFetchAnalyzer
 
                     $key_string = '';
 
-                    if ($object_like_keys) {
+                    if ($object_like_keys !== []) {
                         $formatted_keys = implode(
                             ', ',
                             array_map(
@@ -2735,20 +3153,21 @@ final class ArrayFetchAnalyzer
 
                     $expected_offset_types[] = $key_string;
 
-                    if ($context->inside_isset) {
-                        $missing_key_in_isset = true;
-                    } else {
-                        $array_access_type = Type::getMixed();
-                    }
+                    $is_key_missing = true;
                 }
             }
 
-            if ($missing_key_in_isset && $array_access_type === null) {
-                $array_access_type = Type::getMixed();
+            // the offset of a key the shape has gives its value, the missing ones are reported (as null in isset())
+            if ($is_key_missing && $array_access_type === null) {
+                $array_access_type = $context->inside_isset ? Type::getNull() : Type::getMixed();
             }
 
-            $type = $type->setProperties($properties);
+            // a read leaves the shape as it is
+            if ($in_assignment) {
+                $type = $type->setProperties($properties);
+            }
         } else {
+            $generic_key_type = $type->getGenericKeyType();
             $key_type = $generic_key_type->hasMixed()
                 ? Type::getArrayKey()
                 : $generic_key_type;
@@ -2757,7 +3176,7 @@ final class ArrayFetchAnalyzer
 
             $is_contained = UnionTypeComparator::isContainedBy(
                 $codebase,
-                $offset_type->freeze(),
+                $offset_type,
                 $key_type,
                 true,
                 $offset_type->ignore_falsable_issues,
@@ -2768,13 +3187,16 @@ final class ArrayFetchAnalyzer
                 $is_contained = UnionTypeComparator::isContainedBy(
                     $codebase,
                     $key_type,
-                    self::replaceTemplatesWithBounds($offset_type->freeze()),
+                    self::replaceTemplatesWithBounds($offset_type),
                     true,
                     $offset_type->ignore_falsable_issues,
                 )
                     // a string that is numeric is the int key it reads as
-                    || self::mayReadAsAnIntKey($codebase, $offset_type->freeze(), $key_type);
+                    || self::mayReadAsAnIntKey($codebase, $offset_type, $key_type);
             }
+
+            $is_contained = $is_contained
+                || self::mayBeAHiddenIntKey($codebase, $context, $stmt, $offset_type, $key_type);
 
             if (($is_contained
                     || $union_comparison_results->type_coerced_from_scalar
@@ -2782,93 +3204,51 @@ final class ArrayFetchAnalyzer
                     || $in_assignment)
                 && !$union_comparison_results->to_string_cast
             ) {
+                $int_offset_value_type = self::getValueTypeForIntOffset($type, $offset_type);
+
                 if ($replacement_type) {
-                    $generic_params = Type::combineUnionTypes(
-                        $type->getGenericValueType(),
+                    $item_type = Type::combineUnionTypes(
+                        $int_offset_value_type ?? $type->getGenericValueType(),
                         $replacement_type,
                     );
 
-                    $new_key_type = Type::combineUnionTypes(
-                        $generic_key_type,
-                        $offset_type->hasMixed()
-                            ? Type::getArrayKey()
-                            : self::castOffsetTypeOfAWrite($offset_type->freeze()),
-                    );
-
-                    if (!$stmt->dim) {
-                        if ($type->is_list) {
-                            // The item goes past the items the list surely has, which keep their values:
-                            // it may only be one of those it may not have yet, the first of which it now has.
-                            $properties = $type->properties;
-                            $is_first_possibly_undefined = true;
-                            foreach ($properties as $key => $property) {
-                                if ($property->possibly_undefined) {
-                                    $properties[$key] = Type::combineUnionTypes($property, $replacement_type)
-                                        ->setPossiblyUndefined(!$is_first_possibly_undefined);
-                                    $is_first_possibly_undefined = false;
-                                }
+                    if (!$stmt->dim && $type->is_list) {
+                        // The item goes past the items the list surely has, which keep their values:
+                        // it may only be one of those it may not have yet, the first of which it now has.
+                        $properties = $type->properties;
+                        $is_first_possibly_undefined = true;
+                        foreach ($properties as $key => $property) {
+                            if ($property->possibly_undefined) {
+                                $properties[$key] = Type::combineUnionTypes($property, $replacement_type)
+                                    ->setPossiblyUndefined(!$is_first_possibly_undefined);
+                                $is_first_possibly_undefined = false;
                             }
+                        }
 
-                            $type = TKeyedArray::make(
-                                $properties,
-                                null,
-                                [
-                                    $new_key_type,
-                                    Type::combineUnionTypes($type->fallback_params[1] ?? null, $replacement_type),
-                                ],
-                                true,
-                            );
-                        } else {
-                            $type = self::writeUnknownKeyOfAShape($type, Type::getInt(), $replacement_type, true)
-                                ?? new TNonEmptyArray([
-                                    $new_key_type,
-                                    $generic_params,
-                                ], null, $type->getMinCount()+1);
-                        }
-                    } else {
-                        $min_count = $type->getMinCount();
-                        $offset_atomic_types = $offset_type->getAtomicTypes();
-                        $offset_atomic_type = reset($offset_atomic_types);
-                        $shape = self::writeUnknownKeyOfAShape(
-                            $type,
-                            $offset_type->hasMixed()
-                                ? Type::getArrayKey()
-                                : self::castOffsetTypeOfAWrite($offset_type->freeze()),
-                            $replacement_type,
-                            false,
-                            // a key of the list from a foreach over it
-                            count($offset_atomic_types) === 1
-                                && $offset_atomic_type instanceof TIntRange
-                                && $offset_atomic_type->dependent_list_key !== null
-                                && $offset_atomic_type->dependent_list_key === ExpressionIdentifier::getExtendedVarId(
-                                    $stmt->var,
-                                    $statements_analyzer->getFQCLN(),
-                                    $statements_analyzer,
-                                ),
+                        $type = TKeyedArray::make(
+                            $properties,
+                            null,
+                            [
+                                Type::getListKey(),
+                                Type::combineUnionTypes($type->fallback_params[1] ?? null, $replacement_type),
+                            ],
+                            true,
                         );
-                        if ($shape) {
-                            $type = $shape;
-                        } elseif ($min_count) {
-                            $type = new TNonEmptyArray([
-                                $new_key_type,
-                                $generic_params,
-                            ], null, $min_count);
-                        } else {
-                            $type = new TArray([
-                                $new_key_type,
-                                $generic_params,
-                            ]);
-                        }
+                    } else {
+                        $type = self::writeUnknownKeyOfAnArray(
+                            $statements_analyzer,
+                            $stmt,
+                            $type,
+                            $offset_type,
+                            $replacement_type,
+                        );
                     }
 
-                    $array_access_type = Type::combineUnionTypes(
-                        $array_access_type,
-                        $generic_params,
-                    );
+                    $array_access_type = Type::combineUnionTypes($array_access_type, $item_type);
                 } else {
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $type->getValueTypeOfUnknownKey(),
+                        $int_offset_value_type ?? $type->getValueTypeOfUnknownKey(),
                     );
                 }
 
@@ -2880,14 +3260,18 @@ final class ArrayFetchAnalyzer
                     $expected_offset_types[] = $generic_key_type->getId();
                 }
 
-                // an offset range that only partly lies within the keys is possibly valid, and reads a value of the
-                // array where it is
-                if (self::offsetRangeOverlapsKeys($offset_type->freeze(), $key_type)) {
+                // an offset that may be one of the keys is possibly valid, and reads a value of the array where it is
+                if (UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    $offset_type,
+                    $key_type,
+                )) {
                     $has_valid_offset = true;
 
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $type->getValueTypeOfUnknownKey(),
+                        self::getValueTypeForIntOffset($type, $offset_type)
+                            ?? $type->getValueTypeOfUnknownKey(),
                     );
                 } else {
                     $array_access_type = Type::getMixed();
@@ -2897,12 +3281,92 @@ final class ArrayFetchAnalyzer
     }
 
     /**
+     * The values of the shape an int offset that is not a literal may read, or null where they are all of them: an int
+     * offset never reads a listed string key, which PHP would have made an int key if it were numeric, but the unlisted
+     * keys of a `string` fallback may be such int keys
+     *
+     * @psalm-external-mutation-free
+     */
+    public static function getValueTypeForIntOffset(
+        TKeyedArray $type,
+        Union $offset_type,
+        bool $possibly_undefined = false,
+    ): ?Union {
+        if (!$offset_type->isInt(true)
+            || ($type->fallback_params !== null && $type->fallback_params[1]->isVanillaMixed())
+        ) {
+            return null;
+        }
+
+        $value_type = null;
+
+        foreach ($type->properties as $key => $property) {
+            if (is_int($key)) {
+                $value_type = Type::combineUnionTypes($property, $value_type);
+            }
+        }
+
+        $fallback_value_type = $type->fallback_params !== null
+            && (!self::replaceTemplatesWithBounds($type->fallback_params[0])->isString()
+                || (ArrayAnalyzer::mayHideIntKey($type->fallback_params[0])
+                    && self::mayBeAnUnlistedIntKey($type, $offset_type)))
+            ? $type->fallback_params[1]
+            : null;
+
+        if ($value_type === null && $fallback_value_type === null) {
+            return null;
+        }
+
+        return Type::combineUnionTypes(
+            $fallback_value_type,
+            $value_type,
+            literal_limit: TypeCombiner::LITERAL_LIMIT,
+            possibly_undefined: $possibly_undefined,
+        );
+    }
+
+    /**
+     * Whether an int offset may be another key than those the shape lists, as `int<0, 1>` is not where it lists 0 and 1
+     *
+     * @psalm-pure
+     */
+    public static function mayBeAnUnlistedIntKey(TKeyedArray $type, Union $offset_type): bool
+    {
+        foreach ($offset_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TInt) {
+                return true;
+            }
+
+            $range = TIntRange::convertToIntRange($atomic_type);
+
+            if ($range->min_bound === null
+                || $range->max_bound === null
+                || $range->max_bound - $range->min_bound >= count($type->properties)
+            ) {
+                return true;
+            }
+
+            for ($key = $range->min_bound; $key <= $range->max_bound; $key++) {
+                if (!isset($type->properties[$key])) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The type with each template param replaced by its bound, which is what a value of the type may be
      *
      * @psalm-pure
      */
-    private static function replaceTemplatesWithBounds(Union $type): Union
+    public static function replaceTemplatesWithBounds(Union $type): Union
     {
+        if (!array_any($type->getAtomicTypes(), static fn(Atomic $atomic): bool => $atomic instanceof TTemplateParam)) {
+            return $type;
+        }
+
         $atomic_types = [];
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
@@ -2918,46 +3382,18 @@ final class ArrayFetchAnalyzer
         return $type->setTypes($atomic_types);
     }
 
-    /**
-     * Whether an int range among the offset types has an int in common with the int keys
-     *
-     * @psalm-pure
-     */
-    private static function offsetRangeOverlapsKeys(Union $offset_type, Union $key_type): bool
-    {
-        foreach ($offset_type->getAtomicTypes() as $offset_atomic) {
-            if (!$offset_atomic instanceof TIntRange) {
-                continue;
-            }
-
-            foreach ($key_type->getAtomicTypes() as $key_atomic) {
-                if ($key_atomic instanceof TIntRange
-                    && TIntRange::intersectIntRanges($offset_atomic, $key_atomic) !== null
-                ) {
-                    return true;
-                }
-
-                if ($key_atomic instanceof TLiteralInt && $offset_atomic->contains($key_atomic->value)) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
     public static function validateArrayOffset(
         StatementsAnalyzer $statements_analyzer,
         Expr $stmt,
-        Type\Union|Type\MutableUnion $array_type,
-        Type\Union|Type\MutableUnion $offset_type,
+        Union $array_type,
+        Union $offset_type,
     ): void {
         $literal_offsets = array_keys($offset_type->getLiteralStrings());
-        if (!$literal_offsets) {
+        if ($literal_offsets === []) {
             return;
         }
 
-        foreach ($array_type->getAtomicTypes() as $t) {
+        foreach (self::replaceTemplatesWithBounds($array_type)->getAtomicTypes() as $t) {
             if ($t instanceof TKeyedArray) {
                 return;
             }
@@ -2965,20 +3401,70 @@ final class ArrayFetchAnalyzer
                 return;
             }
         }
-        if (IssueBuffer::accepts(
+        IssueBuffer::maybeAdd(
             new LiteralKeyUnshapedArray(
                 'Literal offset ' . implode('|', $literal_offsets) . ' was used on unshaped array '.$array_type,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
+                new CodeLocation($statements_analyzer, $stmt),
             ),
             $statements_analyzer->getSuppressedIssues(),
-        )) {
-            // fall through
-        }
+        );
     }
 
     /**
-     * The type to call the offset methods on: without the objects that can't be indexed, which are
-     * reported as non-array types instead. Null when there are none.
+     * Calls the offset methods of each ArrayAccess object the array may be, a template being indexed as its bound is
+     *
+     * @return array<string, DataFlowNode> the nodes of what the calls returned
+     */
+    private static function callOffsetMethodsOfRememberedItem(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Union $stmt_var_type,
+        Context $context,
+    ): array {
+        $codebase = $statements_analyzer->getCodebase();
+        $is_read = !$context->inside_unset;
+        $offset_call_nodes = [];
+        $receiver_types = [$stmt_var_type];
+
+        while ($receiver_types) {
+            $receiver_type = array_pop($receiver_types);
+            $offset_call_receiver_type = false;
+
+            foreach ($receiver_type->getAtomicTypes() as $type) {
+                if ($type instanceof TTemplateParam) {
+                    $receiver_types[] = $type->as;
+                } elseif ($type instanceof TNamedObject && self::isIndexableObject($codebase, $type, $is_read)) {
+                    if ($offset_call_receiver_type === false) {
+                        $offset_call_receiver_type = self::getOffsetCallReceiverType(
+                            $codebase,
+                            $receiver_type,
+                            $is_read,
+                        );
+                    }
+
+                    self::handleArrayAccessOnNamedObject(
+                        $statements_analyzer,
+                        $stmt,
+                        $type,
+                        $context,
+                        false,
+                        null,
+                        null,
+                        false,
+                        $offset_call_receiver_type,
+                        null,
+                        $offset_call_nodes,
+                    );
+                }
+            }
+        }
+
+        return $offset_call_nodes;
+    }
+
+    /**
+     * The type to call the offset methods on: without the parts that can't be indexed (the non-indexable objects
+     * and false, and null), which are reported as non-array types instead. Null when there are none.
      */
     private static function getOffsetCallReceiverType(Codebase $codebase, Union $array_type, bool $is_read): ?Union
     {
@@ -2989,7 +3475,10 @@ final class ArrayFetchAnalyzer
                 $type = $type->as->getSingleAtomic();
             }
 
-            if ($type instanceof TNamedObject && !self::isIndexableObject($codebase, $type, $is_read)) {
+            if ($type instanceof TFalse
+                || $type instanceof TNull
+                || ($type instanceof TNamedObject && !self::isIndexableObject($codebase, $type, $is_read))
+            ) {
                 unset($receiver_types[$key]);
             }
         }
@@ -2998,69 +3487,173 @@ final class ArrayFetchAnalyzer
             return null;
         }
 
-        return $array_type->getBuilder()->setTypes($receiver_types)->freeze();
+        return $array_type->setTypes($receiver_types);
     }
 
     /**
-     * Unknown classlikes (traits included) are left to the method calls, which report them. The DOM collections are
-     * indexable for reads only: PHP throws for a write or an unset of an offset.
+     * The return type the offsetGet() of an object declares, with the type arguments of the object, as a call would
+     * have them. Without an analyzer, a method that only has a signature return type gives the docblock type of the
+     * method it overrides.
      */
-    private static function isIndexableObject(Codebase $codebase, TNamedObject $type, bool $is_read): bool
+    public static function getDeclaredOffsetGetType(
+        Codebase $codebase,
+        TNamedObject $type,
+        ?StatementsAnalyzer $statements_analyzer = null,
+    ): ?Union {
+        return self::getDeclaredOffsetMethodType($codebase, $type, 'offsetget', $statements_analyzer);
+    }
+
+    /**
+     * DOM collections and ResourceBundle declare the same item type for positional and named reads.
+     */
+    public static function getDeclaredNativeOffsetType(Codebase $codebase, TNamedObject $type): ?Union
     {
-        foreach ([$type, ...$type->extra_types] as $part) {
-            if (!$part instanceof TNamedObject
+        $accessor = $type->getNativeOffsetAccessor();
+
+        return $accessor === null
+            ? null
+            : self::getDeclaredOffsetMethodType($codebase, $accessor['type'], strtolower($accessor['method']));
+    }
+
+    /** @param lowercase-string $method */
+    private static function getDeclaredOffsetMethodType(
+        Codebase $codebase,
+        TNamedObject $type,
+        string $method,
+        ?StatementsAnalyzer $statements_analyzer = null,
+    ): ?Union {
+        $get_method_id = new MethodIdentifier($type->value, $method);
+
+        if (!$codebase->methods->methodExists($codebase, $get_method_id)) {
+            return null;
+        }
+
+        $self_class = $type->value;
+        $return_type = $codebase->methods->getMethodReturnType(
+            $codebase,
+            $get_method_id,
+            $self_class,
+            $statements_analyzer,
+        );
+
+        if ($return_type === null) {
+            return null;
+        }
+
+        $class_template_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $codebase->methods->getClassLikeStorageForMethod($get_method_id),
+            $codebase->classlike_storage_provider->get($type->value),
+            $method,
+            $type,
+        );
+
+        if ($class_template_params !== null) {
+            $return_type = TemplateInferredTypeReplacer::replace(
+                $return_type,
+                new TemplateResult([], $class_template_params),
+                $codebase,
+            );
+        }
+
+        $receiver_storage = $codebase->classlike_storage_provider->get($type->value);
+
+        return TypeExpander::expandUnion(
+            $codebase,
+            $return_type,
+            $self_class,
+            $type,
+            $codebase->classlike_storage_provider->get($self_class ?? $type->value)->parent_class,
+            evaluate_class_constants: true,
+            evaluate_conditional_types: false,
+            final: $receiver_storage->final,
+            expand_generic: true,
+        );
+    }
+
+    /**
+     * Unknown classlikes (traits included), and those with an unknown parent, are left to the method calls, which
+     * report them. The DOM collections and ResourceBundle are indexable for reads only: PHP throws for a write or an
+     * unset of an offset.
+     */
+    public static function isIndexableObject(Codebase $codebase, TNamedObject $type, bool $is_read): bool
+    {
+        return ($is_read && $type->getNativeOffsetAccessor() !== null) || array_any(
+            [$type, ...$type->extra_types],
+            static fn(Atomic $part): bool => !$part instanceof TNamedObject
                 || !$codebase->classOrInterfaceOrEnumExists($part->value)
                 || in_array(strtolower($part->value), ['arrayaccess', 'simplexmlelement'], true)
-                || ($is_read && self::getDomCollectionOffsetMethod(strtolower($part->value), null) !== null)
                 || $codebase->classExtendsOrImplements($part->value, 'ArrayAccess')
                 || $codebase->classExtendsOrImplements($part->value, 'SimpleXMLElement')
                 || $codebase->interfaceExtends($part->value, 'ArrayAccess')
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+                || ($codebase->classlikes->getStorageFor($part->value)->invalid_dependencies ?? []) !== [],
+        );
     }
 
     /**
-     * offsetGet() and its siblings decide which offsets such an object accepts, and the calls of them check it
-     */
-    private static function isKnownArrayAccessObject(Codebase $codebase, TNamedObject $type): bool
-    {
-        foreach ([$type, ...$type->extra_types] as $part) {
-            if ($part instanceof TNamedObject
-                && $codebase->classOrInterfaceExists($part->value)
-                && (strtolower($part->value) === 'arrayaccess'
-                    || $codebase->classExtendsOrImplements($part->value, 'ArrayAccess')
-                    || $codebase->interfaceExtends($part->value, 'ArrayAccess'))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * The method that reads an offset of a DOM collection: these classes don't implement ArrayAccess, but PHP reads
-     * their offsets, by position or, for a map, by name
+     * Analyses the call of a method of an ArrayAccess object an item is read or written with. The nodes of the user's
+     * code it is given aren't passed to the methods of the classes the object may be of.
      *
-     * @param lowercase-string $class_name_lc
-     * @psalm-pure
+     * @param list<PhpParser\Node\Expr> $non_virtual_args
      */
-    private static function getDomCollectionOffsetMethod(string $class_name_lc, ?Union $offset_type): ?string
-    {
-        $by_name = $offset_type !== null && $offset_type->isString();
+    private static function analyzeOffsetCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $call,
+        Context $context,
+        bool $real_method_call,
+        array $non_virtual_args,
+    ): void {
+        foreach ($non_virtual_args as $arg) {
+            $arg->setAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE, true);
+        }
 
-        return match ($class_name_lc) {
-            'domnodelist', 'dom\\nodelist' => 'item',
-            'domnamednodemap', 'dom\\namednodemap', 'dom\\dtdnamednodemap' => $by_name ? 'getNamedItem' : 'item',
-            'dom\\htmlcollection' => $by_name ? 'namedItem' : 'item',
-            default => null,
-        };
+        try {
+            MethodCallAnalyzer::analyze(
+                $statements_analyzer,
+                $call,
+                $context,
+                $real_method_call,
+                receiver_analyzed: true,
+            );
+        } finally {
+            foreach ($non_virtual_args as $arg) {
+                $arg->setAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE, false);
+            }
+        }
     }
 
+    /**
+     * The call of a method of the object with the offset only, analyzed
+     *
+     * @param list<PhpParser\Node\Expr> $non_virtual_args
+     */
+    private static function analyzeCallWithOffset(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        PhpParser\Node\Expr $dim,
+        string $method_name,
+        Context $context,
+        bool $real_method_call,
+        array $non_virtual_args = [],
+    ): VirtualMethodCall {
+        $call = new VirtualMethodCall(
+            $stmt->var,
+            new VirtualIdentifier($method_name, $stmt->var->getAttributes()),
+            [new VirtualArg($dim)],
+        );
+
+        self::analyzeOffsetCall($statements_analyzer, $call, $context, $real_method_call, $non_virtual_args);
+
+        return $call;
+    }
+
+    /**
+     * @param bool $by_reference whether the item is written by a call it is passed to by reference
+     * @param ?Union $receiver_type the part of the receiver's type the calls are made on, null if they are made on
+     *      all of it
+     * @param array<string, DataFlowNode> $offset_call_nodes
+     * @param-out array<string, DataFlowNode> $offset_call_nodes
+     */
     private static function handleArrayAccessOnNamedObject(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\ArrayDimFetch $stmt,
@@ -3068,279 +3661,317 @@ final class ArrayFetchAnalyzer
         Context $context,
         bool $in_assignment,
         ?PhpParser\Node\Expr $assign_value,
-        ?Union &$array_access_type,
-        bool &$has_array_access,
-        bool $in_place,
+        ?Union $array_access_type,
+        bool $by_reference,
         ?Union $receiver_type,
         ?Union $replacement_type,
-    ): void {
-        $codebase = $statements_analyzer->getCodebase();
+        array &$offset_call_nodes,
+    ): Union {
+        $codebase = $statements_analyzer->codebase;
+
         if (strtolower($type->value) === 'simplexmlelement'
             || ($codebase->classExists($type->value, null, $context)
                 && $codebase->classExtendsOrImplements($type->value, 'SimpleXMLElement'))
         ) {
-            $call_array_access_type = new Union([new TNull(), new TNamedObject('SimpleXMLElement')]);
-        } elseif ($stmt->dim
-            && ($offset_method = self::getDomCollectionOffsetMethod(
-                strtolower($type->value),
-                $statements_analyzer->node_data->getType($stmt->dim),
-            )) !== null
+            return Type::combineUnionTypes(
+                $array_access_type,
+                new Union([new TNull(), $type]),
+            );
+        }
+
+        $dim_type = $stmt->dim ? $statements_analyzer->node_data->getType($stmt->dim) : null;
+        $native_method = $type->getNativeOffsetAccessor($dim_type?->isString() ?? false)['method'] ?? null;
+
+        if ($native_method === 'get'
+            && $context->inside_isset
+            && $context->isset_root_id === spl_object_id($stmt)
+            && $stmt->getAttribute(CoalesceAnalyzer::COALESCED_READ_ATTRIBUTE) !== true
         ) {
-            $fake_method_call = new VirtualMethodCall(
-                $stmt->var,
-                new VirtualIdentifier($offset_method, $stmt->var->getAttributes()),
-                [
-                    new VirtualArg($stmt->dim),
-                ],
-            );
+            if (!$type->hasArrayAccessInterface($codebase)) {
+                $message = 'isset() and empty() throw for an offset of a ResourceBundle, which can only be read';
+                $code_location = new CodeLocation($statements_analyzer, $stmt);
+                $var_type = $statements_analyzer->node_data->getType($stmt->var) ?? new Union([$type]);
 
-            $suppressed_issues = $statements_analyzer->getSuppressedIssues();
-
-            if (!isset($suppressed_issues['PossiblyInvalidMethodCall'])) {
-                $statements_analyzer->addSuppressedIssues(['PossiblyInvalidMethodCall']);
-            }
-
-            if (!isset($suppressed_issues['MixedMethodCall'])) {
-                $statements_analyzer->addSuppressedIssues(['MixedMethodCall']);
-            }
-
-            // an `int|string` offset is read by position or by name, whichever it is, with the same result
-            $dim_type = $statements_analyzer->node_data->getType($stmt->dim);
-            $has_either_offset = $dim_type !== null && !$dim_type->isInt() && !$dim_type->isString();
-
-            if ($has_either_offset && !isset($suppressed_issues['InvalidScalarArgument'])) {
-                $statements_analyzer->addSuppressedIssues(['InvalidScalarArgument']);
-            }
-
-            MethodCallAnalyzer::analyze(
-                $statements_analyzer,
-                $fake_method_call,
-                $context,
-                receiver_analyzed: true,
-            );
-
-            if (!isset($suppressed_issues['PossiblyInvalidMethodCall'])) {
-                $statements_analyzer->removeSuppressedIssues(['PossiblyInvalidMethodCall']);
-            }
-
-            if (!isset($suppressed_issues['MixedMethodCall'])) {
-                $statements_analyzer->removeSuppressedIssues(['MixedMethodCall']);
-            }
-
-            if ($has_either_offset && !isset($suppressed_issues['InvalidScalarArgument'])) {
-                $statements_analyzer->removeSuppressedIssues(['InvalidScalarArgument']);
-            }
-
-            $call_array_access_type = $statements_analyzer->node_data->getType($fake_method_call) ?? Type::getMixed();
-        } else {
-            $suppressed_issues = $statements_analyzer->getSuppressedIssues();
-
-            if (!isset($suppressed_issues['PossiblyInvalidMethodCall'])) {
-                $statements_analyzer->addSuppressedIssues(['PossiblyInvalidMethodCall']);
-            }
-
-            if (!isset($suppressed_issues['MixedMethodCall'])) {
-                $statements_analyzer->addSuppressedIssues(['MixedMethodCall']);
-            }
-
-            if (!isset($suppressed_issues['PossiblyNullReference'])
-                && ($context->inside_isset || $context->inside_unset)
-            ) {
-                // a null receiver is what isset() and unset() are for
-                $statements_analyzer->addSuppressedIssues(['PossiblyNullReference']);
-            }
-
-            // the calls are made on this part of the receiver's type only
-            $outer_receiver_type = null;
-
-            if ($receiver_type !== null) {
-                $outer_receiver_type = $statements_analyzer->node_data->getType($stmt->var);
-                $statements_analyzer->node_data->setType($stmt->var, $receiver_type);
-            }
-
-            if ($in_assignment) {
-                // PHP does not call offsetSet() for an item modified in place, passed by reference or written into:
-                // the call is analysed for what calling the method implies, but has no arguments to check
-                $arg_attributes = $in_place ? [ArgumentAnalyzer::NOT_PASSED => true] : [];
-
-                // the value of a destructured item or of a `foreach` target is not that of the expression the
-                // assignment was given: the call has no value to check
-                $assign_value_type = $assign_value !== null
-                    ? $statements_analyzer->node_data->getType($assign_value)
-                    : null;
-                $value_is_given = $assign_value !== null
-                    && ($replacement_type === null
-                        || $assign_value_type === null
-                        || $assign_value_type->getId() === $replacement_type->getId());
-                $value_expr = $assign_value;
-
-                // the type assigned is that of the item, which the call checks like a value it was given
-                if (!$value_is_given && $replacement_type !== null && !$in_place) {
-                    $value_expr = new VirtualConstFetch(new VirtualName('null'), $stmt->getAttributes());
-                    $statements_analyzer->node_data->setType($value_expr, $replacement_type);
-                    $statements_analyzer->node_data->markEvaluated([$value_expr]);
-                    $value_is_given = true;
-                }
-
-                $fake_set_method_call = new VirtualMethodCall(
-                    $stmt->var,
-                    new VirtualIdentifier('offsetSet', $stmt->var->getAttributes()),
-                    [
-                        new VirtualArg(
-                            $stmt->dim
-                                ?? new VirtualConstFetch(
-                                    new VirtualName('null'),
-                                    $stmt->var->getAttributes(),
-                                ),
-                            attributes: $arg_attributes,
-                        ),
-                        new VirtualArg(
-                            $value_expr ?? new VirtualConstFetch(
-                                new VirtualName('null'),
-                                $stmt->var->getAttributes(),
-                            ),
-                            attributes: $value_is_given
-                                ? $arg_attributes
-                                : [ArgumentAnalyzer::NOT_PASSED => true],
-                        ),
-                    ],
+                IssueBuffer::maybeAdd(
+                    self::replaceTemplatesWithBounds($var_type)->isSingleAtomic()
+                        ? new InvalidArrayAccess($message, $code_location)
+                        : new PossiblyInvalidArrayAccess($message, $code_location),
+                    $statements_analyzer->getSuppressedIssues(),
                 );
 
-                MethodCallAnalyzer::analyze(
+                return Type::getMixed();
+            }
+
+            // a child class that implements ArrayAccess is read natively, but isset() calls its offsetExists()
+            $native_method = null;
+        }
+
+        $suppressions = [
+            'PossiblyInvalidMethodCall' => 'PossiblyInvalidMethodCall',
+            'MixedMethodCall' => 'MixedMethodCall',
+        ];
+
+        if ($stmt->dim && $native_method !== null) {
+            // an `int|string` offset is read by position or by name, whichever it is, with the same result; the DOM
+            // collections cast the others, ResourceBundle throws for them
+            if ($native_method !== 'get' && $dim_type !== null && !$dim_type->isInt() && !$dim_type->isString()) {
+                $suppressions['InvalidScalarArgument'] = 'InvalidScalarArgument';
+            }
+        } elseif ($context->inside_isset || $context->inside_unset) {
+            // a null receiver is what isset() and unset() are for
+            $suppressions['PossiblyNullReference'] = 'PossiblyNullReference';
+        }
+
+        $suppressions = array_diff_key($suppressions, $statements_analyzer->getSuppressedIssues());
+        $statements_analyzer->addSuppressedIssues($suppressions);
+
+        $outer_receiver_type = null;
+
+        if ($receiver_type !== null) {
+            $outer_receiver_type = $statements_analyzer->node_data->getType($stmt->var);
+            $statements_analyzer->node_data->setType($stmt->var, $receiver_type);
+        }
+
+        try {
+            if ($stmt->dim && $native_method !== null) {
+                $call = self::analyzeCallWithOffset(
                     $statements_analyzer,
-                    $fake_set_method_call,
+                    $stmt,
+                    $stmt->dim,
+                    $native_method,
                     $context,
+                    true,
+                );
+                $item_type = $statements_analyzer->node_data->getType($call) ?? Type::getMixed();
+                $offset_call_nodes += $item_type->parent_nodes;
+            } else {
+                $item_type = self::callOffsetMethods(
+                    $statements_analyzer,
+                    $stmt,
+                    $type,
+                    $context,
+                    $in_assignment,
+                    $assign_value,
+                    $by_reference,
                     $receiver_type === null,
-                    receiver_analyzed: true,
+                    $replacement_type,
+                    $offset_call_nodes,
                 );
             }
-
-            // an item written directly is only passed to offsetSet()
-            if ($stmt->dim && (!$in_assignment || $in_place)) {
-                // `unset($a[$k])` calls offsetUnset, `isset($a[$k])` and `$a[$k] ?? ...` call
-                // offsetExists (the latter then offsetGet), everything else calls offsetGet
-                if ($context->inside_unset) {
-                    $fake_unset_method_call = new VirtualMethodCall(
-                        $stmt->var,
-                        new VirtualIdentifier('offsetUnset', $stmt->var->getAttributes()),
-                        [
-                            new VirtualArg(
-                                $stmt->dim,
-                            ),
-                        ],
-                    );
-
-                    MethodCallAnalyzer::analyze(
-                        $statements_analyzer,
-                        $fake_unset_method_call,
-                        $context,
-                        $receiver_type === null,
-                        receiver_analyzed: true,
-                    );
-                }
-
-                if ($context->inside_isset) {
-                    $fake_exists_method_call = new VirtualMethodCall(
-                        $stmt->var,
-                        new VirtualIdentifier('offsetExists', $stmt->var->getAttributes()),
-                        [
-                            new VirtualArg(
-                                $stmt->dim,
-                            ),
-                        ],
-                    );
-
-                    MethodCallAnalyzer::analyze(
-                        $statements_analyzer,
-                        $fake_exists_method_call,
-                        $context,
-                        $receiver_type === null,
-                        receiver_analyzed: true,
-                    );
-                }
-
-                if ($context->inside_unset) {
-                    $call_array_access_type = Type::getVoid();
-                } elseif ($context->inside_isset && $context->isset_root_id === spl_object_id($stmt)) {
-                    // a plain isset() never calls offsetGet: only its declared type is of interest
-                    $call_array_access_type = Type::getMixed();
-                    $get_method_id = new MethodIdentifier($type->value, 'offsetget');
-
-                    if ($codebase->methods->methodExists($codebase, $get_method_id)) {
-                        $self_class = $type->value;
-                        $call_array_access_type = $codebase->methods->getMethodReturnType(
-                            $codebase,
-                            $get_method_id,
-                            $self_class,
-                        ) ?? Type::getMixed();
-
-                        // with the type arguments of the object, as a call would have
-                        $class_template_params = ClassTemplateParamCollector::collect(
-                            $codebase,
-                            $codebase->methods->getClassLikeStorageForMethod($get_method_id),
-                            $codebase->classlike_storage_provider->get($type->value),
-                            'offsetget',
-                            $type,
-                        );
-
-                        if ($class_template_params !== null) {
-                            $call_array_access_type = TemplateInferredTypeReplacer::replace(
-                                $call_array_access_type,
-                                new TemplateResult([], $class_template_params),
-                                $codebase,
-                            );
-                        }
-                    }
-                } else {
-                    $fake_get_method_call = new VirtualMethodCall(
-                        $stmt->var,
-                        new VirtualIdentifier('offsetGet', $stmt->var->getAttributes()),
-                        [
-                            new VirtualArg(
-                                $stmt->dim,
-                            ),
-                        ],
-                    );
-
-                    MethodCallAnalyzer::analyze(
-                        $statements_analyzer,
-                        $fake_get_method_call,
-                        $context,
-                        $receiver_type === null,
-                        receiver_analyzed: true,
-                    );
-
-                    $call_array_access_type =
-                        $statements_analyzer->node_data->getType($fake_get_method_call) ?? Type::getMixed();
-                }
-            } else {
-                $call_array_access_type = Type::getVoid();
-            }
-
+        } finally {
             if ($outer_receiver_type !== null) {
                 $statements_analyzer->node_data->setType($stmt->var, $outer_receiver_type);
             }
 
-            $has_array_access = true;
-
-            if (!isset($suppressed_issues['PossiblyNullReference'])
-                && ($context->inside_isset || $context->inside_unset)
-            ) {
-                $statements_analyzer->removeSuppressedIssues(['PossiblyNullReference']);
-            }
-
-            if (!isset($suppressed_issues['PossiblyInvalidMethodCall'])) {
-                $statements_analyzer->removeSuppressedIssues(['PossiblyInvalidMethodCall']);
-            }
-
-            if (!isset($suppressed_issues['MixedMethodCall'])) {
-                $statements_analyzer->removeSuppressedIssues(['MixedMethodCall']);
-            }
+            $statements_analyzer->removeSuppressedIssues($suppressions);
         }
 
-        $array_access_type = Type::combineUnionTypes(
-            $array_access_type,
-            $call_array_access_type,
+        return Type::combineUnionTypes($array_access_type, $item_type);
+    }
+
+    /**
+     * Analyzes the calls PHP makes to the offset methods of an ArrayAccess object
+     *
+     * @param array<string, DataFlowNode> $offset_call_nodes
+     * @param-out array<string, DataFlowNode> $offset_call_nodes
+     * @return Union the type of the item, void when none is read
+     */
+    private static function callOffsetMethods(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        TNamedObject $type,
+        Context $context,
+        bool $in_assignment,
+        ?PhpParser\Node\Expr $assign_value,
+        bool $by_reference,
+        bool $real_method_call,
+        ?Union $replacement_type,
+        array &$offset_call_nodes,
+    ): Union {
+        $codebase = $statements_analyzer->codebase;
+
+        // nothing replaces an item an assignment writes into, which is modified in place as well
+        $is_written_into = $in_assignment && !$by_reference && $replacement_type === null;
+        $in_place = $by_reference || $is_written_into;
+
+        // a mixed or object value narrowed to builtin interfaces only (what isset() makes of a mixed item is
+        // ArrayAccess) may be of any class, like a mixed value: what the calls give it goes into no implementation,
+        // and what they return not into the item
+        $of_any_class = $type->from_mixed && array_all(
+            [$type, ...$type->extra_types],
+            static fn(Atomic $part): bool => $part instanceof TNamedObject
+                && $codebase->classlike_storage_provider->has($part->value)
+                && ($storage = $codebase->classlike_storage_provider->get($part->value))->is_interface
+                && !$storage->user_defined,
+        );
+        $non_virtual_args = $of_any_class
+            ? array_values(array_filter(
+                [$stmt->dim, $assign_value],
+                static fn(?PhpParser\Node\Expr $arg): bool => $arg !== null
+                    && $arg->getAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE) !== true,
+            ))
+            : [];
+
+        if ($in_assignment) {
+            // PHP does not call offsetSet() for an item modified in place, passed by reference or written into:
+            // the call is analysed for what calling the method implies, but has no arguments to check
+            $arg_attributes = $in_place ? [ArgumentAnalyzer::NOT_PASSED => true] : [];
+
+            // the value of a destructured item or of a `foreach` target is not that of the expression the
+            // assignment was given: the call has no value to check
+            $assign_value_type = $assign_value !== null
+                ? $statements_analyzer->node_data->getType($assign_value)
+                : null;
+            $value_is_given = $assign_value !== null
+                && ($replacement_type === null
+                    || $assign_value_type === null
+                    || $assign_value_type->getId() === $replacement_type->getId());
+            $value_expr = $assign_value;
+
+            // the type assigned is that of the item, which the call checks like a value it was given
+            if (!$value_is_given && $replacement_type !== null && !$in_place) {
+                $value_expr = new VirtualConstFetch(
+                    new VirtualName('null'),
+                    [...$stmt->getAttributes(), ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE => $of_any_class],
+                );
+                $statements_analyzer->node_data->setType($value_expr, $replacement_type);
+                $statements_analyzer->node_data->markEvaluated([$value_expr]);
+                $value_is_given = true;
+            }
+
+            $offset_set_call = new VirtualMethodCall(
+                $stmt->var,
+                new VirtualIdentifier('offsetSet', $stmt->var->getAttributes()),
+                [
+                    new VirtualArg(
+                        $stmt->dim
+                            ?? new VirtualConstFetch(
+                                new VirtualName('null'),
+                                $stmt->var->getAttributes(),
+                            ),
+                        attributes: $arg_attributes,
+                    ),
+                    new VirtualArg(
+                        $value_expr ?? new VirtualConstFetch(
+                            new VirtualName('null'),
+                            $stmt->var->getAttributes(),
+                        ),
+                        attributes: $value_is_given
+                            ? $arg_attributes
+                            : [ArgumentAnalyzer::NOT_PASSED => true],
+                    ),
+                ],
+            );
+
+            self::analyzeOffsetCall(
+                $statements_analyzer,
+                $offset_set_call,
+                $context,
+                $real_method_call,
+                $non_virtual_args,
+            );
+        }
+
+        // an item written directly is only passed to offsetSet()
+        if (!$stmt->dim || ($in_assignment && !$in_place)) {
+            return Type::getVoid();
+        }
+
+        // `unset($a[$k])` calls offsetUnset, `isset($a[$k])` and `$a[$k] ?? ...` call offsetExists (the latter then
+        // offsetGet), everything else calls offsetGet. Only the element unset() removes calls offsetUnset(), the
+        // others of its chain are read
+        $is_unset_target = $context->inside_unset
+            && $stmt->getAttribute(UnsetAnalyzer::TARGET_ATTRIBUTE) === true;
+
+        if ($is_unset_target) {
+            self::analyzeCallWithOffset(
+                $statements_analyzer,
+                $stmt,
+                $stmt->dim,
+                'offsetUnset',
+                $context,
+                $real_method_call,
+                $non_virtual_args,
+            );
+        }
+
+        if ($context->inside_isset) {
+            self::analyzeCallWithOffset(
+                $statements_analyzer,
+                $stmt,
+                $stmt->dim,
+                'offsetExists',
+                $context,
+                $real_method_call,
+                $non_virtual_args,
+            );
+        }
+
+        if ($is_unset_target) {
+            return Type::getVoid();
+        }
+
+        if ($context->inside_isset && $context->isset_root_id === spl_object_id($stmt)) {
+            // a plain isset() never calls offsetGet: only its declared type is of interest
+            return self::getDeclaredOffsetGetType($codebase, $type, $statements_analyzer) ?? Type::getMixed();
+        }
+
+        $offset_get_call = self::analyzeCallWithOffset(
+            $statements_analyzer,
+            $stmt,
+            $stmt->dim,
+            'offsetGet',
+            $context,
+            $real_method_call,
+            $non_virtual_args,
+        );
+
+        $item_type = $statements_analyzer->node_data->getType($offset_get_call) ?? Type::getMixed();
+
+        // a nested write (`$a[$k][] = $v`) writes into what offsetGet() returns, which is not stored back into the
+        // object: what the method returns doesn't flow into the value written
+        if ($is_written_into) {
+            $item_type = $item_type->setParentNodes([]);
+        }
+
+        if (!$of_any_class) {
+            $offset_call_nodes += $item_type->parent_nodes;
+        }
+
+        return $item_type;
+    }
+
+    private static function checkLiteralIntStringOffset(
+        Codebase $codebase,
+        TString $type,
+        Union $offset_type,
+        ?string $extended_var_id,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Context $context,
+        StatementsAnalyzer $statements_analyzer,
+    ): void {
+        if ($context->inside_isset
+            || $context->inside_unset
+            // the offsets a literal string has are known
+            || $type instanceof TLiteralString
+            || !$offset_type->hasLiteralInt()
+            || self::hasNonLiteralInt($offset_type)
+            || AtomicTypeComparator::isContainedBy($codebase, $type, new TNonEmptyString())
+            || self::areKnownToBeSet($extended_var_id, $offset_type->getLiteralInts(), $context)
+        ) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new PossiblyUndefinedStringOffset(
+                'Possibly undefined string offset ' . $offset_type->getId() . ': '
+                    .
+                        self::describeArrayVar($statements_analyzer, $extended_var_id, $stmt)
+                        . ' of type ' . $type->getId()
+                    . ' may be empty. Consider using isset beforehand.',
+                new CodeLocation($statements_analyzer, $stmt),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
         );
     }
 
@@ -3355,7 +3986,7 @@ final class ArrayFetchAnalyzer
         Context $context,
         ?Union $replacement_type,
         TString $type,
-        MutableUnion $offset_type,
+        Union $offset_type,
         array &$expected_offset_types,
         ?Union &$array_access_type,
         bool &$has_valid_offset,
@@ -3367,7 +3998,7 @@ final class ArrayFetchAnalyzer
                 IssueBuffer::maybeAdd(
                     new MixedStringOffsetAssignment(
                         'Right-hand-side of string offset assignment cannot be mixed',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        new CodeLocation($statements_analyzer, $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
                 );
@@ -3376,7 +4007,16 @@ final class ArrayFetchAnalyzer
             }
         }
 
-        if ($type instanceof TSingleLetter) {
+        if ($in_assignment
+            && ($type instanceof TSingleLetter
+                || ($type instanceof TLiteralString && strlen($type->value) < 10))
+        ) {
+            // a write past the end pads the string with spaces
+            $valid_offset_type = new Union([new TIntRange(
+                $type instanceof TLiteralString ? -strlen($type->value) : -1,
+                null,
+            )]);
+        } elseif ($type instanceof TSingleLetter) {
             $valid_offset_type = Type::getInt(false, 0);
         } elseif ($type instanceof TLiteralString) {
             if ($type->value === '') {
@@ -3388,7 +4028,7 @@ final class ArrayFetchAnalyzer
                     $valid_offsets[] = new TLiteralInt($i);
                 }
 
-                if (!$valid_offsets) {
+                if ($valid_offsets === []) {
                     throw new UnexpectedValueException('This is weird');
                 }
 
@@ -3400,16 +4040,25 @@ final class ArrayFetchAnalyzer
             $valid_offset_type = Type::getInt();
         }
 
-        if (!UnionTypeComparator::isContainedBy(
+        $is_valid_offset = UnionTypeComparator::isContainedBy(
             $codebase,
-            $offset_type->freeze(),
+            $offset_type,
             $valid_offset_type,
             true,
-        )) {
-            $expected_offset_types[] = $valid_offset_type->getId();
+        );
 
-            $array_access_type = Type::getMixed();
-        } else {
+        if (!$is_valid_offset) {
+            $expected_offset_types[] = $valid_offset_type->getId();
+        }
+
+        if ($is_valid_offset
+            || (!$valid_offset_type->isNever()
+                && UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    $offset_type,
+                    $valid_offset_type,
+                ))
+        ) {
             $has_valid_offset = true;
 
             $array_access_type = Type::combineUnionTypes(
@@ -3420,9 +4069,38 @@ final class ArrayFetchAnalyzer
     }
 
     /**
+     * PHP reads a string holding an int, with or without spaces around it, as that int, and refuses the other ones
+     *
+     * @psalm-pure
+     */
+    private static function getOffsetOfStringAsInt(Union $offset_type): Union
+    {
+        $offset_types = [];
+
+        foreach (self::replaceTemplatesWithBounds($offset_type)->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TLiteralString
+                && is_numeric($atomic_type->value)
+                && is_int(+$atomic_type->value)
+            ) {
+                $offset_types[] = new TLiteralInt((int) $atomic_type->value);
+            } elseif ($atomic_type instanceof TDecimalIntString) {
+                $offset_types[] = new TInt();
+            } elseif ($atomic_type instanceof TNumericString) {
+                // it may hold a float
+                $offset_types[] = new TInt();
+                $offset_types[] = $atomic_type;
+            } else {
+                $offset_types[] = $atomic_type;
+            }
+        }
+
+        return new Union($offset_types);
+    }
+
+    /**
      * Whether some part of the offset type can't be an array key
      */
-    private static function hasOffsetTypeThatIsNotAKey(MutableUnion $offset_type, Codebase $codebase): bool
+    private static function hasOffsetTypeThatIsNotAKey(Union $offset_type, Codebase $codebase): bool
     {
         foreach ($offset_type->getAtomicTypes() as $atomic_offset_type) {
             // a bool is cast to an int, as when the offset is read, and null is reported on its own
@@ -3430,7 +4108,7 @@ final class ArrayFetchAnalyzer
                 continue;
             }
 
-            if (!self::checkArrayOffsetType($offset_type, [$atomic_offset_type], $codebase)) {
+            if (!self::canBeAnArrayKey([$atomic_offset_type], $codebase)) {
                 return true;
             }
         }
@@ -3439,80 +4117,67 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * @param Atomic[] $offset_types
+     * Whether one of the types can be an array key
+     *
+     * @param array<Atomic> $offset_types
      */
-    private static function checkArrayOffsetType(
-        MutableUnion $offset_type,
-        array $offset_types,
-        Codebase $codebase,
-    ): bool {
-        $has_valid_absolute_offset = false;
-        foreach ($offset_types as $atomic_offset_type) {
-            if ($atomic_offset_type instanceof TClassConstant) {
-                $expanded = TypeExpander::expandAtomic(
-                    $codebase,
-                    $atomic_offset_type,
-                    $atomic_offset_type->fq_classlike_name,
-                    $atomic_offset_type->fq_classlike_name,
-                    null,
-                    true,
-                    true,
-                );
-
-                $has_valid_absolute_offset = self::checkArrayOffsetType(
-                    $offset_type,
-                    $expanded,
-                    $codebase,
-                );
-
-                if ($has_valid_absolute_offset) {
-                    break;
-                }
+    public static function canBeAnArrayKey(array $offset_types, Codebase $codebase): bool
+    {
+        foreach ($offset_types as $offset_type) {
+            if ($offset_type instanceof TString
+                || $offset_type instanceof TInt
+                || $offset_type instanceof TArrayKey
+                || $offset_type instanceof TNumeric
+                || $offset_type instanceof TMixed
+            ) {
+                return true;
             }
 
-            if ($atomic_offset_type instanceof TFalse &&
-                $offset_type->ignore_falsable_issues === true
-            ) {
-                //do nothing
-            } elseif ($atomic_offset_type instanceof TNull &&
-                $offset_type->ignore_nullable_issues === true
-            ) {
-                //do nothing
-            } elseif ($atomic_offset_type instanceof TString ||
-                $atomic_offset_type instanceof TInt ||
-                $atomic_offset_type instanceof TArrayKey ||
-                $atomic_offset_type instanceof TMixed
-            ) {
-                $has_valid_absolute_offset = true;
-                break;
-            } elseif ($atomic_offset_type instanceof TTemplateParam) {
-                $has_valid_absolute_offset = self::checkArrayOffsetType(
-                    $offset_type,
-                    $atomic_offset_type->as->getAtomicTypes(),
-                    $codebase,
-                );
-
-                if ($has_valid_absolute_offset) {
-                    break;
-                }
-            } elseif ($atomic_offset_type instanceof TTemplateKeyOf
-                || $atomic_offset_type instanceof TTemplateValueOf
-            ) {
-                $has_valid_absolute_offset = self::checkArrayOffsetType(
-                    $offset_type,
-                    TypeExpander::expandTemplateKeyOfAndValueOf(
+            if ($offset_type instanceof TClassConstant) {
+                // a constant that doesn't exist is left as it is
+                $held_types = array_filter(
+                    TypeExpander::expandAtomic(
                         $codebase,
-                        new Union([$atomic_offset_type]),
-                    )->getAtomicTypes(),
-                    $codebase,
+                        $offset_type,
+                        $offset_type->fq_classlike_name,
+                        $offset_type->fq_classlike_name,
+                        null,
+                        true,
+                        true,
+                    ),
+                    static fn(Atomic $held_type): bool => !$held_type instanceof TClassConstant,
                 );
+            } elseif ($offset_type instanceof TTemplateParam) {
+                $held_types = $offset_type->as->getAtomicTypes();
+            } elseif ($offset_type instanceof TTemplateKeyOf
+                || $offset_type instanceof TTemplateValueOf
+                || $offset_type instanceof TTemplateIndexedAccess
+            ) {
+                $offset_union = new Union([$offset_type]);
+                $expanded_offset_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $offset_union);
 
-                if ($has_valid_absolute_offset) {
-                    break;
+                if ($expanded_offset_type === $offset_union) {
+                    // a key of a bound that can't be resolved is still an array key
+                    if ($offset_type instanceof TTemplateKeyOf) {
+                        return true;
+                    }
+
+                    continue;
                 }
+
+                $held_types = $expanded_offset_type->getAtomicTypes();
+            } elseif (TemplateKeyOrValueOf::isOfPropertiesOfATemplate($offset_type)) {
+                $held_types = TemplateKeyOrValueOf::getBound($offset_type, $codebase)?->getAtomicTypes() ?? [];
+            } else {
+                continue;
+            }
+
+            if (self::canBeAnArrayKey($held_types, $codebase)) {
+                return true;
             }
         }
-        return $has_valid_absolute_offset;
+
+        return false;
     }
 
     /**
@@ -3555,6 +4220,8 @@ final class ArrayFetchAnalyzer
                 && !$atomic_key_type instanceof TTemplateParam
                 && !$atomic_key_type instanceof TTemplateKeyOf
                 && !$atomic_key_type instanceof TTemplateValueOf
+                && !$atomic_key_type instanceof TTemplateIndexedAccess
+                && !TemplateKeyOrValueOf::isOfPropertiesOfATemplate($atomic_key_type)
                 && !(
                     $atomic_key_type instanceof TObjectWithProperties
                     && isset($atomic_key_type->methods['__tostring'])
@@ -3562,24 +4229,39 @@ final class ArrayFetchAnalyzer
             ) {
                 $bad_types[] = $atomic_key_type;
 
-                if ($atomic_key_type instanceof TFalse) {
-                    $good_types[] = new TLiteralInt(0);
-                } elseif ($atomic_key_type instanceof TTrue) {
-                    $good_types[] = new TLiteralInt(1);
-                } elseif ($atomic_key_type instanceof TBool) {
-                    $good_types[] = new TLiteralInt(0);
-                    $good_types[] = new TLiteralInt(1);
-                } elseif ($atomic_key_type instanceof TLiteralFloat) {
-                    $int = LiteralCast::toInt($atomic_key_type->value);
-                    $good_types[] = $int === null ? new TInt : new TLiteralInt($int);
-                } elseif ($atomic_key_type instanceof TFloat) {
-                    $good_types[] = new TInt;
-                } else {
-                    $good_types[] = new TArrayKey;
-                }
+                array_push($good_types, ...self::getOffsetCastTypes($atomic_key_type));
             }
         }
 
         return [$bad_types, $good_types];
+    }
+
+    /**
+     * What PHP casts an offset of a type it can't use as an array key to
+     *
+     * @return non-empty-list<Atomic>
+     * @psalm-pure
+     */
+    public static function getOffsetCastTypes(Atomic $offset_type): array
+    {
+        if ($offset_type instanceof TFalse) {
+            return [new TLiteralInt(0)];
+        }
+
+        if ($offset_type instanceof TTrue) {
+            return [new TLiteralInt(1)];
+        }
+
+        if ($offset_type instanceof TBool) {
+            return [new TLiteralInt(0), new TLiteralInt(1)];
+        }
+
+        if ($offset_type instanceof TLiteralFloat) {
+            $int = LiteralCast::toInt($offset_type->value);
+
+            return [$int === null ? new TInt : new TLiteralInt($int)];
+        }
+
+        return [$offset_type instanceof TFloat ? new TInt : new TArrayKey];
     }
 }
