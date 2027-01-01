@@ -625,13 +625,13 @@ final class ExpressionResolver
             return defined($name . '::' . $constant_name);
         }
 
+        $codebase->scanner->doNotCacheCurrentFile();
+
         $defining_file = self::getComposerFilePath($codebase, $name);
 
         if ($defining_file === $file_path) {
             return self::isClassConstantDeclaredEarlierInTheFile($codebase, $name, $constant_name, $file_path);
         }
-
-        $codebase->scanner->doNotCacheCurrentFile();
 
         return $defining_file !== null
             ? self::fileDeclaresClassConstant($codebase, $defining_file, $name, $constant_name)
@@ -776,16 +776,12 @@ final class ExpressionResolver
             $is_defined = $defining_file !== null && self::fileDeclaresKind($defining_file, $name, $kind);
         }
 
-        if ($defining_file === $file_path) {
-            return false;
-        }
-
-        // a native class has no file
+        // another file may declare the class by the next run, unless it is a native one, which has no file
         if ($defining_file !== false) {
             $codebase->scanner->doNotCacheCurrentFile();
         }
 
-        if (!$is_defined) {
+        if (!$is_defined || $defining_file === $file_path) {
             return false;
         }
 
