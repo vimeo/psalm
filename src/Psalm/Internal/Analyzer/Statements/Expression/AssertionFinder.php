@@ -166,7 +166,6 @@ use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
-use function strpos;
 use function strstr;
 use function strtolower;
 use function substr;
@@ -6627,9 +6626,9 @@ final class AssertionFinder
                 }
 
                 if ($first_var_name !== null
-                    && (!strpos($first_var_name, '->')
+                    && (!str_contains($first_var_name, '->')
                         || $args[0]->value instanceof PhpParser\Node\Expr\PropertyFetch)
-                    && !strpos($first_var_name, '[')
+                    && !str_contains($first_var_name, '[')
                 ) {
                     $if_types[$array_root . '[' . $first_var_name . ']'] = [[new ArrayKeyExists()]];
                 } elseif (!isset($if_types[$array_root])) {

@@ -3482,7 +3482,7 @@ final class Config
             return 'TaintedInput';
         }
 
-        if (preg_match('/^(False|Null)[A-Z]/', $issue_type) && !strpos($issue_type, 'Reference')) {
+        if (preg_match('/^(False|Null)[A-Z]/', $issue_type) && !str_contains($issue_type, 'Reference')) {
             return preg_replace('/^(False|Null)/', 'Invalid', $issue_type, 1);
         }
 

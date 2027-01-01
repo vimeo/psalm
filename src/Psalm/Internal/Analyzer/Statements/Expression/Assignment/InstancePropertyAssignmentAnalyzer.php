@@ -3184,7 +3184,7 @@ final class InstancePropertyAssignmentAnalyzer
             true,
         );
 
-        if ($class_template_params) {
+        if ($class_template_params !== null && $class_template_params !== []) {
             $fleshed_out_type = TemplateStandinTypeReplacer::replace(
                 $fleshed_out_type,
                 new TemplateResult($class_template_params, []),
