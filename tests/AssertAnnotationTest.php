@@ -7534,6 +7534,22 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'assertionOnPhpDocPropertyWithCountableIntersection' => [
+                'code' => '<?php
+                    /** @property ?string $maybe */
+                    #[\AllowDynamicProperties]
+                    class Bag {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag&Countable $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag&Countable $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'assertionOnMagicPropertyWithInheritedMutationFreeGet' => [
                 'code' => '<?php
                     class ParentBag {
@@ -7586,6 +7602,79 @@ final class AssertAnnotationTest extends TestCase
                     function readValue(Bag $a): string {
                         return hasValue($a) ? $a->maybe : "";
                     }',
+            ],
+            'assertionOnMagicPropertyWithMutationFreeGetOfIntersection' => [
+                'code' => '<?php
+                    interface Getter {
+                        /** @psalm-mutation-free */
+                        public function __get(string $key): ?string;
+                    }
+
+                    /** @property ?string $maybe */
+                    #[\AllowDynamicProperties]
+                    class Bag {}
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag&Getter $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag&Getter $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'assertionOnMagicPropertyWithPureAndImpureGetOfIntersection' => [
+                'code' => '<?php
+                    interface Getter {
+                        public function __get(string $key): ?string;
+                    }
+
+                    /** @property ?string $maybe */
+                    class Bag {
+                        /** @psalm-mutation-free */
+                        public function __get(string $key): ?string { return null; }
+                    }
+
+                    /** @psalm-assert-if-true !null $a->maybe */
+                    function hasValue(Bag&Getter $a): bool { return $a->maybe !== null; }
+
+                    function readValue(Bag&Getter $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'assertionOnMagicPropertyWithMutationFreeGetAndTemplateIntersection' => [
+                'code' => '<?php
+                    interface Getter {
+                        public function __get(string $key): ?string;
+                    }
+
+                    /** @property ?string $maybe */
+                    class Bag {
+                        /** @psalm-mutation-free */
+                        public function __get(string $key): ?string { return null; }
+                    }
+
+                    /**
+                     * @template T of Getter
+                     * @param Bag&T $a
+                     * @psalm-assert-if-true !null $a->maybe
+                     */
+                    function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                    /**
+                     * @template T of Getter
+                     * @param Bag&T $a
+                     */
+                    function readValue(Bag $a): string {
+                        return hasValue($a) ? $a->maybe : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
             ],
             'assertionOnPropertyReturnedByMethod' => [
                 'code' => '<?php
@@ -12813,7 +12902,7 @@ final class AssertAnnotationTest extends TestCase
                     function hasValue(Bag&Getter $a): bool { return $a->maybe !== null; }
 
                     function readValue(Bag&Getter $a): bool { return hasValue($a); }',
-                'error_message' => 'Bag::__get needs more than read-props, so the assertion cannot be applied',
+                'error_message' => 'Getter::__get needs more than read-props, so the assertion cannot be applied',
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
@@ -12826,7 +12915,8 @@ final class AssertAnnotationTest extends TestCase
                     function hasValue(Bag $a): bool { return isset($a->maybe); }
 
                     function readValue(Bag $a): bool { return hasValue($a); }',
-                'error_message' => 'Bag::__get needs more than read-props, so the assertion cannot be applied',
+                'error_message' => 'Bag has no __get(), and the @property is only readable'
+                    . ' with #[AllowDynamicProperties] or usePhpDocPropertiesWithoutMagicCall',
             ],
             'randomValueFromMagicGetterIsNotMutationFree' => [
                 'code' => '<?php
