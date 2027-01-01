@@ -9,6 +9,8 @@ use Psalm\Codebase;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
+use Psalm\Internal\TypeVisitor\DetailsMissingFromIdCollector;
+use Psalm\Internal\TypeVisitor\LiteralStringHasher;
 use Psalm\Internal\TypeVisitor\OwnTemplatesRemover;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ArgumentTypeCoercion;
@@ -27,11 +29,15 @@ use function array_any;
 use function array_filter;
 use function array_map;
 use function array_reverse;
+use function array_slice;
 use function array_splice;
 use function array_unique;
 use function count;
 use function implode;
+use function json_encode;
 use function usort;
+
+use const JSON_THROW_ON_ERROR;
 
 /**
  * Tracks the type variables minted in a top-level function-like (or in the
@@ -70,12 +76,35 @@ final class TypeVariableTracker
     }
 
     /**
-     * The type variables of the templates of a call or a `new`, by the expression, the template and the types the
-     * arguments gave it
+     * The type variables of the templates of a call or a `new`, by the expression and the template, then by the types
+     * the arguments gave it
      *
-     * @var array<string, TTypeVariable>
+     * @var array<string, array<string, TTypeVariable>>
      */
     private array $minted_variables = [];
+
+    /**
+     * The expression and the template each type variable of a `new` was minted for, by its name
+     *
+     * @var array<string, string>
+     */
+    private array $templates_of_new = [];
+
+    /**
+     * The templates of a `new` whose objects are given values later (`$box->set('a')`) that the arguments didn't give
+     *
+     * @var array<string, true>
+     */
+    private array $templates_given_values = [];
+
+    /**
+     * The number of the last reuse of a type variable of each template, see getMintedVariable()
+     *
+     * @var array<string, int>
+     */
+    private array $last_reuses = [];
+
+    private int $reuse_count = 0;
 
     /**
      * Mints a fresh type variable name, registering its bound storage.
@@ -94,35 +123,75 @@ final class TypeVariableTracker
      * same types: a new one each time would add a type to the union the result is in (`$query = $query->map(...)`,
      * `$items[$id] = new ArrayIterator($items[$id])`).
      *
-     * Null if there is none, or if later code gave the one of a `new` a value (`$box->set('a')`) that the new object
-     * doesn't have yet. The result of a call keeps its variable.
+     * Null if there is none, or if later code gives the objects of the `new` values its arguments didn't
+     * (`$box->set('a')`), which the new one doesn't have yet. The result of a call keeps its variable.
      *
-     * @psalm-mutation-free
+     * @param string $template the expression and the template
+     * @param string $types what the arguments gave the template
+     * @psalm-external-mutation-free
      */
-    public function getMintedVariable(string $key): ?Union
+    public function getMintedVariable(string $template, string $types): ?Union
     {
-        $type_variable = $this->minted_variables[$key] ?? null;
-
-        if ($type_variable === null) {
+        if (!isset($this->minted_variables[$template][$types]) || isset($this->templates_given_values[$template])) {
             return null;
         }
 
-        $bounds = $type_variable->bounds;
+        $this->last_reuses[$template] = ++$this->reuse_count;
 
-        return $bounds !== null && !$bounds->from_call && $bounds->hasLaterLowerBounds()
-            ? null
-            : new Union([$type_variable]);
+        return new Union([$this->minted_variables[$template][$types]]);
     }
 
     /**
-     * @param string $key see getMintedVariable()
+     * @param string $template see getMintedVariable()
+     * @param string $types see getMintedVariable()
      * @psalm-external-mutation-free
      */
-    public function mintVariable(string $key, TypeVariableBounds $bounds): Union
+    public function mintVariable(string $template, string $types, TypeVariableBounds $bounds): Union
     {
-        $this->minted_variables[$key] = new TTypeVariable($this->addVariable($bounds), $bounds);
+        $type_variable = new TTypeVariable($this->addVariable($bounds), $bounds);
+        $this->minted_variables[$template][$types] = $type_variable;
 
-        return new Union([$this->minted_variables[$key]]);
+        if (!$bounds->from_call) {
+            $this->templates_of_new[$type_variable->name] = $template;
+        }
+
+        return new Union([$type_variable]);
+    }
+
+    /**
+     * The id of a type with what it leaves out: the end of long strings and the sizes of arrays
+     */
+    public static function getFullId(Union $type): string
+    {
+        $details = new DetailsMissingFromIdCollector();
+        $details->traverse($type);
+        (new LiteralStringHasher())->traverse($type);
+
+        return $type->getId() . json_encode($details->getDetails(), JSON_THROW_ON_ERROR);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function getReuseCount(): int
+    {
+        return $this->reuse_count;
+    }
+
+    /**
+     * Whether a `new` got the type variable of its earlier objects since the count was $reuse_count, and later code
+     * gives them values: one given to an earlier object (`$previous->set('a')`) is in the type of the new one too. The
+     * `new` gets a variable of its own if it's analyzed again.
+     *
+     * @psalm-mutation-free
+     */
+    public function hasOutdatedReuseSince(int $reuse_count): bool
+    {
+        return array_any(
+            $this->last_reuses,
+            fn(int $last_reuse, string $template): bool => $last_reuse > $reuse_count
+                && isset($this->templates_given_values[$template]),
+        );
     }
 
     /**
@@ -179,6 +248,12 @@ final class TypeVariableTracker
             $has_type_variable = self::hasTypeVariable($bound);
             $this->bounds[$name]->addLowerBound($bound);
 
+            $template = $this->templates_of_new[$name] ?? null;
+
+            if ($template !== null && !$this->isHeldByArguments($bound, $this->bounds[$name])) {
+                $this->templates_given_values[$template] = true;
+            }
+
             if ($has_type_variable) {
                 foreach ($this->bounds[$name]->upper_bounds as $upper_bound) {
                     if (!self::hasTypeVariable($upper_bound)) {
@@ -199,6 +274,26 @@ final class TypeVariableTracker
                 }
             }
         }
+    }
+
+    /**
+     * Whether the variable would stand for the same type without the value, for what the arguments of the `new` gave it
+     */
+    private function isHeldByArguments(TemplateBound $value, TypeVariableBounds $bounds): bool
+    {
+        $argument_bounds = array_slice($bounds->lower_bounds, 0, $bounds->initial_lower_bound_count);
+
+        if ($argument_bounds === [] || self::hasTypeVariable($value)) {
+            return false;
+        }
+
+        $type = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds($argument_bounds, $this->codebase);
+        $type_with_value = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
+            [...$argument_bounds, $value],
+            $this->codebase,
+        );
+
+        return self::getFullId($type_with_value) === self::getFullId($type);
     }
 
     /**
@@ -450,6 +545,9 @@ final class TypeVariableTracker
         $this->bounds = [];
         $this->position_orders = [];
         $this->minted_variables = [];
+        $this->templates_of_new = [];
+        $this->templates_given_values = [];
+        $this->last_reuses = [];
 
         // a bound may name another variable (the `list<TItem>` bounding `TList` in a `new Lists()`), which was
         // minted before it: going from the latest variable back, what the bounds of the others put on a variable

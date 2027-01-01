@@ -6985,6 +6985,130 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'newObjectInALoopIsNotGivenTheValueOfThePreviousOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Node {
+                        /** @var list<T> */
+                        private array $values = [];
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) { $this->values[] = $value; }
+
+                        /** @param T $value */
+                        public function add(mixed $value): void { $this->values[] = $value; }
+
+                        /** @return T */
+                        public function first(): mixed { return $this->values[0]; }
+                    }
+
+                    /** @param list<int> $ids */
+                    function f(array $ids): void {
+                        $previous = null;
+                        foreach ($ids as $id) {
+                            $node = new Node("a");
+                            $previous?->add($id);
+                            echo strlen($node->first());
+                            $previous = $node;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectInALoopIsNotGivenTheValuesANestedLoopGivesEarlierOnes' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Node {
+                        /** @var list<T> */
+                        private array $values = [];
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) { $this->values[] = $value; }
+
+                        /** @param T $value */
+                        public function add(mixed $value): void { $this->values[] = $value; }
+
+                        /** @return T */
+                        public function first(): mixed { return $this->values[0]; }
+                    }
+
+                    /** @param list<int> $ids */
+                    function f(array $ids): void {
+                        $nodes = [];
+                        foreach ($ids as $id) {
+                            $node = new Node("a");
+                            foreach ($nodes as $earlier) {
+                                $earlier->add($id);
+                            }
+                            echo strlen($node->first());
+                            $nodes[] = $node;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectInALoopIsReadBeforeItIsGivenAValue' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Node {
+                        /** @var list<T> */
+                        private array $values = [];
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) { $this->values[] = $value; }
+
+                        /** @param T $value */
+                        public function add(mixed $value): void { $this->values[] = $value; }
+
+                        /** @return T */
+                        public function first(): mixed { return $this->values[0]; }
+                    }
+
+                    $first = $last = "";
+                    foreach ([1, 2] as $id) {
+                        $node = new Node("a");
+                        $first = $node->first();
+                        $node->add($id);
+                        $last = $node->first();
+                    }',
+                'assertions' => [
+                    '$first===' => "'a'",
+                    '$last===' => "'a'|1|2",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectInALoopGivenAValueOfItsTypeKeepsOneVariable' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Node {
+                        /** @var list<T> */
+                        private array $values = [];
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) { $this->values[] = $value; }
+
+                        /** @param T $value */
+                        public function add(mixed $value): void { $this->values[] = $value; }
+                    }
+
+                    /** @return list<int> */
+                    function ids(): array { return [1, 2]; }
+
+                    $nodes = [];
+                    foreach (ids() as $id) {
+                        $node = new Node($id);
+                        $node->add(0);
+                        $nodes[] = $node;
+                    }',
+                'assertions' => [
+                    '$nodes===' => 'list<Node<`_0:int>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callResultInALoopGivenLongStringsThatStartAlike' => [
                 'code' => '<?php
                     /** @template T */

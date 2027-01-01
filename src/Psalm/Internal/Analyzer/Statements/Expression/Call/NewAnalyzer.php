@@ -48,9 +48,8 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableBounds;
+use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
-use Psalm\Internal\TypeVisitor\DetailsMissingFromIdCollector;
-use Psalm\Internal\TypeVisitor\LiteralStringHasher;
 use Psalm\Issue\AbstractInstantiation;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InterfaceInstantiation;
@@ -116,13 +115,10 @@ use function count;
 use function implode;
 use function in_array;
 use function is_int;
-use function json_encode;
 use function ltrim;
 use function max;
 use function reset;
 use function strtolower;
-
-use const JSON_THROW_ON_ERROR;
 
 /**
  * @internal
@@ -1121,18 +1117,6 @@ final class NewAnalyzer extends CallAnalyzer
     }
 
     /**
-     * The id of a type with what it leaves out: the end of long strings and the sizes of arrays
-     */
-    private static function getFullId(Union $type): string
-    {
-        $details = new DetailsMissingFromIdCollector();
-        $details->traverse($type);
-        (new LiteralStringHasher())->traverse($type);
-
-        return $type->getId() . json_encode($details->getDetails(), JSON_THROW_ON_ERROR);
-    }
-
-    /**
      * The date and time constructors parse a literal string while the code is analysed: report one they throw for
      *
      * @param list<PhpParser\Node\Arg> $args
@@ -1224,13 +1208,15 @@ final class NewAnalyzer extends CallAnalyzer
         bool $bound_through_class_string,
         bool $from_call = false,
     ): Union {
-        $bound_ids = array_map(static fn(TemplateBound $bound): string => self::getFullId($bound->type), $arg_bounds);
-        $key = $stmt->getStartFilePos() . ':' . $stmt->getEndFilePos()
-            . ':' . $template_id
-            . ':' . implode('&', $bound_ids)
-            . ':' . ($arg_upper_bound !== null ? self::getFullId($arg_upper_bound->type) : '')
-            . ':' . self::getFullId($constraint);
-        $minted_variable = $statements_analyzer->type_variable_tracker->getMintedVariable($key);
+        $bound_ids = array_map(
+            static fn(TemplateBound $bound): string => TypeVariableTracker::getFullId($bound->type),
+            $arg_bounds,
+        );
+        $template = $stmt->getStartFilePos() . ':' . $stmt->getEndFilePos() . ':' . $template_id;
+        $types = implode('&', $bound_ids)
+            . ':' . ($arg_upper_bound !== null ? TypeVariableTracker::getFullId($arg_upper_bound->type) : '')
+            . ':' . TypeVariableTracker::getFullId($constraint);
+        $minted_variable = $statements_analyzer->type_variable_tracker->getMintedVariable($template, $types);
 
         if ($minted_variable !== null) {
             return $minted_variable;
@@ -1294,7 +1280,8 @@ final class NewAnalyzer extends CallAnalyzer
         }
 
         return $statements_analyzer->type_variable_tracker->mintVariable(
-            $key,
+            $template,
+            $types,
             new TypeVariableBounds($lower_bounds, $upper_bounds, $from_call),
         );
     }
@@ -3093,17 +3080,21 @@ final class NewAnalyzer extends CallAnalyzer
             }
         }
 
-        $key = $stmt->getStartFilePos() . ':' . $stmt->getEndFilePos()
-            . ':' . array_key_first($type_map) . '::' . $template_name
-            . '::' . self::getFullId($constraint);
-        $minted_variable = $statements_analyzer->type_variable_tracker->getMintedVariable($key);
+        $template = $stmt->getStartFilePos() . ':' . $stmt->getEndFilePos()
+            . ':' . array_key_first($type_map) . '::' . $template_name;
+        $types = TypeVariableTracker::getFullId($constraint);
+        $minted_variable = $statements_analyzer->type_variable_tracker->getMintedVariable($template, $types);
 
         if ($minted_variable !== null) {
             return $minted_variable;
         }
 
         $type_variable_bounds = new TypeVariableBounds();
-        $type_variable = $statements_analyzer->type_variable_tracker->mintVariable($key, $type_variable_bounds);
+        $type_variable = $statements_analyzer->type_variable_tracker->mintVariable(
+            $template,
+            $types,
+            $type_variable_bounds,
+        );
 
         // a constraint naming its own template (`T of Comparable<T>`) bounds the variable by itself
         if (isset($own_constraint)) {
