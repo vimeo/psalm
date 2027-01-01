@@ -50,7 +50,10 @@ use Psalm\Storage\Assertion\NotInArray;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Reconciler;
+use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
 use function array_diff_key;
 use function array_filter;
@@ -1275,7 +1278,8 @@ final class FormulaGenerator
 
     /**
      * The offsets and properties that a condition checks where it also says they are set
-     * (`is_string($a["k"] ?? null)`): their clauses are kept, as those of `isset($a["k"]) && is_string($a["k"])` are
+     * (`is_string($a["k"] ?? null)`), or checks for a type that a missing one, read as null, doesn't have
+     * (`is_string($a["k"])`): their clauses are kept, as those of `isset($a["k"]) && is_string($a["k"])` are
      *
      * @param list<Clause> $clauses
      * @return array<string, true>
@@ -1284,22 +1288,30 @@ final class FormulaGenerator
     public static function getItemsCheckedWhereSet(array $clauses): array
     {
         $set_items = [];
+        $typed_items = [];
         $clause_counts = [];
 
         foreach ($clauses as $clause) {
             foreach ($clause->possibilities as $var_id => $assertions) {
                 $clause_counts[$var_id] = ($clause_counts[$var_id] ?? 0) + 1;
 
-                if (count($clause->possibilities) === 1
-                    && count($assertions) === 1
-                    && reset($assertions) instanceof IsIsset
-                ) {
+                if (count($clause->possibilities) !== 1) {
+                    continue;
+                }
+
+                if (count($assertions) === 1 && reset($assertions) instanceof IsIsset) {
                     $set_items[$var_id] = true;
+                } elseif (array_all(
+                    $assertions,
+                    static fn(Assertion $assertion): bool => $assertion instanceof IsType
+                        && !Reconciler::mayHoldNull(new Union([$assertion->type])),
+                )) {
+                    $typed_items[$var_id] = true;
                 }
             }
         }
 
-        return array_filter(
+        return $typed_items + array_filter(
             $set_items,
             static fn(string $var_id): bool => $clause_counts[$var_id] > 1,
             ARRAY_FILTER_USE_KEY,

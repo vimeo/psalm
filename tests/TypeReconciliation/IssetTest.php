@@ -2008,6 +2008,118 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAccess'],
             ],
+            'typeCheckOfAnOffsetOfAMixedValueNarrowsTheOffset' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $value
+                     * @return numeric
+                     */
+                    function numeric_($value) {
+                        if (is_numeric($value["min"])) {
+                            return $value["min"];
+                        }
+
+                        return 0;
+                    }
+
+                    /** @param mixed $m */
+                    function string_($m): string {
+                        return is_string($m["k"]) ? $m["k"] : "";
+                    }
+
+                    /** @param mixed $m */
+                    function int_($m): int {
+                        return is_int($m["k"]) ? $m["k"] : 0;
+                    }
+
+                    /**
+                     * @param mixed $m
+                     * @return int|string
+                     */
+                    function oneOfTwoTypes($m) {
+                        return is_string($m["k"]) || is_int($m["k"]) ? $m["k"] : 0;
+                    }
+
+                    /** @param mixed $m */
+                    function instanceof_($m): string {
+                        return $m["k"] instanceof Exception ? $m["k"]->getMessage() : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'typeCheckOfANestedOrDynamicOffsetOrAPropertyOfAMixedValueNarrowsIt' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function nested($m): string {
+                        return is_string($m["a"]["b"]) ? $m["a"]["b"] : "";
+                    }
+
+                    /** @param mixed $m */
+                    function dynamic($m, string $k): string {
+                        return is_string($m[$k]) ? $m[$k] : "";
+                    }
+
+                    /** @param mixed $m */
+                    function property($m): string {
+                        return is_string($m->k) ? $m->k : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedPropertyFetch'],
+            ],
+            'typeCheckOfAnOffsetOfAMixedValueNarrowsTheOffsetInAWhileAnAssertAndASavedCondition' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function inAWhile($m): string {
+                        while (is_string($m["k"])) {
+                            return $m["k"];
+                        }
+
+                        return "";
+                    }
+
+                    /** @param mixed $m */
+                    function inAnAssert($m): string {
+                        assert(is_string($m["k"]));
+
+                        return $m["k"];
+                    }
+
+                    /** @param mixed $m */
+                    function saved($m): string {
+                        $ok = is_string($m["k"]);
+
+                        return $ok ? $m["k"] : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'typeCheckOfAnOffsetOfAMixedValueKeepsTheValueMixed' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): void {
+                        if (is_string($m["k"])) {
+                            /** @psalm-check-type-exact $m = mixed */
+                            echo $m["k"];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'offsetOfAMixedValueWrittenAfterItsTypeCheckHasTheWrittenType' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): int {
+                        if (is_string($m["k"])) {
+                            $m["k"] = 1;
+
+                            return $m["k"];
+                        }
+
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess', 'MixedArrayAssignment'],
+            ],
             'isTypeCheckOfACoalesceToNullInALoopKeepsTheValueTypeOfTheArray' => [
                 'code' => '<?php
                     /** @return list<string|true> */
@@ -7606,6 +7718,76 @@ final class IssetTest extends TestCase
                     }',
                 'error_message' => 'NullableReturnStatement',
                 'error_levels' => ['MixedArrayAccess', 'MixedReturnStatement'],
+            ],
+            'typeCheckOfAnOffsetOfAMixedValueIsForgottenWhenTheValueIsReassigned' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): string {
+                        if (is_string($m["k"])) {
+                            $m = json_decode("[]");
+
+                            return $m["k"];
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedAssignment'],
+            ],
+            'typeCheckOfAnOffsetOfAMixedValueIsForgottenWhenADynamicOffsetIsWritten' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m, string $k): string {
+                        if (is_string($m["k"])) {
+                            $m[$k] = 1;
+
+                            return $m["k"];
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedArrayAssignment'],
+            ],
+            'negatedTypeCheckOfAnOffsetOfAMixedValueDoesNotNarrowTheOffset' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): string {
+                        if (is_string($m["k"])) {
+                            return "";
+                        }
+
+                        return $m["k"];
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess'],
+            ],
+            'typeCheckOfAnotherOffsetOfAMixedValueAsAnAlternativeDoesNotNarrowTheOffset' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): string {
+                        return is_string($m["k"]) || is_string($m["j"]) ? $m["k"] : "";
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess'],
+            ],
+            'isNullOfAnOffsetOfAMixedValueDoesNotNarrowTheOffset' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): ?string {
+                        return is_null($m["k"]) ? $m["k"] : "";
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess'],
+            ],
+            'isNullAsOneAlternativeOfATypeCheckOfAnOffsetOfAMixedValueDoesNotNarrowTheOffset' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): ?string {
+                        return is_string($m["k"]) || is_null($m["k"]) ? $m["k"] : "";
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess'],
             ],
             'issetCastOffsetInvalidatedOnReassignment' => [
                 'code' => '<?php
