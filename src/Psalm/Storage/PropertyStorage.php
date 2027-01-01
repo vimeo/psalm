@@ -58,6 +58,14 @@ final class PropertyStorage implements HasAttributesInterface
     public ?Union $signature_type = null;
 
     /**
+     * The taints a read of the property is a source of (`@psalm-taint-source`): null without the annotation, which
+     * leaves the sources of the property it overrides or implements, and 0 for `@psalm-taint-source none`
+     *
+     * @internal
+     */
+    public ?int $taint_source_types = null;
+
+    /**
      * Whether $type comes from the property's own docblock
      *
      * @internal
@@ -170,7 +178,7 @@ final class PropertyStorage implements HasAttributesInterface
     }
 
     /**
-     * @param ClassLikeAnalyzer::VISIBILITY_* $visibility
+     * @param int $visibility one of the ClassLikeAnalyzer::VISIBILITY_* constants
      * @psalm-pure
      */
     public static function getVisibilityText(int $visibility): string

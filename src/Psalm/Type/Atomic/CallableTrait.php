@@ -186,8 +186,10 @@ trait CallableTrait
             return '';
         }
 
-        $return_type_multiple = count($this->return_type->getAtomicTypes()) > 1
-            || $this->return_type->hasDisjointShapes();
+        $recursive_parts = $this->return_type->getRecursiveParts();
+        $return_type_multiple = $recursive_parts !== null
+            ? count($recursive_parts) > 1
+            : count($this->return_type->getAtomicTypes()) > 1 || $this->return_type->hasDisjointShapes();
 
         return ':' . ($return_type_multiple ? '(' . $type_string . ')' : $type_string);
     }
@@ -377,6 +379,14 @@ trait CallableTrait
 
     #[Override]
     public function getId(bool $exact = true): string
+    {
+        return $this->getSignatureId($exact);
+    }
+
+    /**
+     * The id of the keyword with its purity, the templates, parameters and return type
+     */
+    protected function getSignatureId(bool $exact = true): string
     {
         return $this->getPurityString() . $this->getTemplatesId($exact) . $this->getParamString()
             . $this->formatReturnType($this->return_type ? $this->return_type->getId($exact) : '');

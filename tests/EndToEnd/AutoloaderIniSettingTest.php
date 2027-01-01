@@ -6,10 +6,10 @@ namespace Psalm\Tests\EndToEnd;
 
 use Override;
 use PHPUnit\Framework\TestCase;
+use Psalm\Tests\TemporaryDirectory;
 use Symfony\Component\Process\Process;
 
 use function array_map;
-use function assert;
 use function file;
 use function file_put_contents;
 use function glob;
@@ -17,8 +17,7 @@ use function is_dir;
 use function mkdir;
 use function realpath;
 use function rmdir;
-use function sys_get_temp_dir;
-use function tempnam;
+use function strval;
 use function unlink;
 
 use const FILE_IGNORE_NEW_LINES;
@@ -38,10 +37,7 @@ final class AutoloaderIniSettingTest extends TestCase
     #[Override]
     protected function setUp(): void
     {
-        $tmp = tempnam(sys_get_temp_dir(), 'PsalmAutoloaderIni_');
-        assert($tmp !== false);
-        unlink($tmp);
-        mkdir($tmp);
+        $tmp = TemporaryDirectory::create('PsalmAutoloaderIni_');
         $this->project_dir = (string) realpath($tmp);
         mkdir($this->project_dir . '/src');
 
@@ -146,7 +142,7 @@ final class AutoloaderIniSettingTest extends TestCase
 
     private static function removeDirectory(string $dir): void
     {
-        foreach (array_map('strval', (array) glob($dir . '/{,.}[!.]*', GLOB_BRACE)) as $entry) {
+        foreach (array_map(strval(...), (array) glob($dir . '/{,.}[!.]*', GLOB_BRACE)) as $entry) {
             if (is_dir($entry)) {
                 self::removeDirectory($entry);
             } else {

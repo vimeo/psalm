@@ -87,10 +87,17 @@ final class TaintKind
     public const HARDCODED_SECRET = (1 << 37);
 
     /**
+     * Personal data: what identifies a person, such as a name, an email address, a phone number, a postal address, a
+     * date of birth or a national id. Logs, debug output and stack traces must not get it; showing it to its owner is
+     * fine. Only a taint naming it has it: a complement, like `~header`, leaves it out, except in an escape.
+     */
+    public const PII = (1 << 38);
+
+    /**
      * Bitmask of all INPUT_* taint types. Used as the default taint for
      * user-controlled sources (e.g. $_GET, $_POST) so they propagate to any
      * input sink.
-     * Excludes USER_SECRET, SYSTEM_SECRET and SECRET_KEY, which represent
+     * Excludes USER_SECRET, SYSTEM_SECRET, SECRET_KEY and PII, which represent
      * sensitive data leaking out rather than untrusted data flowing in, and HARDCODED_SECRET, which represents values
      * written in the code.
      */
@@ -114,7 +121,7 @@ final class TaintKind
     public const ALL = -1;
 
     /** @internal Keep this synced with the above */
-    public const BUILTIN_TAINT_COUNT = 38;
+    public const BUILTIN_TAINT_COUNT = 39;
 
 
     // Map of taint kind names to their bitmask values, used in taint annotations
@@ -151,6 +158,9 @@ final class TaintKind
         'system_secret' => self::SYSTEM_SECRET,
         'secret_key' => self::SECRET_KEY,
         'hardcoded_secret' => self::HARDCODED_SECRET,
+        'pii' => self::PII,
+        // what logs must not get
+        'log' => self::PII,
         'llm_prompt' => self::INPUT_LLM_PROMPT,
 
         'input_except_sleep' => self::ALL_INPUT & ~self::INPUT_SLEEP,

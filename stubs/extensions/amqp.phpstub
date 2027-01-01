@@ -1174,24 +1174,12 @@ class AMQPConnectionException extends AMQPException
  */
 final /* readonly */ class AMQPDecimal implements AMQPValue
 {
-    /**
-     * @var int
-     */
     public const EXPONENT_MIN = 0;
 
-    /**
-     * @var int
-     */
     public const EXPONENT_MAX = 255;
 
-    /**
-     * @var int
-     */
     public const SIGNIFICAND_MIN = 0;
 
-    /**
-     * @var int
-     */
     public const SIGNIFICAND_MAX = 4294967295;
 
     private int $exponent;
@@ -2042,14 +2030,8 @@ class AMQPQueueException extends AMQPException
  */
 final /* readonly */ class AMQPTimestamp implements AMQPValue
 {
-    /**
-     * @var float
-     */
     public const MIN = 0.0;
 
-    /**
-     * @var float
-     */
     public const MAX = 18446744073709551616;
 
     private float $timestamp;

@@ -7,6 +7,7 @@ namespace Psalm\Tests\Storage;
 use Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
+use PhpParser\Node\Expr\BinaryOp\Plus;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -15,7 +16,7 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Scanner\UnresolvedConstant\ClassConstant;
 use Psalm\Internal\Scanner\UnresolvedConstant\ScalarValue;
-use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedAdditionOp;
+use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBinaryOp;
 use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\TaintedHtml;
@@ -68,6 +69,18 @@ final class SerializationTest extends TestCase
             $storage->setParams([new FunctionLikeParameter('a', true)]);
             return $storage;
         }];
+        yield 'FunctionLikeParameter without default values' => [static fn(): object => new FunctionLikeParameter(
+            'a',
+            true,
+            new Union([new TString()]),
+            new Union([new TString()]),
+            is_optional: false,
+            is_nullable: true,
+            is_variadic: true,
+            default_type: new Union([new TInt()]),
+            out_type: new Union([new TInt()]),
+            closure_this_type: new Union([new TNamedObject('Foo')]),
+        )];
         yield 'ClassLikeStorage' => [static function (): object {
             $storage = new ClassLikeStorage('Foo');
             $storage->parent_class = 'bar';
@@ -82,9 +95,10 @@ final class SerializationTest extends TestCase
             return $storage;
         }];
         yield 'CodeLocation' => [self::location(...)];
-        yield 'unresolved constant' => [static fn(): object => new UnresolvedAdditionOp(
+        yield 'unresolved constant' => [static fn(): object => new UnresolvedBinaryOp(
             new ScalarValue(1),
             new ClassConstant('Foo', 'BAR'),
+            Plus::class,
         )];
         yield 'type alias' => [static fn(): object => new LinkableTypeAlias('Foo', 'Bar', 1, 2, 3)];
         yield 'docblock issue' => [static fn(): object => new InvalidDocblock('message', self::location())];
@@ -219,6 +233,7 @@ final class SerializationTest extends TestCase
     {
         $this->assertSame(["\0" . Union::class . "\0types"], array_keys((new Union([new TString()]))->__serialize()));
         $this->assertSame(['name'], array_keys((new ClassLikeStorage('Foo'))->__serialize()));
+        $this->assertSame(['name'], array_keys((new FunctionLikeParameter('foo', false))->__serialize()));
 
         $fixture_keys = array_keys((new SerializationFixtureDefaults())->__serialize());
         $this->assertContains("\0*\0protected", $fixture_keys);

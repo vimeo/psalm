@@ -43,6 +43,17 @@ final class PropertyTypeInvarianceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'streamFilterChangesTheDataOfABucket' => [
+                'code' => '<?php
+                    function shout(StreamBucket $bucket): void {
+                        $bucket->data = strtoupper($bucket->data);
+                        $bucket->datalen = strlen($bucket->data);
+                        $bucket->dataLength = strlen($bucket->data);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'importedTypeAliasIsTheTypeItStandsFor' => [
                 'code' => '<?php
                     /**
@@ -679,6 +690,16 @@ final class PropertyTypeInvarianceTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.6',
             ],
+            'streamFilterChangesTheResourceOfABucket' => [
+                'code' => '<?php
+                    /** @param resource $resource */
+                    function replace(StreamBucket $bucket, $resource): void {
+                        $bucket->bucket = $resource;
+                    }',
+                'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'typedRedeclarationOfAnUntypedPropertyOfAReflectedBuiltinClass' => [
                 'code' => '<?php
                     final class TypedStream extends php_user_filter {
@@ -1008,7 +1029,7 @@ final class PropertyTypeInvarianceTest extends TestCase
                     final class ChildClass extends ParentClass {
                         public function __construct(public ?Dep $dep) {}
                     }',
-                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:53',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:60',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

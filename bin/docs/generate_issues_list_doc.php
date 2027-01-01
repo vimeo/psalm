@@ -12,8 +12,8 @@ if (!file_exists($issues_dir)) {
     throw new UnexpectedValueException("Issues documentation not found");
 }
 
-$issues_list = array_filter(array_map(function (string $issue_file) {
-    if ($issue_file === "." || $issue_file === ".." || substr($issue_file, -3) !== ".md") {
+$issues_list = array_filter(array_map(function (string $issue_file): string|false {
+    if ($issue_file === "." || $issue_file === ".." || !str_ends_with($issue_file, ".md")) {
         return false;
     }
 
@@ -21,7 +21,7 @@ $issues_list = array_filter(array_map(function (string $issue_file) {
     return " - [$issue](issues/$issue.md)";
 }, scandir($issues_dir)));
 
-usort($issues_list, "strcasecmp");
+usort($issues_list, strcasecmp(...));
 
 $issues_md_contents = array_merge(["# Issue types", ""], $issues_list, [""]);
 file_put_contents($issues_index, implode("\n", $issues_md_contents));

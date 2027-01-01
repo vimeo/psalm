@@ -28,7 +28,7 @@ final class NestedAssertions extends Assertion
     }
 
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): NotNestedAssertions
     {
         return new NotNestedAssertions($this->assertions);
     }
@@ -43,6 +43,7 @@ final class NestedAssertions extends Assertion
      *
      * @internal
      * @param array<string, list<list<Assertion>>> $assertions
+     * @psalm-pure
      */
     public static function getFormulaString(array $assertions): string
     {

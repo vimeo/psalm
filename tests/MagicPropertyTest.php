@@ -6,11 +6,14 @@ namespace Psalm\Tests;
 
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PhpParser\Node\Expr\Closure;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
+use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\InvalidCodeAnalysisWithIssuesTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -24,6 +27,44 @@ final class MagicPropertyTest extends TestCase
     use InvalidCodeAnalysisWithIssuesTestTrait;
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    public function testMagicSetterAnalysesByReferenceClosuresOnce(): void
+    {
+        $hook = new class implements AfterExpressionAnalysisInterface {
+            public static int $count = 0;
+
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                if ($event->getExpr() instanceof Closure) {
+                    ++self::$count;
+                }
+
+                return null;
+            }
+        };
+
+        $hook::$count = 0;
+        $this->project_analyzer->getCodebase()->config->eventDispatcher->after_expression_checks[] = $hook::class;
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @psalm-no-seal-properties */
+                final class S {
+                    /** @param mixed $v */
+                    public function __set(string $n, $v): void {}
+                }
+
+                function f(S $s): void {
+                    $i = 0;
+                    $s->h = function () use (&$i): int { return ++$i; };
+                    $s->handlers = [function () use (&$i): int { return ++$i; }];
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+        self::assertSame(2, $hook::$count);
+    }
 
     public function testNotSetChildOfASimpleXmlElementWithoutItsStubIsStillReadThroughGet(): void
     {
@@ -98,6 +139,7 @@ final class MagicPropertyTest extends TestCase
         string $code,
         array $expected_issues,
         bool $use_phpdoc_property_without_magic_or_parent = false,
+        string $php_version = '8.0',
     ): void {
         $this->testConfig->throw_exception = false;
         Config::getInstance()->use_phpdoc_property_without_magic_or_parent
@@ -105,7 +147,7 @@ final class MagicPropertyTest extends TestCase
 
         $file_path = self::$src_dir_path . 'somefile.php';
         $this->addFile($file_path, $code);
-        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
         $this->analyzeFile($file_path, new Context());
 
         $issues = [];
@@ -117,7 +159,7 @@ final class MagicPropertyTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{0: string, 1: list<string>, 2?: bool}>
+     * @return iterable<string, array{0: string, 1: list<string>, 2?: bool, 3?: string}>
      * @psalm-pure
      */
     public static function providerPseudoPropertyOnUnionWithNonObject(): iterable
@@ -326,6 +368,309 @@ final class MagicPropertyTest extends TestCase
                 }',
             ['9:UndefinedPropertyFetch', '13:UndefinedPropertyFetch'],
         ];
+        yield 'propertyOfAMixinIsWrittenThroughTheSetterOfTheClass' => [
+            '<?php
+                class Data {
+                    public int $n = 0;
+                }
+                /** @property int $m */
+                class Documented {}
+                /**
+                 * @mixin Data
+                 * @mixin Documented
+                 */
+                class Proxy {
+                    public function __get(string $k): mixed { return null; }
+                    public function __set(string $k, mixed $v): void {}
+                }
+                function f(Proxy $p): int {
+                    $p->n = 1;
+                    $p->m = 2;
+                    return $p->n + $p->m;
+                }
+                function g(Proxy $p): void {
+                    $p->n = "n";
+                    $p->m = "m";
+                    $p->other = 1;
+                }',
+            [
+                '21:InvalidPropertyAssignmentValue',
+                '22:InvalidPropertyAssignmentValue',
+                '23:UndefinedMagicPropertyAssignment',
+            ],
+        ];
+        yield 'propertyOfAGenericMixinIsWrittenWithTheTypeArgumentsOfTheObject' => [
+            '<?php
+                /** @template T */
+                class Box {
+                    /** @var T */
+                    public $value;
+                    /** @param T $value */
+                    public function __construct($value) { $this->value = $value; }
+                }
+                /**
+                 * @template T
+                 * @mixin Box<T>
+                 */
+                class Proxy {
+                    public function __set(string $k, mixed $v): void {}
+                }
+                /** @param Proxy<int> $p */
+                function f(Proxy $p): void {
+                    $p->value = 1;
+                    $p->value = "a";
+                }',
+            ['19:InvalidPropertyAssignmentValue'],
+        ];
+        yield 'propertyOfAMixinIsNotWrittenWithoutSetter' => [
+            '<?php
+                class Data {
+                    public int $n = 0;
+                }
+                /** @mixin Data */
+                class Proxy {
+                    public function __get(string $k): mixed { return null; }
+                }
+                function f(Proxy $p): void {
+                    $p->n = 1;
+                }',
+            ['10:UndefinedPropertyAssignment'],
+        ];
+        yield 'propertyTheClassDocumentsAsReadOnlyIsNotWrittenThroughItsMixin' => [
+            '<?php
+                class Data {
+                    public int $n = 0;
+                }
+                /**
+                 * @property-read int $n
+                 * @mixin Data
+                 */
+                class Proxy {
+                    public function __get(string $k): mixed { return null; }
+                    public function __set(string $k, mixed $v): void {}
+                }
+                function f(Proxy $p): void {
+                    $p->n = 1;
+                }',
+            ['14:UndefinedMagicPropertyAssignment'],
+        ];
+        yield 'privatePropertyOfTheClassIsWrittenDirectlyOnAChildWithASetter' => [
+            '<?php
+                class Data {
+                    public string $z = "";
+                }
+                class A {
+                    private int $z = 0;
+                    public static function f(B $b): int {
+                        $b->z = 1;
+                        $b->z = "a";
+                        return $b->z;
+                    }
+                }
+                /** @mixin Data */
+                class B extends A {
+                    public function __set(string $k, mixed $v): void {}
+                }',
+            ['9:InvalidPropertyAssignmentValue', '10:InvalidReturnStatement', '7:InvalidReturnType'],
+        ];
+        yield 'propertyOfAMixinThatIsNotWritableIsNotTheOneTheSetterWrites' => [
+            '<?php
+                class Builder {
+                    protected string $from = "";
+                    private int $limit = 0;
+                    public static int $count = 0;
+                    public int $half { get => 2; }
+                    public readonly int $id;
+                    public function __construct() { $this->id = 1; }
+                }
+                /**
+                 * @mixin Builder
+                 * @psalm-no-seal-properties
+                 */
+                class Open {
+                    public function __set(string $k, mixed $v): void {}
+                }
+                /** @mixin Builder */
+                class Sealed {
+                    public function __set(string $k, mixed $v): void {}
+                }
+                function open(Open $o): void {
+                    $o->from = 1;
+                    $o->limit = 1;
+                    $o->count = 1;
+                    $o->id = 1;
+                    $o->half = 1;
+                }
+                function sealed(Sealed $o): void {
+                    $o->from = "";
+                    $o->count = 1;
+                }',
+            ['29:UndefinedMagicPropertyAssignment', '30:UndefinedMagicPropertyAssignment'],
+            false,
+            '8.4',
+        ];
+        yield 'propertyTheFirstMixinDocumentsAsReadOnlyIsNotWrittenThroughTheNextMixin' => [
+            '<?php
+                /** @property-read int $x */
+                class Documented {}
+                class Real {
+                    public string $x = "";
+                }
+                /**
+                 * @mixin Documented
+                 * @mixin Real
+                 */
+                class Proxy {
+                    public function __get(string $k): mixed { return null; }
+                    public function __set(string $k, mixed $v): void {}
+                }
+                function f(Proxy $p): void {
+                    $p->x = "a";
+                }',
+            ['16:UndefinedMagicPropertyAssignment'],
+        ];
+        yield 'propertyAnotherIntersectionPartDeclaresWinsOverAPrivateOne' => [
+            '<?php
+                class Extras {
+                    public string $id = "";
+                }
+                interface HasId {
+                    public int $id { get; set; }
+                }
+                /** @mixin Extras */
+                class Host {
+                    private bool $id = true;
+                    public function __get(string $n): mixed { return $this->id; }
+                    public function __set(string $n, mixed $v): void {}
+                }
+                class Child extends Host implements HasId {
+                    public int $id = 0;
+                }
+                /** @param Host&HasId $o */
+                function hostFirst(object $o): void {
+                    $id = $o->id;
+                    /** @psalm-check-type-exact $id = int */
+                    $o->id = 1;
+                    $o->id = "a";
+                }
+                /** @param HasId&Host $o */
+                function interfaceFirst(object $o): void {
+                    $id = $o->id;
+                    /** @psalm-check-type-exact $id = int */
+                    $o->id = 1;
+                    $o->id = "a";
+                }
+                /** @param Host&Child $o */
+                function child(object $o): void {
+                    $id = $o->id;
+                    /** @psalm-check-type-exact $id = int */
+                    $o->id = 1;
+                    $o->id = "a";
+                }',
+            [
+                '22:InvalidPropertyAssignmentValue',
+                '29:InvalidPropertyAssignmentValue',
+                '36:InvalidPropertyAssignmentValue',
+            ],
+            false,
+            '8.4',
+        ];
+        yield 'propertyAnotherIntersectionPartDeclaresWinsOverAMixin' => [
+            '<?php
+                class Extras {
+                    public string $id = "";
+                }
+                interface HasId {
+                    public int $id { get; set; }
+                }
+                /** @mixin Extras */
+                class Host {
+                    public function __get(string $n): mixed { return null; }
+                    public function __set(string $n, mixed $v): void {}
+                }
+                class HostWithId extends Host {
+                    public int $id = 0;
+                }
+                /** @param Host&HasId $o */
+                function hostFirst(object $o): void {
+                    $id = $o->id;
+                    /** @psalm-check-type-exact $id = int */
+                    $o->id = "a";
+                }
+                /** @param HasId&Host $o */
+                function interfaceFirst(object $o): void {
+                    $id = $o->id;
+                    /** @psalm-check-type-exact $id = int */
+                    $o->id = "a";
+                }
+                /** @param Host&HostWithId $o */
+                function child(object $o): void {
+                    $id = $o->id;
+                    /** @psalm-check-type-exact $id = int */
+                    $o->id = "a";
+                }',
+            [
+                '20:InvalidPropertyAssignmentValue',
+                '26:InvalidPropertyAssignmentValue',
+                '32:InvalidPropertyAssignmentValue',
+            ],
+            false,
+            '8.4',
+        ];
+        yield 'deprecatedPropertyIsReportedAtEachRead' => [
+            '<?php
+                class Extras {
+                    /** @deprecated */
+                    public string $x = "";
+                }
+                /** @mixin Extras */
+                class Host {
+                    public function __get(string $n): mixed { return $n; }
+                }
+                interface HasP {
+                    /** @deprecated */
+                    public string $p { get; }
+                }
+                interface Other {}
+                class WithP {
+                    /** @deprecated */
+                    public string $p = "";
+                }
+                class A {
+                    /** @deprecated */
+                    private string $z = "";
+                    public static function parentPrivate(B $b): void {
+                        echo $b->z;
+                        echo $b->z;
+                    }
+                }
+                class B extends A {}
+                function mixin(Host $h): void {
+                    echo $h->x;
+                    echo $h->x;
+                }
+                function ofInterface(HasP $i): void {
+                    echo $i->p;
+                    echo $i->p;
+                }
+                /** @param Other&WithP $o */
+                function intersection(object $o): void {
+                    echo $o->p;
+                    echo $o->p;
+                }',
+            [
+                '29:DeprecatedProperty',
+                '30:DeprecatedProperty',
+                '33:DeprecatedProperty',
+                '34:DeprecatedProperty',
+                '38:DeprecatedProperty',
+                '39:DeprecatedProperty',
+                '23:DeprecatedProperty',
+                '24:DeprecatedProperty',
+            ],
+            false,
+            '8.4',
+        ];
         yield 'magicSetterOnUnionWithRealProperty' => [
             '<?php
                 /** @psalm-no-seal-properties */
@@ -389,6 +734,31 @@ final class MagicPropertyTest extends TestCase
                 function f(A|int $a): void { $a->foo = "x"; }',
             ['6:PossiblyInvalidPropertyAssignment'],
         ];
+    }
+
+    public function testWriteOnlyPropertyWithoutMagicSetterIsReadAsWritten(): void
+    {
+        Config::getInstance()->use_phpdoc_property_without_magic_or_parent = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Prop {}
+
+                /** @property-write string $start */
+                final class Event {
+                    public function __get(string $name): ?Prop {
+                        return $name === "" ? null : new Prop();
+                    }
+                }
+
+                $event = new Event();
+                $event->start = "a";
+                $start = $event->start;
+                /** @psalm-check-type-exact $start = \'a\' */',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
     }
 
     public function testPhpDocPropertyAssignmentWithoutSetInheritedFromParent(): void
@@ -523,6 +893,205 @@ final class MagicPropertyTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'magicSetterAnalysesTheAssignedValueOnce' => [
+                'code' => '<?php
+                    final class S {
+                        public function __set(string $n, int $v): void {}
+                    }
+
+                    /** @psalm-suppress UndefinedMagicPropertyAssignment */
+                    function plain(S $s): void {
+                        $i = 0;
+                        $s->a = ++$i;
+                        /** @psalm-check-type-exact $i = 1 */
+                    }
+
+                    /** @psalm-suppress UndefinedMagicPropertyAssignment */
+                    function byLiteralName(S $s): void {
+                        $i = 0;
+                        $s->{"a"} = ++$i;
+                        /** @psalm-check-type-exact $i = 1 */
+                    }',
+            ],
+            'magicSetterKeepsTheClosureAssignedToIt' => [
+                'code' => '<?php
+                    final class S {
+                        public function __set(string $n, callable $v): void {}
+                    }
+
+                    /** @psalm-suppress UndefinedMagicPropertyAssignment */
+                    function f(S $s): void {
+                        $s->handler = static fn(int $x): int => $x + 1;
+                    }',
+            ],
+            'magicSetterNarrowsAnAssignedVariable' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class T {
+                        /** @psalm-assert int $v */
+                        public function __set(string $n, mixed $v): void {}
+                    }
+
+                    function g(T $t, mixed $m): void {
+                        $t->a = $m;
+                        /** @psalm-check-type-exact $m = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicSetterInfersAnUntypedClosureParameter' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class S {
+                        /** @param Closure(int): int $v */
+                        public function __set(string $n, Closure $v): void {}
+                    }
+
+                    function f(S $s): void {
+                        $s->h = function ($x) { return $x + 1; };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType', 'MissingClosureParamType', 'MixedOperand'],
+            ],
+            'magicSetterInfersForInaccessibleAndLiteralNames' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class S {
+                        private mixed $a = null;
+                        /** @param Closure(int): int $v */
+                        public function __set(string $n, Closure $v): void {}
+                    }
+
+                    function f(S $s): void {
+                        $s->a = function ($x) { return $x + 1; };
+                        $s->{"b"} = function ($x) { return $x + 1; };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType', 'MissingClosureParamType', 'MixedOperand'],
+            ],
+            'magicSetterInfersAnUntypedArrowFunctionParameter' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class S {
+                        /** @param Closure(int): int $v */
+                        public function __set(string $n, Closure $v): void {}
+                    }
+
+                    function f(S $s): void {
+                        $s->h = fn($x): int => $x + 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType', 'MixedOperand', 'MixedReturnStatement'],
+            ],
+            'magicSetterNarrowsAnAssignedPropertyFetch' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class T {
+                        /** @psalm-assert int $v */
+                        public function __set(string $n, mixed $v): void {}
+                    }
+                    final class Holder {
+                        public mixed $p = null;
+                    }
+
+                    function a(T $t, Holder $o): void {
+                        $t->a = $o->p;
+                        /** @psalm-check-type-exact $o->p = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicSetterNarrowsAnAssignedArrayItem' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class T {
+                        /** @psalm-assert int $v */
+                        public function __set(string $n, mixed $v): void {}
+                    }
+
+                    /** @param array{k: mixed} $arr */
+                    function a(T $t, array $arr): void {
+                        $t->b = $arr["k"];
+                        /** @psalm-check-type-exact $arr = array{k: int} */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicSetterNarrowsAnAssignedArrayItemWithAVariableKey' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class T {
+                        /** @psalm-assert int $v */
+                        public function __set(string $n, mixed $v): void {}
+                    }
+
+                    /** @param array<string, mixed> $arr */
+                    function a(T $t, array $arr, string $key): void {
+                        $t->a = $arr[$key];
+                        $x = $arr[$key];
+                        /** @psalm-check-type-exact $x = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicSetterNarrowsAnAssignedStaticProperty' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class T {
+                        /** @psalm-assert int $v */
+                        public function __set(string $n, mixed $v): void {}
+                    }
+
+                    final class Stat {
+                        public static mixed $p = null;
+                    }
+
+                    function a(T $t): void {
+                        $t->b = Stat::$p;
+                        $y = Stat::$p;
+                        /** @psalm-check-type-exact $y = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicSetterKeepsAClosureInAnArrayAssignedToIt' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class L {
+                        /** @param array{cb: Closure(int): int} $v */
+                        public function __set(string $n, array $v): void {}
+                    }
+
+                    function b(L $l): void {
+                        $l->h = ["cb" => function ($x) { return $x + 1; }];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureParamType', 'MissingClosureReturnType', 'MixedOperand', 'MixedAssignment', 'MixedReturnStatement'],
+                'php_version' => '8.0',
+            ],
+            'magicSetterInfersAClosureAssignedToANestedReceiver' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class S {
+                        /** @param Closure(int): int $v */
+                        public function __set(string $n, Closure $v): void {}
+                    }
+                    final class Holder {
+                        public function __construct(public S $s) {}
+                    }
+
+                    function b(Holder $h): void {
+                        $h->s->h = function ($x) { return $x + 1; };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType', 'MissingClosureParamType', 'MixedOperand'],
+                'php_version' => '8.0',
+            ],
             'magicPropertyOfACallResultIsAssignedAValueOfItsType' => [
                 'code' => '<?php
                     /**
@@ -553,6 +1122,29 @@ final class MagicPropertyTest extends TestCase
 
                     model()->name = "a";
                     open()->anything = 1;',
+            ],
+            'unsetOfAPrivatePropertyReadThroughGet' => [
+                'code' => '<?php
+                    /** @property ?string $s */
+                    final class M {
+                        private ?string $s = null;
+
+                        public function __get(string $n): ?string {
+                            return $n === "s" ? $this->s : null;
+                        }
+
+                        public function __unset(string $n): void {
+                            if ($n === "s") {
+                                $this->s = null;
+                            }
+                        }
+                    }
+
+                    function f(M $m): void {
+                        if ($m->s !== null) {
+                            unset($m->s);
+                        }
+                    }',
             ],
             'issetOfAMagicPropertyThatNeverReturnsNullCanFail' => [
                 'code' => '<?php
@@ -774,6 +1366,53 @@ final class MagicPropertyTest extends TestCase
                 'assertions' => [
                     '$read===' => 'stdClass',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetterCalledDirectlyResolvesStaticAndTemplatesAsAFetchDoes' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @property static $me
+                     * @property T $value
+                     */
+                    class Node {
+                        public function __get(string $name): mixed {
+                            return $name;
+                        }
+                    }
+
+                    /** @extends Node<5> */
+                    final class Leaf extends Node {
+                        public int $size = 1;
+                    }
+
+                    function leafSize(Leaf $leaf): int {
+                        return $leaf->__get("me")->size;
+                    }
+
+                    $leaf = new Leaf();
+                    $me = $leaf->__get("me");
+                    $value = $leaf->__get("value");',
+                'assertions' => [
+                    '$me===' => 'Leaf&static',
+                    '$value===' => '5',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicSetterCalledWithNamedArgumentsInAnotherOrder' => [
+                'code' => '<?php
+                    /**
+                     * @property string $foo
+                     * @psalm-seal-properties
+                     */
+                    final class A {
+                        public function __set(string $name, mixed $value): void {}
+                    }
+
+                    (new A())->__set(value: "bar", name: "foo");',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -1402,6 +2041,248 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => ['RedundantConditionGivenDocblockType', 'UnevaluatedCode'],
                 'php_version' => '8.1',
             ],
+            'magicGetReturnsTheTypesItsPropertiesDeclareForTheirNames' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @property-read int $count
+                     * @property-write bool $flag
+                     */
+                    final class Magic {
+                        /** @var array<string, mixed> */
+                        private array $data = [];
+
+                        /**
+                         * @return mixed
+                         */
+                        public function __get(string $property) {
+                            if ($property === "name") {
+                                return "a";
+                            }
+
+                            if ($property === "count") {
+                                return 1;
+                            }
+
+                            if ($property === "flag") {
+                                return "written only";
+                            }
+
+                            if ($property === "undeclared") {
+                                return [];
+                            }
+
+                            return $this->data[$property] ?? null;
+                        }
+
+                        /** @param mixed $value */
+                        public function __set(string $property, $value): void {
+                            $this->data[$property] = $value;
+                        }
+                    }',
+            ],
+            'magicGetReturnForAPropertyOfAGenericParentIsCheckedAgainstItsTypeArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @property T $value
+                     */
+                    abstract class Base {}
+
+                    /** @extends Base<int> */
+                    final class IntBox extends Base {
+                        public function __get(string $name): mixed {
+                            if ($name === "value") {
+                                return 5;
+                            }
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetReturnForAPropertyNameAssignedToIsNotChecked' => [
+                'code' => '<?php
+                    /**
+                     * @property int $id
+                     */
+                    final class Magic {
+                        /**
+                         * @return mixed
+                         */
+                        public function __get(string $property) {
+                            if ($property === "id") {
+                                $property = "other";
+
+                                return $property;
+                            }
+
+                            return null;
+                        }
+                    }',
+            ],
+            'magicGetReturnOfAnIgnoredNullOrFalseIsNotReported' => [
+                'code' => '<?php
+                    final class Source {
+                        /** @psalm-ignore-nullable-return */
+                        public function get(): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+
+                        /** @psalm-ignore-falsable-return */
+                        public function getOrFalse(): string|false {
+                            return rand(0, 1) ? "a" : false;
+                        }
+                    }
+
+                    /**
+                     * @property string $n
+                     * @property string $m
+                     */
+                    final class Magic {
+                        public function __construct(private Source $source) {}
+
+                        public function __get(string $name): mixed {
+                            if ($name === "n") {
+                                return $this->source->get();
+                            }
+
+                            if ($name === "m") {
+                                return $this->source->getOrFalse();
+                            }
+
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetReturnOfAValueOnlyItsMixedPartsMayNotMatchIsNotReported' => [
+                'code' => '<?php
+                    /**
+                     * @property string[] $list
+                     */
+                    final class Magic {
+                        /** @var array */
+                        private array $raw = [];
+
+                        public function __get(string $name): mixed {
+                            if ($name === "list") {
+                                return $this->raw;
+                            }
+
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetReturnForANameAssignedToInAnEnclosingBlockIsNotChecked' => [
+                'code' => '<?php
+                    /**
+                     * @property string $alias
+                     * @property int $id
+                     */
+                    final class Magic {
+                        private bool $flag = false;
+
+                        public function __get(string $name): mixed {
+                            if ($name === "alias") {
+                                $name = "id";
+
+                                if ($this->flag) {
+                                    return "text";
+                                }
+
+                                return "text";
+                            }
+
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetReturnForANameAssignedToBeforeAnIfOrASwitchIsNotChecked' => [
+                'code' => '<?php
+                    /**
+                     * @property int $id
+                     */
+                    final class WithIf {
+                        public function __get(string $name): mixed {
+                            $name = strtolower($name);
+
+                            if ($name === "id") {
+                                return "text";
+                            }
+
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @property int $id
+                     */
+                    final class WithSwitch {
+                        public function __get(string $name): mixed {
+                            $name = strtolower($name);
+
+                            switch ($name) {
+                                case "id":
+                                    return "text";
+                            }
+
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetReturnForANameWrittenIntoAnOffsetOrChangedByReferenceIsNotChecked' => [
+                'code' => '<?php
+                    /**
+                     * @property string $alias
+                     * @property int $id
+                     */
+                    final class Magic {
+                        private function normalise(string &$name): void {
+                            $name = $name === "alias" ? "id" : "alias";
+                        }
+
+                        public function __get(string $name): mixed {
+                            $this->normalise($name);
+
+                            if ($name === "id") {
+                                return "text";
+                            }
+
+                            return null;
+                        }
+                    }
+
+                    /**
+                     * @property int $id
+                     */
+                    final class Offset {
+                        public function __get(string $name): mixed {
+                            $name[0] = "i";
+
+                            if ($name === "id") {
+                                return "text";
+                            }
+
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'magicGetNameKeepsItsClassStringType' => [
                 'code' => '<?php
                     interface MakeMe {
@@ -1479,9 +2360,9 @@ final class MagicPropertyTest extends TestCase
                      */
                     class A {
                         /** @param string $name */
-                        public function __get($name): ?string {
+                        public function __get($name): ?PropertyType {
                             if ($name === "foo") {
-                                return "hello";
+                                return new PropertyType();
                             }
 
                             return null;
@@ -1522,6 +2403,34 @@ final class MagicPropertyTest extends TestCase
                     $a = new A();
                     echo $a->foo;',
             ],
+            'noSealPropertiesOfAClassWinsOverItsSealedParent' => [
+                'code' => '<?php
+                    /** @psalm-seal-properties */
+                    class SealedParent {
+                        public function __get(string $name): mixed { return $name; }
+                    }
+                    /** @psalm-no-seal-properties */
+                    class OpenChild extends SealedParent {}
+
+                    /** @psalm-suppress MixedAssignment */
+                    $value = (new OpenChild())->anything;',
+                'assertions' => [
+                    '$value' => 'mixed',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyTagOfAChildOfAnUnsealedClassDoesNotSealIt' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    class OpenParent {
+                        public function __get(string $name): string { return $name; }
+                    }
+                    /** @property int $known */
+                    class Child extends OpenParent {}
+
+                    echo (new Child())->anything;',
+            ],
             /**
              * With a magic setter and no annotations specifying properties or types, we can
              * set anything we want on any variable name. The magic setter is trusted to figure
@@ -1547,6 +2456,342 @@ final class MagicPropertyTest extends TestCase
                             $this->__set("foo", new stdClass());
                         }
                     }',
+            ],
+            'undeclaredPropertyWrittenThroughSetIsReadThroughGet' => [
+                'code' => '<?php
+                    final class Prop {
+                        public function __construct(public string $value) {}
+                    }
+
+                    final class Event {
+                        /** @var array<string, Prop> */
+                        private array $props = [];
+
+                        public function __get(string $name): ?Prop {
+                            return $this->props[$name] ?? null;
+                        }
+
+                        public function __set(string $name, ?string $value): void {
+                            $this->props[$name] = new Prop((string) $value);
+                        }
+                    }
+
+                    final class Bag {
+                        /** @var array<string, int|string> */
+                        private array $items = [];
+
+                        public function __get(string $name): int|string|null {
+                            return $this->items[$name] ?? null;
+                        }
+
+                        public function __set(string $name, int|string $value): void {
+                            $this->items[$name] = $value;
+                        }
+                    }
+
+                    final class Transfer {
+                        private ?Prop $connection = null;
+
+                        /** @return string|bool */
+                        public function __get(string $name) {
+                            return $name;
+                        }
+
+                        public function __set(string $name, Prop|false $value): void {
+                            $this->connection = $value ?: null;
+                        }
+                    }
+
+                    class Node {}
+
+                    class Element extends Node {
+                        public function __get(string $name): parent {
+                            echo $name;
+                            return new Node();
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    final class Link extends Element {}
+
+                    $event = new Event();
+                    $written = $event->start = "2020-01-01";
+                    $read = $event->start;
+                    $event->end = rand(0, 1) ? "2020-01-02" : null;
+                    $end = $event->end;
+
+                    $transfer = new Transfer();
+                    $transfer->link = rand(0, 1) ? new Prop("a") : false;
+                    $link = $transfer->link;
+
+                    $link_element = new Link();
+                    $link_element->owner = "a";
+                    $owner = $link_element->owner;
+
+                    $bag = new Bag();
+                    $bag->item = "a";
+                    $item = $bag->item;',
+                'assertions' => [
+                    '$written===' => "'2020-01-01'",
+                    '$read===' => 'Prop|null',
+                    '$end===' => 'Prop|null',
+                    '$link' => 'Prop|false',
+                    '$owner===' => 'Node',
+                    '$item===' => "'a'",
+                ],
+                'ignored_issues' => ['UndefinedMagicPropertyAssignment', 'UndefinedMagicPropertyFetch'],
+                'php_version' => '8.0',
+            ],
+            'writeOnlyPropertyWrittenThroughSetIsReadThroughGet' => [
+                'code' => '<?php
+                    final class Prop {}
+
+                    /**
+                     * @property-write string $start
+                     * @property-write string|Prop $end
+                     */
+                    final class Event {
+                        public function __get(string $name): ?Prop {
+                            return $name === "" ? null : new Prop();
+                        }
+
+                        public function __set(string $name, string|Prop $value): void {
+                            echo $name, is_string($value) ? $value : "";
+                        }
+                    }
+
+                    $event = new Event();
+                    $event->start = "a";
+                    $start = $event->start;
+
+                    $event->end = new Prop();
+                    $end = $event->end;',
+                'assertions' => [
+                    '$start===' => 'Prop|null',
+                    '$end===' => 'Prop',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'writeOnlyPropertyOfAMixinIsReadThroughTheGetOfTheClass' => [
+                'code' => '<?php
+                    final class Prop {}
+
+                    /** @property-write string $start */
+                    final class Doc {
+                        public function __get(string $name): Prop {
+                            echo $name;
+                            return new Prop();
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    /** @property-write string $start */
+                    final class DocWithoutGet {}
+
+                    /** @mixin Doc */
+                    final class Wrapper {
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    /** @mixin DocWithoutGet */
+                    final class PropWrapper {
+                        public function __get(string $name): ?Prop {
+                            return $name === "" ? null : new Prop();
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    $wrapper = new Wrapper();
+                    $wrapper->start = "a";
+                    $start = $wrapper->start;
+
+                    $prop_wrapper = new PropWrapper();
+                    $prop_wrapper->start = "a";
+                    $prop = $prop_wrapper->start;',
+                'assertions' => [
+                    '$start===' => "'a'",
+                    '$prop===' => 'Prop|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assignmentToAUnionGivesTheValueEachClassStores' => [
+                'code' => '<?php
+                    final class Prop {}
+
+                    final class Event {
+                        public function __get(string $name): ?Prop {
+                            return $name === "" ? null : new Prop();
+                        }
+
+                        public function __set(string $name, int $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    final class Declared {
+                        public float $start = 0.0;
+                    }
+
+                    final class Bag {
+                        public function __get(string $name): int {
+                            return strlen($name);
+                        }
+
+                        public function __set(string $name, int $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    $object = rand(0, 1) ? new Event() : new Declared();
+                    $written = $object->start = 1;
+
+                    $bag = rand(0, 1) ? new Bag() : new Declared();
+                    $put = $bag->start = 1;
+                    $taken = $bag->start;
+
+                    $event = new Event();
+                    $given = $event->start = 1;',
+                'assertions' => [
+                    '$written===' => '1|float(1)',
+                    '$put===' => '1|float(1)',
+                    '$taken===' => '1|float(1)',
+                    '$given===' => '1',
+                ],
+                'ignored_issues' => ['UndefinedMagicPropertyAssignment'],
+                'php_version' => '8.0',
+            ],
+            'undeclaredPropertyIsReadAsWrittenWhenTheReturnOfGetIsNotKnown' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box {
+                        /** @return list<T> */
+                        public function __get(string $name): array {
+                            echo $name;
+                            return [];
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    /** @extends Box<int> */
+                    final class IntBox extends Box {}
+
+                    /** @template T of array<int, string> */
+                    final class Row {
+                        /**
+                         * @param T $cells
+                         * @param key-of<T> $first
+                         */
+                        public function __construct(public array $cells, private int $first) {}
+
+                        /** @return key-of<T> */
+                        public function __get(string $name): int {
+                            echo $name;
+                            return $this->first;
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    final class Choice {
+                        /** @return ($name is "count" ? int : bool) */
+                        public function __get(string $name) {
+                            return $name === "count" ? 1 : true;
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    #[AllowDynamicProperties]
+                    final class Dynamic {
+                        public function __get(string $name): int {
+                            return strlen($name);
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            $this->$name = $value;
+                        }
+                    }
+
+                    $box = new IntBox();
+                    $box->start = "a";
+                    $boxed = $box->start;
+
+                    $row = new Row([1 => "b"], 1);
+                    $row->start = "a";
+                    $key = $row->start;
+
+                    $choice = new Choice();
+                    $choice->count = "a";
+                    $chosen = $choice->count;
+
+                    $dynamic = new Dynamic();
+                    $dynamic->start = "a";
+                    $created = $dynamic->start;',
+                'assertions' => [
+                    '$boxed===' => "'a'",
+                    '$key===' => "'a'",
+                    '$chosen===' => "'a'",
+                    '$created===' => "'a'",
+                ],
+                'ignored_issues' => ['UndefinedMagicPropertyAssignment', 'UndefinedMagicPropertyFetch'],
+                'php_version' => '8.2',
+            ],
+            'undeclaredPropertyOfAUnionIsReadAsEachClassGivesIt' => [
+                'code' => '<?php
+                    final class Prop {}
+
+                    final class Event {
+                        public function __get(string $name): ?Prop {
+                            return $name === "" ? null : new Prop();
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    final class Bag {
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    function write(Event|Bag $object): void {
+                        $object->start = "a";
+                        $read = $object->start;
+                        /** @psalm-check-type-exact $read = \'a\'|Prop|null */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedMagicPropertyAssignment', 'UndefinedMagicPropertyFetch', 'UnusedVariable'],
+                'php_version' => '8.0',
             ],
             /**
              * With a magic getter and no annotations specifying properties or types, we can
@@ -1930,6 +3175,39 @@ final class MagicPropertyTest extends TestCase
                         $o->foo = "hello";
                     }',
             ],
+            'magicPropertyOfAParentInterface' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @property-read string $name
+                     * @property T $value
+                     * @property int $id
+                     */
+                    interface Fields {
+                        public function __get(string $key): mixed;
+                        public function __set(string $key, mixed $value): void;
+                    }
+
+                    /**
+                     * @extends Fields<float>
+                     * @property positive-int $id
+                     */
+                    interface FloatFields extends Fields {}
+
+                    /** @psalm-suppress NoInterfaceProperties */
+                    function read(FloatFields $fields): void {
+                        $name = $fields->name;
+                        /** @psalm-check-type-exact $name = string */;
+                        $value = $fields->value;
+                        /** @psalm-check-type-exact $value = float */;
+                        $id = $fields->id;
+                        /** @psalm-check-type-exact $id = int<1, max> */;
+                        $fields->value = 1.5;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'psalmPropertyDocblock' => [
                 'code' => '<?php
                     namespace Bar;
@@ -2054,6 +3332,395 @@ final class MagicPropertyTest extends TestCase
                     foreach ($a->items as $item) {
                         takesInt($item);
                     }',
+            ],
+            'magicPropertyKeepsItsDocblockTypeAfterAParentMethodWritesAPrivatePropertyOfTheSameName' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class DefaultTemplate implements Template {
+                        public string $title = "";
+                    }
+
+                    /**
+                     * @property-read DefaultTemplate $template
+                     */
+                    abstract class Control {
+                        private Template $template;
+
+                        public function __construct() {
+                            $this->template = new DefaultTemplate();
+                        }
+
+                        public function __get(string $name): Template {
+                            return $this->template;
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new DefaultTemplate();
+                        }
+                    }
+
+                    final class Presenter extends Control {
+                        public function render(): void {
+                            $this->flashMessage();
+                            $this->template->title = "Hello";
+                        }
+                    }
+
+                    $presenter = new Presenter();
+                    $presenter->flashMessage();
+                    $template = $presenter->template;',
+                'assertions' => [
+                    '$template===' => 'DefaultTemplate',
+                ],
+            ],
+            'magicPropertyKeepsItsDocblockTypeAfterAParentMethodWritesInWhatAPrivatePropertyOfTheSameNameHolds' => [
+                'code' => '<?php
+                    final class Bag {
+                        /** @var array<mixed> */
+                        public array $items = [];
+                    }
+
+                    final class Labels {
+                        /** @var list<string> */
+                        public array $items = [];
+                    }
+
+                    /**
+                     * @property-read Labels $box
+                     */
+                    abstract class Base {
+                        private Bag $box;
+
+                        public function __construct() {
+                            $this->box = new Bag();
+                        }
+
+                        public function __get(string $name): Labels {
+                            return new Labels();
+                        }
+
+                        public function clear(): void {
+                            $this->box->items = [];
+                        }
+                    }
+
+                    /** @param list<string> $_labels */
+                    function takesLabels(array $_labels): void {}
+
+                    final class Child extends Base {
+                        public function render(): void {
+                            $this->clear();
+                            takesLabels($this->box->items);
+                        }
+                    }',
+            ],
+            'magicPropertyOfAReceiverOfSeveralTypesKeepsItsDocblockTypeAfterAParentMethodWritesAPrivatePropertyOfTheSameName' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class DefaultTemplate implements Template {
+                        public string $title = "";
+                    }
+
+                    /**
+                     * @property-read DefaultTemplate $template
+                     */
+                    abstract class Control {
+                        private Template $template;
+
+                        public function __construct() {
+                            $this->template = new DefaultTemplate();
+                        }
+
+                        public function __get(string $name): Template {
+                            return $this->template;
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new DefaultTemplate();
+                        }
+                    }
+
+                    final class Presenter extends Control {}
+
+                    /**
+                     * @property-read DefaultTemplate $template
+                     */
+                    final class Widget {
+                        public function __get(string $name): DefaultTemplate {
+                            return new DefaultTemplate();
+                        }
+
+                        public function flashMessage(): void {}
+                    }
+
+                    /** @param Presenter|Widget $component */
+                    function render(object $component): void {
+                        $component->flashMessage();
+                        $component->template->title = "Hello";
+                    }',
+            ],
+            'magicPropertyKeepsItsDocblockTypeAfterAMethodWritesAPrivatePropertyOfTheSameName' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class DefaultTemplate implements Template {
+                        public string $title = "";
+                    }
+
+                    /**
+                     * @property-read DefaultTemplate $template
+                     */
+                    final class Control {
+                        private Template $template;
+
+                        public function __construct() {
+                            $this->template = new DefaultTemplate();
+                        }
+
+                        public function __get(string $name): Template {
+                            return $this->template;
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new DefaultTemplate();
+                        }
+                    }
+
+                    $control = new Control();
+                    $control->flashMessage();
+                    $control->template->title = "Hello";
+                    $template = $control->template;',
+                'assertions' => [
+                    '$template===' => 'DefaultTemplate',
+                ],
+            ],
+            'magicPropertyKeepsItsDocblockTypeAfterAMethodWritesAProtectedPropertyOfTheSameName' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class DefaultTemplate implements Template {
+                        public string $title = "";
+                    }
+
+                    /**
+                     * @property-read DefaultTemplate $template
+                     */
+                    abstract class Control {
+                        protected Template $template;
+
+                        public function __construct() {
+                            $this->template = new DefaultTemplate();
+                        }
+
+                        public function __get(string $name): Template {
+                            return $this->template;
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new DefaultTemplate();
+                        }
+                    }
+
+                    final class Presenter extends Control {}
+
+                    $presenter = new Presenter();
+                    $presenter->flashMessage();
+                    $presenter->template->title = "Hello";
+                    $template = $presenter->template;',
+                'assertions' => [
+                    '$template===' => 'DefaultTemplate',
+                ],
+            ],
+            'magicPropertyWithoutADocblockIsReadThroughTheGetterAfterAParentMethodWritesAPrivatePropertyOfTheSameName' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class DefaultTemplate implements Template {
+                        public string $title = "";
+                    }
+
+                    /** @psalm-no-seal-properties */
+                    abstract class Control {
+                        private Template $template;
+
+                        public function __construct() {
+                            $this->template = new DefaultTemplate();
+                        }
+
+                        public function __get(string $name): DefaultTemplate {
+                            return new DefaultTemplate();
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new DefaultTemplate();
+                        }
+                    }
+
+                    final class Presenter extends Control {
+                        public function render(): void {
+                            $this->flashMessage();
+                            $this->template->title = "Hello";
+                        }
+                    }
+
+                    $presenter = new Presenter();
+                    $presenter->flashMessage();
+                    $template = $presenter->template;',
+                'assertions' => [
+                    '$template===' => 'DefaultTemplate',
+                ],
+            ],
+            'magicPropertyOfAReceiverOfSeveralTypesIsReadThroughTheGetterAfterAnotherTypeWritesAPropertyOfTheSameName' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class DefaultTemplate implements Template {
+                        public string $title = "";
+                    }
+
+                    /** @psalm-no-seal-properties */
+                    abstract class Control {
+                        private Template $template;
+
+                        public function __construct() {
+                            $this->template = new DefaultTemplate();
+                        }
+
+                        public function __get(string $name): DefaultTemplate {
+                            return new DefaultTemplate();
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new DefaultTemplate();
+                        }
+                    }
+
+                    final class Presenter extends Control {}
+
+                    final class Page {
+                        public DefaultTemplate $template;
+
+                        public function __construct() {
+                            $this->template = new DefaultTemplate();
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new DefaultTemplate();
+                        }
+                    }
+
+                    /** @param Presenter|Page $component */
+                    function render(object $component): void {
+                        $component->flashMessage();
+                        $component->template->title = "Hello";
+                    }
+
+                    /** @param Page|Presenter $component */
+                    function renderPage(object $component): void {
+                        $component->flashMessage();
+                        $component->template->title = "Hello";
+                    }',
+            ],
+            'narrowedMagicPropertyOfAReceiverOfSeveralTypesIsReadAgainAfterAMethodWritesAPrivatePropertyOfTheSameName' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class A implements Template {}
+
+                    final class B implements Template {}
+
+                    /** @psalm-no-seal-properties */
+                    final class Control {
+                        private Template $template;
+
+                        public function __construct() {
+                            $this->template = new A();
+                        }
+
+                        public function __get(string $name): Template {
+                            return $this->template;
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new B();
+                        }
+                    }
+
+                    final class Page {
+                        public A $template;
+
+                        public function __construct() {
+                            $this->template = new A();
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new A();
+                        }
+                    }
+
+                    /** @param Page|Control $component */
+                    function render(object $component): void {
+                        if (!$component->template instanceof A) {
+                            return;
+                        }
+
+                        $component->flashMessage();
+
+                        if ($component->template instanceof B) {
+                            echo "b";
+                        }
+                    }
+
+                    /** @param Control|Page $component */
+                    function renderControl(object $component): void {
+                        if ($component->template instanceof A) {
+                            $component->flashMessage();
+
+                            if ($component->template instanceof B) {
+                                echo "b";
+                            }
+                        }
+                    }',
+            ],
+            'magicPropertyOfAGenericReceiverKeepsItsDocblockTypeAfterAMethodWritesAPrivatePropertyOfTheSameName' => [
+                'code' => '<?php
+                    interface Template {}
+
+                    final class DefaultTemplate implements Template {
+                        public string $title = "";
+                    }
+
+                    /**
+                     * @template T
+                     * @property-read DefaultTemplate $template
+                     */
+                    final class Control {
+                        private Template $template;
+
+                        /** @param T $model */
+                        public function __construct(public mixed $model) {
+                            $this->template = new DefaultTemplate();
+                        }
+
+                        public function __get(string $name): Template {
+                            return $this->template;
+                        }
+
+                        public function flashMessage(): void {
+                            $this->template = new DefaultTemplate();
+                        }
+                    }
+
+                    /** @param Control<int> $control */
+                    function render(Control $control): void {
+                        $control->flashMessage();
+                        $control->template->title = "Hello";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'removeAssertionsAfterCall' => [
                 'code' => '<?php
@@ -2388,6 +4055,70 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'propertyTagOfAnArrayObjectNeedsNoMagicMethod' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    class Annotation extends ArrayObject {
+                        public function getName(): string {
+                            return $this->name;
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-this-props */
+                    class Child extends Annotation {}
+
+                    /**
+                     * @property int $position
+                     * @extends ArrayIterator<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    class Items extends ArrayIterator {}
+
+                    $child = new Child(["name" => "a"], ArrayObject::ARRAY_AS_PROPS);
+                    if (isset($child->name)) {
+                        $child->name = $child->name . "b";
+                    }
+
+                    $items = new Items([], ArrayIterator::ARRAY_AS_PROPS);
+                    $items->position = 1;
+                    $position = $items->position;',
+                'assertions' => [
+                    '$position' => 'int',
+                ],
+            ],
+            'propertyTagOfAnArrayObjectSatisfiesAnObjectShape' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    class Annotation extends ArrayObject {}
+
+                    /** @param object{name: string, ...} $object */
+                    function nameOf(object $object): string {
+                        return $object->name;
+                    }
+
+                    nameOf(new Annotation(["name" => "a"], ArrayObject::ARRAY_AS_PROPS));',
+            ],
+            'issetOfAPropertyTagWithAllowDynamicPropertiesIsNotRedundant' => [
+                'code' => '<?php
+                    /** @property string $name */
+                    #[AllowDynamicProperties]
+                    final class Page {}
+
+                    function name(Page $page): string {
+                        return isset($page->name) ? $page->name : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'pseudoPropertyWithoutMagicGetOnNullableReceiverInCoalesce' => [
                 'code' => '<?php
                     /**
@@ -2532,6 +4263,99 @@ final class MagicPropertyTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'magicSetterInfersAClosureAssignedToAUnionOfReceivers' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class S {
+                        /** @param Closure(int): int $v */
+                        public function __set(string $n, Closure $v): void {}
+                    }
+                    /** @psalm-no-seal-properties */
+                    final class S2 {
+                        /** @param Closure(int): int $v */
+                        public function __set(string $n, Closure $v): void {}
+                    }
+
+                    function takesString(string $s): void {}
+
+                    function b(S|S2 $u): void {
+                        $u->h = function ($x) {
+                            takesString($x);
+                            return 1;
+                        };
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => ['MissingClosureReturnType', 'MissingClosureParamType', 'MixedArgument'],
+                'php_version' => '8.0',
+            ],
+            'magicSetterInfersAClosureParameterFromTheReceiverTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template TV
+                     * @psalm-no-seal-properties
+                     */
+                    final class G {
+                        /** @param Closure(TV): void $v */
+                        public function __set(string $n, Closure $v): void {}
+                    }
+
+                    function takesInt(int $i): void {}
+
+                    /** @param G<string> $g */
+                    function c(G $g): void {
+                        $g->h = function ($x): void {
+                            takesInt($x);
+                        };
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => ['MissingClosureParamType', 'MixedArgument'],
+            ],
+            'magicSetterChecksTheCallableStringAssignedToIt' => [
+                'code' => '<?php
+                    final class S {
+                        public function __set(string $n, callable $v): void {}
+                    }
+
+                    /** @psalm-suppress UndefinedMagicPropertyAssignment */
+                    function f(S $s): void {
+                        $s->handler = "trime";
+                    }',
+                'error_message' => 'UndefinedFunction',
+            ],
+            'magicSetterStillRejectsAWrongTypeAssignedOnce' => [
+                'code' => '<?php
+                    final class S {
+                        public function __set(string $n, int $v): void {}
+                    }
+
+                    /** @psalm-suppress UndefinedMagicPropertyAssignment */
+                    function f(S $s, string $text): void {
+                        $s->a = $text;
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Argument 2 of S::__set expects int, but string provided',
+                'error_levels' => [],
+            ],
+            'declaredPropertyAmongPossibleNamesWithMagicSet' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+
+                        public function __get(string $name): int {
+                            return strlen($name);
+                        }
+
+                        public function __set(string $name, string $value): void {
+                            echo $name, $value;
+                        }
+                    }
+
+                    /** @param "count"|"label" $name */
+                    function write(Counter $counter, string $name): void {
+                        $counter->$name = "a";
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+                'error_levels' => ['UndefinedMagicPropertyAssignment'],
+            ],
             'propertyAnnotationWithATemplateRejectsAnotherTypeThroughAGenericObject' => [
                 'code' => '<?php
                     /**
@@ -2673,6 +4497,89 @@ final class MagicPropertyTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'magicGetReturningAnotherTypeForAPropertyIsReported' => [
+                'code' => '<?php
+                    /**
+                     * @property string $test
+                     */
+                    final class Test {
+                        /**
+                         * @return mixed
+                         */
+                        public function __get(string $name) {
+                            if ($name === "test") {
+                                return false;
+                            }
+
+                            return null;
+                        }
+                    }',
+                'error_message' => 'MagicReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:40 - The type \'false\' returned by Test::__get for $test does not match the type \'string\' its @property declares',
+            ],
+            'magicGetReturningAnotherTypeForAPropertyOfAGenericParentIsReported' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @property T $value
+                     */
+                    abstract class Base {}
+
+                    /** @extends Base<int> */
+                    final class IntBox extends Base {
+                        public function __get(string $name): mixed {
+                            if ($name === "value") {
+                                return "s";
+                            }
+                            return null;
+                        }
+                    }',
+                'error_message' => 'The type \'\'s\'\' returned by IntBox::__get for $value does not match the type \'int\' its @property declares',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetReturningAnotherTypeForANameUsedAsAnOffsetIsReported' => [
+                'code' => '<?php
+                    /**
+                     * @property int $id
+                     */
+                    final class Magic {
+                        /** @var array<string, int> */
+                        private array $reads = [];
+
+                        public function __get(string $name): mixed {
+                            $this->reads[$name] = 1;
+
+                            if ($name === "id") {
+                                return "text";
+                            }
+
+                            return null;
+                        }
+                    }',
+                'error_message' => 'MagicReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:40',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'magicGetReturningAnotherTypeForAReadOnlyPropertyInASwitchIsReported' => [
+                'code' => '<?php
+                    /**
+                     * @property-read int $count
+                     */
+                    final class Test {
+                        /**
+                         * @return mixed
+                         */
+                        public function __get(string $name) {
+                            switch ($name) {
+                                case "count":
+                                    return "many";
+                            }
+
+                            return null;
+                        }
+                    }',
+                'error_message' => 'MagicReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:44',
+            ],
             'annotationWithoutGetter' => [
                 'code' => '<?php
                     /**
@@ -2697,6 +4604,35 @@ final class MagicPropertyTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedThisPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - Instance property Page::$y is not defined, but a docblock of Page declares it: add __get() to Page, or set usePhpDocPropertiesWithoutMagicCall="true" in the config',
+            ],
+            'propertyOfAnArrayObjectWithoutATagIsUndefined' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class Annotation extends ArrayObject {}
+
+                    $annotation = new Annotation([], ArrayObject::ARRAY_AS_PROPS);
+                    $annotation->other = "a";',
+                'error_message' => 'UndefinedPropertyAssignment',
+            ],
+            'propertyTagOfAnArrayObjectIntersectedWithAnUnknownClass' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    class Annotation extends ArrayObject {}
+
+                    function write(object $object): void {
+                        if (class_exists(Missing::class) && $object instanceof Missing && $object instanceof Annotation) {
+                            $object->name = 1;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
             ],
             'annotationWithoutSetterSaysHowToWriteItThroughThis' => [
                 'code' => '<?php
@@ -3105,6 +5041,21 @@ final class MagicPropertyTest extends TestCase
                     }',
                 'error_message' => 'InvalidPropertyAssignmentValue',
             ],
+            'magicSetterInvalidAssignmentTypeWithNamedArgumentsInAnotherOrder' => [
+                'code' => '<?php
+                    /**
+                     * @property string $foo
+                     * @psalm-seal-properties
+                     */
+                    final class A {
+                        public function __set(string $name, mixed $value): void {}
+                    }
+
+                    (new A())->__set(value: 5, name: "foo");',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'propertyDocblockAssignmentToMixed' => [
                 'code' => '<?php
                     /**
@@ -3204,6 +5155,24 @@ final class MagicPropertyTest extends TestCase
                     }',
                 'error_message' => 'UndefinedMagicPropertyAssignment',
             ],
+            'magicPropertyOfAParentInterfaceWrongTypeWrite' => [
+                'code' => '<?php
+                    /** @property int $id */
+                    interface Fields {
+                        public function __get(string $key): mixed;
+                        public function __set(string $key, mixed $value): void;
+                    }
+
+                    interface ChildFields extends Fields {}
+
+                    /** @psalm-suppress NoInterfaceProperties */
+                    function write(ChildFields $fields): void {
+                        $fields->id = "one";
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:12',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'psalmMagicInterfaceWrongPropertyWrite' => [
                 'code' => '<?php
                     /**
@@ -3267,6 +5236,22 @@ final class MagicPropertyTest extends TestCase
                     }
 
                     echo (new OrganizationObject)->errors;',
+                'error_message' => 'UndefinedMagicPropertyFetch',
+            ],
+            'sealPropertiesOfAClassWinsOverItsUnsealedParent' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    class Proxy {
+                        public function __get(string $_name): string
+                        {
+                            return "";
+                        }
+                    }
+
+                    /** @psalm-seal-properties */
+                    final class Strict extends Proxy {}
+
+                    echo (new Strict())->typo;',
                 'error_message' => 'UndefinedMagicPropertyFetch',
             ],
             'invalidPropertyFetchWithNullCoalesce' => [

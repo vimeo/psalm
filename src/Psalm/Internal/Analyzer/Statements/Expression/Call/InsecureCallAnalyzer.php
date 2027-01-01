@@ -16,9 +16,11 @@ use Psalm\Issue\WeakRandom;
 use Psalm\Issue\XmlExternalEntity;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNamedObject;
 
 use function count;
 use function implode;
@@ -48,8 +50,8 @@ final class InsecureCallAnalyzer
         'openssl_digest' => ['digest_algo', 'method'],
     ];
 
-    /** The hash algorithms that collisions break (lowercase) */
-    private const WEAK_HASH_ALGORITHMS = ['md2', 'md4', 'md5', 'sha1'];
+    /** The hash algorithms that collisions break */
+    private const WEAK_HASH_PATTERN = '/^(md2|md4|md5|sha1)$/i';
 
     /** The parameter of the functions that choose a cipher, by its name before PHP 8 too */
     private const CIPHER_PARAMS = [
@@ -76,15 +78,31 @@ final class InsecureCallAnalyzer
     /** The functions setting a cookie, which take its secure flag or an array of options */
     private const COOKIE_FUNCTIONS = ['setcookie', 'setrawcookie'];
 
-    /** The parameter of the functions and methods parsing XML that takes the libxml options */
+    /** The libxml options parameter of the functions and methods parsing XML, by its name before PHP 8 too */
     private const XML_OPTIONS_PARAMS = [
-        'simplexml_load_string' => 'options',
-        'simplexml_load_file' => 'options',
-        'simplexmlelement::__construct' => 'options',
-        'domdocument::load' => 'options',
-        'domdocument::loadxml' => 'options',
-        'dom\\xmldocument::createfromfile' => 'options',
-        'dom\\xmldocument::createfromstring' => 'options',
+        'simplexml_load_string' => ['options'],
+        'simplexml_load_file' => ['options'],
+        'simplexmlelement::__construct' => ['options'],
+        'domdocument::load' => ['options'],
+        'domdocument::loadxml' => ['options'],
+        'dom\\xmldocument::createfromfile' => ['options'],
+        'dom\\xmldocument::createfromstring' => ['options'],
+        'xmlreader::xml' => ['flags', 'options'],
+        'xmlreader::open' => ['flags', 'options'],
+        'xmlreader::fromstring' => ['flags'],
+        'xmlreader::fromuri' => ['flags'],
+        'xmlreader::fromstream' => ['flags'],
+    ];
+
+    /**
+     * The XMLReader parser properties that load the external DTD or entities, by value because Psalm also runs
+     * without the xmlreader extension
+     */
+    private const XML_READER_PROPERTIES = [
+        1 => 'XMLReader::LOADDTD makes the parser load the external DTD',
+        2 => 'XMLReader::DEFAULTATTRS makes the parser load the external DTD',
+        3 => 'XMLReader::VALIDATE makes the parser load the external DTD',
+        4 => 'XMLReader::SUBST_ENTITIES makes the parser load the external entities',
     ];
 
     /**
@@ -99,7 +117,7 @@ final class InsecureCallAnalyzer
         CodeLocation $code_location,
     ): void {
         if ($method_id instanceof MethodIdentifier) {
-            $declaring_method_id = $statements_analyzer->getCodebase()->methods->getDeclaringMethodId($method_id);
+            $declaring_method_id = $statements_analyzer->codebase->methods->getDeclaringMethodId($method_id);
             $id = strtolower((string) ($declaring_method_id ?? $method_id));
         } else {
             $id = strtolower($method_id);
@@ -113,43 +131,39 @@ final class InsecureCallAnalyzer
                     . ' passwords, or xxh3 where only speed matters',
                 $code_location,
             );
-        } elseif (isset(self::HASH_ALGORITHM_PARAMS[$id])
-            && ($algorithms = self::getLiteralStrings(
+        } elseif (isset(self::HASH_ALGORITHM_PARAMS[$id])) {
+            $algorithm = self::getWeakLiteral(
                 $statements_analyzer,
                 self::getArg($args, $function_params, self::HASH_ALGORITHM_PARAMS[$id]),
-            ))
-        ) {
-            foreach ($algorithms as $algorithm) {
-                if (in_array(strtolower($algorithm), self::WEAK_HASH_ALGORITHMS, true)) {
-                    $issue = new WeakHash(
-                        $algorithm . ' is a weak hash algorithm: use a SHA-2 or SHA-3 one, password_hash() for'
-                            . ' passwords, or xxh3 where only speed matters',
-                        $code_location,
-                    );
-                    break;
-                }
+                self::WEAK_HASH_PATTERN,
+            );
+
+            if ($algorithm !== null) {
+                $issue = new WeakHash(
+                    $algorithm . ' is a weak hash algorithm: use a SHA-2 or SHA-3 one, password_hash() for'
+                        . ' passwords, or xxh3 where only speed matters',
+                    $code_location,
+                );
             }
-        } elseif (isset(self::CIPHER_PARAMS[$id])
-            && ($ciphers = self::getLiteralStrings(
+        } elseif (isset(self::CIPHER_PARAMS[$id])) {
+            $cipher = self::getWeakLiteral(
                 $statements_analyzer,
                 self::getArg($args, $function_params, self::CIPHER_PARAMS[$id]),
-            ))
-        ) {
-            foreach ($ciphers as $cipher) {
-                if (preg_match(self::WEAK_CIPHER_PATTERN, $cipher) === 1) {
-                    $issue = new WeakCipher(
-                        $cipher . ' is a weak cipher: use an authenticated one, such as aes-256-gcm',
-                        $code_location,
-                    );
-                    break;
-                }
+                self::WEAK_CIPHER_PATTERN,
+            );
+
+            if ($cipher !== null) {
+                $issue = new WeakCipher(
+                    $cipher . ' is a weak cipher: use an authenticated one, such as aes-256-gcm',
+                    $code_location,
+                );
             }
         } elseif (isset(self::RANDOM_SEED_PARAMS[$id])
             && self::isGivenASeed(
                 $statements_analyzer,
                 ArgumentsAnalyzer::getArgForParam($args, $function_params, self::RANDOM_SEED_PARAMS[$id]),
                 $id === 'random\\engine\\mt19937::__construct'
-                    || $statements_analyzer->getCodebase()->analysis_php_version_id >= 8_03_00,
+                    || $statements_analyzer->codebase->analysis_php_version_id >= 8_03_00,
             )
         ) {
             $issue = new WeakRandom(
@@ -167,7 +181,7 @@ final class InsecureCallAnalyzer
         } elseif (isset(self::XML_OPTIONS_PARAMS[$id])
             && ($options = self::getLoadingExternalEntitiesOptions(
                 $statements_analyzer,
-                ArgumentsAnalyzer::getArgForParam($args, $function_params, self::XML_OPTIONS_PARAMS[$id]),
+                self::getArg($args, $function_params, self::XML_OPTIONS_PARAMS[$id]),
             ))
         ) {
             $issue = new XmlExternalEntity(
@@ -176,6 +190,24 @@ final class InsecureCallAnalyzer
                     . ' which can read local files or make requests (XXE)',
                 $code_location,
             );
+        } elseif ($id === 'xmlreader::setparserproperty') {
+            $property = ArgumentsAnalyzer::getArgForParam($args, $function_params, 'property');
+            $value = ArgumentsAnalyzer::getArgForParam($args, $function_params, 'value');
+            $property_type = $property !== null ? $statements_analyzer->node_data->getType($property->value) : null;
+            $value_type = $value !== null ? $statements_analyzer->node_data->getType($value->value) : null;
+
+            if ($value_type?->isTrue()) {
+                foreach ($property_type?->getAtomicTypes() ?? [] as $atomic) {
+                    if ($atomic instanceof TLiteralInt && isset(self::XML_READER_PROPERTIES[$atomic->value])) {
+                        $issue = new XmlExternalEntity(
+                            self::XML_READER_PROPERTIES[$atomic->value]
+                                . ' of the document, which can read local files or make requests (XXE)',
+                            $code_location,
+                        );
+                        break;
+                    }
+                }
+            }
         }
 
         if ($issue instanceof CodeIssue) {
@@ -229,28 +261,73 @@ final class InsecureCallAnalyzer
     }
 
     /**
-     * The literal strings the argument can be, or none if it can be another string or isn't given
+     * The first literal string the argument can be that matches $weak_pattern. The name or value of any case of an enum
+     * isn't weak when one of its cases is strong: the code that chooses the case is.
      *
-     * @return list<string>
+     * @param non-empty-string $weak_pattern
      * @psalm-capabilities read-props
      */
-    private static function getLiteralStrings(StatementsAnalyzer $statements_analyzer, ?PhpParser\Node\Arg $arg): array
-    {
+    private static function getWeakLiteral(
+        StatementsAnalyzer $statements_analyzer,
+        ?PhpParser\Node\Arg $arg,
+        string $weak_pattern,
+    ): ?string {
         $type = $arg !== null ? $statements_analyzer->node_data->getType($arg->value) : null;
 
-        if ($type === null) {
-            return [];
+        if ($arg === null || $type === null) {
+            return null;
         }
 
-        $values = [];
+        $weak_literal = null;
+        $can_be_strong = false;
 
         foreach ($type->getAtomicTypes() as $atomic) {
-            if ($atomic instanceof TLiteralString) {
-                $values[] = $atomic->value;
+            if ($atomic instanceof TLiteralString && preg_match($weak_pattern, $atomic->value) === 1) {
+                $weak_literal ??= $atomic->value;
+            } else {
+                $can_be_strong = true;
             }
         }
 
-        return $values;
+        return $can_be_strong && self::isValueOfAnyEnumCase($statements_analyzer, $arg->value) ? null : $weak_literal;
+    }
+
+    /**
+     * Whether $expr is the name or value of an enum whose case isn't known: `$algorithm->value`, not
+     * `Algorithm::Md5->value`
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isValueOfAnyEnumCase(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+    ): bool {
+        if (!$expr instanceof PhpParser\Node\Expr\PropertyFetch
+            || !$expr->name instanceof PhpParser\Node\Identifier
+            || !in_array($expr->name->name, ['name', 'value'], true)
+        ) {
+            return false;
+        }
+
+        $enum_type = $statements_analyzer->node_data->getType($expr->var);
+
+        if ($enum_type === null) {
+            return false;
+        }
+
+        $storage_provider = $statements_analyzer->codebase->classlike_storage_provider;
+
+        foreach ($enum_type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TNamedObject
+                || $atomic instanceof TEnumCase
+                || !$storage_provider->has($atomic->value)
+                || !$storage_provider->get($atomic->value)->is_enum
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

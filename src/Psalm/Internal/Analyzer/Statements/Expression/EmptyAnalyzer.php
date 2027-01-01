@@ -25,14 +25,14 @@ final class EmptyAnalyzer
     ): void {
         IssetAnalyzer::analyzeIssetVar($statements_analyzer, $stmt->expr, $context);
 
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (isset($codebase->config->forbidden_functions['empty'])) {
             IssueBuffer::maybeAdd(
                 new ForbiddenCode(
                     $codebase->config->forbidden_function_messages['empty']
                         ?? 'You have forbidden the use of empty',
-                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    new CodeLocation($statements_analyzer, $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
@@ -46,11 +46,12 @@ final class EmptyAnalyzer
                 && !$expr_type->from_docblock
                 // empty() is how a possibly undefined variable or offset is tested
                 && !$expr_type->possibly_undefined
+                && !$expr_type->possibly_undefined_from_try
             ) {
                 IssueBuffer::maybeAdd(
                     new InvalidArgument(
                         'Calling empty on a boolean value is almost certainly unintended',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt->expr),
+                        new CodeLocation($statements_analyzer, $stmt->expr),
                         'empty',
                     ),
                     $statements_analyzer->getSuppressedIssues(),

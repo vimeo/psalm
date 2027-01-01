@@ -2,7 +2,8 @@
 
 use Psalm\Type\TaintKind;
 
-// This maps internal function names to sink types that we don’t want to end up there
+// This maps internal function names to sink types that we don’t want to end up there. The sinks of a function are those
+// of all its signatures in the callmap, unless another signature (`pg_query'1`, without the connection) has its own.
 
 /**
  * @var non-empty-array<string, non-empty-list<int-mask-of<TaintKind::*>>>
@@ -26,6 +27,11 @@ return [
 'rename' => [TaintKind::INPUT_FILE, TaintKind::INPUT_FILE],
 'rmdir' => [TaintKind::INPUT_FILE],
 'header' => [TaintKind::INPUT_HEADER],
+'error_log' => [TaintKind::TAINT_NAMES['log']],
+'syslog' => [0, TaintKind::TAINT_NAMES['log']],
+'openlog' => [TaintKind::TAINT_NAMES['log']],
+'trigger_error' => [TaintKind::TAINT_NAMES['log']],
+'user_error' => [TaintKind::TAINT_NAMES['log']],
 'symlink' => [TaintKind::INPUT_FILE],
 'tempnam' => [TaintKind::INPUT_FILE],
 'igbinary_unserialize' => [TaintKind::INPUT_UNSERIALIZE],
@@ -44,10 +50,15 @@ return [
 'passthru' => [TaintKind::INPUT_SHELL],
 'pcntl_exec' => [TaintKind::INPUT_SHELL],
 'pg_exec' => [0, TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
+"pg_exec'1" => [TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
 'pg_prepare' => [0, 0, TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
+"pg_prepare'1" => [0, TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
 'pg_put_line' => [0, TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
+"pg_put_line'1" => [TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
 'pg_query' => [0, TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
+"pg_query'1" => [TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
 'pg_query_params' => [0, TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
+"pg_query_params'1" => [TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
 'pg_send_prepare' => [0, 0, TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
 'pg_send_query' => [0, TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
 'pg_send_query_params' => [0, TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED, 0],
@@ -67,6 +78,25 @@ return [
 'setrawcookie' => [TaintKind::INPUT_COOKIE, TaintKind::INPUT_COOKIE],
 'ldap_list' => [0, TaintKind::INPUT_LDAP, TaintKind::INPUT_LDAP],
 'ldap_read' => [0, TaintKind::INPUT_LDAP, TaintKind::INPUT_LDAP],
+'ldap_add' => [0, TaintKind::INPUT_LDAP],
+'ldap_add_ext' => [0, TaintKind::INPUT_LDAP],
+'ldap_bind' => [0, TaintKind::INPUT_LDAP],
+'ldap_bind_ext' => [0, TaintKind::INPUT_LDAP],
+'ldap_compare' => [0, TaintKind::INPUT_LDAP],
+'ldap_delete' => [0, TaintKind::INPUT_LDAP],
+'ldap_delete_ext' => [0, TaintKind::INPUT_LDAP],
+'ldap_exop_passwd' => [0, TaintKind::INPUT_LDAP],
+'ldap_exop_refresh' => [0, TaintKind::INPUT_LDAP],
+'ldap_mod_add' => [0, TaintKind::INPUT_LDAP],
+'ldap_mod_add_ext' => [0, TaintKind::INPUT_LDAP],
+'ldap_mod_del' => [0, TaintKind::INPUT_LDAP],
+'ldap_mod_del_ext' => [0, TaintKind::INPUT_LDAP],
+'ldap_mod_replace' => [0, TaintKind::INPUT_LDAP],
+'ldap_mod_replace_ext' => [0, TaintKind::INPUT_LDAP],
+'ldap_modify' => [0, TaintKind::INPUT_LDAP],
+'ldap_modify_batch' => [0, TaintKind::INPUT_LDAP],
+'ldap_rename' => [0, TaintKind::INPUT_LDAP, TaintKind::INPUT_LDAP, TaintKind::INPUT_LDAP],
+'ldap_rename_ext' => [0, TaintKind::INPUT_LDAP, TaintKind::INPUT_LDAP, TaintKind::INPUT_LDAP],
 'SQLite3::exec' => [TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
 'SQLite3::query' => [TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],
 'SQLite3::querySingle' => [TaintKind::INPUT_SQL | TaintKind::INPUT_SQL_UNQUOTED],

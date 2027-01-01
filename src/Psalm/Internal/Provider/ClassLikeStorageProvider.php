@@ -22,9 +22,11 @@ final class ClassLikeStorageProvider
     /**
      * Storing this statically is much faster (at least in PHP 7.2.1)
      *
+     * Only this class may write it: the lookups done for each call read it without calling get().
+     *
      * @var array<string, ClassLikeStorage>
      */
-    private static array $storage = [];
+    public static array $storage = [];
 
     /**
      * @var array<string, ClassLikeStorage>
@@ -44,14 +46,9 @@ final class ClassLikeStorageProvider
      */
     public function get(string $fq_classlike_name): ClassLikeStorage
     {
-        $fq_classlike_name_lc = strtolower($fq_classlike_name);
         /** @psalm-suppress ImpureStaticProperty Used only for caching */
-        if (!isset(self::$storage[$fq_classlike_name_lc])) {
-            throw new InvalidArgumentException('Could not get class storage for ' . $fq_classlike_name_lc);
-        }
-
-        /** @psalm-suppress ImpureStaticProperty Used only for caching */
-        return self::$storage[$fq_classlike_name_lc];
+        return self::$storage[strtolower($fq_classlike_name)]
+            ?? throw new InvalidArgumentException('Could not get class storage for ' . $fq_classlike_name);
     }
 
     /**
@@ -106,7 +103,7 @@ final class ClassLikeStorageProvider
 
     /**
      * @return array<string, ClassLikeStorage>
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function getNew(): array
     {
@@ -184,7 +181,7 @@ final class ClassLikeStorageProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public function makeNew(string $fq_classlike_name_lc): void
     {
@@ -216,11 +213,11 @@ final class ClassLikeStorageProvider
 
         $this->cache?->evict($fq_classlike_name_lc, $file_path);
 
-        unset(self::$storage[$fq_classlike_name_lc]);
+        unset(self::$storage[$fq_classlike_name_lc], self::$new_storage[$fq_classlike_name_lc]);
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function deleteAll(): void
     {
@@ -229,7 +226,7 @@ final class ClassLikeStorageProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function populated(): void
     {
