@@ -2486,6 +2486,54 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'appendWithACompoundAssignmentReadsNoItem' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<int> */
+                        public array $numbers = [];
+
+                        public function add(): void {
+                            $this->numbers[] += 2;
+                        }
+                    }
+
+                    /** @param list<string> $list */
+                    function f(array $list, string $s): void {
+                        $names = ["a"];
+                        $names[] .= "b";
+
+                        $numbers = [1];
+                        $numbers[] += 2;
+                        $numbers[] -= 2;
+
+                        $empty = [];
+                        $empty[] .= $s;
+
+                        $nested = ["k" => ["a"]];
+                        $nested["k"][] .= "z";
+
+                        $list[] .= 1;
+                        /** @psalm-check-type-exact $names = list{"a", "b"} */;
+                        /** @psalm-check-type-exact $numbers = list{1, 2, -2} */;
+                        /** @psalm-check-type-exact $empty = list{string} */;
+                        /** @psalm-check-type-exact $list = non-empty-list<string> */;
+                        echo $nested["k"][0];
+                    }',
+            ],
+            'appendWithEachCompoundAssignmentTakesZero' => [
+                'code' => '<?php
+                    $list = [];
+                    $list[] *= 5;
+                    $list[] /= 5;
+                    $list[] %= 5;
+                    $list[] **= 5;
+                    $list[] &= 5;
+                    $list[] |= 5;
+                    $list[] ^= 5;
+                    $list[] <<= 5;
+                    $list[] >>= 5;
+                    /** @psalm-check-type-exact $list = list{0, 0, 0, 0, 0, 5, 5, 0, 0} */;',
+            ],
             'nestedAppendToASealedListFillsTheAppendedItem' => [
                 'code' => '<?php
                     $l = [1];
