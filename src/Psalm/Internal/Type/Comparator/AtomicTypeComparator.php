@@ -316,7 +316,9 @@ final class AtomicTypeComparator
                     false,
                     false,
                 );
-            } elseif ($container_type_part instanceof Scalar) {
+            }
+
+            if ($container_type_part instanceof Scalar) {
                 return UnionTypeComparator::isContainedBy(
                     $codebase,
                     TValueOf::getValueType($input_type_part->type, $codebase) ?? $input_type_part->type,
@@ -1199,6 +1201,7 @@ final class AtomicTypeComparator
     {
         if (!$object instanceof TNamedObject
             && !$object instanceof TObjectWithProperties
+            && !$object instanceof TCallableObject
             && !$object instanceof TTemplateParam
         ) {
             return [];

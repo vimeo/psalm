@@ -319,6 +319,59 @@ final class RedundantConditionTest extends TestCase
         ));
     }
 
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function operationOnAValueRuledOutProvider(): iterable
+    {
+        yield 'offset read' => ['return $a[$v];'];
+        yield 'offset checked' => ['return isset($a[$v]);'];
+        yield 'offset written' => ['$a[$v] = 1; return $a;'];
+        yield 'key of an array literal' => ['return [$v => 1];'];
+        yield 'destructuring' => ['[$w] = $v; return $w;'];
+        yield 'destructuring of several items' => ['["x" => $w, "y" => $x] = $v; return [$w, $x];'];
+        yield 'array unpacked in an array' => ['return [...$v];'];
+        yield 'unpacked argument' => ['return max(...$v);'];
+        yield 'property assignment' => ['$v->p = 1; return 1;'];
+        yield 'bitwise not' => ['return ~$v;'];
+        yield 'bitwise not as an argument' => ['return dechex(~$v);'];
+        yield 'bitwise not in an assignment' => ['$w = ~$v; return 1;'];
+        yield 'clone' => ['return clone $v;'];
+        yield 'properties of a clone' => ['return clone(new stdClass(), $v);'];
+        yield 'variable function' => ['return $v();'];
+        yield 'call_user_func()' => ['return call_user_func($v);'];
+        yield 'new' => ['return new $v();'];
+        yield 'static call' => ['return $v::create();'];
+    }
+
+    #[DataProvider('operationOnAValueRuledOutProvider')]
+    public function testOperationOnAValueOnlyADocblockRulesOut(string $statement): void
+    {
+        $this->project_analyzer->getConfig()->level = 2;
+        $this->project_analyzer->setPhpVersion('8.5', 'tests');
+
+        self::assertSame(['DocblockTypeContradiction', 'NoValueGivenDocblockType'], $this->getIssues(
+            '/**
+             * @param float $v
+             * @return mixed
+             */
+            function f($v, array $a) { if (!is_float($v)) { ' . $statement . ' } return $a; }',
+        ));
+    }
+
+    #[DataProvider('operationOnAValueRuledOutProvider')]
+    public function testOperationOnAValuePhpRulesOut(string $statement): void
+    {
+        $this->project_analyzer->getConfig()->level = 2;
+        $this->project_analyzer->setPhpVersion('8.5', 'tests');
+
+        self::assertSame(['TypeDoesNotContainType', 'NoValue'], $this->getIssues(
+            '/** @return mixed */
+            function f(float $v, array $a) { if (!is_float($v)) { ' . $statement . ' } return $a; }',
+        ));
+    }
+
     public function testNoValueOfAnArrayOnlyADocblockSaysIsAList(): void
     {
         self::assertSame(['NoValueGivenDocblockType'], $this->getNoValueIssues(
@@ -3860,7 +3913,7 @@ final class RedundantConditionTest extends TestCase
             'issetOfAnArrayOffsetOfAVariableAssignedInTheCondition' => [
                 'code' => '<?php
                     function f(string $s): string {
-                        if (preg_match("/^(a*)?(b*)?$/", $s, $m) !== 1 || !isset($m[1]) || $m[1] === "") {
+                        if (preg_match("/^(?:(a*)(b*)|c)$/", $s, $m) !== 1 || !isset($m[1]) || $m[1] === "") {
                             return "";
                         }
 
@@ -3868,7 +3921,7 @@ final class RedundantConditionTest extends TestCase
                     }
 
                     function g(string $s): string {
-                        if (preg_match("/^(a*)?(b*)?$/", $s, $m) && isset($m[1]) && isset($m[2]) && $m[2] !== "") {
+                        if (preg_match("/^(?:(a*)(b*)|c)$/", $s, $m) && isset($m[1]) && isset($m[2]) && $m[2] !== "") {
                             return $m[1];
                         }
 
@@ -9130,6 +9183,17 @@ final class RedundantConditionTest extends TestCase
                         return $a["k"];
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Type \'v\' for $a[\'k\'] is always isset, so its negation can never be true',
+            ],
+            'negatedIssetOfAPregMatchGroupThatIsAlwaysThereAfterAComparisonToOne' => [
+                'code' => '<?php
+                    function f(string $s): string {
+                        if (preg_match("/^(a*)?(b*)?$/", $s, $m) !== 1 || !isset($m[1]) || $m[1] === "") {
+                            return "";
+                        }
+
+                        return $m[1];
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:75 - Type string for $m[1] is always isset, so its negation can never be true',
             ],
             'issetOfAnArrayShapeKeyThatAlwaysExistsFromADocblock' => [
                 'code' => '<?php

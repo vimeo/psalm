@@ -34,7 +34,8 @@ function foo(string $a): string {
 ```
 
 A class isn't analyzed if its parent or an interface doesn't exist, even if the issue about it is suppressed. The body of a
-function isn't analyzed if the type of a parameter has a class that doesn't exist, but it is if only the return type has one:
+function isn't analyzed if the native type of a parameter has a class that doesn't exist, but it is if only a docblock type
+or the return type has one:
 
 ```php
 <?php
@@ -48,6 +49,11 @@ class A extends Missing {
 
 function bar(Missing $a): void { // UndefinedClass
     echo strlen([]); // UnanalyzedCode
+}
+
+/** @param Missing $a */ // UndefinedDocblockClass
+function qux(object $a): void { // $a is an object
+    echo strlen([]); // InvalidArgument
 }
 
 /** @return list<Missing> */ // UndefinedDocblockClass

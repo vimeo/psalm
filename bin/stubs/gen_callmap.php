@@ -261,7 +261,9 @@ foreach ($customMaps as $version => &$data) {
             if ($version < 80) {
                 $params = $customMaps[80][$func];
                 continue;
-            } elseif (!str_ends_with($func, "'1")) {
+            }
+
+            if (!str_ends_with($func, "'1")) {
                 unset($params['...rest=']);
                 unset($params['...rest']);
                 if (str_starts_with($func, 'array_diff_u')

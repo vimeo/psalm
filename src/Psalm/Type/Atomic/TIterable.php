@@ -208,7 +208,7 @@ final class TIterable extends Atomic
             $template_result,
             $codebase,
         );
-        return new static(
+        return new self(
             $type_params ?? $this->type_params,
             $intersection ?? $this->extra_types,
             false,
@@ -271,7 +271,7 @@ final class TIterable extends Atomic
         if (!$types && !$intersection && $purity === $this->purity) {
             return $this;
         }
-        return new static(
+        return new self(
             $types ?? $this->type_params,
             $intersection ?? $this->extra_types,
             false,

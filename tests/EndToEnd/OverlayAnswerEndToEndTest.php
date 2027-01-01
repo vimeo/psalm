@@ -55,7 +55,8 @@ final class OverlayAnswerEndToEndTest extends OverlayEndToEndTestCase
 
     public function testOnlyAnotherTypeInAPreExistingErrorIsNew(): void
     {
-        $files = $overlays = [];
+        $files = [];
+        $overlays = [];
         foreach ([
             // the line of the issue moves, its snippet changes: neither makes it new
             'Moved' => ['foo(): int', 'return "1";', "\n        return  \"1\";"],

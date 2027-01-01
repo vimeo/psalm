@@ -12,6 +12,7 @@ use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\DeprecatedInterface;
 use Psalm\Issue\ParseError;
 use Psalm\Issue\UndefinedInterface;
@@ -257,6 +258,17 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 if ($codebase->analysis_php_version_id >= 8_04_00 && $stmt->hooks !== []) {
                     foreach ($stmt->props as $prop) {
                         $this->renameProperty($codebase, $prop);
+
+                        $storage = $class_storage->properties[$prop->name->name] ?? null;
+
+                        if ($storage?->type && $storage->type_location && !$storage->inherited_type) {
+                            TypeChecker::checkIntMasks(
+                                $storage->type,
+                                $this,
+                                $storage->type_location,
+                                $storage->suppressed_issues + $suppressed_issues,
+                            );
+                        }
                     }
 
                     continue;

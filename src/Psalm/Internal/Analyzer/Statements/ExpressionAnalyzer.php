@@ -62,6 +62,8 @@ use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Issue\DeprecatedSyntax;
+use Psalm\Issue\NoValue;
+use Psalm\Issue\NoValueGivenDocblockType;
 use Psalm\Issue\RiskyTruthyFalsyComparison;
 use Psalm\Issue\UnrecognizedExpression;
 use Psalm\Issue\UnsupportedReferenceUsage;
@@ -84,6 +86,7 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Union;
 
 use function array_all;
 use function array_filter;
@@ -177,15 +180,28 @@ final class ExpressionAnalyzer
         $analysis_was_stopped = $statements_analyzer->analysis_stopped;
         $statements_analyzer->analysis_stopped = false;
 
-        $handled = self::handleExpression(
-            $statements_analyzer,
-            $stmt,
-            $context,
-            $array_assignment,
-            $from_stmt,
-            $template_result,
-            $assigned_to_reference,
-        );
+        if ($stmt instanceof PhpParser\Node\Expr\CallLike) {
+            GlobalStateAnalyzer::resetCall($stmt);
+        }
+
+        // `$this instanceof Invoice ? $this->addLine(...) : ...` in a trait used by `Order` and by `Invoice`
+        $discards_issues = $statements_analyzer->startDiscardingIssuesOfAnotherUserOfTheTrait($context);
+
+        try {
+            $handled = self::handleExpression(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $array_assignment,
+                $from_stmt,
+                $template_result,
+                $assigned_to_reference,
+            );
+        } finally {
+            if ($discards_issues) {
+                $statements_analyzer->stopDiscardingIssuesOfAnotherUserOfTheTrait();
+            }
+        }
 
         if ($leaves_isset_mode) {
             $context->inside_isset = true;
@@ -403,7 +419,7 @@ final class ExpressionAnalyzer
      *
      * @psalm-mutation-free
      */
-    private static function passesIfBodyContext(PhpParser\Node\Expr $stmt, bool $inside_negation): bool
+    public static function passesIfBodyContext(PhpParser\Node\Expr $stmt, bool $inside_negation): bool
     {
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
@@ -801,6 +817,30 @@ final class ExpressionAnalyzer
         );
 
         return false;
+    }
+
+    /**
+     * Reports the use of a value whose type is never: nothing is known to be wrong with what is done with it
+     *
+     * @param string $use what the value is given to
+     */
+    public static function reportNoValue(
+        StatementsAnalyzer $statements_analyzer,
+        Union $type,
+        PhpParser\Node $stmt,
+        string $use,
+    ): void {
+        $location = new CodeLocation($statements_analyzer, $stmt);
+
+        IssueBuffer::maybeAdd(
+            $type->kind_from_docblock
+                ? new NoValueGivenDocblockType('The docblock types leave no possible value for this ' . $use, $location)
+                : new NoValue(
+                    'All possible types for this ' . $use . ' were invalidated - This may be dead code',
+                    $location,
+                ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
     }
 
     /**

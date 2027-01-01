@@ -205,7 +205,10 @@ final class DocblockParser
             }
         }
 
-        $inheritors = $docblock->tags['psalm-inheritors'] ?? $docblock->tags['phpstan-sealed'] ?? null;
+        $inheritors = $docblock->tags['psalm-inheritors']
+            ?? $docblock->tags['phpstan-sealed']
+            ?? $docblock->tags['inheritors']
+            ?? null;
 
         if ($inheritors !== null) {
             $docblock->combined_tags['psalm-inheritors'] = $inheritors;
