@@ -157,6 +157,8 @@ final class ClassLikeStorageProvider
      */
     public static function getAllWithMethod(string $method_name_lc): array
     {
+        ReadRecorder::allClassLikes();
+
         if (self::$storages_by_method === null) {
             self::$storages_by_method = [];
 
