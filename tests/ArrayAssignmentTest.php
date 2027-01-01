@@ -1821,6 +1821,48 @@ final class ArrayAssignmentTest extends TestCase
                     '$x===' => 'array{B::class: 2}',
                 ],
             ],
+            'ignoredFalseOfAWrittenKeyIsNotInTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $times
+                     * @return array<int|string, int>
+                     */
+                    function f(array $times, string $s): array {
+                        $times[strtotime($s)] = 1;
+                        uksort($times, fn($a, $b): int => 0);
+
+                        return $times;
+                    }
+
+                    $files = [];
+                    $files[file_get_contents("a")] = 1;
+
+                    $nested = [];
+                    $nested[file_get_contents("a")]["x"] = 1;
+
+                    $shape = ["a" => 1];
+                    $shape[strtotime("b")] = 2;',
+                'assertions' => [
+                    '$files===' => 'non-empty-array<string, 1>',
+                    '$nested===' => 'non-empty-array<string, array{x: 1}>',
+                    '$shape===' => 'array{a: 1, ...<int, 2>}',
+                ],
+            ],
+            'ignoredFalseOfAKeyOfAnArrayLiteralIsNotInTheArray' => [
+                'code' => '<?php
+                    /** @return array<string, string> */
+                    function f(string $s): array {
+                        return [
+                            file_get_contents($s) => "a",
+                            preg_replace("/a/", "b", $s) => "b",
+                        ];
+                    }
+
+                    $files = [file_get_contents("a") => 1];',
+                'assertions' => [
+                    '$files===' => 'non-empty-array<string, 1>',
+                ],
+            ],
             'appendAfterUnsetOfTheLastItemOfAListSkipsItsKey' => [
                 'code' => '<?php
                     $days = ["friday", "saturday", "monday"];
@@ -2485,6 +2527,54 @@ final class ArrayAssignmentTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'appendWithACompoundAssignmentReadsNoItem' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<int> */
+                        public array $numbers = [];
+
+                        public function add(): void {
+                            $this->numbers[] += 2;
+                        }
+                    }
+
+                    /** @param list<string> $list */
+                    function f(array $list, string $s): void {
+                        $names = ["a"];
+                        $names[] .= "b";
+
+                        $numbers = [1];
+                        $numbers[] += 2;
+                        $numbers[] -= 2;
+
+                        $empty = [];
+                        $empty[] .= $s;
+
+                        $nested = ["k" => ["a"]];
+                        $nested["k"][] .= "z";
+
+                        $list[] .= 1;
+                        /** @psalm-check-type-exact $names = list{"a", "b"} */;
+                        /** @psalm-check-type-exact $numbers = list{1, 2, -2} */;
+                        /** @psalm-check-type-exact $empty = list{string} */;
+                        /** @psalm-check-type-exact $list = non-empty-list<string> */;
+                        echo $nested["k"][0];
+                    }',
+            ],
+            'appendWithEachCompoundAssignmentTakesZero' => [
+                'code' => '<?php
+                    $list = [];
+                    $list[] *= 5;
+                    $list[] /= 5;
+                    $list[] %= 5;
+                    $list[] **= 5;
+                    $list[] &= 5;
+                    $list[] |= 5;
+                    $list[] ^= 5;
+                    $list[] <<= 5;
+                    $list[] >>= 5;
+                    /** @psalm-check-type-exact $list = list{0, 0, 0, 0, 0, 5, 5, 0, 0} */;',
             ],
             'nestedAppendToASealedListFillsTheAppendedItem' => [
                 'code' => '<?php
@@ -3321,6 +3411,71 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyNullArrayAssignment'],
+            ],
+            'objectKeyWrittenIntoANullableObjectStorageKeepsOnlyTheObject' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var SplObjectStorage<object, int>|null */
+                        private static ?SplObjectStorage $all = null;
+
+                        /** @var SplObjectStorage<object, int>|null */
+                        private ?SplObjectStorage $own = null;
+
+                        public static function add(stdClass $o): int {
+                            self::$all[$o] = 1;
+
+                            return self::$all->count();
+                        }
+
+                        public function addOwn(stdClass $o): int {
+                            $this->own[$o] = 1;
+
+                            return isset($this->own[$o]) ? $this->own->count() : 0;
+                        }
+                    }
+
+                    final class Items {
+                        /** @var array<string, SplObjectStorage<object, int>|null> */
+                        private static array $all = [];
+
+                        /** @var array{m: SplObjectStorage<object, int>|null} */
+                        private array $own = ["m" => null];
+
+                        public static function add(string $k, stdClass $o): void {
+                            self::$all[$k][$o] = 1;
+                        }
+
+                        public function addOwn(stdClass $o): int {
+                            $this->own["m"][$o] = 1;
+
+                            return $this->own["m"]->count();
+                        }
+                    }
+
+                    /** @template T of object */
+                    final class OfATemplate {
+                        /** @var SplObjectStorage<T, int>|null */
+                        private ?SplObjectStorage $own = null;
+
+                        /** @param T $o */
+                        public function addOwn(object $o): int {
+                            $this->own[$o] = 1;
+
+                            return $this->own->count();
+                        }
+                    }
+
+                    /**
+                     * @template T of SplObjectStorage<object, int>
+                     * @param T|null $s
+                     */
+                    function ofATemplate(?SplObjectStorage $s, stdClass $o): int {
+                        $s[$o] = 1;
+
+                        return $s->count();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
             ],
             'offsetZeroAssignedToANullableListKeepsItAList' => [
                 'code' => '<?php
@@ -11291,9 +11446,44 @@ final class ArrayAssignmentTest extends TestCase
                     function f(?WeakMap $w, stdClass $k): void {
                         $w[$k] = 1;
                     }',
-                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'objectKeyOfATemplateWrittenIntoTheNullPartOfAnArrayAccessObject' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param SplObjectStorage<T, int>|null $s
+                     * @param T $k
+                     */
+                    function f(?SplObjectStorage $s, object $k): void {
+                        $s[$k] = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
+            ],
+            'objectKeyWrittenIntoTheArrayPartOfAnArrayAccessObject' => [
+                'code' => '<?php
+                    /** @param array<string, int>|SplObjectStorage<object, int> $s */
+                    function f($s, stdClass $k): void {
+                        $s[$k] = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
+            ],
+            'objectKeyWrittenIntoANullableSimpleXmlElement' => [
+                'code' => '<?php
+                    function f(?SimpleXMLElement $x, stdClass $k): void {
+                        $x[$k] = "a";
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25',
+            ],
+            'objectKeyWrittenIntoANullableArray' => [
+                'code' => '<?php
+                    /** @param array<string, int>|null $a */
+                    function f(?array $a, stdClass $k): void {
+                        $a[$k] = 1;
+                    }',
+                'error_message' => 'InvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25',
             ],
             'writeIntoANullableArrayAccessObjectProperty' => [
                 'code' => '<?php
@@ -13377,6 +13567,17 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'error_message' => 'PossiblyNullArrayOffset',
                 'error_levels' => ['MixedArrayOffset'],
+            ],
+            'arrayCreateOffsetFalseThatIsNotIgnored' => [
+                'code' => '<?php
+                    /** @return string|false */
+                    function f() {
+                        return rand(0, 1) ? "a" : false;
+                    }
+
+                    $a = [f() => 1];',
+                'error_message' => 'PossiblyInvalidArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:26'
+                    . ' - Cannot create offset of type false|string',
             ],
             'ArrayCreateOffsetObjectWithToString' => [
                 'code' => '<?php
