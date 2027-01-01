@@ -30,6 +30,7 @@ use Psalm\Internal\Type\ParseTree\TemplateAsTree;
 use Psalm\Internal\Type\ParseTree\TemplateIsTree;
 use Psalm\Internal\Type\ParseTree\UnionTree;
 use Psalm\Internal\Type\ParseTree\Value;
+use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Internal\TypeVisitor\ContainsUnresolvedReferenceVisitor;
 use Psalm\Internal\TypeVisitor\IntersectedTemplateNarrower;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
@@ -210,7 +211,7 @@ final class TypeParser
     /**
      * Parses a string type representation
      *
-     * @param  list<array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @param  list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $type_tokens
      * @param  array<string, array<string, Union>> $template_type_map
      * @param  array<string, TypeAlias> $type_aliases
      * @param  bool $allow_purity_wildcard whether the type may contain the `_` purity: only a
@@ -247,6 +248,11 @@ final class TypeParser
                     $atomic->imported_constant = $only_token[3];
                 }
 
+                if (isset($only_token[4]) && $atomic instanceof TNamedObject) {
+                    /** @psalm-suppress InaccessibleProperty We just created this type */
+                    $atomic->scalar = $only_token[4];
+                }
+
                 return new Union([$atomic], ['from_docblock' => $from_docblock]);
             }
         }
@@ -274,7 +280,7 @@ final class TypeParser
      * Whether `$this` is one member of the top-level union of the type, as in `?$this` or `$this|null`, not a type
      * argument or a callable's return type, and no other member is `static`, which would accept what `$this` does
      *
-     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $type_tokens
      * @throws TypeParseTreeException
      */
     public static function hasThisUnionMember(array $type_tokens): bool
@@ -570,14 +576,17 @@ final class TypeParser
         }
 
         if ($parse_tree instanceof TemplateAsTree) {
-            $result = new TTemplateParam(
+            $bound_type = $parse_tree->as === 'object'
+                ? new TObject($this->from_docblock)
+                : new TNamedObject($parse_tree->as);
+
+            return new TTemplateParam(
                 $parse_tree->param_name,
-                new Union([new TNamedObject($parse_tree->as)]),
+                new Union([$bound_type]),
                 'class-string-map',
                 [],
                 $this->from_docblock,
             );
-            return $result;
         }
 
         if ($parse_tree instanceof ConditionalTree) {
@@ -668,6 +677,11 @@ final class TypeParser
         if ($parse_tree->imported_constant !== null && $atomic instanceof TNamedObject) {
             /** @psalm-suppress InaccessibleProperty We just created this type */
             $atomic->imported_constant = $parse_tree->imported_constant;
+        }
+
+        if ($parse_tree->scalar !== null && $atomic instanceof TNamedObject) {
+            /** @psalm-suppress InaccessibleProperty We just created this type */
+            $atomic->scalar = $parse_tree->scalar;
         }
 
         return $atomic;
@@ -919,6 +933,22 @@ final class TypeParser
             );
         }
 
+        // a `@psalm-type Name<T> = ...`, of the class or imported
+        if ($purity_params === [] && ($this->type_aliases[$generic_type] ?? null) instanceof LinkableTypeAlias) {
+            $type_alias = $this->type_aliases[$generic_type];
+            $alias_type_params = [];
+
+            foreach ($parse_tree->children as $child_tree) {
+                $alias_type_params[] = $this->getUnionFromTree($child_tree);
+            }
+
+            return new TTypeAlias(
+                $type_alias->declaring_fq_classlike_name,
+                $type_alias->alias_name,
+                $alias_type_params,
+            );
+        }
+
         $generic_params = [];
         /** @var list<Union> the `*` arguments among the generic params, by identity */
         $star_params = [];
@@ -1111,8 +1141,13 @@ final class TypeParser
                     continue;
                 }
 
-                // PHP casts a decimal int string key to an int
-                if ($atomic_type instanceof TDecimalIntString) {
+                // PHP casts a decimal int string key to an int, and no class can be a key, so `Integer` is the int
+                // unless the file imports a constant of the name
+                if ($atomic_type instanceof TDecimalIntString
+                    || ($atomic_type instanceof TNamedObject
+                        && $atomic_type->scalar === 'int'
+                        && $atomic_type->imported_constant === null)
+                ) {
                     $builder = $generic_params[0]->getBuilder();
                     $builder->removeType($key);
                     $generic_params[0] = $builder->addType(new TInt($this->from_docblock))->freeze();
@@ -1284,7 +1319,9 @@ final class TypeParser
                 $template_param_name = $template_marker->param_name;
                 $template_as_type = $template_marker->as->getSingleAtomic();
 
-                if (!$template_as_type instanceof TNamedObject) {
+                if ($template_as_type instanceof TObject) {
+                    $template_as_type = null;
+                } elseif (!$template_as_type instanceof TNamedObject) {
                     throw new TypeParseTreeException(
                         'Unrecognised as type',
                     );
@@ -1469,7 +1506,9 @@ final class TypeParser
                 throw new TypeParseTreeException(
                     'Invalid reference passed to int-mask-of',
                 );
-            } elseif ($param_type instanceof TClassConstant
+            }
+
+            if ($param_type instanceof TClassConstant
                 && !str_contains($param_type->const_name, '*')
             ) {
                 throw new TypeParseTreeException(
@@ -3606,9 +3645,16 @@ final class TypeParser
 
             $visited[$type->getId()] = true;
             $declaring_storage = $codebase->classlikes->getStorageFor($type->declaring_fq_classlike_name);
-            $atomic_types = $declaring_storage->type_aliases[$type->alias_name]->replacement_atomic_types ?? null;
+            $alias = $declaring_storage->type_aliases[$type->alias_name] ?? null;
 
-            if ($atomic_types === null || $atomic_types === []) {
+            // the types of an alias with templates depend on its arguments: TypeExpander puts them in
+            if ($alias === null || $alias->template_params !== []) {
+                return $type_alias;
+            }
+
+            $atomic_types = $alias->replacement_atomic_types;
+
+            if ($atomic_types === []) {
                 return $type_alias;
             }
 

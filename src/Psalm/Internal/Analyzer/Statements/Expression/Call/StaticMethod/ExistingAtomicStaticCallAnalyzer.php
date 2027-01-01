@@ -215,6 +215,15 @@ final class ExistingAtomicStaticCallAnalyzer
 
         AttributesAnalyzer::analyzeStaticGetAttributesCall($statements_analyzer, $method_id, $stmt);
 
+        // `parent::__construct()`, `self::__construct()` and `A::__construct()` run the constructor they name
+        if ($declaring_method_id !== null
+            && strtolower($stmt_name->name) === '__construct'
+            && $stmt->class instanceof PhpParser\Node\Name
+            && strtolower($stmt->class->name) !== 'static'
+        ) {
+            NewAnalyzer::checkLiteralDateArgument($statements_analyzer, $codebase, $args, $declaring_method_id);
+        }
+
         // the arguments are evaluated before the body runs: `parent::__construct($this->name)` reads the property
         // before the constructor of the parent sets it
         if ($context->collect_initializations && $context->self !== null) {
@@ -425,7 +434,12 @@ final class ExistingAtomicStaticCallAnalyzer
         );
 
         if ($method_storage) {
-            GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
+            GlobalAnalyzer::readGlobalsWrittenBy(
+                $statements_analyzer,
+                $context,
+                $method_storage,
+                $stmt->getArgs(),
+            );
         }
 
         if ($method_storage?->has_yield || $method_storage?->returns_fresh) {
@@ -553,6 +567,7 @@ final class ExistingAtomicStaticCallAnalyzer
             if ($context->self !== null) {
                 MethodCallPurityAnalyzer::forgetWhatAncestorMethodWrites(
                     $statements_analyzer,
+                    $stmt,
                     $codebase,
                     $context,
                     $method_id,
@@ -699,6 +714,7 @@ final class ExistingAtomicStaticCallAnalyzer
             $statements_analyzer,
             $context,
             $args,
+            $method_storage->params,
             $call_capabilities,
             ImpureMethodCall::class,
             'method ' . $cased_method_id,
@@ -720,7 +736,7 @@ final class ExistingAtomicStaticCallAnalyzer
         ClassLikeStorage $class_storage,
         int $call_capabilities,
     ): void {
-        if (!NoDiscardAnalyzer::isDiscardReported($context, $method_storage, false, $class_storage)
+        if (!NoDiscardAnalyzer::isDiscardReported($context, $method_storage, false)
             && !self::isUnusedPureCall(
                 $statements_analyzer->codebase,
                 $context,
@@ -972,6 +988,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 $method_id,
                 $overload,
                 $class_storage,
+                $static_type instanceof TNamedObject ? $static_type->value : null,
             );
 
             $return_type_candidate = TypeExpander::expandUnion(

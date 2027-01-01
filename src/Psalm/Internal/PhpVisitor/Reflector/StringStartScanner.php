@@ -128,7 +128,7 @@ final class StringStartScanner
     ): void {
         $self = $storage->name;
         $encoded = self::getCallArguments($aliases, $self, $class, $nodes);
-        $properties = self::getKnownProperties($class);
+        $properties = self::getKnownProperties($class, $storage);
         $starts = [];
 
         foreach ($class->getMethods() as $method) {
@@ -785,11 +785,11 @@ final class StringStartScanner
      * @return array<string, true>
      * @psalm-capabilities read-props
      */
-    private static function getKnownProperties(ClassLike $class): array
+    private static function getKnownProperties(ClassLike $class, ClassLikeStorage $storage): array
     {
         $properties = [];
         foreach ($class->getProperties() as $property) {
-            if ($property->isPrivate() || $property->isReadonly()) {
+            if ($storage->readonly || $property->isPrivate() || $property->isReadonly()) {
                 foreach ($property->props as $item) {
                     $properties[$item->name->toString()] = true;
                 }
@@ -797,7 +797,7 @@ final class StringStartScanner
         }
 
         foreach ($class->getMethod('__construct')->params ?? [] as $param) {
-            if (($param->isPrivate() || $param->isReadonly())
+            if (($param->isPrivate() || $param->isReadonly() || ($storage->readonly && $param->isPromoted()))
                 && $param->var instanceof Variable
                 && is_string($param->var->name)
             ) {

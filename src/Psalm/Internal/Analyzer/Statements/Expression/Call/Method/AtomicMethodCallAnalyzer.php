@@ -331,6 +331,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
     /**
      * @param  TNamedObject|TTemplateParam|null $static_type
      * @param  list<Atomic> $intersection_siblings the other members of the intersection the receiver is a member of
+     * @param non-falsy-string|null $lhs_var_id
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -377,6 +378,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
      * @param  list<Atomic> $intersection_siblings the other members of the intersection the receiver is a member of
      * @param  CallTargetsVars|null $members_vars the variables of the members of an intersection receiver, the
      *      other members of which were analysed
+     * @param non-falsy-string|null $lhs_var_id
      * @psalm-suppress ComplexMethod it's really complex, but unavoidably so
      */
     private static function analyzeMember(
@@ -489,6 +491,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
             if (!$calls_invoke) {
                 $result->has_mixed_method_call = true;
+                $result->unresolved_target_capabilities = Capabilities::ALL;
 
                 return;
             }
@@ -539,26 +542,10 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         // a named member resolves the method: `object{a: int}&Foo` is called as `Foo&object{a: int}` is
-        if ($lhs_type_part instanceof TObjectWithProperties && $lhs_type_part->extra_types) {
-            $extra_types = $lhs_type_part->extra_types;
-            $named_object = null;
-
-            foreach ($extra_types as $key => $extra_type) {
-                if ($extra_type instanceof TNamedObject) {
-                    $named_object = $extra_type;
-                    unset($extra_types[$key]);
-                    break;
-                }
-            }
-
-            if ($named_object) {
-                // the shape stays a member: it holds what `method_exists()` and `static` need to know of the receiver
-                $shape = $lhs_type_part->setIntersectionTypes([]);
-                $lhs_type_part = $named_object->setIntersectionTypes([
-                    ...$named_object->getIntersectionTypes(),
-                    $shape->getKey() => $shape,
-                    ...$extra_types,
-                ]);
+        if ($lhs_type_part instanceof TObjectWithProperties) {
+            $named_object = $lhs_type_part->getIntersectionWithClassFirst();
+            if ($named_object instanceof TNamedObject) {
+                $lhs_type_part = $named_object;
                 $static_type ??= $lhs_type_part;
             }
         }
@@ -597,6 +584,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             // next to a member of an intersection whose class is known, that member decides
             if (!$is_intersection) {
                 $result->has_mixed_method_call = true;
+                $result->unresolved_target_capabilities = Capabilities::ALL;
             }
 
             $result->return_type = $stmt->isFirstClassCallable()
@@ -620,13 +608,14 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 new CodeLocation($source, $stmt->var),
                 $context,
                 $statements_analyzer->getSuppressedIssues(),
-                new ClassLikeNameOptions(true, false, true, true, $lhs_type_part->from_docblock, context: $context),
+                new ClassLikeNameOptions(true, from_docblock: $lhs_type_part->from_docblock, of_a_value: true),
                 $context->check_classes,
             );
         }
 
         if (!$does_class_exist) {
             $result->has_missing_class = $result->has_missing_class || $does_class_exist === false;
+            $result->unresolved_target_capabilities = Capabilities::ALL;
 
             return;
         }
@@ -927,6 +916,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             // the missing class may have the method
             if ($intersects_with_missing_class && !$all_intersection_existent_method_ids) {
                 $result->has_missing_class = true;
+                $result->unresolved_target_capabilities = Capabilities::ALL;
 
                 return;
             }
@@ -1042,16 +1032,20 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         $intersection_types = $lhs_type_part->getIntersectionTypes();
 
+        $unknown_method_capabilities = MethodCallPurityAnalyzer::getUnknownMethodCapabilities(
+            $statements_analyzer,
+            $stmt->var,
+            $class_storage,
+            $intersection_types,
+        );
+
+        $result->unresolved_target_capabilities |= $unknown_method_capabilities;
+
         $statements_analyzer->signalMutation(
             ByRefArgumentAnalyzer::adjustUnknownParamsCapabilities(
                 $statements_analyzer,
                 $context,
-                MethodCallPurityAnalyzer::getUnknownMethodCapabilities(
-                    $statements_analyzer,
-                    $stmt->var,
-                    $class_storage,
-                    $intersection_types,
-                ),
+                $unknown_method_capabilities,
                 $stmt->getArgs(),
             ),
             $context,
@@ -1071,6 +1065,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
      * @param  TNamedObject|TTemplateParam $receiver_type_part
      * @param   array<string, Atomic> $intersection_types
      * @param   list<Atomic> $intersection_siblings
+     * @param non-falsy-string|null $lhs_var_id
      * @return  array{?Union, array<string, bool>, bool} the last one is whether the class of a member is missing
      */
     private static function getIntersectionReturnType(
@@ -1134,6 +1129,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $result->too_many_arguments = $intersection_result->too_many_arguments;
             $result->too_many_arguments_method_ids = $intersection_result->too_many_arguments_method_ids;
             $result->magic_call_classes += $intersection_result->magic_call_classes;
+            // the object has one method, which does no more than any part of its type allows
+            $result->target_may_have_effect = $intersection_result->target_may_have_effect;
             $intersects_with_missing_class = $intersects_with_missing_class
                 || $intersection_result->has_missing_class;
 
@@ -1239,6 +1236,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         $result->return_type = Type::combineUnionTypes($return_type_candidate, $result->return_type);
     }
 
+    /**
+     * @param non-falsy-string|null $lhs_var_id
+     */
     private static function handleInvalidClass(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -1264,6 +1264,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             case TNull::class:
             case TFalse::class:
                 // handled above
+                $result->target_may_have_effect = false;
+
                 return;
 
             case TTemplateParam::class:
@@ -1278,6 +1280,10 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
                 $result->has_mixed_method_call = true;
 
+                if ($lhs_type_part instanceof TNever) {
+                    $result->target_may_have_effect = false;
+                }
+
                 if ($lhs_type_part instanceof TObjectWithProperties
                     && $stmt->name instanceof PhpParser\Node\Identifier
                     && isset($lhs_type_part->methods[strtolower($stmt->name->name)])
@@ -1289,6 +1295,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                         $context->calling_method_id ?? $statements_analyzer->getFileName(),
                     );
                 } elseif (!$is_intersection) {
+                    $result->unresolved_target_capabilities = Capabilities::ALL;
+
                     if ($stmt->name instanceof PhpParser\Node\Identifier) {
                         $codebase->analyzer->addMixedMemberName(
                             strtolower($stmt->name->name),
@@ -1346,16 +1354,31 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                         return;
                     }
 
-                    // a method of a value that can't exist is never called (a loop's first pass narrowing null away),
-                    // and one of a value a loop may not have set yet (isset() in its first pass) returns such a value
-                    $result->return_type = $lhs_type_part instanceof TNever
-                        ? CastAnalyzer::getNeverFrom($lhs_type)
-                        : Type::getMixed($lhs_type_part instanceof TMixed && $lhs_type_part->from_loop_isset);
+                    if ($lhs_type_part instanceof TObjectWithProperties
+                        && $stmt->name instanceof PhpParser\Node\Identifier
+                        && $stmt->name->toLowerString() === '__tostring'
+                        && isset($lhs_type_part->methods['__tostring'])
+                    ) {
+                        $result->return_type = Type::combineUnionTypes($result->return_type, Type::getString());
+                    } else {
+                        // a method of a value that can't exist is never called (a loop's first pass narrowing null
+                        // away), and one of a value a loop may not have set yet (isset() in its first pass) returns
+                        // such a value
+                        $result->return_type = $lhs_type_part instanceof TNever
+                            ? CastAnalyzer::getNeverFrom($lhs_type)
+                            : Type::getMixed($lhs_type_part instanceof TMixed && $lhs_type_part->from_loop_isset);
+                    }
                 }
                 return;
 
             default:
                 $result->invalid_method_call_types[] = (string)$lhs_type_part;
+
+                // an `iterable` may be a generator
+                if (!self::mayBeAnObject($lhs_type_part)) {
+                    $result->target_may_have_effect = false;
+                }
+
                 return;
         }
     }
@@ -1571,6 +1594,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $statements_analyzer,
             $context,
             $stmt->getArgs(),
+            $lhs_type_part_callable?->params,
             $capabilities,
             ImpureMethodCall::class,
             'method callable-object::__invoke',

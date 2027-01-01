@@ -16,9 +16,12 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\BuiltinCallArguments;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
@@ -78,6 +81,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
      * @param  ?non-empty-list<Union> $mixin_user_type_params the template params of `$mixin_user_class` on the receiver
      * @param  bool $runs_on_mixin the method runs on the object as the mixin, not through the __call() of the class
      *                             using the mixin
+     * @param non-falsy-string|null $lhs_var_id
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -270,9 +274,8 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             );
         }
 
-        // a template (or intersection) receiver keeps `static` as declared, which the return type expansion resolves;
-        // so does one the method is not of (a `@mixin` user), as the arguments are checked with the method's class,
-        // and the class using a trait the call is in, whose closures every class using it shares
+        // a template (or intersection) receiver keeps `static` as declared, which the return type expansion resolves,
+        // and so does the class using a trait the call is in, whose closures every class using it shares
         if ($static_type instanceof TNamedObject
             && !$static_type->extra_types
             && (strtolower($static_type->value) === strtolower($method_id->fq_class_name)
@@ -297,6 +300,11 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             }
 
             $template_result->static_class_is_final = $static_class_is_final;
+        } elseif ($mixin_user_class !== null) {
+            // what a closure argument is given is an object of the mixin, whether __call() forwards the call to one or
+            // the object runs the method as the mixin
+            $template_result->static_class_type = $lhs_type_part;
+            $template_result->static_class_is_final = $class_storage->final;
         }
 
         // what is read from a `*` receiver is as unknown as the receiver, and what is written to it is never
@@ -343,6 +351,15 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $intersection_method_ids,
             $class_storage,
         );
+
+        // `$this->__construct()` of a final class runs the constructor the class declares or inherits
+        if ($declaring_method_id !== null
+            && !$is_first_class_callable
+            && $class_storage->final
+            && strtolower($stmt_name->name) === '__construct'
+        ) {
+            NewAnalyzer::checkLiteralDateArgument($statements_analyzer, $codebase, $args, $declaring_method_id);
+        }
 
         // the arguments are evaluated before the body runs: `$this->init($this->p)` reads the property before `init()`
         // sets it
@@ -448,7 +465,12 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         if ($method_storage) {
-            GlobalAnalyzer::readGlobalsWrittenBy($statements_analyzer, $context, $method_storage);
+            GlobalAnalyzer::readGlobalsWrittenBy(
+                $statements_analyzer,
+                $context,
+                $method_storage,
+                $stmt->getArgs(),
+            );
         }
 
         if (!$in_call_map) {
@@ -745,6 +767,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
     /**
      * @param list<PhpParser\Node\Arg> $args
      * @param TNamedObject|TTemplateParam|null $static_type
+     * @param non-falsy-string|null $lhs_var_id
      */
     private static function applyAssertions(
         StatementsAnalyzer $statements_analyzer,
@@ -879,7 +902,9 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         if ($pseudo_type === null) {
             // If `@psalm-seal-properties` is set, the property must be defined with
             // a `@property` annotation
-            if ($class_storage->hasSealedProperties($codebase->config)) {
+            if ($class_storage->hasSealedProperties($codebase->config)
+                && !PropertyAccessAnalyzer::allowsUndeclaredProperty($codebase, $property_id)
+            ) {
                 $message = 'Instance property ' . $property_id . ' is not defined';
 
                 IssueBuffer::maybeAdd(
@@ -1081,6 +1106,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         $fake_function_call = new VirtualFuncCall($stmt->var, $args, $stmt->getAttributes());
 
         FunctionCallAnalyzer::analyze($statements_analyzer, $fake_function_call, $context);
+        GlobalStateAnalyzer::forwardCall($fake_function_call, $stmt);
 
         return $statements_analyzer->node_data->getType($fake_function_call) ?? Type::getMixed();
     }

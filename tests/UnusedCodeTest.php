@@ -13,7 +13,10 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\BeforeAddIssueInterface;
+use Psalm\Plugin\EventHandler\Event\BeforeAddIssueEvent;
 use Psalm\Plugin\EventHandler\Event\MethodExistenceProviderEvent;
+use Psalm\PluginRegistrationSocket;
 use Psalm\Storage\Capabilities;
 
 use function array_column;
@@ -24,6 +27,8 @@ use function ksort;
 use function preg_quote;
 use function sort;
 use function str_contains;
+use function strrchr;
+use function substr;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -508,6 +513,25 @@ final class UnusedCodeTest extends TestCase
         $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $file_path = self::$src_dir_path . 'somefile.php';
 
+        $event_handler = new class implements BeforeAddIssueInterface
+        {
+            /** @var array<string, bool> */
+            public static array $fixable = [];
+
+            #[Override]
+            public static function beforeAddIssue(BeforeAddIssueEvent $event): ?bool
+            {
+                $issue = $event->getIssue();
+                $type = substr((string) strrchr($issue::class, '\\'), 1);
+                self::$fixable[$type . ' ' . $issue->code_location->getSelectedText()] = $event->isFixable();
+
+                return null;
+            }
+        };
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))
+            ->registerHooksFromClass($event_handler::class);
+
         $this->addFile(
             $file_path,
             '<?php
@@ -545,9 +569,11 @@ final class UnusedCodeTest extends TestCase
                 }
 
                 final class F {
-                    public function __construct(int $x) { echo $x; }
+                    public function __construct(int $x) { echo $x, $this->calledByConstructor(); }
 
                     public static function make(): void {}
+
+                    public function calledByConstructor(): int { return 1; }
                 }
 
                 new A();
@@ -569,6 +595,7 @@ final class UnusedCodeTest extends TestCase
         $this->assertSame(
             [
                 'PossiblyUnusedMethod __construct' => false,
+                'PossiblyUnusedMethod calledByConstructor' => false,
                 'PossiblyUnusedMethod publicMethod' => true,
                 'PossiblyUnusedProperty $fetched_property' => false,
                 'PossiblyUnusedProperty $one_line' => false,
@@ -582,6 +609,9 @@ final class UnusedCodeTest extends TestCase
             ],
             $fixable,
         );
+
+        ksort($event_handler::$fixable);
+        $this->assertSame($fixable, $event_handler::$fixable);
     }
 
     public function testAFixableIssueOfTheBodyOfALoopOverNeverStaysFixable(): void
@@ -840,6 +870,113 @@ final class UnusedCodeTest extends TestCase
 
         foreach (['j2', 'i2', 'k'] as $interface) {
             $this->assertSame(['func caller::f' => true], $references['return ' . $interface . '::k'] ?? null);
+        }
+    }
+
+    public function testTheTaintsOfTheMethodAClassInheritsDoNotUseTheClass(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->trackTaintedInputs();
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class Greeting {
+                    public function greet(): void {
+                        echo static::word();
+                        if (method_exists($this, "sign")) { $this->sign(); }
+                    }
+                    protected static function word(): string { return "hello"; }
+                }
+                final class Unused extends Greeting {
+                    protected static function word(): string { return "bye"; }
+                    public function run(): void { $this->greet(); }
+                }
+                final class Used extends Greeting {
+                    public function sign(): void { echo "me"; }
+                }
+                (new Used())->greet();',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $unused = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_contains($issue->type, 'Unused')) {
+                $unused[] = $issue->type . ' ' . $issue->line_from;
+            }
+        }
+
+        $this->assertSame(['UnusedClass 9'], $unused);
+    }
+
+    /**
+     * With taints, the constructor of the parent is analyzed once more for `Leaf` at the first call that needs it: in
+     * `LeafFactory`, or while the constructor of `Leaf` is followed
+     */
+    public function testUnusedClassesDoNotDependOnWhereAnInheritedConstructorIsFirstCalled(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->find_unused_variables = true;
+        $this->project_analyzer->trackTaintedInputs();
+
+        $files = [];
+        foreach (['FactoryFirst', 'FactoryLast'] as $namespace) {
+            $factory = '
+                final class LeafFactory {
+                    public static function get(): Leaf { return new Leaf("a"); }
+                }';
+            $leaf = '
+                final class Leaf extends Base {
+                    protected function make(): object { return $this->name === "a" ? new Leaf("b") : new \stdClass(); }
+                }';
+            $files[$namespace] = self::$src_dir_path . $namespace . '.php';
+
+            $this->addFile(
+                $files[$namespace],
+                '<?php
+                namespace ' . $namespace . ';
+
+                abstract class Base {
+                    protected string $name;
+                    protected object $made;
+
+                    public function __construct(string $name) {
+                        $this->name = $name;
+                        $this->made = $this->make();
+                    }
+
+                    abstract protected function make(): object;
+
+                    public function made(): object { return $this->made; }
+                }' . ($namespace === 'FactoryFirst' ? $factory . $leaf : $leaf . $factory) . '
+                final class UsedLeaf extends Base {
+                    protected function make(): object { return new \stdClass(); }
+                }
+                echo get_class((new UsedLeaf("a"))->made());',
+            );
+            $this->analyzeFile($files[$namespace], new Context(), false);
+        }
+
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        foreach ($files as $namespace => $file_path) {
+            $unused_classes = [];
+            foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+                if ($issue->type === 'UnusedClass') {
+                    $unused_classes[] = $issue->message;
+                }
+            }
+
+            sort($unused_classes);
+
+            $this->assertSame([
+                'Class ' . $namespace . '\Leaf is never used',
+                'Class ' . $namespace . '\LeafFactory is never used',
+            ], $unused_classes);
         }
     }
 
@@ -1182,7 +1319,7 @@ final class UnusedCodeTest extends TestCase
         $calls = $codebase->classlikes->getPotentialDynamicMethodCalls($names);
         self::assertEqualsCanonicalizing(
             ['func c::own', 'func p::a', 'func t::b', 'func u::c'],
-            array_keys($calls['func p::run']['class c']),
+            self::getDynamicCallees($calls, 'func p::run', 'class c'),
         );
 
         $codebase->code_use_graph->addEdge('class c', 'class p');
@@ -1191,18 +1328,18 @@ final class UnusedCodeTest extends TestCase
 
         self::assertEqualsCanonicalizing(
             ['func p::a', 'func p::p', 'func t::b', 'func u::c'],
-            array_keys($calls['func p::run']['class p']),
+            self::getDynamicCallees($calls, 'func p::run', 'class p'),
         );
         // P has c() as protected
-        self::assertEqualsCanonicalizing(['func c::own', 'func u::c'], array_keys($calls['func p::run']['class c']));
+        self::assertEqualsCanonicalizing(['func c::own', 'func u::c'], self::getDynamicCallees($calls, 'func p::run', 'class c'));
         self::assertEqualsCanonicalizing(
             ['func d::a', 'func t::b', 'func u::c'],
-            array_keys($calls['func p::run']['class d']),
+            self::getDynamicCallees($calls, 'func p::run', 'class d'),
         );
         // C::run() calls methods on C only, the inherited ones included
         self::assertEqualsCanonicalizing(
             ['func c::own', 'func p::a', 'func p::p', 'func t::b', 'func u::c'],
-            array_keys($calls['func c::run']['class c']),
+            self::getDynamicCallees($calls, 'func c::run', 'class c'),
         );
     }
 
@@ -1230,9 +1367,143 @@ final class UnusedCodeTest extends TestCase
             'h::' => ['outside' => true],
         ]);
 
-        self::assertArrayHasKey('func o::__construct', $calls[CodeUseGraph::PUBLIC_API]['class c']);
-        self::assertArrayNotHasKey('class h', $calls[CodeUseGraph::PUBLIC_API]);
-        self::assertArrayHasKey('func g::__construct', $calls[CodeUseGraph::PUBLIC_API]['class i']);
+        self::assertContains(
+            'func o::__construct',
+            self::getDynamicCallees($calls, CodeUseGraph::PUBLIC_API, 'class c'),
+        );
+        self::assertSame([], self::getDynamicCallees($calls, CodeUseGraph::PUBLIC_API, 'class h'));
+        self::assertContains(
+            'func g::__construct',
+            self::getDynamicCallees($calls, CodeUseGraph::PUBLIC_API, 'class i'),
+        );
+    }
+
+    public function testPublicMethodsReachedByADynamicNameAreStoredOnceForAllTheCallers(): void
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            class P {
+                public function a(): void {}
+                protected function b(): void {}
+                private function c(): void {}
+            }
+            class C extends P { public function d(): void {} }');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanFiles();
+
+        $calls = $codebase->classlikes->getPotentialDynamicMethodCalls([
+            'p::' => ['X::x' => true, 'Y::y' => true, 'P::run' => true, 'outside' => true, 'V::' => true],
+            'd' => ['X::x' => true],
+            'unknown' => ['X::x' => true],
+        ]);
+
+        $p_node = 'dynamic-name p::';
+        $d_node = 'dynamic-name d';
+
+        self::assertEquals(
+            [
+                $p_node => [
+                    'class p' => ['func p::a' => true],
+                    'class c' => ['func p::a' => true, 'func c::d' => true],
+                ],
+                $d_node => ['class c' => ['func c::d' => true]],
+                'func x::x' => [CodeUseGraph::PUBLIC_API => [$p_node => true, $d_node => true]],
+                'func y::y' => [CodeUseGraph::PUBLIC_API => [$p_node => true]],
+                'func p::run' => [
+                    'class p' => ['func p::b' => true, 'func p::c' => true],
+                    'class c' => ['func p::b' => true],
+                    CodeUseGraph::PUBLIC_API => [$p_node => true],
+                ],
+                CodeUseGraph::PUBLIC_API => [CodeUseGraph::PUBLIC_API => [$p_node => true]],
+                'class v' => [CodeUseGraph::PUBLIC_API => [$p_node => true]],
+            ],
+            $calls,
+        );
+    }
+
+    /**
+     * The methods of a class $caller may call by a dynamic name, whether they are stored for it or for the name
+     *
+     * @param array<string, array<string, array<string, true>>> $calls
+     * @return list<string>
+     * @psalm-pure
+     */
+    private static function getDynamicCallees(array $calls, string $caller, string $class_node): array
+    {
+        $callees = $calls[$caller][$class_node] ?? [];
+        foreach ($calls[$caller][CodeUseGraph::PUBLIC_API] ?? [] as $name_node => $_) {
+            $callees += $calls[$name_node][$class_node] ?? [];
+        }
+
+        return array_keys($callees);
+    }
+
+    public function testNumericMethodNameGivenAsACallable(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        // PHP makes the name an int key where it is recorded
+        $this->addFile($file_path, '<?php
+            final class A {
+                public function show(): void {}
+            }
+
+            /** @param callable $c */
+            function call($c): void { $c(); }
+
+            /** @param mixed $c */
+            function callNumeric($c): void { call([$c, "404"]); }
+
+            callNumeric(new A());');
+
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        self::assertContains(
+            'Cannot find any calls to method A::show',
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
+    }
+
+    public function testUnusedCallerWithADynamicNameDoesNotReachWhatAnotherOneCalls(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->getConfig()->setCustomErrorLevel('PossiblyUnusedMethod', Config::REPORT_INFO);
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, '<?php
+            final class A {
+                private string $a = "a";
+                public function showA(): string { return $this->a; }
+            }
+            final class B {
+                private string $b = "b";
+                public function showB(): string { return $this->b; }
+            }
+            final class Callers {
+                public function first(A $a, string $name): void { $a->$name(); }
+                public function second(A $a, string $name): void { $a->$name(); }
+                public function unused(B $b, string $name): void { $b->$name(); }
+            }
+            new B();
+            (new Callers())->first(new A(), (string) getenv("ACTION"));
+            (new Callers())->second(new A(), (string) getenv("ACTION"));');
+
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $messages = array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message');
+        sort($messages);
+        self::assertSame(
+            [
+                'Cannot find any calls to method Callers::unused',
+                'Cannot find any references to private property B::$b',
+                'Cannot find explicit calls to method A::showA (but did find some potential callers)',
+                'Cannot find explicit calls to method B::showB (but did find some potential callers)',
+            ],
+            $messages,
+        );
     }
 
     public function testInheritedMethodsKeepTheEdgesOfTheirSubclass(): void
@@ -2507,6 +2778,34 @@ final class UnusedCodeTest extends TestCase
                         return Math::addOne(Math::addOne(1));
                     }',
             ],
+            'pureMethodCallsInTheInitializerOfAStaticVariableAreUsed' => [
+                'code' => '<?php
+                    final class Box
+                    {
+                        /** @psalm-pure */
+                        public static function make(): int
+                        {
+                            return 1;
+                        }
+
+                        /** @psalm-pure */
+                        public function get(): int
+                        {
+                            return 2;
+                        }
+                    }
+
+                    function test(Box $box): void {
+                        static $made = Box::make();
+                        static $got = $box->get();
+
+                        echo $made + $got;
+                    }
+
+                    test(new Box());',
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'unusedResultOfAnImpureStaticMethodCallIsNotReported' => [
                 'code' => '<?php
                     final class Counter
@@ -3036,6 +3335,20 @@ final class UnusedCodeTest extends TestCase
                 'code' => '<?php
                     $a = strlen("goodbye");
                     echo $a;',
+            ],
+            'functionCallInTheInitializerOfAStaticVariableIsUsed' => [
+                'code' => '<?php
+                    function test(): void {
+                        static $s_len = strlen("asdf");
+                        static $lens = [strlen("a"), (string) strlen("b")];
+
+                        echo "work with $s_len";
+                        print_r($lens);
+                    }
+
+                    test();',
+                'ignored_issues' => [],
+                'php_version' => '8.3',
             ],
             'possiblyUnusedParamWithUnderscore' => [
                 'code' => '<?php
@@ -3965,6 +4278,141 @@ final class UnusedCodeTest extends TestCase
 
                     echo Square::make()->area();',
                 'ignored_issues' => ['UnsafeInstantiation'],
+            ],
+            'methodOfAChildThatOnlyTheConstructorOfItsParentCalls' => [
+                'code' => '<?php
+                    abstract class Provider {
+                        protected string $name;
+                        public function __construct() {
+                            $this->name = "a";
+                            if (method_exists($this, "boot")) { $this->boot(); }
+                        }
+                        public function name(): string { return $this->name; }
+                    }
+                    final class Child extends Provider {
+                        public function boot(): void { echo "boot"; }
+                    }
+                    echo (new Child())->name();',
+                'ignored_issues' => ['MixedMethodCall'],
+            ],
+            'staticMethodOfAChildThatOnlyTheConstructorOfItsParentCalls' => [
+                'code' => '<?php
+                    abstract class Provider {
+                        protected string $name;
+                        public function __construct() {
+                            $this->name = "a";
+                            if (method_exists($this, "label")) { echo (string) static::label(); }
+                        }
+                        public function name(): string { return $this->name; }
+                    }
+                    final class Child extends Provider {
+                        public static function label(): string { return "l"; }
+                    }
+                    echo (new Child())->name();',
+                'ignored_issues' => ['MixedMethodCall'],
+            ],
+            'staticMethodThatOnlyTheInheritedConstructorOfAClassCreatedByNewStaticCalls' => [
+                'code' => '<?php
+                    abstract class Provider {
+                        protected string $name;
+                        final public function __construct() {
+                            $this->name = "a";
+                            if (method_exists($this, "label")) { echo (string) static::label(); }
+                        }
+                        public static function create(): static { return new static(); }
+                        public function name(): string { return $this->name; }
+                    }
+                    final class Child extends Provider {
+                        public static function label(): string { return "l"; }
+                    }
+                    echo Child::create()->name();',
+                'ignored_issues' => ['MixedMethodCall'],
+            ],
+            'staticMethodThatOnlyTheInheritedConstructorOfAnApiClassCalls' => [
+                'code' => '<?php
+                    /** @psalm-api */
+                    abstract class Provider {
+                        protected string $name;
+                        public function __construct() {
+                            $this->name = "a";
+                            if (method_exists($this, "label")) { echo (string) static::label(); }
+                        }
+                        public function name(): string { return $this->name; }
+                    }
+                    /** @psalm-api */
+                    final class Child extends Provider {
+                        protected static function label(): string { return "l"; }
+                    }',
+                'ignored_issues' => ['MixedMethodCall'],
+            ],
+            'staticMethodThatOnlyTheConstructorAnApiClassInheritsFromAnotherClassCalls' => [
+                'code' => '<?php
+                    abstract class Provider {
+                        protected string $name;
+                        public function __construct() {
+                            $this->name = "a";
+                            if (method_exists($this, "label")) { echo (string) static::label(); }
+                        }
+                        public function name(): string { return $this->name; }
+                    }
+                    /** @psalm-api */
+                    final class Child extends Provider {
+                        protected static function label(): string { return "l"; }
+                    }
+                    function show(Child $child): void { echo $child->name(); }',
+                'ignored_issues' => ['MixedMethodCall'],
+            ],
+            'methodOfAChildThatOnlyTheConstructorOfItsParentGivesAsACallable' => [
+                'code' => '<?php
+                    abstract class Provider {
+                        protected string $name;
+                        public function __construct() {
+                            $this->name = "a";
+                            if (method_exists($this, "boot")) { echo implode("", array_map([$this, "boot"], [1])); }
+                        }
+                        public function name(): string { return $this->name; }
+                    }
+                    final class Child extends Provider {
+                        public function boot(int $i): string { return (string) $i; }
+                    }
+                    echo (new Child())->name();',
+                'ignored_issues' => ['MixedArgumentTypeCoercion'],
+            ],
+            'propertyOfAChildThatOnlyTheConstructorOfItsParentReads' => [
+                'code' => '<?php
+                    abstract class Provider {
+                        protected string $name;
+                        public function __construct() {
+                            $this->name = "a";
+                            if (isset($this->extra)) { echo (string) $this->extra; }
+                        }
+                        public function name(): string { return $this->name; }
+                    }
+                    final class Child extends Provider {
+                        public string $extra = "x";
+                    }
+                    echo (new Child())->name();',
+                'ignored_issues' => ['MixedPropertyFetch', 'UndefinedThisPropertyFetch'],
+            ],
+            'methodOfAGrandchildThatOnlyAMethodItsGrandparentCallsUses' => [
+                'code' => '<?php
+                    abstract class Provider {
+                        protected string $name;
+                        public function __construct() {
+                            $this->name = "a";
+                            $this->init();
+                        }
+                        protected function init(): void { echo "init"; }
+                        public function name(): string { return $this->name; }
+                    }
+                    abstract class Middle extends Provider {
+                        protected function init(): void { if (method_exists($this, "late")) { $this->late(); } }
+                    }
+                    final class Leaf extends Middle {
+                        public function late(): void { echo "late"; }
+                    }
+                    echo (new Leaf())->name();',
+                'ignored_issues' => ['MixedMethodCall'],
             ],
             'usedConstructorInstantiatedByNewStaticInAParentWithoutOne' => [
                 'code' => '<?php
@@ -6033,6 +6481,133 @@ final class UnusedCodeTest extends TestCase
                 'code' => '<?php
                     final class A { }',
                 'error_message' => 'UnusedClass',
+            ],
+            'unusedClassThatOnlyTheConstructorOfATraitOfAClassNeverCreatedUses' => [
+                'code' => '<?php
+                    final class Tool { public function run(): void { echo 1; } }
+                    trait Creates {
+                        private string $name;
+                        public function __construct() { $this->name = "a"; (new Tool())->run(); }
+                        public function name(): string { return $this->name; }
+                    }
+                    final class User { use Creates; public static function stat(): int { return 1; } }
+                    echo User::stat();',
+                'error_message' => 'UnusedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33',
+                'error_levels' => ['PossiblyUnusedMethod', 'PossiblyUnusedProperty'],
+            ],
+            'unusedClassThatOnlyTheInheritedConstructorOfAClassNeverCreatedUses' => [
+                'code' => '<?php
+                    final class Tool { public function run(): void { echo 1; } }
+                    abstract class Provider {
+                        protected string $name;
+                        public function __construct() { $this->name = "a"; (new Tool())->run(); }
+                        public function name(): string { return $this->name; }
+                    }
+                    final class User extends Provider { public static function stat(): int { return 1; } }
+                    echo User::stat();',
+                'error_message' => 'UnusedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33',
+                'error_levels' => ['PossiblyUnusedMethod', 'PossiblyUnusedProperty'],
+            ],
+            'unusedClassWhoseStaticMethodTheConstructorOfItsParentCalls' => [
+                'code' => '<?php
+                    abstract class Provider {
+                        protected string $name;
+                        public function __construct() {
+                            $this->name = "a";
+                            echo static::make();
+                        }
+                        protected static function make(): string { return "a"; }
+                        public function name(): string { return $this->name; }
+                    }
+                    final class CacheProvider extends Provider {
+                        protected static function make(): string { return "b"; }
+                    }
+                    final class UsedProvider extends Provider {}
+                    echo (new UsedProvider())->name();',
+                'error_message' => 'Class CacheProvider is never used',
+                'error_levels' => ['MissingOverrideAttribute'],
+            ],
+            'unusedClassWhoseParentCallsItsOwnPrivateMethodThroughStatic' => [
+                'code' => '<?php
+                    abstract class Provider {
+                        protected string $name;
+                        public function __construct() {
+                            $this->name = "a";
+                            echo static::make();
+                        }
+                        private static function make(): string { return "a"; }
+                        public function name(): string { return $this->name; }
+                    }
+                    final class CacheProvider extends Provider {
+                        public function __construct() { parent::__construct(); }
+                    }
+                    final class UsedProvider extends Provider {}
+                    echo (new UsedProvider())->name();',
+                'error_message' => 'Class CacheProvider is never used',
+                'error_levels' => ['UnsafeStaticAccess'],
+            ],
+            'unusedClassWhoseMethodTheConstructorOfItsParentCalls' => [
+                'code' => '<?php
+                    abstract class Provider {
+                        protected string $name;
+                        public function __construct() {
+                            $this->name = "a";
+                            if (method_exists($this, "boot")) { $this->boot(); }
+                        }
+                        public function name(): string { return $this->name; }
+                    }
+                    final class CacheProvider extends Provider {
+                        public function boot(): void { echo "boot"; }
+                    }
+                    final class UsedProvider extends Provider {}
+                    echo (new UsedProvider())->name();',
+                'error_message' => 'Class CacheProvider is never used',
+                'error_levels' => ['MixedMethodCall'],
+            ],
+            'unusedClassWhoseStaticMethodTheConstructorOfAnUnusedClassCalls' => [
+                'code' => '<?php
+                    final class Tool { public static function y(): int { return 1; } }
+                    final class Dead {
+                        private int $n;
+                        public function __construct(int $a) {
+                            if ($a > 1) { throw new Exception((string) Tool::y()); }
+                            $this->n = $a;
+                        }
+                        public function n(): int { return $this->n; }
+                    }',
+                'error_message' => 'Class Tool is never used',
+            ],
+            'unusedStaticMethodThatAnUnusedConstructorCalls' => [
+                'code' => '<?php
+                    final class Number {
+                        /** @return list<int> */
+                        public static function types(): array { return [1]; }
+                        public int $n;
+                        public function __construct(int $a) {
+                            if (!in_array($a, self::types(), true)) { throw new Exception(); }
+                            $this->n = $a;
+                        }
+                        public static function used(): int { return 1; }
+                    }
+                    echo Number::used();',
+                'error_message' => 'Cannot find any calls to method Number::types',
+                'error_levels' => ['PossiblyUnusedProperty'],
+            ],
+            'unusedReturnValueOfAMethodCalledByAMethodWhoseResultTheConstructorUses' => [
+                'code' => '<?php
+                    final class Out {
+                        public function write(): string { echo "a"; return "a"; }
+                    }
+                    final class Cursor {
+                        private int $p;
+                        public function __construct(private readonly Out $o) { $this->p = $this->actual(); }
+                        private function actual(): int { $this->o->write(); return 1; }
+                        public function p(): int { return $this->p; }
+                    }
+                    echo (new Cursor(new Out()))->p();',
+                'error_message' => 'The return value for this method is never used',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'classOnlyInTheParamTypeOfAnUnusedClass' => [
                 'code' => '<?php

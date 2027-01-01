@@ -223,7 +223,15 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         if ($assertion instanceof ArrayKeyExists) {
-            return $existing_var_type->setPossiblyUndefined(false);
+            // as for isset(), an item that an array the loop fills doesn't have yet is unknown, not impossible
+            if ($inside_loop && $existing_var_type->hasType('never')) {
+                $existing_var_type = $existing_var_type->getBuilder();
+                $existing_var_type->removeType('never');
+                $existing_var_type->addType(new TMixed(true));
+                $existing_var_type = $existing_var_type->freeze();
+            }
+
+            return $existing_var_type->setPossiblyUndefined(false, false);
         }
 
         if ($assertion instanceof InArray) {
@@ -611,6 +619,7 @@ final class SimpleAssertionReconciler extends Reconciler
         $redundant = !(($key && strpos($key, '['))
             || !$existing_var_type->initialized
             || $existing_var_type->possibly_undefined
+            || $existing_var_type->possibly_undefined_from_try
             || $existing_var_type->ignore_isset);
 
         if ($existing_var_type->isNullable()) {
@@ -2389,9 +2398,10 @@ final class SimpleAssertionReconciler extends Reconciler
         return array_all(
             $bound_types,
             static fn(Atomic $bound): bool => $bound instanceof TMixed
-                || ($int_key
-                    ? $bound->isArrayAccessibleWithIntOrStringKey($codebase)
-                    : $bound->isArrayAccessibleWithStringKey($codebase)),
+                || ((!$bound instanceof TArray || !$bound->isEmptyArray() || count($bound_types) === 1)
+                    && ($int_key
+                        ? $bound->isArrayAccessibleWithIntOrStringKey($codebase)
+                        : $bound->isArrayAccessibleWithStringKey($codebase))),
         );
     }
 
@@ -2437,7 +2447,7 @@ final class SimpleAssertionReconciler extends Reconciler
         if ($is_any_type) {
             return new Union([
                 new TNonEmptyArray([Type::getArrayKey(), Type::getMixed()]),
-                (new TNamedObject('ArrayAccess'))->setFromMixed(true),
+                (new TNamedObject('ArrayAccess'))->setFromMixed(true)->setFromCheckedOffset(true),
             ]);
         }
 
@@ -2469,7 +2479,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         if ($array_types !== []) {
-            return new Union($array_types);
+            return self::withoutEmptyArray($existing_var_type, new Union($array_types));
         }
 
         if ($key && $code_location) {
@@ -2488,6 +2498,30 @@ final class SimpleAssertionReconciler extends Reconciler
         $failed_reconciliation = Reconciler::RECONCILIATION_EMPTY;
 
         return Type::getMixed($inside_loop);
+    }
+
+    /**
+     * The empty array of the type has no offset: it is only kept if it is alone, or if an included file may have
+     * filled it
+     *
+     * @psalm-pure
+     */
+    private static function withoutEmptyArray(Union $existing_var_type, Union $type): Union
+    {
+        if ($existing_var_type->possibly_filled_by_include) {
+            return $type->setProperties(['possibly_filled_by_include' => true]);
+        }
+
+        $array = $type->getAtomicTypes()['array'] ?? null;
+
+        if (!$array instanceof TArray || !$array->isEmptyArray() || count($type->getAtomicTypes()) === 1) {
+            return $type;
+        }
+
+        $builder = $type->getBuilder();
+        $builder->removeType('array');
+
+        return $builder->freeze();
     }
 
     /**
@@ -2551,7 +2585,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         if ($array_types !== []) {
-            return TypeCombiner::combine($array_types);
+            return self::withoutEmptyArray($existing_var_type, TypeCombiner::combine($array_types));
         }
 
         if ($key && $code_location) {
@@ -2694,10 +2728,7 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         $invoke_member = CallableTypeComparator::getInvokeMember($codebase, $type);
-        if ($invoke_member !== null
-            && ($codebase->classExists($invoke_member->value)
-                || $codebase->classlikes->enumExists($invoke_member->value))
-        ) {
+        if ($invoke_member !== null && $codebase->classOrInterfaceOrEnumExists($invoke_member->value)) {
             return $type;
         }
 
@@ -2951,11 +2982,7 @@ final class SimpleAssertionReconciler extends Reconciler
                         $types []= new TIntRange($literal_type->min_bound, -1);
                     }
                     if ($literal_type->max_bound === null || $literal_type->max_bound >= 1) {
-                        $types []= new TIntRange(
-                            1,
-                            $literal_type->max_bound,
-                            dependent_list_key: $literal_type->dependent_list_key,
-                        );
+                        $types []= $literal_type->setBounds(1, $literal_type->max_bound);
                     }
                 }
             }
@@ -3179,7 +3206,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         foreach ($existing_var_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TBool
-                || ($assertion_type && self::canBeLooselyEqualToObject($codebase, $atomic_type, $assertion_type))
+                || self::canBeLooselyEqualToObject($codebase, $atomic_type, $assertion_type)
             ) {
                 $kept_types[] = $atomic_type;
             } elseif ($atomic_type instanceof TTemplateParam

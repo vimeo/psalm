@@ -10,6 +10,7 @@ use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\StringRefinement;
+use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
@@ -56,6 +57,7 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeVariable;
+use Psalm\Type\Atomic\TUnknownClassString;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Union;
 
@@ -159,10 +161,48 @@ final class AtomicTypeComparator
                 return $input_type_part instanceof TTemplateParam
                     && self::isTemplateWithinTemplate($codebase, $input_type_part, $container_type_part);
             }
-        } elseif ($container_type_part instanceof TTemplateParamClass && LowerBoundProof::isRunning()) {
-            return $input_type_part instanceof TTemplateParamClass
-                && $input_type_part->param_name === $container_type_part->param_name
-                && $input_type_part->defining_class === $container_type_part->defining_class;
+        } elseif ($container_type_part instanceof TTemplateParamClass) {
+            if (self::isClassStringContainedByLowerBound($codebase, $input_type_part, $container_type_part)) {
+                return true;
+            }
+
+            if (LowerBoundProof::isRunning()) {
+                return $input_type_part instanceof TTemplateParamClass
+                    && (!$container_type_part->is_interface || $input_type_part->is_interface)
+                    && (!$container_type_part->is_enum || $input_type_part->is_enum)
+                    && self::isTemplateWithinTemplate(
+                        $codebase,
+                        $input_type_part->getTemplateParam(),
+                        $container_type_part->getTemplateParam(),
+                    );
+            }
+        }
+
+        // like key-of<T> (see below): what the properties of a template are is known once the template is
+        if (($container_type_part instanceof TKeyOf || $container_type_part instanceof TValueOf)
+            && TemplateKeyOrValueOf::holdsPropertiesOfATemplate($container_type_part->type)
+        ) {
+            return ($container_type_part instanceof TKeyOf
+                    ? $input_type_part instanceof TKeyOf
+                    : $input_type_part instanceof TValueOf)
+                && UnionTypeComparator::isContainedBy($codebase, $input_type_part->type, $container_type_part->type)
+                && ($container_type_part->bound === null
+                    || (($input_bound = TemplateKeyOrValueOf::getBound($input_type_part, $codebase))
+                            !== null
+                        && UnionTypeComparator::isContainedBy($codebase, $input_bound, $container_type_part->bound)));
+        }
+
+        if (($input_type_part instanceof TKeyOf || $input_type_part instanceof TValueOf)
+            && ($bound = TemplateKeyOrValueOf::getBound($input_type_part, $codebase)) !== null
+        ) {
+            return self::isEveryContainedBy(
+                $codebase,
+                $bound->getAtomicTypes(),
+                $container_type_part,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+                $atomic_comparison_result?->stopRecordingReasons(),
+            );
         }
 
         if ($input_type_part instanceof Scalar && $container_type_part instanceof Scalar) {
@@ -276,7 +316,9 @@ final class AtomicTypeComparator
                     false,
                     false,
                 );
-            } elseif ($container_type_part instanceof Scalar) {
+            }
+
+            if ($container_type_part instanceof Scalar) {
                 return UnionTypeComparator::isContainedBy(
                     $codebase,
                     TValueOf::getValueType($input_type_part->type, $codebase) ?? $input_type_part->type,
@@ -427,10 +469,12 @@ final class AtomicTypeComparator
         }
 
         if ($container_type_part instanceof TClosure) {
-            if ($input_type_part instanceof TCallable) {
+            $callable = $input_type_part instanceof TCallableObject ? $input_type_part->callable : $input_type_part;
+
+            if ($callable instanceof TCallable) {
                 if (CallableTypeComparator::isContainedBy(
                     $codebase,
-                    $input_type_part,
+                    $callable,
                     $container_type_part,
                     $atomic_comparison_result,
                 ) && $atomic_comparison_result) {
@@ -451,6 +495,14 @@ final class AtomicTypeComparator
                     $container_type_part,
                     $atomic_comparison_result,
                 );
+            }
+
+            // any object may be a closure, as it may be of any class
+            if ($atomic_comparison_result
+                && $input_type_part instanceof TObject
+                && !$input_type_part instanceof TObjectWithProperties
+            ) {
+                $atomic_comparison_result->type_coerced = true;
             }
 
             return false;
@@ -900,6 +952,10 @@ final class AtomicTypeComparator
                                         || $array_comparison_result->to_string_cast === true;
                             }
                         }
+
+                        if ($atomic_comparison_result && $array_comparison_result) {
+                            $atomic_comparison_result->addTypeVariableBounds($array_comparison_result);
+                        }
                     }
 
                     $some_failure_from_mixed = $some_failure_from_mixed || $param_failures_from_mixed === true;
@@ -1145,6 +1201,7 @@ final class AtomicTypeComparator
     {
         if (!$object instanceof TNamedObject
             && !$object instanceof TObjectWithProperties
+            && !$object instanceof TCallableObject
             && !$object instanceof TTemplateParam
         ) {
             return [];
@@ -2190,6 +2247,66 @@ final class AtomicTypeComparator
         }
 
         return true;
+    }
+
+    /**
+     * Whether a class-string input is within the class-string of a template via its lower bound
+     * (`class-string<Cat>` fits `class-string<T>` when `@template T super Cat`)
+     */
+    private static function isClassStringContainedByLowerBound(
+        Codebase $codebase,
+        Atomic $input_type_part,
+        TTemplateParamClass $container_type_part,
+    ): bool {
+        if ($codebase->type_template_lower_bounds->get(
+            $container_type_part->defining_class,
+            $container_type_part->param_name,
+        ) === null) {
+            return false;
+        }
+
+        $template = $container_type_part->getTemplateParam();
+
+        if ($input_type_part instanceof TLiteralClassString) {
+            if (($container_type_part->is_interface && !$codebase->classlikes->interfaceExists($input_type_part->value))
+                || ($container_type_part->is_enum && !$codebase->classlikes->enumExists($input_type_part->value))
+            ) {
+                return false;
+            }
+
+            return self::isContainedByLowerBound($codebase, new TNamedObject($input_type_part->value), $template);
+        }
+
+        if ($input_type_part instanceof TDependentGetClass) {
+            if ($container_type_part->is_interface || $container_type_part->is_enum) {
+                return false;
+            }
+
+            return array_all(
+                $input_type_part->as_type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => self::isContainedByLowerBound($codebase, $atomic, $template),
+            );
+        }
+
+        if ($input_type_part instanceof TClassString) {
+            if (($container_type_part->is_interface && !$input_type_part->is_interface)
+                || ($container_type_part->is_enum && !$input_type_part->is_enum)
+            ) {
+                return false;
+            }
+
+            if ($input_type_part instanceof TTemplateParamClass) {
+                $input_object = $input_type_part->getTemplateParam();
+            } elseif ($input_type_part instanceof TUnknownClassString) {
+                $input_object = $input_type_part->as_unknown_type ?? new TObject();
+            } else {
+                $input_object = $input_type_part->as_type ?? new TObject();
+            }
+
+            return self::isContainedByLowerBound($codebase, $input_object, $template);
+        }
+
+        return false;
     }
 
     /**

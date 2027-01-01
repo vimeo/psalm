@@ -21,7 +21,7 @@ use function sort;
 use function str_starts_with;
 
 /**
- * What replacements and encoders remove from a value, line by line: a line reports the issues its comment names
+ * What checks, replacements and encoders remove from a value, line by line: a line reports the issues its comment names
  * (`// TaintedHtml, TaintedShell`), and none without one
  */
 final class CleanedValuesTest extends TestCase
@@ -86,6 +86,75 @@ final class CleanedValuesTest extends TestCase
      */
     public static function providerCleanedValues(): iterable
     {
+        yield 'checks with errors suppressed' => ['<?php
+            function aroundTheCheck(): void {
+                $a = (string) $_GET["a"];
+                if (@preg_match("/^[0-9]+$/D", $a)) {
+                    echo $a;
+                }
+            }
+            function aroundTheComparedCheck(): void {
+                $a = (string) $_GET["a"];
+                if (@preg_match("/^[0-9]+$/D", $a) === 1) { echo $a; }
+                if (1 === @preg_match("/^[0-9]+$/D", $a)) { echo $a; }
+                if (@preg_match("/^[0-9]+$/D", $a) == 1) { echo $a; }
+                if (@preg_match("/^[0-9]+$/D", $a) !== 1) {} else { echo $a; }
+                if (@preg_match("/\W/", $a) === 0) { echo $a; }
+                if (@preg_match("/\W/", $a) !== 1) { echo $a; }
+                if (@preg_match("/\W/", $a) !== 0) {} else { echo $a; }
+                if (@preg_match("/^[0-9]+$/D", $a) !== 1) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+                if (@preg_match("/^[0-9]+$/D", $a) === 0) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+                if (@preg_match("/\W/", $a) === 1) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+                if (@preg_match("/\W/", $a) !== 0) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+                if (@preg_match("/^[0-9]+$/D", $_GET["a"]) === 1) {
+                    echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function aroundTheComparedPrefix(): void {
+                $a = (string) realpath((string) $_GET["a"]);
+                if (@strpos($a, "/var/app/") === 0) { unlink($a); }
+                if (@strpos($a, "/var/app/") !== 0) { unlink($a); } // TaintedFile
+            }
+            function aroundTheValue(): void {
+                $a = (string) $_GET["a"];
+                if (is_numeric(@$a)) {
+                    echo $a;
+                }
+            }
+            function aroundAnItem(): void {
+                if (!@preg_match("/^[0-9]+$/D", @$_GET["a"])) {
+                    return;
+                }
+                echo $_GET["a"]; // TaintedHtml, TaintedTextWithQuotes
+            }
+            /** @param array{user: A, name: string} $a */
+            function ofAMissingItem(array $a): void {
+                if (!@$a["user"]) {
+                    echo $a["name"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+                if (!is_object(@$a["user"])) {
+                    echo $a["name"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+                if (!@is_object($a["user"])) {
+                    echo $a["name"]; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            class A {}
+            ofAMissingItem((array) $_GET["a"]);
+            function ofAnotherValue(): void {
+                $a = (string) $_GET["a"];
+                if (@is_numeric(trim($a))) {
+                    echo $a; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+            function negated(): void {
+                $a = (string) $_GET["a"];
+                if (!@is_numeric($a)) {
+                    echo $a; // TaintedHtml, TaintedTextWithQuotes
+                }
+            }
+        '];
+
         yield 'base64_encode()' => ['<?php
             $a = (string) $_GET["a"];
             $db = new mysqli();
@@ -115,6 +184,273 @@ final class CleanedValuesTest extends TestCase
                 file_get_contents($url . "?a=" . $a); // TaintedFile, TaintedSSRF
                 file_get_contents(urldecode(http_build_query(["a" => $a]))); // TaintedFile, TaintedSSRF
             }
+        '];
+
+        yield 'urlencode() in the query of an unknown URL' => ['<?php
+            function get(string $url, string $b): void {
+                $a = (string) $_GET["a"];
+                get_headers($url . "?a=" . urlencode($a));
+                file_get_contents($url . "?a=" . urlencode($a)); // TaintedFile
+                file_get_contents($url . "?a=" . rawurlencode($a) . "&b=" . \urlencode($a) . "#c"); // TaintedFile
+                file_get_contents($url . "?b=" . $b . "&a=" . urlencode($a)); // TaintedFile
+                file_get_contents("$url?b=$b&a=" . urlencode($a)); // TaintedFile
+                file_get_contents($url . ("?a=" . urlencode($a) . "&b=" . urlencode($a))); // TaintedFile
+                file_get_contents($url . "?a=" . $b . ("&a=" . urlencode($a))); // TaintedFile
+                file_get_contents($url . "#a-" . urlencode($a)); // TaintedFile
+                file_get_contents(sprintf("%2\$s?a=%1\$s", urlencode($a), $url)); // TaintedFile
+                file_get_contents(sprintf("%s?a=%s&b=%s", $url, urlencode($a), rawurlencode($a))); // TaintedFile
+                $appended = $url;
+                $appended .= "?a=" . urlencode($a);
+                $appended .= "&b=" . $b;
+                file_get_contents($appended); // TaintedFile
+                header("Location: " . $url . "?a=" . urlencode($a));
+            }
+        '];
+
+        yield 'urlencode() in the query of an unknown URL may choose a local file' => ['<?php
+            function get(string $url, DOMDocument $document): void {
+                $a = (string) $_GET["a"];
+                // libxml decodes `%2F..%2F`
+                $document->save($url . "?a=" . urlencode($a)); // TaintedFile
+                file_put_contents($url . "?a=" . urlencode($a), ""); // TaintedFile
+                $curl = curl_init();
+                curl_setopt($curl, CURLOPT_URL, $url . "?a=" . urlencode($a)); // TaintedFile
+            }
+        '];
+
+        yield 'urlencode() out of the query of an unknown URL' => ['<?php
+            function get(string $url, string $b): void {
+                $a = (string) $_GET["a"];
+                file_get_contents(urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents(urlencode($a) . "?a="); // TaintedFile, TaintedSSRF
+                file_get_contents("http://" . urlencode($a) . "?a="); // TaintedFile, TaintedSSRF
+                file_get_contents($url . urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . "/" . urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . "&a=" . urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents($a . "?a=" . urlencode($b)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . "?a=" . $a); // TaintedFile, TaintedSSRF
+                file_get_contents($url . "?a=" . $a . "&b=" . urlencode($a)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . ("?a=" . urlencode($a) . $a)); // TaintedFile, TaintedSSRF
+                file_get_contents($url . ($a . "?a=" . urlencode($a))); // TaintedFile, TaintedSSRF
+                file_get_contents($url . (urlencode($a) . "?a=" . urlencode($a))); // TaintedFile, TaintedSSRF
+                file_get_contents(sprintf("%s?a=%s", $url, $a)); // TaintedFile, TaintedSSRF
+                file_get_contents(sprintf("%s?a=%s", $a, urlencode($b))); // TaintedFile, TaintedSSRF
+                file_get_contents(sprintf("%s%s?a=", $url, urlencode($a))); // TaintedFile, TaintedSSRF
+                file_get_contents(sprintf("%1\$s?a=%1\$s", urlencode($a))); // TaintedFile, TaintedSSRF
+                file_get_contents(vsprintf("%s?a=%s", [$url, $a])); // TaintedFile, TaintedSSRF
+                $separator = $b === "" ? "?" : "&";
+                file_get_contents($url . $separator . "a=" . urlencode($a)); // TaintedFile, TaintedSSRF
+            }
+        '];
+
+        yield 'urlencode() as a server after an unknown URL and a query' => ['<?php
+            function get(string $url, string $b): void {
+                $a = (string) $_GET["a"];
+                get_headers("php://filter/read=string.toupper?a=b/resource=http://" . urlencode($a)); // TaintedSSRF
+                get_headers($url . "?a=b/resource=http://" . urlencode($a) . "/x"); // TaintedSSRF
+                get_headers($url . "?a=b/resource=" . "http" . ":/" . "/" . urlencode($a)); // TaintedSSRF
+                get_headers($url . ("?a=b/resource=http://" . urlencode($a))); // TaintedSSRF
+                get_headers($url . "?a=/" . urlencode($a)); // TaintedSSRF
+                get_headers($url . "?a=http://b." . urlencode($a)); // TaintedSSRF
+                get_headers($url . "?a=http://b@" . urlencode($a)); // TaintedSSRF
+                get_headers($url . "?a=" . $b . urlencode($a)); // TaintedSSRF
+                get_headers("$url?a=$b" . urlencode($a)); // TaintedSSRF
+                get_headers(sprintf("%s?a=b/resource=http://%s", $url, urlencode($a))); // TaintedSSRF
+                get_headers(sprintf("%s?a=%s%s", $url, $b, urlencode($a))); // TaintedSSRF
+                get_headers(sprintf("%s?a=b/resource=http:%\'/20s", $url, urlencode($a))); // TaintedSSRF
+                get_headers(sprintf("%s%%3F%s", $url, urlencode($a))); // TaintedSSRF
+                get_headers(sprintf($b === "" ? "%s?a=%s" : "%s/%s", $url, urlencode($a))); // TaintedSSRF
+                ldap_connect($url . "??sub ldap://" . urlencode($a)); // TaintedSSRF
+                ldap_connect($url . "??sub " . urlencode($a)); // TaintedSSRF
+            }
+        '];
+
+        yield 'urlencode() in a query cut or decoded afterwards' => ['<?php
+            function get(string $url, int $length): void {
+                $query = $url . "?a=" . urlencode((string) $_GET["a"]);
+                file_get_contents(urldecode($query)); // TaintedFile, TaintedSSRF
+                file_get_contents(substr($query, $length)); // TaintedFile, TaintedSSRF
+                file_get_contents(explode("=", $query)[1] ?? ""); // TaintedFile, TaintedSSRF
+                file_get_contents(urldecode(sprintf("%s?a=%s", $url, urlencode((string) $_GET["a"])))); // TaintedFile, TaintedSSRF
+            }
+        '];
+
+        yield 'in_array() without its strict argument' => ['<?php
+            $a = (string) $_GET["a"];
+            /** @var mixed $decoded */
+            $decoded = json_decode((string) $_GET["b"]);
+            if (in_array($a, ["asc", "desc"])) { echo $a; }
+            final class Sort { const ASC = "asc"; const ALL = [self::ASC, "desc"]; }
+            if (in_array($a, [Sort::ASC, "desc"])) { echo $a; }
+            if (in_array($a, Sort::ALL)) { echo $a; }
+            if (!in_array($a, ["asc", "desc"])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (in_array($a, ["asc", "0"])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (in_array($a, ["asc", 0])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (in_array($a, ["asc", $_GET["d"]])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            $list = ["asc", "desc"];
+            // any function may write a global variable
+            if (in_array($a, $list)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            /** @param "b"|"c" $b */
+            function documented(string $b): void {
+                $a = (string) $_GET["a"];
+                if (in_array($a, ["a", $b])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+                if (in_array($a, ["a", "x$b"])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            }
+            function writesIt(): void { $_GET["c"] = $_POST["c"]; }
+            if (in_array($_GET["c"], ["asc", "desc"])) {
+                writesIt();
+                echo $_GET["c"]; // TaintedHtml, TaintedTextWithQuotes
+            }
+            if (in_array($decoded, ["asc", "desc"])) { echo $decoded; } // TaintedHtml, TaintedTextWithQuotes
+
+            if (!in_array($a, ["asc", "desc"])) { $a = "asc"; }
+            echo $a;
+        '];
+
+        yield 'isset() on the keys of a constant' => ['<?php
+            class A {
+                const MAP = ["a" => 1, "b" => ["c" => 1]];
+                /** @var array{a: int} */
+                public array $items = ["a" => 1];
+                public static function check(string $a): void {
+                    if (isset(self::MAP["b"][$a])) { echo $a; }
+                }
+            }
+            $a = (string) $_GET["a"];
+            $b = (string) $_GET["b"];
+            $map = ["a" => 1];
+            $object = new A();
+            A::check($a);
+            if (isset(A::MAP[$a])) { echo $a; }
+            if (!empty(A::MAP[$a])) { echo $a; }
+
+            if (!isset(A::MAP[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (empty(A::MAP[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset(A::MAP[$a]) || $b) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            // code Psalm does not follow may write a variable or a property
+            if (isset($map[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset($object->items[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            /** @var array<string, int> $data */
+            $data = [];
+            $c = (string) $_GET["c"];
+            if (isset(A::MAP[$c], $data[$c = $b])) { echo $c; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset(A::MAP[$_GET["c"]])) { echo $_GET["c"]; } // TaintedHtml, TaintedTextWithQuotes
+            /** @param array{a: int} $map */
+            function withDefault(array $map): void {
+                if (!$map) { $map = ["a" => 1]; }
+                $a = (string) $_GET["a"];
+                if (isset($map[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            }
+        '];
+
+        yield 'isset() on the keys of a global constant' => ['<?php
+            namespace N;
+
+            const MAP = ["asc" => 1, "desc" => 2];
+            const NESTED = ["a" => ["x" => 1], "b" => ["y" => 2]];
+            define("DEFINED", ["a" => 1]);
+
+            function check(string $a): void {
+                if (isset(MAP[$a])) { echo $a; }
+            }
+            check((string) $_GET["a"]);
+
+            $a = (string) $_GET["a"];
+            $b = (string) $_GET["b"];
+            $mixed = $_GET["c"];
+            if (isset(MAP[$a])) { echo $a; }
+            if (isset(\DEFINED[$a])) { echo $a; }
+            if (isset(MAP[$mixed])) { echo $mixed; }
+            if (isset(NESTED["a"][$a])) { echo $a; }
+            if (isset(NESTED[$a]["x"])) { echo $a; }
+            if (isset(NESTED[$a][$b])) { echo $a . $b; }
+            echo isset(MAP[$a]) ? $a : "asc";
+
+            if (!isset(MAP[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset(MAP[$a]) || $b) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset(MAP[$a])) { echo $b; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset(NESTED["a"][$a]["z"][$b])) { echo $b; } // TaintedHtml, TaintedTextWithQuotes
+            // code Psalm does not follow may write an item or a property
+            if (isset(MAP[$_GET["d"]])) { echo $_GET["d"]; } // TaintedHtml, TaintedTextWithQuotes
+            $order = MAP[$a] ?? 1;
+            echo $a . $order; // TaintedHtml, TaintedTextWithQuotes
+            if (isset(MAP[$a])) {
+                $a = $b;
+                echo $a; // TaintedHtml, TaintedTextWithQuotes
+            }
+            /** @param array<string, int> $data */
+            function writtenByALaterOperand(array $data, string $b): void {
+                $a = (string) $_GET["a"];
+                if (isset(MAP[$a], $data[$a = $b])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+                $a = (string) $_GET["a"];
+                if (isset($data[$a = $b], MAP[$a])) { echo $a; }
+                $a = (string) $_GET["a"];
+                if (isset(MAP[$a], $data[$b])) { echo $a; }
+            }
+            writtenByALaterOperand([], (string) $_GET["b"]);
+
+            if (!isset(MAP[$b])) { return; }
+            echo $b;
+        '];
+
+        yield 'isset() on the keys of a global constant that Psalm does not know' => ['<?php
+            define("FROM_INPUT", [(string) $_GET["k"] => 1]);
+            define("SPREAD", ["a" => 1, ...$_GET]);
+            /** @var array{a: int} $decoded */
+            $decoded = json_decode((string) $_GET["json"], true);
+            define("DECODED", $decoded);
+            define("NESTED", ["x" => $decoded]);
+            if (rand(0, 1)) { define("TWICE", ["a" => 1]); } else { define("TWICE", [(string) $_GET["k"] => 1]); }
+            $a = (string) $_GET["a"];
+            if (isset(TWICE[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset(FROM_INPUT[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset(SPREAD[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset(DECODED[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset(NESTED["x"][$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+        '];
+
+        yield 'isset() on the keys of an array written in the condition' => ['<?php
+            const KEY = "c";
+            $a = (string) $_GET["a"];
+            $b = (string) $_GET["b"];
+            if (isset(["asc" => 1, KEY => 2][$a])) { echo $a; }
+            if (isset([1 => "a", 5 => "b"][$a])) { echo $a; }
+            if (isset(["a", "b"][$a])) { echo $a; }
+
+            if (isset(["asc" => 1, $b => 2][$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (isset(["asc" => 1, ...$_GET][$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            /**
+             * @param array{a: int} $array
+             * @param "b"|"c" $key
+             */
+            function documented(array $array, string $key): void {
+                $a = (string) $_GET["a"];
+                if (isset(["x" => $array]["x"][$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+                if (isset(["x" => 1, ...$array][$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+                if (isset(["x" => 1, $key => 1][$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            }
+            if (isset("text"[$a])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+        '];
+
+        yield 'filter_var() in a condition' => ['<?php
+            $a = (string) $_GET["a"];
+            if (filter_var($a, FILTER_VALIDATE_IP)) { shell_exec("ping " . $a); }
+            if (filter_var($a, FILTER_VALIDATE_IP) !== false) { echo $a; }
+            if (filter_var($a, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) { echo $a; }
+            if (filter_var($a, FILTER_VALIDATE_MAC)) { echo $a; }
+            if (filter_var($a, FILTER_VALIDATE_INT, ["options" => ["min_range" => 1]])) { echo $a; }
+            if (filter_var($a, FILTER_VALIDATE_FLOAT)) { echo $a; }
+            if (filter_var($a, FILTER_VALIDATE_BOOLEAN)) { echo $a; }
+
+            if (filter_var($a, FILTER_VALIDATE_IP) === false) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (filter_var($a, FILTER_VALIDATE_IP)) { file_get_contents("http://" . $a); } // TaintedFile, TaintedSSRF
+            if (filter_var($a, FILTER_VALIDATE_IP, FILTER_NULL_ON_FAILURE) !== false) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (filter_var($a, FILTER_VALIDATE_INT)) { header("A: " . $a); } // TaintedHeader
+            if (filter_var($a, FILTER_VALIDATE_INT, ["options" => ["default" => 1]])) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (filter_var($_GET["b"], FILTER_VALIDATE_INT, FILTER_FORCE_ARRAY)) { echo $_GET["b"]; } // TaintedHtml, TaintedTextWithQuotes
+            if (filter_var($a, FILTER_VALIDATE_FLOAT, FILTER_FLAG_ALLOW_THOUSAND)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (filter_var($a, FILTER_VALIDATE_URL)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (filter_var($a, FILTER_VALIDATE_EMAIL)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
         '];
 
         yield 'preg_replace() of a class of characters' => ['<?php
@@ -168,6 +504,43 @@ final class CleanedValuesTest extends TestCase
             header("Location: " . str_replace(["\r", "\n"], "", $a)); // TaintedRedirect
             unlink(str_replace("../", "", $a)); // TaintedFile
             unlink(str_replace(["/", "\\\\", "\0"], "", $a)); // TaintedFile
+        '];
+
+        yield 'characters refused by preg_match() or strpbrk()' => ['<?php
+            $a = (string) $_GET["a"];
+            if (!preg_match("/[<>\"\'`(=&]/", $a)) { echo $a; }
+            if (!preg_match("/[^a-z0-9]/i", $a)) { echo $a; }
+            if (preg_match("/\W/", $a) === 0) { echo $a; }
+            if (preg_match("/\W/", $a) == 0) { echo $a; }
+            if (preg_match("/\W/", $a) !== 1) { echo $a; }
+            if (preg_match("/[^a-z]/u", $a) === 0) { echo $a; }
+            if (!strpbrk($a, "<>\"\'`(=&")) { echo $a; }
+            if (strpbrk($a, "<>\"\'`(=&0") === false) { echo $a; }
+
+            if (!preg_match("/[<>\"\'`]/", $a)) { echo $a; } // TaintedHtml
+            if (!strpbrk($a, "<>\"\'`")) { echo $a; } // TaintedHtml
+            if (preg_match("/[^a-z0-9]/", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (preg_match("/\W/", $a) !== 0) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (preg_match("/\W/", $a) === false) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (preg_match("/\W/", $a) !== false) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            // invalid UTF-8 makes preg_match() return false
+            if (!preg_match("/[^a-z]/u", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (preg_match("/[^a-z]/u", $a) !== 1) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (preg_match("/[^a-z]/u", $a) == 0) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (!preg_match("/^[^a-z]/", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            // neither returns true
+            if (preg_match("/[^a-z]/", $a) !== true) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (@preg_match("/[^a-z]/", $a) !== true) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (@preg_match("/[^a-z]/", $a) === false) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (true !== strpbrk($a, "<>\"\'`(=&")) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (!preg_match("/[^a-z]{2}/", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (!preg_match("/[^a-z]/A", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (!preg_match("/[^a-z]/", $a, $matches, 0, 3)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (!strpbrk($a, "<>\"\'`0")) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (strpbrk($a, "<>\"\'`") !== false) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+
+            if (preg_match("/[^a-z]/", $a)) { throw new Exception(); }
+            echo $a;
         '];
 
         yield 'what a pattern matches' => ['<?php
@@ -253,6 +626,28 @@ final class CleanedValuesTest extends TestCase
             shell_exec($message->parse()); // TaintedShell
             echo html_entity_decode($message->parse()); // TaintedHtml, TaintedTextWithQuotes
         '];
+        yield 'patterns PHP refuses' => ['<?php
+            $a = (string) $_GET["a"];
+            if (!preg_match("/[^a-z\/]/", $a)) { echo $a; }
+            if (!preg_match("#[^a-z/]#", $a)) { echo $a; }
+            if (!preg_match("/[^a-z/]/", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (!preg_match("{[^a-z}]}", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+        '];
+
+        yield 'characters refused by preg_match() or strpbrk(), before PHP 8' => ['<?php
+            /** @param string $a */
+            function documented($a): void {
+                if (!$a) { return; }
+                if (!preg_match("/[^a-z]/", $a)) { echo $a["b"]; } // TaintedHtml, TaintedTextWithQuotes
+                if (!strpbrk($a, "<>\"\'")) { echo $a["b"]; } // TaintedHtml, TaintedTextWithQuotes
+            }
+            documented($_GET["a"]);
+            $a = (string) $_GET["a"];
+            if (!preg_match("/[^a-z]/", $a)) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (preg_match("/[^a-z]/", $a) === 0) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+            if (strpbrk($a, "<>\"\'`(=&") === false) { echo $a; } // TaintedHtml, TaintedTextWithQuotes
+        ', '7.4'];
+
         yield 'the keys of an array whose characters are replaced' => ['<?php
             foreach (explode(",", (string) $_GET["a"]) as $a) { echo preg_replace("/\W/", "", $a); }
             echo implode(preg_replace("/\W/", "", explode(",", (string) $_GET["a"])));

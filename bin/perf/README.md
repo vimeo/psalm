@@ -6,6 +6,8 @@ Every non-draft PR to `master` or `6.x` that changes more than docs, tests or CI
 - ⚠️ warn: a timeout or memory crash with base already above half of the limit, wall time of a project more than 10 % above base after a re-run, wall time summed over the compared projects more than 5 % above base (neither when the PR changes `composer.json`), a missing or invalid result, a setup failure, or 💥 (base crashed or timed out, so the project is not comparable).
 - ✅ pass: otherwise. Weighted issues never change the verdict.
 
+Two projects are applications, `pixelfed` (Laravel) and `part-db` (Symfony), and run with the plugins Psalm bundles. A PR that changes nothing in the libraries can still change what users of those plugins see. A base older than a plugin release may crash in the plugin. The application is then reported as not comparable until the PR merges `master`.
+
 Every issue location in the report (`file:line`) links to that line of the project's repository at the pinned `ref`.
 
 An issue removed and added at the same file, line and column is listed under **Changed in place**: its locations, then a `diff` block with the old message on a `-` line, the new one on a `+` line, the text both share trimmed alike, namespaces dropped when the short name is unambiguous. The same change in several files is one hunk, and `{self}` then stands for the class named after each file:
@@ -35,6 +37,8 @@ The sticky PR comment is posted by `perf-comment.yml` (`workflow_run`), which Gi
 Run it manually for a PR with `gh workflow run Perf -f pr=<number>` (only works once the workflow is on the default branch).
 
 Add or bump a project: edit `corpus.yml` (the header lists every field; pin `ref` to a commit SHA) and add it to exactly one job. The harness drops the project's `require-dev` before `composer update`.
+
+To add an application, set `library_plugins: true` and `composer: false`, and drop `require-dev` and install from its lock file in `before_install`. A Laravel application must lock the major version of `symfony/console` that Psalm installs. Then look for `Laravel plugin:` warnings in the log of the run, because a failed boot only degrades the analysis.
 
 Run one job locally (needs `yq`, `jq`, `gtimeout` on macOS; both checkouts need `composer install --no-dev`, base and head may be the same directory):
 

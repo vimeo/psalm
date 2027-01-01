@@ -25,6 +25,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -59,6 +60,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\ClasslikeReplacer;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
@@ -265,6 +267,8 @@ final class ArgumentsAnalyzer
         Context $context,
         ?TemplateResult $template_result = null,
     ): ?bool {
+        self::markPropertiesGivenByReference($args, $function_params);
+
         // what is negated is the call, not what its arguments are made of: a `class_exists()` in an argument of a
         // negated call checks the class where the argument is evaluated
         $was_inside_negation = $context->inside_negation;
@@ -305,7 +309,10 @@ final class ArgumentsAnalyzer
                 ? self::getParamOfArg($function_params, $arg, $argument_offset)
                 : null;
 
-            if (!$in_call_map && !($param && $param->by_ref)) {
+            if (!$in_call_map
+                && !($param && $param->by_ref)
+                && !self::isReflectionReferenceArray($method_id, $arg, $argument_offset)
+            ) {
                 CallAnalyzer::forgetVarsBoundByReferenceInto($statements_analyzer, $context, $arg->value);
             }
 
@@ -361,6 +368,46 @@ final class ArgumentsAnalyzer
         ) !== false;
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isReflectionReferenceArray(
+        ?string $method_id,
+        PhpParser\Node\Arg $arg,
+        int $argument_offset,
+    ): bool {
+        return $method_id !== null
+            && strtolower($method_id) === 'reflectionreference::fromarrayelement'
+            && ($arg->name ? $arg->name->name === 'array' : $argument_offset === 0);
+    }
+
+    /**
+     * @param list<PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter>|null $function_params
+     */
+    private static function markPropertiesGivenByReference(array $args, ?array $function_params): void
+    {
+        foreach ($args as $argument_offset => $arg) {
+            if (!$arg->value instanceof PhpParser\Node\Expr\PropertyFetch) {
+                continue;
+            }
+
+            $param = $function_params !== null && !$arg->unpack
+                ? self::getParamOfArg($function_params, $arg, $argument_offset)
+                : null;
+            $takes_null = $param?->by_ref === true
+                && ($param->type === null || NullsafeChainState::canBeNull($param->type))
+                && ($param->signature_type === null || NullsafeChainState::canBeNull($param->signature_type));
+
+            // another analysis of the call, as for another class using the trait, may call another method
+            if ($arg->value->getAttribute(InstancePropertyFetchAnalyzer::REFERENCE_TO_NULL_ATTRIBUTE, false)
+                !== $takes_null
+            ) {
+                $arg->value->setAttribute(InstancePropertyFetchAnalyzer::REFERENCE_TO_NULL_ATTRIBUTE, $takes_null);
+            }
+        }
+    }
+
     private static function markArgumentExpression(
         StatementsAnalyzer $statements_analyzer,
         ?string $method_id,
@@ -384,11 +431,17 @@ final class ArgumentsAnalyzer
                 );
             }
 
-            if ($param
-                && $param->name === 'initializer'
-                && isset(self::LAZY_GHOST_METHODS[strtolower((string) $method_id)])
+            // another analysis of the call, as for another class using the trait, may call another method
+            $is_lazy_ghost_initializer = $param?->name === 'initializer'
+                && isset(self::LAZY_GHOST_METHODS[strtolower((string) $method_id)]);
+
+            if ($arg->value->getAttribute(ClosureAnalyzer::LAZY_GHOST_INITIALIZER_ATTRIBUTE, false)
+                !== $is_lazy_ghost_initializer
             ) {
-                $arg->value->setAttribute(ClosureAnalyzer::LAZY_GHOST_INITIALIZER_ATTRIBUTE, true);
+                $arg->value->setAttribute(
+                    ClosureAnalyzer::LAZY_GHOST_INITIALIZER_ATTRIBUTE,
+                    $is_lazy_ghost_initializer,
+                );
             }
         }
 
@@ -407,6 +460,14 @@ final class ArgumentsAnalyzer
             && ($arg->name ? $arg->name->name === 'command' : $argument_offset === 0)
         ) {
             $arg->value->setAttribute(ShellCommandTaints::COMMAND_ATTRIBUTE, true);
+        }
+
+        if ($arg->value instanceof PhpParser\Node\Expr\Array_) {
+            $is_read_only = self::isReflectionReferenceArray($method_id, $arg, $argument_offset);
+
+            if ($arg->value->getAttribute(ArrayAnalyzer::READ_ONLY_REF_ARRAY_ATTRIBUTE, false) !== $is_read_only) {
+                $arg->value->setAttribute(ArrayAnalyzer::READ_ONLY_REF_ARRAY_ATTRIBUTE, $is_read_only);
+            }
         }
     }
 
@@ -743,7 +804,7 @@ final class ArgumentsAnalyzer
             $function_params,
             $argument_offset,
             $arg_type,
-        ) as $param_offset => [$param_type, $passed_type]) {
+        ) as $param_offset => [$param_type, $passed_type, $by_ref]) {
             $default_type = $arg->unpack
                 ? self::getDefaultLeftByUnpackedArg(
                     $statements_analyzer,
@@ -764,6 +825,7 @@ final class ArgumentsAnalyzer
                     $argument_offset,
                     $context->self,
                     $context->calling_method_id ?: $context->calling_function_id,
+                    by_ref: $by_ref,
                 );
             }
         }
@@ -1033,12 +1095,12 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * The types of the parameters an argument gives a value, each with the type it gives: an unpacked one may pass
-     * several
+     * The types of the parameters an argument gives a value, each with the type it gives and whether the parameter is
+     * by reference: an unpacked one may pass several
      *
      * @param array<int, PhpParser\Node\Arg> $args
      * @param array<int, FunctionLikeParameter> $function_params
-     * @return array<int, array{Union, Union}> by the offset of the parameter
+     * @return array<int, array{Union, Union, bool}> by the offset of the parameter
      */
     public static function getTypesPassedToParams(
         StatementsAnalyzer $statements_analyzer,
@@ -1054,9 +1116,9 @@ final class ArgumentsAnalyzer
                 return [];
             }
 
-            $param_type = $function_params[$offset]->type;
+            $param = $function_params[$offset];
 
-            return $param_type ? [$offset => [$param_type, $arg_type]] : [];
+            return $param->type ? [$offset => [$param->type, $arg_type, $param->by_ref]] : [];
         }
 
         $param_offset = 0;
@@ -1092,7 +1154,7 @@ final class ArgumentsAnalyzer
                     $offset - $param_offset,
                     $function_params,
                     $param_offset_known,
-                )];
+                ), $function_param->by_ref];
             }
         }
 
@@ -1170,6 +1232,35 @@ final class ArgumentsAnalyzer
         $param_offset = self::getParamOffsetOfArg($function_params, $arg, $argument_offset);
 
         return $param_offset === null ? null : $function_params[$param_offset];
+    }
+
+    /**
+     * Whether the call passes an argument by reference
+     *
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-capabilities read-props
+     */
+    public static function passesByReference(array $function_params, array $args): bool
+    {
+        foreach ($args as $offset => $arg) {
+            $param_offset = self::getParamOffsetOfArg($function_params, $arg, $offset);
+
+            if ($param_offset === null) {
+                continue;
+            }
+
+            if ($function_params[$param_offset]->by_ref
+                || ($arg->unpack && array_any(
+                    array_slice($function_params, $param_offset),
+                    static fn(FunctionLikeParameter $param): bool => $param->by_ref,
+                ))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1372,6 +1463,7 @@ final class ArgumentsAnalyzer
                     $offset,
                     $context->self,
                     $context->calling_method_id ?? $context->calling_function_id,
+                    by_ref: $param->by_ref,
                 );
             }
         }
@@ -2462,6 +2554,9 @@ final class ArgumentsAnalyzer
             )
                 ? $codebase->methods->getAppearingMethodId($call_method_id)?->fq_class_name
                 : null;
+        $parent_class = $declaring_class !== null && $call_method_id !== null
+            ? $codebase->methods->getParentClassInSignature($call_method_id)
+            : null;
         $expand_static = static fn(Union $type, string|TNamedObject|null $static_type, bool $final): Union =>
             $static_type !== null
                 ? TypeExpander::expandStatic($codebase, $type, $static_type, $final, $declaring_class)
@@ -2590,6 +2685,8 @@ final class ArgumentsAnalyzer
             $replace_once,
             $star_inputs,
             $codebase,
+            $declaring_class,
+            $parent_class,
         ): Union {
             if ($star_inputs !== null) {
                 $type = TemplateInferredTypeReplacer::replace($type, $star_inputs, $codebase);
@@ -2598,7 +2695,18 @@ final class ArgumentsAnalyzer
             $resolved = [];
             self::resolveUninferredBounds($type, $bounds, $uninferred, $template_result, $resolved, $replace_once);
 
-            return $replace_once($type, $bounds);
+            $type = $replace_once($type, $bounds);
+
+            // the types of a trait keep `self` and `parent`, which are those of the class using it
+            if ($declaring_class !== null) {
+                (new ClasslikeReplacer('self', $declaring_class))->traverse($type);
+            }
+
+            if ($parent_class !== null) {
+                (new ClasslikeReplacer('parent', $parent_class))->traverse($type);
+            }
+
+            return $type;
         };
 
         // a closure param takes the declared types with `static` of the call, as the argument is checked against
@@ -4786,6 +4894,7 @@ final class ArgumentsAnalyzer
                     $param_offset,
                     $context->self,
                     $context->calling_method_id ?: $context->calling_function_id,
+                    by_ref: true,
                 );
 
                 $joined_template_result = TemplateLowerBoundInference::preview(
@@ -5020,13 +5129,14 @@ final class ArgumentsAnalyzer
                         }
                     }
 
-                    $by_ref_type = $by_ref_out_type = self::getUnpackedTypeAfterCall(
+                    $by_ref_type = self::getUnpackedTypeAfterCall(
                         $codebase,
                         $statements_analyzer->node_data->getType($arg->value) ?? Type::getMixed(),
                         $passed_params,
                         $out_types,
                         $param_offset_known ? $argument_offset : null,
                     );
+                    $by_ref_out_type = $by_ref_type;
                 }
             }
 
@@ -5811,7 +5921,8 @@ final class ArgumentsAnalyzer
                 && !$read_as_set_superglobal
                 && $arg->value instanceof PhpParser\Node\Expr\Variable
                 && isset($context->vars_in_scope[$var_id])
-                && $context->vars_in_scope[$var_id]->possibly_undefined
+                && ($context->vars_in_scope[$var_id]->possibly_undefined
+                    || $context->vars_in_scope[$var_id]->possibly_undefined_from_try)
             ) {
                 $var_type = $context->vars_in_scope[$var_id]->setPossiblyUndefined(false, false);
 
@@ -6783,6 +6894,26 @@ final class ArgumentsAnalyzer
             && !$element_type->hasMixed()
         ) {
             return $element_type->getBuilder()->addType(new TNull())->freeze();
+        }
+
+        if ($element_type === null) {
+            return null;
+        }
+
+        $array_args = $args;
+        unset($array_args[0]);
+
+        foreach ($array_args as $i => $array_arg) {
+            if (($i === $param_offset + 1 || ($param_storage->is_variadic && $i > $param_offset))
+                && ArrayMapReturnTypeProvider::isPadded($statements_analyzer, $array_arg, $array_args)
+            ) {
+                // a param declared with a type that doesn't take the null keeps that type
+                return $param_storage->signature_type === null
+                    || $param_storage->signature_type->hasMixed()
+                    || $param_storage->signature_type->isNullable()
+                        ? Type::combineUnionTypes($element_type, Type::getNull())
+                        : null;
+            }
         }
 
         return $element_type;

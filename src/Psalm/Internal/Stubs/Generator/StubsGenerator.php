@@ -217,7 +217,7 @@ final class StubsGenerator
         FunctionLikeStorage $function_storage,
         string $function_name,
         string $namespace_name
-    ) : PhpParser\Node\Stmt\Function_ {
+    ) : VirtualFunction {
         return new VirtualFunction(
             $function_name,
             [

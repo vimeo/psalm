@@ -46,7 +46,7 @@ final class UnanalyzedCodeReferences
         Context $context,
     ): void {
         // creating a closure uses what it captures, by reference too
-        $used_variables = $variables->reads_every_variable
+        $used_variables = $variables->mayReadEveryVariable()
             ? $context->vars_in_scope
             : $variables->read_variables + $variables->captured_variables;
 

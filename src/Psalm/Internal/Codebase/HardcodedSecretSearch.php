@@ -381,8 +381,13 @@ final class HardcodedSecretSearch
      */
     private function reset(): void
     {
-        $this->states = $this->known_states = $this->known_contexts = $this->found = $this->outer_keys = [];
-        $this->defaults = $this->dispatched_defaults = [];
+        $this->states = [];
+        $this->known_states = [];
+        $this->known_contexts = [];
+        $this->found = [];
+        $this->outer_keys = [];
+        $this->defaults = [];
+        $this->dispatched_defaults = [];
         $this->contexts = [[[], [], []]];
     }
 
@@ -1233,14 +1238,12 @@ final class HardcodedSecretSearch
 
     /**
      * Whether flows are followed from the code of a file, as TaintFlowResolution::isWalkedFrom() says: not in project
-     * files where tainted input isn't reported, and not in files the taint analysis ignores, whose functions and
-     * overrides the calls in other files still reach
+     * files where tainted input isn't reported
      */
     private function isFollowedFrom(string $file_path): bool
     {
-        return $this->followed_files[$file_path] ??= $this->codebase->config->trackTaintsInPath($file_path)
-            && (!$this->project_analyzer->canReportIssues($file_path)
-                || $this->codebase->config->reportIssueInFile('TaintedInput', $file_path));
+        return $this->followed_files[$file_path] ??= !$this->project_analyzer->canReportIssues($file_path)
+            || $this->codebase->config->reportIssueInFile('TaintedInput', $file_path);
     }
 
     /**
@@ -1586,7 +1589,7 @@ final class HardcodedSecretSearch
         }
 
         if ($expr instanceof Expr\FuncCall) {
-            if ($this->code->getBuiltinFunction($expr) !== null) {
+            if ($this->code->getBuiltinFunction($expr, $value->file_path) !== null) {
                 $this->reachSourcesAt($state, $value, $keys);
                 $this->readCall($state, $value, $keys);
 
@@ -1594,7 +1597,7 @@ final class HardcodedSecretSearch
             }
 
             // a call returning only literals has no path to what takes it
-            $function_id = $this->code->getDeclaredFunction($expr);
+            $function_id = $this->code->getDeclaredFunction($expr, $value->file_path);
             if ($function_id !== null) {
                 $this->enterCall($state, $function_id, $this->getSpecializationKey($state, $value), $keys);
             }
@@ -1680,7 +1683,7 @@ final class HardcodedSecretSearch
         $value = (string) preg_replace_callback(
             '/' . self::FIELD_LABEL . '(?=' . self::FORMAT_SPECIFIER . ($is_followed ? '|\z' : '') . ')/u',
             static function (array $matches): string {
-                $label = $matches[0] ?? '';
+                $label = $matches[0];
 
                 return preg_match(self::BASE64_KEY_END, $label) === 1 ? $label : '';
             },
@@ -1902,7 +1905,7 @@ final class HardcodedSecretSearch
     {
         /** @var Expr\FuncCall $call */
         $call = $value->expr;
-        $function_id = (string) $this->code->getBuiltinFunction($call);
+        $function_id = (string) $this->code->getBuiltinFunction($call, $value->file_path);
         $is_whole = self::isWhole($keys);
         $is_part = $keys === [self::PART];
         $args = $call->getArgs();
@@ -2045,8 +2048,10 @@ final class HardcodedSecretSearch
     private function addFound(int $state, WrittenExpr $value, string $label): void
     {
         $this->read_literals++;
-        // e.g. a constant that a file the taint analysis ignores declares
-        if (!$this->codebase->config->trackTaintsInPath($value->file_path)) {
+        // a string written in a file the taint analysis ignores, e.g. returned by an override or in a constant
+        if ($value->expr instanceof Scalar\String_
+            && !$this->codebase->config->trackTaintsInPath($value->file_path)
+        ) {
             return;
         }
 

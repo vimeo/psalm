@@ -8,9 +8,6 @@ use Override;
 use Psalm\Plugin\EventHandler\Event\MethodExistenceProviderEvent;
 use Psalm\Plugin\EventHandler\MethodExistenceProviderInterface;
 
-/**
- * @psalm-suppress UnusedClass registered as a plugin via test config, instantiated by reflection
- */
 final class SealedStaticMethodProvider implements MethodExistenceProviderInterface
 {
     /**

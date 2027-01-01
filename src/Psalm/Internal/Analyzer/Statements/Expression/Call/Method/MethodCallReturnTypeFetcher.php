@@ -40,7 +40,6 @@ use Psalm\Internal\TypeVisitor\CallerStaticResolver;
 use Psalm\Internal\TypeVisitor\StaticConstantClassSetter;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\IssueBuffer;
-use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -668,16 +667,17 @@ final class MethodCallReturnTypeFetcher
             [$result_added_taints, $result_removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
 
             $codebase = $statements_analyzer->codebase;
-            [$call_added_taints, $call_removed_taints] = $codebase->config->eventDispatcher
-                ->dispatchAddRemoveCallTaints(new AddRemoveCallTaintsEvent(
+            if ($codebase->config->eventDispatcher->hasCallTaintsHandlers()) {
+                [$call_added_taints, $call_removed_taints] = $codebase->config->eventDispatcher->getCallTaints(
                     $codebase,
                     $cased_method_id,
                     null,
                     null,
                     new CodeLocation($statements_analyzer, $stmt),
-                ));
-            $result_added_taints |= $call_added_taints;
-            $result_removed_taints |= $call_removed_taints;
+                );
+                $result_added_taints |= $call_added_taints;
+                $result_removed_taints |= $call_removed_taints;
+            }
         }
 
         self::taintMethodCallResult(
@@ -1047,6 +1047,7 @@ final class MethodCallReturnTypeFetcher
                 $method_id,
                 $declaring_method_id,
                 $method_storage,
+                $body_method_id->fq_class_name,
                 $cased_body_method_id,
                 $body_suffix,
                 $specialization_location,
@@ -1264,6 +1265,7 @@ final class MethodCallReturnTypeFetcher
         MethodIdentifier $method_id,
         MethodIdentifier $declaring_method_id,
         MethodStorage $method_storage,
+        string $body_class,
         string $cased_body_method_id,
         ?string $body_suffix,
         CodeLocation $call_location,
@@ -1332,8 +1334,17 @@ final class MethodCallReturnTypeFetcher
                     $removed_taints,
                 );
 
-                // a stubbed method has no body to take `$this` through: the object keeps what it has
-                if ($method_storage->stubbed) {
+                // a method whose body isn't analysed, a stubbed one or one of a class out of the project files, has no
+                // body to take `$this` through: the object keeps what it has. The body of a trait's method is analysed
+                // for each class using it, wherever the trait is declared.
+                $body_class_location = $statements_analyzer->codebase->classlike_storage_provider
+                    ->get($body_class)
+                    ->stmt_location;
+
+                if ($method_storage->stubbed
+                    || $body_class_location === null
+                    || !$statements_analyzer->codebase->config->isInProjectDirs($body_class_location->file_path)
+                ) {
                     $taint_flow_graph->addPath($this_in_node, $this_out_node, '$this');
                 }
             }
@@ -1776,10 +1787,12 @@ final class MethodCallReturnTypeFetcher
         $codebase = $statements_analyzer->codebase;
 
         $secondary_return_type_location = null;
+        $location_storage = null;
 
         $return_type_location = $codebase->methods->getMethodReturnTypeLocation(
             $method_id,
             $secondary_return_type_location,
+            $location_storage,
         );
 
         if ($secondary_return_type_location) {
@@ -1792,6 +1805,15 @@ final class MethodCallReturnTypeFetcher
 
         $issue_group = IssueBuffer::setIssueGroup(
             $return_type_location->file_path . ':' . $return_type_location->raw_file_start,
+        );
+        // the caller can't fix the return type, so the issues say where it is written, naming the method it belongs to
+        // and not the one called: that would report the issue once per class inheriting it
+        $issue_note = IssueBuffer::setIssueNote(
+            static fn(): string => 'the return type of '
+                . ($location_storage?->defining_fqcln !== null && $location_storage->cased_name !== null
+                    ? $location_storage->defining_fqcln . '::' . $location_storage->cased_name
+                    : $codebase->methods->getCasedMethodId($method_id))
+                . '(), declared in ' . $return_type_location->getShortSummary(),
         );
 
         try {
@@ -1808,6 +1830,7 @@ final class MethodCallReturnTypeFetcher
             );
         } finally {
             IssueBuffer::setIssueGroup($issue_group);
+            IssueBuffer::setIssueNote($issue_note);
         }
     }
 
@@ -1836,6 +1859,9 @@ final class MethodCallReturnTypeFetcher
 
     /**
      * The return type of a called method with its templates replaced by what the call binds them to
+     *
+     * @param ?string $static_class the class `static` stands for, if not the one of $method_id: `parent::of()` is
+     *                              looked up in the parent class, for an object of the caller's
      */
     public static function getCallReturnType(
         StatementsAnalyzer $statements_analyzer,
@@ -1845,6 +1871,7 @@ final class MethodCallReturnTypeFetcher
         MethodIdentifier $method_id,
         ?FunctionLikeStorage $overload = null,
         ?ClassLikeStorage $static_call_class_storage = null,
+        ?string $static_class = null,
     ): Union {
         return self::replaceTemplateTypes(
             ReturnTypeVariables::open(
@@ -1853,6 +1880,7 @@ final class MethodCallReturnTypeFetcher
                 $overload ?? $method_id,
                 $return_type_candidate,
                 $template_result,
+                $static_class ?? $method_id->fq_class_name,
             ),
             $template_result,
             $method_id,

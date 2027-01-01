@@ -47,6 +47,37 @@ final class ArgTest extends TestCase
         self::assertSame(['InvalidNamedArgument', 'TooFewArguments'], $types);
     }
 
+    /**
+     * A closure taking one shape of a union of shapes can take some of the values array_filter() gives it, while the
+     * closure itself, with its narrower param, is not the callable array_filter() expects
+     */
+    public function testClosureParamTakingOneShapeOfAUnionForArrayFilterIsAPossiblyInvalidArgument(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param list<array{a: int, b: int}|array{z: int}> $shapes */
+                function filter(array $shapes): void {
+                    $_r = array_filter(
+                        $shapes,
+                        /** @param array{a: int, b: int} $s */
+                        static fn(array $s): bool => $s["a"] > 0,
+                    );
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $types = array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type');
+        sort($types);
+
+        self::assertSame(['InvalidArgument', 'PossiblyInvalidArgument'], $types);
+    }
+
     public function testArgumentMismatchHasNoReasonsThatWouldNotSayWhyItFails(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -340,7 +371,7 @@ final class ArgTest extends TestCase
                     . "\n  extra key 'typo'",
                 // the shape that fits has the key
                 'Argument 1 of tab expects array{a: int, b: int, t: string},'
-                    . ' but array{a: int, b: int, t: \'x\'}|array{a: int, t: \'y\'} provided'
+                    . ' but possibly different type array{a: int, b: int, t: \'x\'}|array{a: int, t: \'y\'} provided'
                     . "\n  key 'b' is possibly undefined",
                 // the key '5' is stored as 5
                 'Argument 1 of fiveKey expects array{5: int}, but array{x: int, ...<string, int>} provided'
@@ -1931,6 +1962,43 @@ final class ArgTest extends TestCase
 
                     var_caller("foo");',
             ],
+            'nullGivenToANativeParamWithAMorePreciseDocblockIsRemoved' => [
+                'code' => '<?php
+                    /** @param class-string|stdClass $r */
+                    function withDocblock(string|object $r): void {}
+
+                    /** @param stdClass|class-string<stdClass>|null $to */
+                    function f(mixed $to): string|object {
+                        withDocblock($to);
+                        return $to;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArgument'],
+                'php_version' => '8.0',
+            ],
+            'nullGivenToAParamWhoseNativeTypeTakesNullIsKept' => [
+                'code' => '<?php
+                    /** @param string $s */
+                    function nullableNative(?string $s): void {}
+
+                    /** @param string $s */
+                    function noNative($s): void {}
+
+                    /** @param string $s */
+                    function mixedNative(mixed $s): void {}
+
+                    function f(?string $a, ?string $b, ?string $c): void {
+                        nullableNative($a);
+                        /** @psalm-check-type-exact $a = null|string */;
+                        noNative($b);
+                        /** @psalm-check-type-exact $b = null|string */;
+                        mixedNative($c);
+                        /** @psalm-check-type-exact $c = null|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArgument'],
+                'php_version' => '8.0',
+            ],
             'mixedNullable' => [
                 'code' => '<?php
                     class A {
@@ -1944,6 +2012,27 @@ final class ArgTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'mixedOrNullForANullTypeIsOnlyMixed' => [
+                'code' => '<?php
+                    /** @param null $unused */
+                    function takesNull($unused): void {}
+
+                    /** @param false $flag */
+                    function takesFalse($flag): void {}
+
+                    /** @param mixed $value */
+                    function f(array $data, $value, bool $b): void {
+                        takesNull($data["key"] ?? null);
+                        takesFalse($b ? false : $value);
+                    }
+
+                    /** @return null */
+                    function g(array $data) {
+                        return $data["key"] ?? null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument', 'MixedReturnStatement'],
             ],
             'unpackedArrayThatMayBeEmptyIsNotTooManyArguments' => [
                 'code' => '<?php
@@ -2906,6 +2995,86 @@ final class ArgTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'unionOfShapesOneOfWhichFitsIsAPossiblyInvalidArgument' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int} $point */
+                    function takes(array $point): void {}
+
+                    /** @param array{a: int, b: int}|array{z: int} $shape */
+                    function f(array $shape): void {
+                        takes($shape);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31',
+            ],
+            'unionOfShapesOneOfWhichFitsIsAPossiblyInvalidPropertyAssignmentValue' => [
+                'code' => '<?php
+                    final class P {
+                        /** @var array{a: int, b: int} */
+                        public array $point = ["a" => 1, "b" => 2];
+                    }
+
+                    /** @param array{a: int, b: int}|array{z: int} $shape */
+                    function f(P $p, array $shape): void {
+                        $p->point = $shape;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:37',
+            ],
+            'templateBoundedByAUnionOfShapesOneOfWhichFitsIsAPossiblyInvalidArgument' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int} $p */
+                    function takes(array $p): void {}
+
+                    /**
+                     * @template T of array{a: int, b: int}|array{z: int}
+                     * @param T $s
+                     */
+                    function template(array $s): void {
+                        takes($s);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:31',
+            ],
+            'initialValueOfArrayReduceOneShapeOfWhichTheClosureTakesIsAPossiblyInvalidArgument' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $l
+                     * @param array{a: int, b: int}|array{z: int} $init
+                     */
+                    function reduce(array $l, array $init): void {
+                        $_r = array_reduce(
+                            $l,
+                            /** @param array{a: int, b: int} $c */
+                            static fn(array $c, int $_i): array => $c,
+                            $init,
+                        );
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:40',
+            ],
+            'valueOfACallableOfATemplateOneShapeOfWhichTheCallableTakesIsAPossiblyInvalidArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @param callable(T): void $f
+                     */
+                    function apply(mixed $v, callable $f): void {}
+
+                    /** @param array{a: int, b: int}|array{z: int} $s */
+                    function callIt(array $s): void {
+                        apply($s, /** @param array{a: int, b: int} $x */ static function (array $x): void {});
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:25',
+            ],
+            'unionOfShapesNoneOfWhichFitsIsAnInvalidArgument' => [
+                'code' => '<?php
+                    /** @param array{a: int, b: int} $point */
+                    function takes(array $point): void {}
+
+                    /** @param array{x: int}|array{z: int} $shape */
+                    function f(array $shape): void {
+                        takes($shape);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31',
+            ],
             'unsealedShapeReturnedAsAnUnsealedShapeWithAnOptionalKeyOfAnotherType' => [
                 'code' => '<?php
                     /**
@@ -3450,6 +3619,119 @@ final class ArgTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'mixedOrIntMayBeValidForANullParameter' => [
+                'code' => '<?php
+                    /** @param null $unused */
+                    function takes($unused): void {}
+
+                    /** @param mixed $value */
+                    function f($value, bool $b): void {
+                        takes($b ? 1 : $value);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'nonEmptyMixedOrIntIsInvalidForANullParameter' => [
+                'code' => '<?php
+                    /** @param null $unused */
+                    function takes($unused): void {}
+
+                    /** @param mixed $value */
+                    function f($value, bool $b): void {
+                        if ($value) {
+                            takes($b ? 1 : $value);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'nonEmptyMixedOrIntIsInvalidForAFalseParameter' => [
+                'code' => '<?php
+                    /** @param false $flag */
+                    function takes($flag): void {}
+
+                    /** @param mixed $value */
+                    function f($value, bool $b): void {
+                        if ($value) {
+                            takes($b ? 1 : $value);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'templateOfNonEmptyMixedOrIntIsInvalidForANullParameter' => [
+                'code' => '<?php
+                    /** @param null $unused */
+                    function takes($unused): void {}
+
+                    /**
+                     * @template T of non-empty-mixed
+                     * @param T $value
+                     */
+                    function f($value, bool $b): void {
+                        takes($b ? 1 : $value);
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'scalarIsCoercedToAFalseParameter' => [
+                'code' => '<?php
+                    /** @param false $flag */
+                    function takes($flag): void {}
+
+                    /** @param scalar $value */
+                    function f($value): void {
+                        takes($value);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'emptyScalarIsCoercedToAFalseParameter' => [
+                'code' => '<?php
+                    /** @param false $flag */
+                    function takes($flag): void {}
+
+                    /** @param scalar $value */
+                    function f($value): void {
+                        if (!$value) {
+                            takes($value);
+                        }
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'nonEmptyScalarIsInvalidForAFalseParameter' => [
+                'code' => '<?php
+                    /** @param false $flag */
+                    function takes($flag): void {}
+
+                    /** @param scalar $value */
+                    function f($value): void {
+                        if ($value) {
+                            takes($value);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'boolOrIntMayBeValidForAFalseParameter' => [
+                'code' => '<?php
+                    /** @param false $flag */
+                    function takes($flag): void {}
+
+                    /** @param bool|int $value */
+                    function f($value): void {
+                        takes($value);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'nullOfAValueDoesNotMakeItPossiblyValidForANullParameter' => [
+                'code' => '<?php
+                    /** @param null $unused */
+                    function takes($unused): void {}
+
+                    function f(?string $value): void {
+                        takes($value);
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
             'boolOfAValueMakesItPossiblyValidForABoolParameter' => [
                 'code' => '<?php
                     final class Foo {}
@@ -3946,6 +4228,107 @@ final class ArgTest extends TestCase
                         foo(...$test);
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32 - Tried to unpack non-iterable',
+            ],
+            'nullRemovedFromADocblockRangeKeepsItFromTheDocblock' => [
+                'code' => '<?php
+                    /** @param int<1, 10> $i */
+                    function takesRange(int $i): void { echo $i; }
+
+                    /** @param int<1, 10>|null $i */
+                    function f(?int $i): void {
+                        takesRange($i);
+                        if ($i < 1) {
+                            throw new InvalidArgumentException("bad");
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+                'error_levels' => ['PossiblyNullArgument'],
+                'php_version' => '8.0',
+            ],
+            'nullRemovedFromADocblockLiteralUnionKeepsItFromTheDocblock' => [
+                'code' => '<?php
+                    /** @param "a"|"b" $m */
+                    function takesMode(string $m): void { echo $m; }
+
+                    /** @param "a"|"b"|null $m */
+                    function f(?string $m): void {
+                        takesMode($m);
+                        if ($m === "a") {
+                            return;
+                        }
+                        if ($m === "b") {
+                            echo "b";
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29',
+                'error_levels' => ['PossiblyNullArgument'],
+                'php_version' => '8.0',
+            ],
+            'unpackIterableWhoseKeyTypeIsUnknown' => [
+                'code' => '<?php
+                    function joinAll(string ...$args): string {
+                        return implode(",", $args);
+                    }
+
+                    /** @param iterable<string> $strings */
+                    function a(iterable $strings): string {
+                        return joinAll(...$strings);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:43 - Method joinAll called with unpacked iterable iterable<mixed, string> with keys of an unknown type (must be int|string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'unpackGeneratorWhoseKeyTypeIsUnknown' => [
+                'code' => '<?php
+                    function joinAll(string ...$args): string {
+                        return implode(",", $args);
+                    }
+
+                    /** @param Generator<string> $strings */
+                    function b(Generator $strings): string {
+                        return joinAll(...$strings);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:43 - Method joinAll called with unpacked iterable Generator<mixed, string, mixed, mixed> with keys of an unknown type (must be int|string',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'unpackIterableWhoseKeyTypeIsUnknownBeforePhp8' => [
+                'code' => '<?php
+                    function joinAll(string ...$args): string {
+                        return implode(",", $args);
+                    }
+
+                    /** @param iterable<string> $strings */
+                    function a(iterable $strings): string {
+                        return joinAll(...$strings);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:43 - Method joinAll called with unpacked iterable iterable<mixed, string> with keys of an unknown type (must be int',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'unpackUnionOfAnIterableWithInvalidKeysAndAGeneratorWithUnknownKeys' => [
+                'code' => '<?php
+                    function joinAll(string ...$args): string {
+                        return implode(",", $args);
+                    }
+
+                    /** @param iterable<object, string>|Generator<string> $strings */
+                    function a(iterable $strings): string {
+                        return joinAll(...$strings);
+                    }',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:43 - Method joinAll called with unpacked iterable',
+            ],
+            'unpackIterableWhoseKeysCannotBeArrayKeys' => [
+                'code' => '<?php
+                    function joinAll(string ...$args): string {
+                        return implode(",", $args);
+                    }
+
+                    /** @param iterable<object, string> $strings */
+                    function a(iterable $strings): string {
+                        return joinAll(...$strings);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:43 - Method joinAll called with unpacked iterable iterable<object, string> with invalid key',
             ],
             'unpackTemplateBoundToAnArrayOfAnotherType' => [
                 'code' => '<?php

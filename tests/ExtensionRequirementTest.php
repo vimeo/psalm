@@ -132,6 +132,49 @@ final class ExtensionRequirementTest extends TestCase
                     }
                 ',
             ],
+            'requiredClassUsesTheTraitItself' => [
+                'code' => '<?php
+                    /** @psalm-require-extends Model */
+                    trait SavesItself {
+                        public function saveTwice(): void {
+                            $this->save();
+                            $this->save();
+                        }
+                    }
+
+                    class Model {
+                        use SavesItself;
+
+                        public function save(): void {}
+                    }
+
+                    /**
+                     * @template T
+                     * @psalm-require-extends Box<T>
+                     */
+                    trait Opens {}
+
+                    /** @template T */
+                    class Box {
+                        /** @use Opens<T> */
+                        use Opens;
+                    }
+                ',
+            ],
+            'requiredClassNamedInAnotherCase' => [
+                'code' => '<?php
+                    /** @psalm-require-extends model */
+                    trait Saves {}
+
+                    class Model {
+                        use Saves;
+                    }
+
+                    class Post extends Model {
+                        use Saves;
+                    }
+                ',
+            ],
             'interfaceRequirementGivesTheMembersOfTheRequiredClass' => [
                 'code' => '<?php
                     abstract class Model {
@@ -372,6 +415,22 @@ final class ExtensionRequirementTest extends TestCase
                     }
                 ',
                 'error_message' => 'requires using class to extend ExtensionRequirements\Generic\GenericBase',
+            ],
+            'requiredClassUsesTheTraitWithAnotherTypeArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template U
+                     * @psalm-require-extends Box<U>
+                     */
+                    trait Opens {}
+
+                    /** @template T */
+                    class Box {
+                        /** @use Opens<int> */
+                        use Opens;
+                    }
+                ',
+                'error_message' => 'Opens requires using class to extend Box, but Box does not',
             ],
             'genericRequirementOfAnInvariantTemplateWithAWiderTypeArgument' => [
                 'code' => '<?php
