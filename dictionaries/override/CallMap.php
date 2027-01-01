@@ -311,8 +311,8 @@ return array (
   'apcu_add\'1' => 
   array (
     0 => 'array<string, int>',
-    'values' => 'array<string, mixed>',
-    'unused=' => 'mixed',
+    'key' => 'array<string, mixed>',
+    'value=' => 'mixed',
     'ttl=' => 'int',
   ),
   'apcu_cache_info' => 
@@ -368,7 +368,7 @@ return array (
   'apcu_exists\'1' => 
   array (
     0 => 'array<array-key, mixed>',
-    'keys' => 'array<array-key, string>',
+    'key' => 'array<array-key, string>',
   ),
   'apcu_fetch' => 
   array (
@@ -410,8 +410,8 @@ return array (
   'apcu_store\'1' => 
   array (
     0 => 'array<array-key, mixed>',
-    'values' => 'array<array-key, mixed>',
-    'unused=' => 'mixed',
+    'key' => 'array<array-key, mixed>',
+    'value=' => 'mixed',
     'ttl=' => 'int',
   ),
   'apcuiterator::__construct' => 
@@ -2946,11 +2946,11 @@ return array (
   ),
   'connection_aborted' => 
   array (
-    0 => 'int',
+    0 => '0|1',
   ),
   'connection_status' => 
   array (
-    0 => 'int',
+    0 => 'int<0, 3>',
   ),
   'connection_timeout' => 
   array (
@@ -2976,7 +2976,7 @@ return array (
     0 => 'bool',
     'from' => 'string',
     'to' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'cos' => 
   array (
@@ -4280,7 +4280,7 @@ return array (
   'count_chars\'1' => 
   array (
     0 => 'string',
-    'input' => 'string',
+    'string' => 'string',
     'mode=' => '3|4',
   ),
   'countable::count' => 
@@ -5493,14 +5493,14 @@ return array (
     0 => 'array<array-key, mixed>|false',
     'formatter' => 'IntlDateFormatter',
     'string' => 'string',
-    '&offset=' => 'int',
+    '&w offset=' => 'int',
   ),
   'datefmt_parse' => 
   array (
     0 => 'false|float|int',
     'formatter' => 'IntlDateFormatter',
     'string' => 'string',
-    '&offset=' => 'int',
+    '&w offset=' => 'int',
   ),
   'datefmt_set_calendar' => 
   array (
@@ -5569,8 +5569,8 @@ return array (
   'dateperiod::__construct\'2' => 
   array (
     0 => 'void',
-    'iso' => 'string',
-    'options=' => 'int',
+    'start' => 'string',
+    'interval=' => 'int',
   ),
   'dateperiod::__wakeup' => 
   array (
@@ -5597,7 +5597,7 @@ return array (
   'datetime::__construct\'1' => 
   array (
     0 => 'void',
-    'time' => 'null|string',
+    'datetime' => 'null|string',
     'timezone' => 'DateTimeZone|null',
   ),
   'datetime::__wakeup' => 
@@ -5655,7 +5655,7 @@ return array (
   ),
   'datetime::modify' => 
   array (
-    0 => 'false|static',
+    0 => 'static',
     'modifier' => 'string',
   ),
   'datetime::setdate' => 
@@ -6124,7 +6124,7 @@ return array (
   array (
     0 => 'false|string',
     'key' => 'array<array-key, mixed>|string',
-    'skip' => 'resource',
+    'dba' => 'resource',
   ),
   'dba_firstkey' => 
   array (
@@ -6642,17 +6642,17 @@ return array (
   ),
   'decbin' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'num' => 'int',
   ),
   'dechex' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'num' => 'int',
   ),
   'decoct' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'num' => 'int',
   ),
   'define' => 
@@ -6755,7 +6755,7 @@ return array (
   array (
     0 => 'Directory|false',
     'directory' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'directory::close' => 
   array (
@@ -12468,7 +12468,7 @@ return array (
     0 => 'false|list<string>',
     'filename' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'file_exists' => 
   array (
@@ -12488,9 +12488,9 @@ return array (
   array (
     0 => 'false|int<0, max>',
     'filename' => 'string',
-    'data' => 'array<array-key, string>|resource|string',
+    'data' => 'array<array-key, float|int|stringable-object|string>|float|int|stringable-object|resource|string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'fileatime' => 
   array (
@@ -12824,7 +12824,7 @@ return array (
     'finfo' => 'finfo',
     'string' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'finfo_close' => 
   array (
@@ -12837,7 +12837,7 @@ return array (
     'finfo' => 'finfo',
     'filename' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'finfo_open' => 
   array (
@@ -12923,7 +12923,7 @@ return array (
   ),
   'fputcsv' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'stream' => 'resource',
     'fields' => 'array<array-key, Stringable|null|scalar>',
     'separator=' => 'string',
@@ -12933,7 +12933,7 @@ return array (
   ),
   'fputs' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'stream' => 'resource',
     'data' => 'string',
     'length=' => 'int|null',
@@ -13278,7 +13278,7 @@ return array (
   ),
   'fwrite' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'stream' => 'resource',
     'data' => 'string',
     'length=' => 'int|null',
@@ -15042,7 +15042,7 @@ return array (
   ),
   'get_loaded_extensions' => 
   array (
-    0 => 'list<string>',
+    0 => 'list<non-empty-string>',
     'zend_extensions=' => 'bool',
   ),
   'get_meta_tags' => 
@@ -15206,7 +15206,7 @@ return array (
   ),
   'gettimeofday' => 
   array (
-    0 => 'array<string, int>',
+    0 => 'array{dsttime: int, minuteswest: int, sec: int, usec: int}',
     'as_float=' => 'bool',
   ),
   'gettimeofday\'1' => 
@@ -16890,9 +16890,15 @@ return array (
     'offset=' => 'int',
     '&w next=' => 'int',
   ),
+  'grapheme_str_split' => 
+  array (
+    0 => 'false|list<non-empty-string>',
+    'string' => 'string',
+    'length=' => 'int',
+  ),
   'grapheme_stripos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
@@ -16913,7 +16919,7 @@ return array (
   ),
   'grapheme_strpos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
@@ -16921,7 +16927,7 @@ return array (
   ),
   'grapheme_strripos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
@@ -16929,7 +16935,7 @@ return array (
   ),
   'grapheme_strrpos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
@@ -17285,7 +17291,7 @@ return array (
   ),
   'gzputs' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'stream' => 'resource',
     'data' => 'string',
     'length=' => 'int|null',
@@ -17321,7 +17327,7 @@ return array (
   ),
   'gzwrite' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'stream' => 'resource',
     'data' => 'string',
     'length=' => 'int|null',
@@ -22940,7 +22946,7 @@ return array (
   ),
   'iconv_strpos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
@@ -22948,7 +22954,7 @@ return array (
   ),
   'iconv_strrpos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'encoding=' => 'null|string',
@@ -23425,7 +23431,7 @@ return array (
   array (
     0 => 'true',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'char' => 'string',
@@ -23435,7 +23441,7 @@ return array (
   array (
     0 => 'true',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'char' => 'string',
@@ -23826,12 +23832,12 @@ return array (
   'imagefontheight' => 
   array (
     0 => 'int',
-    'font' => 'int',
+    'font' => 'GdFont|int',
   ),
   'imagefontwidth' => 
   array (
     0 => 'int',
-    'font' => 'int',
+    'font' => 'GdFont|int',
   ),
   'imageftbbox' => 
   array (
@@ -24079,7 +24085,7 @@ return array (
   array (
     0 => 'true',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'string' => 'string',
@@ -24089,7 +24095,7 @@ return array (
   array (
     0 => 'true',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'string' => 'string',
@@ -26255,13 +26261,13 @@ return array (
   array (
     0 => 'array<array-key, mixed>|false',
     'string' => 'string',
-    '&offset=' => 'int',
+    '&w offset=' => 'int',
   ),
   'intldateformatter::parse' => 
   array (
     0 => 'false|float|int',
     'string' => 'string',
-    '&offset=' => 'int',
+    '&w offset=' => 'int',
   ),
   'intldateformatter::setcalendar' => 
   array (
@@ -28817,7 +28823,7 @@ return array (
     'string1' => 'string',
     'string2' => 'string',
     'insertion_cost' => 'int',
-    'repetition_cost' => 'int',
+    'replacement_cost' => 'int',
     'deletion_cost' => 'int',
   ),
   'libxml_clear_errors' => 
@@ -29146,7 +29152,7 @@ return array (
   ),
   'localeconv' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array{currency_symbol: string, decimal_point: string, frac_digits: int, grouping: list<int>, int_curr_symbol: string, int_frac_digits: int, mon_decimal_point: string, mon_grouping: list<int>, mon_thousands_sep: string, n_cs_precedes: int, n_sep_by_space: int, n_sign_posn: int, negative_sign: string, p_cs_precedes: int, p_sep_by_space: int, p_sign_posn: int, positive_sign: string, thousands_sep: string}',
   ),
   'localtime' => 
   array (
@@ -30044,7 +30050,7 @@ return array (
   ),
   'mb_stripos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
@@ -30066,7 +30072,7 @@ return array (
   ),
   'mb_strpos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
@@ -30090,7 +30096,7 @@ return array (
   ),
   'mb_strripos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
@@ -30098,7 +30104,7 @@ return array (
   ),
   'mb_strrpos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
@@ -30956,7 +30962,7 @@ return array (
   ),
   'microtime' => 
   array (
-    0 => 'string',
+    0 => 'non-falsy-string',
     'as_float=' => 'false',
   ),
   'microtime\'1' => 
@@ -34206,7 +34212,7 @@ return array (
   ),
   'mt_rand\'1' => 
   array (
-    0 => 'int',
+    0 => 'int<0, max>',
   ),
   'mt_srand' => 
   array (
@@ -36989,7 +36995,7 @@ return array (
   ),
   'number_format' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'num' => 'float',
     'decimals=' => 'int',
     'decimal_separator=' => 'null|string',
@@ -37058,14 +37064,14 @@ return array (
     0 => 'false|float|int',
     'string' => 'string',
     'type=' => 'int',
-    '&offset=' => 'int',
+    '&w offset=' => 'int',
   ),
   'numberformatter::parsecurrency' => 
   array (
     0 => 'false|float',
     'string' => 'string',
     '&w currency' => 'string',
-    '&offset=' => 'int',
+    '&w offset=' => 'int',
   ),
   'numberformatter::setattribute' => 
   array (
@@ -37156,7 +37162,7 @@ return array (
     'formatter' => 'NumberFormatter',
     'string' => 'string',
     'type=' => 'int',
-    '&offset=' => 'int',
+    '&w offset=' => 'int',
   ),
   'numfmt_parse_currency' => 
   array (
@@ -37164,7 +37170,7 @@ return array (
     'formatter' => 'NumberFormatter',
     'string' => 'string',
     '&w currency' => 'string',
-    '&offset=' => 'int',
+    '&w offset=' => 'int',
   ),
   'numfmt_set_attribute' => 
   array (
@@ -38615,7 +38621,7 @@ return array (
   array (
     0 => 'false|resource',
     'directory' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'openlog' => 
   array (
@@ -39742,9 +39748,13 @@ return array (
     'command' => 'string',
     '&w result_code=' => 'int',
   ),
+  'password_algos' => 
+  array (
+    0 => 'list<string>',
+  ),
   'password_get_info' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array{algo: null|string, algoName: string, options: array<string, mixed>}',
     'hash' => 'string',
   ),
   'password_hash' => 
@@ -42120,37 +42130,37 @@ return array (
   'pdo::pgsqlcopyfromarray' => 
   array (
     0 => 'bool',
-    'table_name' => 'string',
+    'tableName' => 'string',
     'rows' => 'array<array-key, mixed>',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'separator=' => 'string',
+    'nullAs=' => 'string',
+    'fields=' => 'null|string',
   ),
   'pdo::pgsqlcopyfromfile' => 
   array (
     0 => 'bool',
-    'table_name' => 'string',
+    'tableName' => 'string',
     'filename' => 'string',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'separator=' => 'string',
+    'nullAs=' => 'string',
+    'fields=' => 'null|string',
   ),
   'pdo::pgsqlcopytoarray' => 
   array (
-    0 => 'array<array-key, mixed>',
-    'table_name' => 'string',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    0 => 'array<array-key, mixed>|false',
+    'tableName' => 'string',
+    'separator=' => 'string',
+    'nullAs=' => 'string',
+    'fields=' => 'null|string',
   ),
   'pdo::pgsqlcopytofile' => 
   array (
     0 => 'bool',
-    'table_name' => 'string',
+    'tableName' => 'string',
     'filename' => 'string',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'separator=' => 'string',
+    'nullAs=' => 'string',
+    'fields=' => 'null|string',
   ),
   'pdo::pgsqlgetnotify' => 
   array (
@@ -42164,11 +42174,11 @@ return array (
   ),
   'pdo::pgsqllobcreate' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
   ),
   'pdo::pgsqllobopen' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'oid' => 'string',
     'mode=' => 'string',
   ),
@@ -42194,14 +42204,14 @@ return array (
   array (
     0 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_column' => 'int',
+    'fetchMode' => 'int',
     'colno=' => 'int',
   ),
   'pdo::query\'2' => 
   array (
     0 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_class' => 'int',
+    'fetchMode' => 'int',
     'classname' => 'string',
     'constructorArgs' => 'array<array-key, mixed>',
   ),
@@ -42209,7 +42219,7 @@ return array (
   array (
     0 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_into' => 'int',
+    'fetchMode' => 'int',
     'object' => 'object',
   ),
   'pdo::quote' => 
@@ -42537,7 +42547,7 @@ return array (
   array (
     0 => 'PgSql\\Result|false',
     'connection' => 'PgSql\\Connection',
-    'query=' => 'string',
+    'query' => 'string',
   ),
   'pg_exec\'1' => 
   array (
@@ -42549,7 +42559,7 @@ return array (
     0 => 'PgSql\\Result|false',
     'connection' => 'PgSql\\Connection',
     'statement_name' => 'string',
-    'params=' => 'array<array-key, mixed>',
+    'params' => 'array<array-key, mixed>',
   ),
   'pg_execute\'1' => 
   array (
@@ -42594,7 +42604,7 @@ return array (
   array (
     0 => 'false|null|string',
     'result' => 'PgSql\\Result',
-    'row' => 'int|string',
+    'row' => 'int|null|string',
     'field=' => 'int|string',
   ),
   'pg_fetch_result\'1' => 
@@ -42615,14 +42625,14 @@ return array (
   array (
     0 => 'false|int',
     'result' => 'PgSql\\Result',
-    'row' => 'int|string',
+    'row' => 'int|null|string',
     'field=' => 'int|string',
   ),
   'pg_field_is_null\'1' => 
   array (
     0 => 'false|int',
     'result' => 'PgSql\\Result',
-    'row' => 'int',
+    'row' => 'int|null',
     'field' => 'int|string',
   ),
   'pg_field_name' => 
@@ -42641,14 +42651,14 @@ return array (
   array (
     0 => 'false|int',
     'result' => 'PgSql\\Result',
-    'row' => 'int|string',
+    'row' => 'int|null|string',
     'field=' => 'int|string',
   ),
   'pg_field_prtlen\'1' => 
   array (
     0 => 'false|int',
     'result' => 'PgSql\\Result',
-    'row' => 'int',
+    'row' => 'int|null',
     'field' => 'int|string',
   ),
   'pg_field_size' => 
@@ -42882,7 +42892,7 @@ return array (
     0 => 'PgSql\\Result|false',
     'connection' => 'PgSql\\Connection',
     'statement_name' => 'string',
-    'query=' => 'string',
+    'query' => 'string',
   ),
   'pg_prepare\'1' => 
   array (
@@ -42894,7 +42904,7 @@ return array (
   array (
     0 => 'bool',
     'connection' => 'PgSql\\Connection',
-    'query=' => 'string',
+    'query' => 'string',
   ),
   'pg_put_line\'1' => 
   array (
@@ -42905,7 +42915,7 @@ return array (
   array (
     0 => 'PgSql\\Result|false',
     'connection' => 'PgSql\\Connection',
-    'query=' => 'string',
+    'query' => 'string',
   ),
   'pg_query\'1' => 
   array (
@@ -42917,7 +42927,7 @@ return array (
     0 => 'PgSql\\Result|false',
     'connection' => 'PgSql\\Connection',
     'query' => 'string',
-    'params=' => 'array<array-key, mixed>',
+    'params' => 'array<array-key, mixed>',
   ),
   'pg_query_params\'1' => 
   array (
@@ -43627,7 +43637,7 @@ return array (
   ),
   'php_sapi_name' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
   ),
   'php_strip_whitespace' => 
   array (
@@ -45709,7 +45719,7 @@ return array (
   ),
   'rand\'1' => 
   array (
-    0 => 'int',
+    0 => 'int<0, max>',
   ),
   'random_bytes' => 
   array (
@@ -45975,7 +45985,7 @@ return array (
     0 => 'false|int',
     'filename' => 'string',
     'use_include_path=' => 'bool',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'readgzfile' => 
   array (
@@ -47565,7 +47575,7 @@ return array (
   'reflectionmethod::__construct\'1' => 
   array (
     0 => 'void',
-    'class_method' => 'string',
+    'objectOrMethod' => 'string',
   ),
   'reflectionmethod::__tostring' => 
   array (
@@ -48094,6 +48104,10 @@ return array (
   array (
     0 => 'false|string',
   ),
+  'reflectionproperty::gethooks' => 
+  array (
+    0 => 'array{get?: ReflectionMethod, set?: ReflectionMethod}',
+  ),
   'reflectionproperty::getmodifiers' => 
   array (
     0 => 'int',
@@ -48154,7 +48168,7 @@ return array (
   'reflectionproperty::setvalue\'1' => 
   array (
     0 => 'void',
-    'value' => 'mixed',
+    'objectOrValue' => 'mixed',
   ),
   'reflectiontype::__clone' => 
   array (
@@ -48293,7 +48307,7 @@ return array (
     0 => 'bool',
     'from' => 'string',
     'to' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'rename_function' => 
   array (
@@ -48399,14 +48413,14 @@ return array (
   array (
     0 => 'bool',
     'directory' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'round' => 
   array (
     0 => 'float',
     'num' => 'float|int',
     'precision=' => 'int',
-    'mode=' => 'RoundingMode|int<0, max>',
+    'mode=' => 'RoundingMode|int<1, 4>',
   ),
   'rpm_close' => 
   array (
@@ -49051,6 +49065,18 @@ return array (
     0 => 'bool',
     'codepage' => 'int',
   ),
+  'sapi_windows_generate_ctrl_event' => 
+  array (
+    0 => 'bool',
+    'event' => 'int',
+    'pid=' => 'int',
+  ),
+  'sapi_windows_set_ctrl_handler' => 
+  array (
+    0 => 'bool',
+    'handler' => 'callable[impure]|null',
+    'add=' => 'bool',
+  ),
   'sapi_windows_vt100_support' => 
   array (
     0 => 'bool',
@@ -49685,7 +49711,7 @@ return array (
     0 => 'false|list<string>',
     'directory' => 'string',
     'sorting_order=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'sdo_das_changesummary::beginlogging' => 
   array (
@@ -50239,7 +50265,7 @@ return array (
   ),
   'serialize' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'value' => 'mixed',
   ),
   'serverrequest::withinput' => 
@@ -50440,20 +50466,20 @@ return array (
   'session_set_cookie_params\'1' => 
   array (
     0 => 'bool',
-    'options' => 'array{domain?: null|string, httponly?: bool|null, lifetime?: int|null, path?: null|string, samesite?: null|string, secure?: bool|null}',
+    'lifetime_or_options' => 'array{domain?: null|string, httponly?: bool|null, lifetime?: int|null, path?: null|string, samesite?: null|string, secure?: bool|null}',
   ),
   'session_set_save_handler' => 
   array (
     0 => 'bool',
     'open' => 'callable[impure](string, string):bool',
     'close=' => 'callable[impure]():bool',
-    'read=' => 'callable[impure](string):string',
+    'read=' => 'callable[impure](string):(false|string)',
     'write=' => 'callable[impure](string, string):bool',
     'destroy=' => 'callable[impure](string):bool',
-    'gc=' => 'callable[impure](string):bool',
+    'gc=' => 'callable[impure](int):(bool|int)',
     'create_sid=' => 'callable[impure]():string|null',
     'validate_sid=' => 'callable[impure](string):bool|null',
-    'update_timestamp=' => 'callable[impure](string):bool|null',
+    'update_timestamp=' => 'callable[impure](string, string):bool|null',
   ),
   'session_set_save_handler\'1' => 
   array (
@@ -50468,7 +50494,7 @@ return array (
   ),
   'session_status' => 
   array (
-    0 => 'int',
+    0 => '0|1|2',
   ),
   'session_unregister' => 
   array (
@@ -50623,7 +50649,7 @@ return array (
     0 => 'bool',
     'name' => 'string',
     'value=' => 'string',
-    'options=' => 'array<array-key, mixed>',
+    'expires_or_options=' => 'array<array-key, mixed>',
   ),
   'setleftfill' => 
   array (
@@ -50676,7 +50702,7 @@ return array (
     0 => 'bool',
     'name' => 'string',
     'value=' => 'string',
-    'options=' => 'array<array-key, mixed>',
+    'expires_or_options=' => 'array<array-key, mixed>',
   ),
   'setrightfill' => 
   array (
@@ -50699,7 +50725,7 @@ return array (
   ),
   'sha1' => 
   array (
-    0 => 'string',
+    0 => 'non-falsy-string',
     'string' => 'string',
     'binary=' => 'bool',
   ),
@@ -51727,7 +51753,7 @@ return array (
   'socket_get_status' => 
   array (
     0 => 'array<array-key, mixed>',
-    'stream' => 'Socket',
+    'stream' => 'resource',
   ),
   'socket_getopt' => 
   array (
@@ -51840,7 +51866,7 @@ return array (
   'socket_set_blocking' => 
   array (
     0 => 'bool',
-    'stream' => 'Socket',
+    'stream' => 'resource',
     'enable' => 'bool',
   ),
   'socket_set_nonblock' => 
@@ -55915,7 +55941,7 @@ return array (
   ),
   'spl_object_hash' => 
   array (
-    0 => 'string',
+    0 => 'non-falsy-string',
     'object' => 'object',
   ),
   'spl_object_id' => 
@@ -56197,7 +56223,7 @@ return array (
   ),
   'splfileobject::fputcsv' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'fields' => 'array<array-key, Stringable|null|scalar>',
     'separator=' => 'string',
     'enclosure=' => 'string',
@@ -56236,7 +56262,7 @@ return array (
   ),
   'splfileobject::fwrite' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'data' => 'string',
     'length=' => 'int|null',
   ),
@@ -56950,7 +56976,7 @@ return array (
   ),
   'spltempfileobject::fputcsv' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'fields' => 'array<array-key, Stringable|null|scalar>',
     'separator=' => 'string',
     'enclosure=' => 'string',
@@ -56989,7 +57015,7 @@ return array (
   ),
   'spltempfileobject::fwrite' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'data' => 'string',
     'length=' => 'int|null',
   ),
@@ -59132,7 +59158,7 @@ return array (
   ),
   'strcasecmp' => 
   array (
-    0 => 'int<-1, 1>',
+    0 => 'int',
     'string1' => 'string',
     'string2' => 'string',
   ),
@@ -59145,7 +59171,7 @@ return array (
   ),
   'strcmp' => 
   array (
-    0 => 'int<-1, 1>',
+    0 => 'int',
     'string1' => 'string',
     'string2' => 'string',
   ),
@@ -59416,7 +59442,7 @@ return array (
   ),
   'stream_socket_pair' => 
   array (
-    0 => 'array<array-key, resource>|false',
+    0 => 'false|list{resource, resource}',
     'domain' => 'int',
     'type' => 'int',
     'protocol' => 'int',
@@ -59445,7 +59471,7 @@ return array (
     '&w error_code=' => 'int',
     '&w error_message=' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'stream_socket_shutdown' => 
   array (
@@ -59659,14 +59685,14 @@ return array (
   ),
   'strncasecmp' => 
   array (
-    0 => 'int<-1, 1>',
+    0 => 'int',
     'string1' => 'string',
     'string2' => 'string',
     'length' => 'int<0, max>',
   ),
   'strncmp' => 
   array (
-    0 => 'int<-1, 1>',
+    0 => 'int',
     'string1' => 'string',
     'string2' => 'string',
     'length' => 'int<0, max>',
@@ -59704,14 +59730,14 @@ return array (
   ),
   'strripos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
   ),
   'strrpos' => 
   array (
-    0 => 'false|int',
+    0 => 'false|int<0, max>',
     'haystack' => 'string',
     'needle' => 'string',
     'offset=' => 'int',
@@ -65462,7 +65488,7 @@ return array (
   array (
     0 => 'bool',
     'filename' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'unpack' => 
   array (
@@ -68819,7 +68845,7 @@ return array (
   array (
     0 => 'bool',
     'namespace' => 'string',
-    'options' => 'array<array-key, mixed>',
+    'name' => 'array<array-key, mixed>',
   ),
   'xsltprocessor::setprofiling' => 
   array (
@@ -68834,19 +68860,19 @@ return array (
   'xsltprocessor::transformtodoc' => 
   array (
     0 => 'DOMDocument|false',
-    'document' => 'DOMNode',
+    'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     'returnClass=' => 'null|string',
   ),
   'xsltprocessor::transformtouri' => 
   array (
     0 => 'int',
-    'document' => 'DOMDocument',
+    'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     'uri' => 'string',
   ),
   'xsltprocessor::transformtoxml' => 
   array (
     0 => 'false|null|string',
-    'document' => 'DOMDocument',
+    'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
   ),
   'yac::__construct' => 
   array (
@@ -72964,7 +72990,7 @@ return array (
   ),
   'zend_version' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
   ),
   'zendapi_job::addjobtoqueue' => 
   array (
@@ -73255,7 +73281,7 @@ return array (
   ),
   'zip_read' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'zip' => 'resource',
   ),
   'ziparchive::addemptydir' => 

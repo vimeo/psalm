@@ -66,6 +66,64 @@ final class Php84Test extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'writeToAPromotedPropertyTakesTheTypeOfItsSetHookParameter' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function __construct(
+                            public string $bar {
+                                set(string|int $value) {
+                                    $this->bar = (string) $value;
+                                }
+                            },
+                        ) {}
+                    }
+
+                    $foo = new Foo("one");
+                    $foo->bar = 5;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'parameterWithHooksIsPromotedWithoutAVisibility' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function __construct(
+                            string $bar {
+                                set(string|int $value) {
+                                    $this->bar = (string) $value;
+                                }
+                            },
+                        ) {}
+                    }
+
+                    $foo = new Foo("one");
+                    $foo->bar = 5;
+                    $bar = (new Foo("one"))->bar;',
+                'assertions' => [
+                    '$bar===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'promotedPropertyWithASetHookDoesNotKeepTheConstructorArgument' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function __construct(
+                            public string $bar {
+                                set(string $value) {
+                                    $this->bar = strtoupper($value);
+                                }
+                            },
+                        ) {}
+                    }
+
+                    $bar = (new Foo("one"))->bar;',
+                'assertions' => [
+                    '$bar===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'readAfterAWriteThroughTheSetHookHasTheTypeOfTheProperty' => [
                 'code' => '<?php
                     final class Tags {
@@ -153,6 +211,23 @@ final class Php84Test extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'hooksOfAReflectionPropertyAreReflectionMethodsKeyedByGetAndSet' => [
+                'code' => '<?php
+                    final class User {
+                        public string $name = "" {
+                            get => ucfirst($this->name);
+                        }
+                    }
+                    $hooks = (new ReflectionProperty(User::class, "name"))->getHooks();
+                    $get = $hooks["get"] ?? null;
+                    $doc = $get?->getDocComment();',
+                'assertions' => [
+                    '$hooks===' => 'array{get?: ReflectionMethod, set?: ReflectionMethod}',
+                    '$get===' => 'ReflectionMethod|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'propertyHook' => [
                 'code' => '<?php
                     class Foo {
@@ -170,6 +245,42 @@ final class Php84Test extends TestCase
                     ',
                 'assertions' => [
                     '$property_hook->test' => 'int|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'readOfAPropertyWithAGetHookIsNotTheValueAssigned' => [
+                'code' => '<?php
+                    final class User {
+                        public string $name = "" {
+                            get => ucfirst($this->name);
+                        }
+                    }
+
+                    $user = new User();
+                    $user->name = "bob";
+                    if ($user->name === "Bob") {
+                        echo "capitalized";
+                    }',
+                'assertions' => [
+                    '$user->name===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'assignmentToAFloatPropertyWithAGetHookIsAFloat' => [
+                'code' => '<?php
+                    final class A {
+                        public float $f = 0.0 {
+                            get => $this->f * 2.0;
+                        }
+                    }
+
+                    $a = new A();
+                    $x = $a->f = 1;',
+                'assertions' => [
+                    '$x===' => 'float(1)',
+                    '$a->f===' => 'float',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.4',
@@ -322,6 +433,37 @@ final class Php84Test extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'propertiesThatCanBeWrittenDespiteHooks' => [
+                'code' => '<?php
+                    interface HasLen {
+                        public int $len { get; }
+                    }
+
+                    abstract class Base {
+                        abstract public int $n { get; }
+                    }
+
+                    final class Impl extends Base implements HasLen {
+                        public int $backed { get => $this->backed * 2; }
+                        public int $both { get => 1; set { echo $value; } }
+                        public int $setOnly { set { echo $value; } }
+                        public int $len { get => 1; set { echo $value; } }
+                        public int $n { get => 3; set { echo $value; } }
+                    }
+
+                    function write(Impl $i, Base $b): void {
+                        $i->backed = 1;
+                        $i->backed++;
+                        $i->both = 2;
+                        $i->setOnly = 3;
+                        $i->len = 4;
+                        $i->n = 5;
+                        $b->n = 6;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'magicMethodConstantsInAPropertyHook' => [
                 'code' => '<?php
                     namespace N;
@@ -385,6 +527,58 @@ final class Php84Test extends TestCase
                         public string $name {
                             get => strtoupper(parent::$name::get());
                             set { parent::$name::set(trim($value)); }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'parentSetHookTakesWhatItDeclares' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a" {
+                            set(string|int $value) { $this->name = (string) $value; }
+                        }
+                    }
+                    final class Bar extends Foo {
+                        public string $name {
+                            set(string|int $value) { parent::$name::set(12); parent::$name::set(value: $value); }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'parentHooksOfAGenericProperty' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box {
+                        /** @var T */
+                        public mixed $value;
+                        /** @var list<T> */
+                        public array $values = [];
+                        /** @param T $value */
+                        public function __construct(mixed $value) { $this->value = $value; }
+                    }
+                    /** @extends Box<int> */
+                    final class IntBox extends Box {
+                        public mixed $value {
+                            get { return parent::$value::get() + 1; }
+                            set { parent::$value::set(5); }
+                        }
+                        public array $values = [] {
+                            set { parent::$values::set([1, 2]); }
+                        }
+                    }
+                    /**
+                     * @template U
+                     * @extends Box<U>
+                     */
+                    final class SameBox extends Box {
+                        /** @var U */
+                        public mixed $value {
+                            get { return parent::$value::get(); }
+                            set { parent::$value::set($value); }
                         }
                     }',
                 'assertions' => [],
@@ -462,7 +656,8 @@ final class Php84Test extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.4',
+                // before 8.5, PHP refuses a trait redeclaring a property of the parent with hooks
+                'php_version' => '8.5',
             ],
             'propertyHookWithMethodAttribute' => [
                 'code' => '<?php
@@ -615,6 +810,98 @@ final class Php84Test extends TestCase
                         }
                     }',
                 'error_message' => 'InaccessibleProperty',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyIsNotWritable' => [
+                'code' => '<?php
+                    final class Box {
+                        private string $name = "x";
+
+                        public int $len { get => strlen($this->name); }
+                    }
+
+                    function writeIt(Box $b): void {
+                        $b->len = 3;
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25 - Cannot modify read-only virtual property Box::$len',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyIsNotIncrementable' => [
+                'code' => '<?php
+                    final class Box {
+                        private string $name = "x";
+
+                        public int $len { get => strlen($this->name); }
+                    }
+
+                    function writeIt(Box $b): void {
+                        $b->len++;
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25 - Cannot modify read-only virtual property Box::$len',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyIsNotWritableByACompoundAssignment' => [
+                'code' => '<?php
+                    final class Box {
+                        private string $name = "x";
+
+                        public int $len { get => strlen($this->name); }
+                    }
+
+                    function writeIt(Box $b): void {
+                        $b->len += 2;
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:25 - Cannot modify read-only virtual property Box::$len',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyIsNotUnsettable' => [
+                'code' => '<?php
+                    final class Box {
+                        private string $name = "x";
+
+                        public int $len { get => strlen($this->name); }
+                    }
+
+                    function writeIt(Box $b): void {
+                        unset($b->len);
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:31 - Cannot modify read-only virtual property Box::$len',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyIsNotWritableInsideClass' => [
+                'code' => '<?php
+                    final class Box {
+                        private string $name = "x";
+
+                        public int $len { get => strlen($this->name); }
+
+                        public function reset(): void {
+                            $this->len = 0;
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - Cannot modify read-only virtual property Box::$len',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'virtualGetOnlyPropertyOfAnImplementationIsNotWritable' => [
+                'code' => '<?php
+                    abstract class Base {
+                        abstract public int $n { get; }
+                    }
+
+                    final class Impl extends Base {
+                        public int $n { get => 3; }
+                    }
+
+                    function writeIt(Impl $i): void {
+                        $i->n = 1;
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:25 - Cannot modify read-only virtual property Impl::$n',
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
@@ -985,6 +1272,48 @@ final class Php84Test extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'parentSetHookGetsAnInvalidType' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a";
+                    }
+                    final class Bar extends Foo {
+                        public string $name {
+                            set { parent::$name::set([$value]); }
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:54 - Argument 1 of Foo::$name::set expects string, but list{string} provided',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'parentSetHookWithoutAValue' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a";
+                    }
+                    final class Bar extends Foo {
+                        public string $name {
+                            set { parent::$name::set(); }
+                        }
+                    }',
+                'error_message' => 'TooFewArguments',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'parentGetHookWithAnArgument' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a";
+                    }
+                    final class Bar extends Foo {
+                        public string $name {
+                            get => parent::$name::get(1);
+                        }
+                    }',
+                'error_message' => 'TooManyArguments',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'closureInPropertyHookIsAnalysed' => [
                 'code' => '<?php
                     final class Foo {
@@ -1080,6 +1409,37 @@ final class Php84Test extends TestCase
                     final class Bar extends Foo {
                         public function f(): string {
                             return parent::$name::get();
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'parentHookCallInAClosureOfAHook' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a";
+                    }
+                    final class Bar extends Foo {
+                        public string $name {
+                            get {
+                                $read = fn(): string => parent::$name::get();
+                                return $read();
+                            }
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'parentGetHookCallInASetHook' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a";
+                    }
+                    final class Bar extends Foo {
+                        public string $name = "b" {
+                            set { $this->name = $value; echo parent::$name::get(); }
                         }
                     }',
                 'error_message' => 'UndefinedPropertyFetch',

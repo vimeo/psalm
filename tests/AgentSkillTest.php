@@ -9,20 +9,26 @@ use PHPUnit\Framework\TestCase as BaseTestCase;
 use Psalm\Internal\Cli\Psalm;
 use Psalm\Internal\Cli\Psalter;
 use ReflectionClassConstant;
+use Symfony\Component\Process\Process;
 
 use function array_map;
 use function basename;
 use function dirname;
-use function file_exists;
 use function file_get_contents;
+use function file_put_contents;
 use function glob;
 use function json_decode;
+use function json_encode;
 use function preg_match;
 use function preg_match_all;
 use function preg_replace;
 use function rtrim;
-use function str_contains;
 use function str_ends_with;
+use function sys_get_temp_dir;
+use function tempnam;
+use function unlink;
+
+use const PHP_BINARY;
 
 /**
  * Keeps the user-facing agent skill in skills/ in sync with the CLI and the docs it names.
@@ -85,7 +91,7 @@ final class AgentSkillTest extends BaseTestCase
 
         preg_match_all('~`(?:vendor/vimeo/psalm/)?((?:docs|stubs)/[\w/.-]+|config\.xsd)`~', $contents, $matches);
         foreach ($matches[1] as $path) {
-            $this->assertTrue(file_exists($repo . '/' . rtrim($path, '/')), "Missing $path");
+            $this->assertFileExists($repo . '/' . rtrim($path, '/'), "Missing $path");
         }
 
         preg_match_all('~\]\(((?:references/|scripts/)?[\w-]+\.(?:md|php))(?:#[\w-]+)?\)~', $contents, $matches);
@@ -99,10 +105,28 @@ final class AgentSkillTest extends BaseTestCase
         }
     }
 
+    public function testTheSummaryCountsInfoIssuesAndLabelsThemInfo(): void
+    {
+        $issue = ['file_name' => 'src/a.php', 'line_from' => 2, 'column_from' => 1, 'message' => 'm'];
+        $report = (string) json_encode([
+            $issue + ['type' => 'TaintedHtml', 'severity' => 'info', 'is_security' => true],
+            $issue + ['type' => 'TaintedSql', 'severity' => 'error', 'is_security' => true],
+        ]);
+
+        $this->assertStringStartsWith(
+            '2 issues (2 security, 1 info) in 1 files',
+            self::runSummary($report),
+        );
+        $this->assertSame(
+            "INFO src/a.php:2:1 TaintedHtml: m\nSECURITY src/a.php:2:1 TaintedSql: m\n",
+            self::runSummary($report, '--file=a.php'),
+        );
+    }
+
     public function testSkillShipsWithThePackage(): void
     {
         $gitattributes = (string) file_get_contents(__DIR__ . '/../.gitattributes');
-        $this->assertFalse(str_contains($gitattributes, '/skills '), 'skills/ must not be export-ignored');
+        $this->assertStringNotContainsString('/skills ', $gitattributes, 'skills/ must not be export-ignored');
         $composer = (string) file_get_contents(__DIR__ . '/../composer.json');
         $this->assertStringContainsString('"source": "skills"', $composer);
         $this->assertStringContainsString('"llm/skills": "', $composer);
@@ -127,6 +151,19 @@ final class AgentSkillTest extends BaseTestCase
             'extensionToLanguage' => ['.php' => 'php'],
             'startupTimeout' => 300_000,
         ]], $plugin['lspServers'] ?? null);
+    }
+
+    private static function runSummary(string $report, string ...$arguments): string
+    {
+        $file = (string) tempnam(sys_get_temp_dir(), 'psalm-summary');
+        file_put_contents($file, $report);
+        try {
+            return (new Process([PHP_BINARY, self::SKILL_DIR . '/scripts/summary.php', $file, ...$arguments]))
+                ->mustRun()
+                ->getOutput();
+        } finally {
+            unlink($file);
+        }
     }
 
     /**

@@ -8,10 +8,8 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\DataFlow\DataFlowNode;
-use Psalm\Internal\Provider\AddRemoveTaints\ConstantFlags;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
-use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Union;
@@ -78,8 +76,12 @@ final class TaintedCall
             $param = $storage->params[$param_offset];
             $argument_type = $argument_types[$offset] ?? null;
 
-            [$added_taints, $removed_taints] = $event_dispatcher->dispatchAddRemoveCallTaints(
-                new AddRemoveCallTaintsEvent($codebase, $cased_function_id, $offset, $argument_type, $call_location),
+            [$added_taints, $removed_taints] = $event_dispatcher->getCallTaints(
+                $codebase,
+                $cased_function_id,
+                $offset,
+                $argument_type,
+                $call_location,
             );
             // a type that can't hold user input doesn't take its taints
             $removed_taints |= $argument_type?->getTaintsToRemove($input_taints) ?? 0;
@@ -117,6 +119,16 @@ final class TaintedCall
             }
 
             $graph->addArgumentKeySinks($param_node, $param->key_sinks);
+
+            ShellCommandTaints::addArgumentSink(
+                $graph,
+                $cased_function_id,
+                $param,
+                $argument_type ?? Type::getMixed(),
+                $argument_node,
+                $call_location,
+                false,
+            );
 
             $nodes_by_param[$param_offset][] = $argument_node;
 
@@ -165,8 +177,12 @@ final class TaintedCall
 
         FunctionCallReturnTypeFetcher::taintUsingStorage($storage, $graph, $return_node, $input_taints);
 
-        [$added_taints, $removed_taints] = $event_dispatcher->dispatchAddRemoveCallTaints(
-            new AddRemoveCallTaintsEvent($codebase, $cased_function_id, null, null, $call_location),
+        [$added_taints, $removed_taints] = $event_dispatcher->getCallTaints(
+            $codebase,
+            $cased_function_id,
+            null,
+            null,
+            $call_location,
         );
 
         // a node of this call's own: what it removes depends on its arguments, and $return_node may be shared with
@@ -181,11 +197,7 @@ final class TaintedCall
 
         // the builtins whose escapes the handlers of a PHP call read from its flags
         if ($builtin_id === 'json_encode') {
-            // without flags, it has none
-            [$certain_bits, $possible_bits] = count($argument_nodes) > 1
-                ? ConstantFlags::getTypeBits($argument_types[1] ?? null)
-                : [0, 0];
-            $removed_taints |= JsonFunctionTainter::getRemovedTaints($certain_bits, $possible_bits);
+            $removed_taints |= JsonFunctionTainter::getWiredCallRemovedTaints(count($argument_nodes), $argument_types);
         } else {
             $removed_taints |= HtmlFunctionTainter::getWiredCallRemovedTaints(
                 $codebase->analysis_php_version_id,

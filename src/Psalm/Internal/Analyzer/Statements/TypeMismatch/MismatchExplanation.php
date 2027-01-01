@@ -10,16 +10,16 @@ namespace Psalm\Internal\Analyzer\Statements\TypeMismatch;
  * @internal
  * @psalm-immutable
  */
-final class MismatchExplanation
+final readonly class MismatchExplanation
 {
     public function __construct(
         /** Each line after a line break and two spaces, or '' */
-        public readonly string $lines = '',
+        public string $lines = '',
         /**
          * The type of the value without its entries (`array{…}`), when the value is one array shape and the lines name
          * each key that does not fit it: the one-line form of the message can leave its entries out
          */
-        public readonly ?string $value_type_outline = null,
+        public ?string $value_type_outline = null,
     ) {
     }
 }

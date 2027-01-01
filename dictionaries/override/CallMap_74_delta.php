@@ -16,6 +16,10 @@ return array (
       'cert' => 'resource|string',
       'key' => 'array<array-key, mixed>|resource|string',
     ),
+    'password_algos' => 
+    array (
+      0 => 'list<string>',
+    ),
     'reflectionproperty::gettype' => 
     array (
       0 => 'ReflectionType|null',
@@ -28,6 +32,18 @@ return array (
     array (
       0 => 'bool',
       'object=' => 'object',
+    ),
+    'sapi_windows_generate_ctrl_event' => 
+    array (
+      0 => 'bool',
+      'event' => 'int',
+      'pid=' => 'int',
+    ),
+    'sapi_windows_set_ctrl_handler' => 
+    array (
+      0 => 'bool',
+      'handler' => 'callable[impure]|null',
+      'add=' => 'bool',
     ),
     'sqlite3stmt::getsql' => 
     array (
@@ -1481,6 +1497,19 @@ return array (
         '...args=' => 'mixed',
       ),
     ),
+    'password_get_info' => 
+    array (
+      'old' => 
+      array (
+        0 => 'array{algo: int, algoName: string, options: array<string, mixed>}',
+        'hash' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'array{algo: null|string, algoName: string, options: array<string, mixed>}',
+        'hash' => 'string',
+      ),
+    ),
     'password_hash' => 
     array (
       'old' => 
@@ -1683,13 +1712,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'int<0, max>',
         'str' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'str' => 'string',
         'length=' => 'int',
       ),
@@ -1853,13 +1882,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'int<0, max>',
         'str' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'str' => 'string',
         'length=' => 'int',
       ),

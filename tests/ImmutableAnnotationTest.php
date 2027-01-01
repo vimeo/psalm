@@ -5,8 +5,15 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_filter;
+use function array_map;
+use function array_values;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -14,6 +21,54 @@ final class ImmutableAnnotationTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    public function testThisStaysImmutableAfterTheBranchesOfAMethod(): void
+    {
+        // with a data flow graph, a write in a branch gives `$this` new parent nodes, so the branches are combined
+        $this->project_analyzer->trackTaintedInputs();
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /**
+                 * @psalm-immutable
+                 */
+                final class A {
+                    public int $n = 0;
+
+                    public function afterIf(bool $b): void {
+                        if ($b) {
+                            $this->n = 1;
+                        }
+
+                        $this->n = 2;
+                    }
+
+                    public function afterTry(): void {
+                        try {
+                            $this->n = 3;
+                        } catch (Exception $e) {
+                        }
+
+                        $this->n = 4;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $lines = array_map(
+            static fn(IssueData $issue): int => $issue->line_from,
+            array_values(array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => $issue->type === 'InaccessibleProperty',
+            )),
+        );
+
+        self::assertSame([10, 13, 18, 22], $lines);
+    }
 
     /**
      * @psalm-pure
@@ -644,6 +699,60 @@ final class ImmutableAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'annotatedMethodsFillingANewObjectOfAnImmutableClass' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Foo implements Serializable {
+                        private string $data;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __construct(string $data) {
+                            $this->data = $data;
+                        }
+
+                        public function serialize(): string {
+                            return $this->data;
+                        }
+
+                        /**
+                         * @param string $data
+                         * @psalm-capabilities read-props|write-this-props
+                         */
+                        public function unserialize($data): void {
+                            $this->data = $data;
+                        }
+
+                        /** @return array{data: string} */
+                        public function __serialize(): array {
+                            return ["data" => $this->data];
+                        }
+
+                        /**
+                         * @param array{data: string} $data
+                         * @psalm-capabilities read-props|write-this-props
+                         */
+                        public function __unserialize(array $data): void {
+                            $this->data = $data["data"];
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __WakeUp(): void {
+                            $this->data = "woken up";
+                        }
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function __clone(): void {
+                            $this->data = "cloned";
+                        }
+
+                        public function getData(): string {
+                            return $this->data;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedInterface', 'MissingPureAnnotation'],
+                'php_version' => '8.0',
+            ],
             'allowMethodOverriding' => [
                 'code' => '<?php
                     class A {
@@ -1101,6 +1210,29 @@ final class ImmutableAnnotationTest extends TestCase
                     $a->b = "goodbye";',
                 'error_message' => 'InaccessibleProperty',
             ],
+            'immutablePropertyAssignmentAfterNarrowingThis' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-immutable
+                     */
+                    class A {
+                        public int $n = 0;
+
+                        public function set(): void {
+                            if ($this instanceof B) {
+                                $this->n = 4;
+                            }
+
+                            $this->n = 5;
+                        }
+                    }
+
+                    /**
+                     * @psalm-immutable
+                     */
+                    final class B extends A {}',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:33',
+            ],
             'callImpureFunction' => [
                 'code' => '<?php
                     /**
@@ -1259,6 +1391,45 @@ final class ImmutableAnnotationTest extends TestCase
                      */
                     final class NotReallyImmutableClass extends MutableParent {}',
                 'error_message' => 'MutableDependency',
+            ],
+            'annotatedMethodWritingItsObjectInAnImmutableClass' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Foo {
+                        private int $count = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function set(array $data): void {
+                            $this->count = count($data);
+                        }
+                    }',
+                'error_message' => 'set is marked @psalm-capabilities read-props|write-this-props but its containing class',
+                'error_levels' => ['InaccessibleProperty'],
+            ],
+            'annotatedUnserializeOfAnImmutableClassThatIsNotSerializable' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Foo {
+                        private int $count = 0;
+
+                        /** @psalm-capabilities read-props|write-this-props */
+                        public function unserialize(array $data): void {
+                            $this->count = count($data);
+                        }
+                    }',
+                'error_message' => 'unserialize is marked @psalm-capabilities read-props|write-this-props but its containing class',
+                'error_levels' => ['InaccessibleProperty'],
+            ],
+            'annotatedUnserializeDoingIoInAnImmutableClass' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Foo {
+                        /** @psalm-capabilities read-props|write-this-props|io */
+                        public function __unserialize(array $data): void {
+                            echo count($data);
+                        }
+                    }',
+                'error_message' => '__unserialize is marked @psalm-capabilities read-props|write-this-props|io but its containing class',
             ],
             'mutationInPropertyAssignment' => [
                 'code' => '<?php

@@ -32,73 +32,21 @@ use const PHP_INT_MIN;
 final class IntBoundReconciler extends Reconciler
 {
     /**
-     * @param string[] $suppressed_issues
-     */
-    public static function reconcileMinBound(
-        IsGreaterThan|IsGreaterThanOrEqualTo $assertion,
-        Union $existing_var_type,
-        bool $inside_loop,
-        string $old_var_type_string,
-        ?string $var_id,
-        bool $negated,
-        ?CodeLocation $code_location,
-        array $suppressed_issues,
-    ): Union {
-        return self::reconcileBound(
-            $assertion,
-            true,
-            $existing_var_type,
-            $inside_loop,
-            $old_var_type_string,
-            $var_id,
-            $negated,
-            $code_location,
-            $suppressed_issues,
-        );
-    }
-
-    /**
-     * @param string[] $suppressed_issues
-     */
-    public static function reconcileMaxBound(
-        IsLessThan|IsLessThanOrEqualTo $assertion,
-        Union $existing_var_type,
-        bool $inside_loop,
-        string $old_var_type_string,
-        ?string $var_id,
-        bool $negated,
-        ?CodeLocation $code_location,
-        array $suppressed_issues,
-    ): Union {
-        return self::reconcileBound(
-            $assertion,
-            false,
-            $existing_var_type,
-            $inside_loop,
-            $old_var_type_string,
-            $var_id,
-            $negated,
-            $code_location,
-            $suppressed_issues,
-        );
-    }
-
-    /**
-     * Keeps the values of at least (if $is_min) or at most the bound of $assertion
+     * Keeps the values of at least (`>`, `>=`) or at most (`<`, `<=`) the bound of $assertion
      *
      * @param string[] $suppressed_issues
      */
-    private static function reconcileBound(
+    public static function reconcile(
         IsGreaterThan|IsGreaterThanOrEqualTo|IsLessThan|IsLessThanOrEqualTo $assertion,
-        bool $is_min,
         Union $existing_var_type,
         bool $inside_loop,
-        string $old_var_type_string,
         ?string $var_id,
         bool $negated,
         ?CodeLocation $code_location,
         array $suppressed_issues,
     ): Union {
+        $old_var_type = $existing_var_type;
+        $is_min = $assertion instanceof IsGreaterThan || $assertion instanceof IsGreaterThanOrEqualTo;
         $existing_var_type = $existing_var_type->getBuilder();
         $is_strict = $assertion instanceof IsGreaterThan || $assertion instanceof IsLessThan;
         // no integer is beyond PHP_INT_MAX or PHP_INT_MIN, and moving past them would give a float
@@ -136,6 +84,7 @@ final class IntBoundReconciler extends Reconciler
                         ? $bound
                         : ($is_min ? max($range_bound, $bound) : min($range_bound, $bound));
                     $existing_var_type->addType(self::getNarrowedIntRange(
+                        $atomic_type,
                         $is_min ? $narrowed_bound : $atomic_type->min_bound,
                         $is_min ? $atomic_type->max_bound : $narrowed_bound,
                     ));
@@ -160,12 +109,10 @@ final class IntBoundReconciler extends Reconciler
                 self::narrowTemplateBound(
                     $existing_var_type,
                     $atomic_type,
-                    static fn(Union $template_bound): Union => self::reconcileBound(
+                    static fn(Union $template_bound): Union => self::reconcile(
                         $assertion,
-                        $is_min,
                         $template_bound,
                         $inside_loop,
-                        $old_var_type_string,
                         null,
                         $negated,
                         null,
@@ -184,7 +131,7 @@ final class IntBoundReconciler extends Reconciler
             $redundant,
             $assertion,
             $inside_loop,
-            $old_var_type_string,
+            $old_var_type,
             $var_id,
             $negated,
             $code_location,
@@ -197,11 +144,14 @@ final class IntBoundReconciler extends Reconciler
      *
      * @psalm-pure
      */
-    private static function getNarrowedIntRange(?int $min_bound, ?int $max_bound): TIntRange|TLiteralInt
-    {
+    private static function getNarrowedIntRange(
+        TIntRange $range,
+        ?int $min_bound,
+        ?int $max_bound,
+    ): TIntRange|TLiteralInt {
         return $min_bound !== null && $min_bound === $max_bound
             ? new TLiteralInt($min_bound)
-            : new TIntRange($min_bound, $max_bound);
+            : $range->setBounds($min_bound, $max_bound);
     }
 
     /**
@@ -214,7 +164,7 @@ final class IntBoundReconciler extends Reconciler
         bool $redundant,
         IsGreaterThan|IsGreaterThanOrEqualTo|IsLessThan|IsLessThanOrEqualTo $assertion,
         bool $inside_loop,
-        string $old_var_type_string,
+        Union $old_var_type,
         ?string $var_id,
         bool $negated,
         ?CodeLocation $code_location,
@@ -224,7 +174,7 @@ final class IntBoundReconciler extends Reconciler
         if (!$inside_loop && $redundant && $assertion->is_negatable && $var_id !== null && $code_location) {
             self::triggerIssueForImpossible(
                 $existing_var_type,
-                $old_var_type_string,
+                $old_var_type->getId(),
                 $var_id,
                 $assertion,
                 true,
@@ -238,7 +188,7 @@ final class IntBoundReconciler extends Reconciler
             if ($var_id !== null && $code_location) {
                 self::triggerIssueForImpossible(
                     $existing_var_type,
-                    $old_var_type_string,
+                    $old_var_type->getId(),
                     $var_id,
                     $assertion,
                     false,

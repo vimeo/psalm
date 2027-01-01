@@ -10,7 +10,6 @@ use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Name;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Provider\AddRemoveTaints\ConstantFlags;
 use Psalm\Internal\Type\IntMask;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -19,7 +18,6 @@ use Psalm\Type\Union;
 
 use function array_any;
 use function array_values;
-use function in_array;
 use function preg_match;
 use function str_contains;
 use function str_split;
@@ -187,11 +185,14 @@ final class DecodingCalls
             return null;
         }
 
-        $encoder_id = strtolower($encoding->name->getLast());
+        $encoder_id = $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+            $encoding->name,
+            $statements_analyzer,
+            self::ENCODERS[$function_id],
+        );
         $encoder_args = $encoding->getArgs();
 
-        if (!in_array($encoder_id, self::ENCODERS[$function_id], true)
-            || !ConstantFlags::isBuiltin($statements_analyzer, $encoding->name, $encoder_id)
+        if ($encoder_id === null
             || array_any($encoder_args, static fn(Arg $arg): bool => $arg->unpack)
         ) {
             return null;
@@ -369,12 +370,11 @@ final class DecodingCalls
     private static function getReplacements(?Union $search, ?Union $replace): array
     {
         $replacements = [];
+        $all_replacement_texts = self::getLiteralTexts($replace);
+        $replaces_by_position = $replace !== null && $replace->isArray();
 
         foreach (self::getLiteralTexts($search) as $position => $searched_texts) {
-            $replacement_texts = self::getLiteralTexts($replace);
-            $replacement_texts = $replace !== null && $replace->isArray()
-                ? $replacement_texts[$position] ?? []
-                : $replacement_texts[0] ?? [];
+            $replacement_texts = $all_replacement_texts[$replaces_by_position ? $position : 0] ?? [];
 
             foreach ($searched_texts as $searched) {
                 foreach ($replacement_texts as $replacement) {

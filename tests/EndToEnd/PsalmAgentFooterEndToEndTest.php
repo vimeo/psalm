@@ -19,8 +19,7 @@ use const PHP_BINARY;
  */
 final class PsalmAgentFooterEndToEndTest extends PsalmEndToEndTestCase
 {
-    private const DOCS_LINE = "Explain an issue: psalm --explain=<IssueType>, "
-        . "or https://psalm.dev/docs/running_psalm/issues/<IssueType>.md\n";
+    private const DOCS_LINE = "Explain an issue: psalm --explain=<IssueType>\n";
 
     /**
      * @return array<string, array{string}>

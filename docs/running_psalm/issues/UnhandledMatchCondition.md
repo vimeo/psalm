@@ -14,6 +14,28 @@ function matchOne(): string {
 }
 ```
 
+A `null`, `true` or `false` that no arm handles is reported too:
+
+```php
+<?php
+
+enum Suit { case Hearts; case Spades; }
+
+function label(?Suit $suit): string {
+    return match ($suit) { // UnhandledMatchCondition: null
+        Suit::Hearts => 'hearts',
+        Suit::Spades => 'spades',
+    };
+}
+
+function isYes(?string $answer): bool {
+    return match ($answer) { // no issue: other strings are left too
+        'yes' => true,
+        'no' => false,
+    };
+}
+```
+
 ## Why this is bad
 
 The above code will fail 50% of the time with an `UnhandledMatchError` error.

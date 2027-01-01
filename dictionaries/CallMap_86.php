@@ -1460,8 +1460,8 @@ return array (
   array (
     0 => 'array<string, int>',
     -1 => 'array<array-key, mixed>|bool',
-    'values' => 'array<string, mixed>',
-    'unused=' => 'mixed',
+    'key' => 'array<string, mixed>',
+    'value=' => 'mixed',
     'ttl=' => 'int',
   ),
   'apcu_cache_info' => 
@@ -1522,7 +1522,7 @@ return array (
   array (
     0 => 'array<array-key, mixed>',
     -1 => 'array<array-key, mixed>|bool',
-    'keys' => 'array<array-key, string>',
+    'key' => 'array<array-key, string>',
   ),
   'apcu_fetch' => 
   array (
@@ -1568,8 +1568,8 @@ return array (
   array (
     0 => 'array<array-key, mixed>',
     -1 => 'array<array-key, mixed>|bool',
-    'values' => 'array<array-key, mixed>',
-    'unused=' => 'mixed',
+    'key' => 'array<array-key, mixed>',
+    'value=' => 'mixed',
     'ttl=' => 'int',
   ),
   'apcuiterator::__construct' => 
@@ -6140,10 +6140,12 @@ return array (
   ),
   'connection_aborted' => 
   array (
+    0 => '0|1',
     -1 => 'int',
   ),
   'connection_status' => 
   array (
+    0 => 'int<0, 3>',
     -1 => 'int',
   ),
   'connection_timeout' => 
@@ -6170,7 +6172,7 @@ return array (
     -1 => 'bool',
     'from' => 'string',
     'to' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'cos' => 
   array (
@@ -12626,7 +12628,7 @@ return array (
   array (
     0 => 'string',
     -1 => 'array<array-key, mixed>|string',
-    'input' => 'string',
+    'string' => 'string',
     'mode=' => '3|4',
   ),
   'countable::count' => 
@@ -13964,14 +13966,14 @@ return array (
     -1 => 'array<array-key, mixed>|false',
     'formatter' => 'IntlDateFormatter',
     'string' => 'string',
-    '&offset=' => 'int',
+    '&w offset=' => 'int',
   ),
   'datefmt_parse' => 
   array (
     -1 => 'false|float|int',
     'formatter' => 'IntlDateFormatter',
     'string' => 'string',
-    '&offset=' => 'int',
+    '&w offset=' => 'int',
   ),
   'datefmt_set_calendar' => 
   array (
@@ -14332,8 +14334,8 @@ return array (
   'dateperiod::__construct\'2' => 
   array (
     0 => 'void',
-    'iso' => 'string',
-    'options=' => 'int',
+    'start' => 'string',
+    'interval=' => 'int',
     -2 => 'none',
   ),
   'dateperiod::__serialize' => 
@@ -14442,7 +14444,7 @@ return array (
   'datetime::__construct\'1' => 
   array (
     0 => 'void',
-    'time' => 'null|string',
+    'datetime' => 'null|string',
     'timezone' => 'DateTimeZone|null',
     -2 => 'none',
   ),
@@ -14540,7 +14542,7 @@ return array (
   ),
   'datetime::modify' => 
   array (
-    0 => 'false|static',
+    0 => 'static',
     -1 => 'DateTime',
     'modifier' => 'string',
     -2 => 'tentative',
@@ -15245,7 +15247,7 @@ return array (
   array (
     -1 => 'false|string',
     'key' => 'array<array-key, mixed>|string',
-    'skip' => 'resource',
+    'dba' => 'resource',
   ),
   'dba_firstkey' => 
   array (
@@ -15770,16 +15772,19 @@ return array (
   ),
   'decbin' => 
   array (
+    0 => 'non-empty-string',
     -1 => 'string',
     'num' => 'int',
   ),
   'dechex' => 
   array (
+    0 => 'non-empty-string',
     -1 => 'string',
     'num' => 'int',
   ),
   'decoct' => 
   array (
+    0 => 'non-empty-string',
     -1 => 'string',
     'num' => 'int',
   ),
@@ -15900,7 +15905,7 @@ return array (
   array (
     -1 => 'Directory|false',
     'directory' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'directory::close' => 
   array (
@@ -28619,7 +28624,7 @@ return array (
     -1 => 'array<array-key, mixed>|false',
     'filename' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'file_exists' => 
   array (
@@ -28640,9 +28645,9 @@ return array (
     0 => 'false|int<0, max>',
     -1 => 'false|int',
     'filename' => 'string',
-    'data' => 'array<array-key, string>|resource|string',
+    'data' => 'array<array-key, float|int|stringable-object|string>|float|int|stringable-object|resource|string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'fileatime' => 
   array (
@@ -29160,7 +29165,7 @@ return array (
     'finfo' => 'finfo',
     'string' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'finfo_close' => 
   array (
@@ -29173,7 +29178,7 @@ return array (
     'finfo' => 'finfo',
     'filename' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'finfo_open' => 
   array (
@@ -29268,6 +29273,7 @@ return array (
   ),
   'fputcsv' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'stream' => 'resource',
     'fields' => 'array<array-key, Stringable|null|scalar>',
@@ -29278,6 +29284,7 @@ return array (
   ),
   'fputs' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'stream' => 'resource',
     'data' => 'string',
@@ -29629,6 +29636,7 @@ return array (
   ),
   'fwrite' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'stream' => 'resource',
     'data' => 'string',
@@ -31440,7 +31448,7 @@ return array (
   ),
   'get_loaded_extensions' => 
   array (
-    0 => 'list<string>',
+    0 => 'list<non-empty-string>',
     -1 => 'array<array-key, mixed>',
     'zend_extensions=' => 'bool',
   ),
@@ -31623,7 +31631,7 @@ return array (
   ),
   'gettimeofday' => 
   array (
-    0 => 'array<string, int>',
+    0 => 'array{dsttime: int, minuteswest: int, sec: int, usec: int}',
     -1 => 'array<array-key, mixed>|float',
     'as_float=' => 'bool',
   ),
@@ -33423,12 +33431,14 @@ return array (
   ),
   'grapheme_str_split' => 
   array (
+    0 => 'false|list<non-empty-string>',
     -1 => 'array<array-key, mixed>|false',
     'string' => 'string',
     'length=' => 'int',
   ),
   'grapheme_stripos' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'haystack' => 'string',
     'needle' => 'string',
@@ -33451,6 +33461,7 @@ return array (
   ),
   'grapheme_strpos' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'haystack' => 'string',
     'needle' => 'string',
@@ -33464,6 +33475,7 @@ return array (
   ),
   'grapheme_strripos' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'haystack' => 'string',
     'needle' => 'string',
@@ -33472,6 +33484,7 @@ return array (
   ),
   'grapheme_strrpos' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'haystack' => 'string',
     'needle' => 'string',
@@ -34046,6 +34059,7 @@ return array (
   ),
   'gzputs' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'stream' => 'resource',
     'data' => 'string',
@@ -34082,6 +34096,7 @@ return array (
   ),
   'gzwrite' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'stream' => 'resource',
     'data' => 'string',
@@ -39740,6 +39755,7 @@ return array (
   ),
   'iconv_strpos' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'haystack' => 'string',
     'needle' => 'string',
@@ -39748,6 +39764,7 @@ return array (
   ),
   'iconv_strrpos' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'haystack' => 'string',
     'needle' => 'string',
@@ -40239,7 +40256,7 @@ return array (
   array (
     -1 => 'true',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'char' => 'string',
@@ -40249,7 +40266,7 @@ return array (
   array (
     -1 => 'true',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'char' => 'string',
@@ -40650,12 +40667,12 @@ return array (
   'imagefontheight' => 
   array (
     -1 => 'int',
-    'font' => 'int',
+    'font' => 'GdFont|int',
   ),
   'imagefontwidth' => 
   array (
     -1 => 'int',
-    'font' => 'int',
+    'font' => 'GdFont|int',
   ),
   'imageftbbox' => 
   array (
@@ -40909,7 +40926,7 @@ return array (
   array (
     -1 => 'true',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'string' => 'string',
@@ -40919,7 +40936,7 @@ return array (
   array (
     -1 => 'true',
     'image' => 'GdImage',
-    'font' => 'int',
+    'font' => 'GdFont|int',
     'x' => 'int',
     'y' => 'int',
     'string' => 'string',
@@ -46727,14 +46744,14 @@ return array (
   array (
     -1 => 'array<array-key, mixed>|false',
     'string' => 'string',
-    '&offset=' => 'int',
+    '&w offset=' => 'int',
     -2 => 'tentative',
   ),
   'intldateformatter::parse' => 
   array (
     -1 => 'false|float|int',
     'string' => 'string',
-    '&offset=' => 'int',
+    '&w offset=' => 'int',
     -2 => 'tentative',
   ),
   'intldateformatter::parsetocalendar' => 
@@ -50320,7 +50337,7 @@ return array (
     'string1' => 'string',
     'string2' => 'string',
     'insertion_cost' => 'int',
-    'repetition_cost' => 'int',
+    'replacement_cost' => 'int',
     'deletion_cost' => 'int',
   ),
   'libxml_clear_errors' => 
@@ -50742,6 +50759,7 @@ return array (
   ),
   'localeconv' => 
   array (
+    0 => 'array{currency_symbol: string, decimal_point: string, frac_digits: int, grouping: list<int>, int_curr_symbol: string, int_frac_digits: int, mon_decimal_point: string, mon_grouping: list<int>, mon_thousands_sep: string, n_cs_precedes: int, n_sep_by_space: int, n_sign_posn: int, negative_sign: string, p_cs_precedes: int, p_sep_by_space: int, p_sign_posn: int, positive_sign: string, thousands_sep: string}',
     -1 => 'array<array-key, mixed>',
   ),
   'localtime' => 
@@ -51697,6 +51715,7 @@ return array (
   ),
   'mb_stripos' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'haystack' => 'string',
     'needle' => 'string',
@@ -51720,6 +51739,7 @@ return array (
   ),
   'mb_strpos' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'haystack' => 'string',
     'needle' => 'string',
@@ -51744,6 +51764,7 @@ return array (
   ),
   'mb_strripos' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'haystack' => 'string',
     'needle' => 'string',
@@ -51752,6 +51773,7 @@ return array (
   ),
   'mb_strrpos' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'haystack' => 'string',
     'needle' => 'string',
@@ -53043,7 +53065,7 @@ return array (
   ),
   'microtime' => 
   array (
-    0 => 'string',
+    0 => 'non-falsy-string',
     -1 => 'float|string',
     'as_float=' => 'false',
   ),
@@ -57958,6 +57980,7 @@ return array (
   ),
   'mt_rand\'1' => 
   array (
+    0 => 'int<0, max>',
     -1 => 'int',
   ),
   'mt_srand' => 
@@ -60997,6 +61020,7 @@ return array (
   ),
   'number_format' => 
   array (
+    0 => 'non-empty-string',
     -1 => 'string',
     'num' => 'float',
     'decimals=' => 'int',
@@ -61077,7 +61101,7 @@ return array (
     -1 => 'false|float|int',
     'string' => 'string',
     'type=' => 'int',
-    '&offset=' => 'int',
+    '&w offset=' => 'int',
     -2 => 'tentative',
   ),
   'numberformatter::parsecurrency' => 
@@ -61085,7 +61109,7 @@ return array (
     -1 => 'false|float',
     'string' => 'string',
     '&w currency' => 'string',
-    '&offset=' => 'int',
+    '&w offset=' => 'int',
     -2 => 'tentative',
   ),
   'numberformatter::setattribute' => 
@@ -61181,7 +61205,7 @@ return array (
     'formatter' => 'NumberFormatter',
     'string' => 'string',
     'type=' => 'int',
-    '&offset=' => 'int',
+    '&w offset=' => 'int',
   ),
   'numfmt_parse_currency' => 
   array (
@@ -61189,7 +61213,7 @@ return array (
     'formatter' => 'NumberFormatter',
     'string' => 'string',
     '&w currency' => 'string',
-    '&offset=' => 'int',
+    '&w offset=' => 'int',
   ),
   'numfmt_set_attribute' => 
   array (
@@ -62992,7 +63016,7 @@ return array (
   array (
     0 => 'false|resource',
     'directory' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'openlog' => 
@@ -64355,10 +64379,12 @@ return array (
   ),
   'password_algos' => 
   array (
+    0 => 'list<string>',
     -1 => 'array<array-key, mixed>',
   ),
   'password_get_info' => 
   array (
+    0 => 'array{algo: null|string, algoName: string, options: array<string, mixed>}',
     -1 => 'array<array-key, mixed>',
     'hash' => 'string',
   ),
@@ -66792,37 +66818,37 @@ return array (
   'pdo::pgsqlcopyfromarray' => 
   array (
     0 => 'bool',
-    'table_name' => 'string',
+    'tableName' => 'string',
     'rows' => 'array<array-key, mixed>',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'separator=' => 'string',
+    'nullAs=' => 'string',
+    'fields=' => 'null|string',
   ),
   'pdo::pgsqlcopyfromfile' => 
   array (
     0 => 'bool',
-    'table_name' => 'string',
+    'tableName' => 'string',
     'filename' => 'string',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'separator=' => 'string',
+    'nullAs=' => 'string',
+    'fields=' => 'null|string',
   ),
   'pdo::pgsqlcopytoarray' => 
   array (
-    0 => 'array<array-key, mixed>',
-    'table_name' => 'string',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    0 => 'array<array-key, mixed>|false',
+    'tableName' => 'string',
+    'separator=' => 'string',
+    'nullAs=' => 'string',
+    'fields=' => 'null|string',
   ),
   'pdo::pgsqlcopytofile' => 
   array (
     0 => 'bool',
-    'table_name' => 'string',
+    'tableName' => 'string',
     'filename' => 'string',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'separator=' => 'string',
+    'nullAs=' => 'string',
+    'fields=' => 'null|string',
   ),
   'pdo::pgsqlgetnotify' => 
   array (
@@ -66836,11 +66862,11 @@ return array (
   ),
   'pdo::pgsqllobcreate' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
   ),
   'pdo::pgsqllobopen' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'oid' => 'string',
     'mode=' => 'string',
   ),
@@ -66868,7 +66894,7 @@ return array (
   array (
     -1 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_column' => 'int',
+    'fetchMode' => 'int',
     'colno=' => 'int',
     -2 => 'tentative',
   ),
@@ -66876,7 +66902,7 @@ return array (
   array (
     -1 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_class' => 'int',
+    'fetchMode' => 'int',
     'classname' => 'string',
     'constructorArgs' => 'array<array-key, mixed>',
     -2 => 'tentative',
@@ -66885,7 +66911,7 @@ return array (
   array (
     -1 => 'PDOStatement|false',
     'query' => 'string',
-    'fetch_into' => 'int',
+    'fetchMode' => 'int',
     'object' => 'object',
     -2 => 'tentative',
   ),
@@ -68004,7 +68030,7 @@ return array (
   array (
     -1 => 'PgSql\\Result|false',
     'connection' => 'PgSql\\Connection',
-    'query=' => 'string',
+    'query' => 'string',
   ),
   'pg_exec\'1' => 
   array (
@@ -68016,7 +68042,7 @@ return array (
     -1 => 'PgSql\\Result|false',
     'connection' => 'PgSql\\Connection',
     'statement_name' => 'string',
-    'params=' => 'array<array-key, mixed>',
+    'params' => 'array<array-key, mixed>',
   ),
   'pg_execute\'1' => 
   array (
@@ -68064,7 +68090,7 @@ return array (
   array (
     -1 => 'false|null|string',
     'result' => 'PgSql\\Result',
-    'row' => 'int|string',
+    'row' => 'int|null|string',
     'field=' => 'int|string',
   ),
   'pg_fetch_result\'1' => 
@@ -68085,14 +68111,14 @@ return array (
   array (
     -1 => 'false|int',
     'result' => 'PgSql\\Result',
-    'row' => 'int|string',
+    'row' => 'int|null|string',
     'field=' => 'int|string',
   ),
   'pg_field_is_null\'1' => 
   array (
     -1 => 'false|int',
     'result' => 'PgSql\\Result',
-    'row' => 'int',
+    'row' => 'int|null',
     'field' => 'int|string',
   ),
   'pg_field_name' => 
@@ -68111,14 +68137,14 @@ return array (
   array (
     -1 => 'false|int',
     'result' => 'PgSql\\Result',
-    'row' => 'int|string',
+    'row' => 'int|null|string',
     'field=' => 'int|string',
   ),
   'pg_field_prtlen\'1' => 
   array (
     -1 => 'false|int',
     'result' => 'PgSql\\Result',
-    'row' => 'int',
+    'row' => 'int|null',
     'field' => 'int|string',
   ),
   'pg_field_size' => 
@@ -68472,7 +68498,7 @@ return array (
     -1 => 'PgSql\\Result|false',
     'connection' => 'PgSql\\Connection',
     'statement_name' => 'string',
-    'query=' => 'string',
+    'query' => 'string',
   ),
   'pg_prepare\'1' => 
   array (
@@ -68496,7 +68522,7 @@ return array (
   array (
     -1 => 'bool',
     'connection' => 'PgSql\\Connection',
-    'query=' => 'string',
+    'query' => 'string',
   ),
   'pg_put_line\'1' => 
   array (
@@ -68507,7 +68533,7 @@ return array (
   array (
     -1 => 'PgSql\\Result|false',
     'connection' => 'PgSql\\Connection',
-    'query=' => 'string',
+    'query' => 'string',
   ),
   'pg_query\'1' => 
   array (
@@ -68519,7 +68545,7 @@ return array (
     -1 => 'PgSql\\Result|false',
     'connection' => 'PgSql\\Connection',
     'query' => 'string',
-    'params=' => 'array<array-key, mixed>',
+    'params' => 'array<array-key, mixed>',
   ),
   'pg_query_params\'1' => 
   array (
@@ -70157,7 +70183,7 @@ return array (
   ),
   'php_sapi_name' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     -1 => 'false|string',
   ),
   'php_strip_whitespace' => 
@@ -72328,6 +72354,7 @@ return array (
   ),
   'rand\'1' => 
   array (
+    0 => 'int<0, max>',
     -1 => 'int',
   ),
   'random\\brokenrandomengineerror::__construct' => 
@@ -72904,7 +72931,7 @@ return array (
     -1 => 'false|int',
     'filename' => 'string',
     'use_include_path=' => 'bool',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'readgzfile' => 
   array (
@@ -74038,6 +74065,11 @@ return array (
     -1 => 'string',
     'value' => 'string',
   ),
+  'redis::_digest' => 
+  array (
+    -1 => 'string',
+    'value' => 'mixed',
+  ),
   'redis::_pack' => 
   array (
     -1 => 'string',
@@ -74125,6 +74157,23 @@ return array (
     'end=' => 'int',
     'bybit=' => 'bool',
   ),
+  'redis::bitrangeintarray' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    -1 => 'Redis|array<array-key, mixed>|false',
+    'key' => 'string',
+    'start' => 'int',
+    'end' => 'int',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
+  'redis::bless' => 
+  array (
+    -1 => 'mixed',
+    'command' => 'string',
+    'key=' => 'int|null|string',
+    'directive=' => 'null|string',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'redis::blmove' => 
   array (
     0 => 'false|string',
@@ -74134,6 +74183,17 @@ return array (
     'wherefrom' => 'string',
     'whereto' => 'string',
     'timeout' => 'float',
+  ),
+  'redis::blmovem' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    -1 => 'Redis|array<array-key, mixed>|false',
+    'src' => 'string',
+    'dst' => 'string',
+    'wherefrom' => 'string',
+    'whereto' => 'string',
+    'timeout' => 'float',
+    'options=' => 'array<array-key, mixed>|null',
   ),
   'redis::blmpop' => 
   array (
@@ -74316,12 +74376,25 @@ return array (
     -1 => 'Redis|false|int',
     'key' => 'array<array-key, string>',
   ),
+  'redis::delex' => 
+  array (
+    0 => 'false|int',
+    -1 => 'Redis|false|int',
+    'key' => 'string',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'redis::delifeq' => 
   array (
     0 => 'false|int',
     -1 => 'Redis|false|int',
     'key' => 'string',
     'value' => 'mixed',
+  ),
+  'redis::digest' => 
+  array (
+    0 => 'false|string',
+    -1 => 'Redis|false|string',
+    'key' => 'string',
   ),
   'redis::discard' => 
   array (
@@ -74465,6 +74538,16 @@ return array (
     -1 => 'Redis|array<array-key, mixed>|bool|string',
     'operation' => 'string',
     '...args=' => 'mixed',
+  ),
+  'redis::gcra' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    -1 => 'Redis|array<array-key, mixed>|false',
+    'key' => 'string',
+    'maxBurst' => 'int',
+    'requestsPerPeriod' => 'int',
+    'period' => 'int',
+    'tokens=' => 'int',
   ),
   'redis::geoadd' => 
   array (
@@ -74723,6 +74806,15 @@ return array (
     'key' => 'string',
     'member' => 'string',
   ),
+  'redis::himport' => 
+  array (
+    0 => 'bool|int',
+    -1 => 'Redis|bool|int',
+    'op' => 'string',
+    'hash=' => 'null|string',
+    'fieldset=' => 'null|string',
+    'fields=' => 'array<array-key, mixed>',
+  ),
   'redis::hincrby' => 
   array (
     0 => 'false|int',
@@ -74884,6 +74976,14 @@ return array (
     'key' => 'string',
     'value' => 'float',
   ),
+  'redis::increx' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    -1 => 'Redis|array<array-key, mixed>|false',
+    'key' => 'string',
+    'value=' => 'float|int|null',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'redis::info' => 
   array (
     0 => 'array<array-key, mixed>|false',
@@ -74941,6 +75041,16 @@ return array (
     'dst' => 'string',
     'wherefrom' => 'string',
     'whereto' => 'string',
+  ),
+  'redis::lmovem' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    -1 => 'Redis|array<array-key, mixed>|false',
+    'src' => 'string',
+    'dst' => 'string',
+    'wherefrom' => 'string',
+    'whereto' => 'string',
+    'options=' => 'array<array-key, mixed>|null',
   ),
   'redis::lmpop' => 
   array (
@@ -75042,6 +75152,13 @@ return array (
     0 => 'bool',
     -1 => 'Redis|bool',
     'key_values' => 'array<array-key, mixed>',
+  ),
+  'redis::msetex' => 
+  array (
+    0 => 'false|int',
+    -1 => 'Redis|false|int',
+    'key_vals' => 'array<array-key, mixed>',
+    'expiry=' => 'array<array-key, mixed>|float|int|null',
   ),
   'redis::msetnx' => 
   array (
@@ -75201,6 +75318,10 @@ return array (
     'command' => 'string',
     '...args=' => 'mixed',
   ),
+  'redis::reconnect' => 
+  array (
+    -1 => 'bool',
+  ),
   'redis::rename' => 
   array (
     0 => 'bool',
@@ -75317,6 +75438,13 @@ return array (
     -1 => 'Redis|array<array-key, mixed>|false',
     'key' => 'string',
     '...other_keys=' => 'string',
+  ),
+  'redis::sdiffcard' => 
+  array (
+    0 => 'false|int',
+    -1 => 'Redis|false|int',
+    'keys' => 'array<array-key, mixed>',
+    'options=' => 'array<array-key, mixed>|null',
   ),
   'redis::sdiffstore' => 
   array (
@@ -75574,6 +75702,13 @@ return array (
     'key' => 'string',
     '...other_keys=' => 'string',
   ),
+  'redis::sunioncard' => 
+  array (
+    0 => 'false|int',
+    -1 => 'Redis|false|int',
+    'keys' => 'array<array-key, mixed>',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'redis::sunionstore' => 
   array (
     0 => 'false|int',
@@ -75768,6 +75903,15 @@ return array (
     'group' => 'string',
     'ids' => 'array<array-key, mixed>',
   ),
+  'redis::xackdel' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    -1 => 'Redis|array<array-key, mixed>|false',
+    'key' => 'string',
+    'group' => 'string',
+    'ids' => 'array<array-key, mixed>',
+    'mode=' => 'null|string',
+  ),
   'redis::xadd' => 
   array (
     0 => 'false|string',
@@ -75808,6 +75952,14 @@ return array (
     -1 => 'Redis|false|int',
     'key' => 'string',
     'ids' => 'array<array-key, mixed>',
+  ),
+  'redis::xdelex' => 
+  array (
+    0 => 'array<array-key, mixed>|false',
+    -1 => 'Redis|array<array-key, mixed>|false',
+    'key' => 'string',
+    'ids' => 'array<array-key, mixed>',
+    'mode=' => 'null|string',
   ),
   'redis::xgroup' => 
   array (
@@ -76341,6 +76493,26 @@ return array (
     'pattern=' => 'null|string',
     'count=' => 'int',
   ),
+  'redisblessscaniterator::current' => 
+  array (
+    -1 => 'mixed',
+  ),
+  'redisblessscaniterator::key' => 
+  array (
+    -1 => 'mixed',
+  ),
+  'redisblessscaniterator::next' => 
+  array (
+    -1 => 'void',
+  ),
+  'redisblessscaniterator::rewind' => 
+  array (
+    -1 => 'void',
+  ),
+  'redisblessscaniterator::valid' => 
+  array (
+    -1 => 'bool',
+  ),
   'rediscluster::__construct' => 
   array (
     0 => 'void',
@@ -76357,6 +76529,11 @@ return array (
   array (
     -1 => 'string',
     'value' => 'string',
+  ),
+  'rediscluster::_digest' => 
+  array (
+    -1 => 'string',
+    'value' => 'mixed',
   ),
   'rediscluster::_masters' => 
   array (
@@ -76444,6 +76621,23 @@ return array (
     'end=' => 'int',
     'bybit=' => 'bool',
   ),
+  'rediscluster::bitrangeintarray' => 
+  array (
+    -1 => 'RedisCluster|array<array-key, mixed>|false',
+    'key' => 'string',
+    'start' => 'int',
+    'end' => 'int',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
+  'rediscluster::bless' => 
+  array (
+    -1 => 'mixed',
+    'command' => 'string',
+    'key=' => 'int|null|string',
+    'directive=' => 'null|string',
+    'options=' => 'array<array-key, mixed>|null',
+    'key_or_address=' => 'array<array-key, mixed>|null|string',
+  ),
   'rediscluster::blmove' => 
   array (
     0 => 'false|string',
@@ -76453,6 +76647,16 @@ return array (
     'wherefrom' => 'string',
     'whereto' => 'string',
     'timeout' => 'float',
+  ),
+  'rediscluster::blmovem' => 
+  array (
+    -1 => 'RedisCluster|array<array-key, mixed>|false',
+    'src' => 'string',
+    'dst' => 'string',
+    'wherefrom' => 'string',
+    'whereto' => 'string',
+    'timeout' => 'float',
+    'options=' => 'array<array-key, mixed>|null',
   ),
   'rediscluster::blmpop' => 
   array (
@@ -76585,11 +76789,22 @@ return array (
     -1 => 'RedisCluster|false|int',
     'key' => 'array<array-key, string>',
   ),
+  'rediscluster::delex' => 
+  array (
+    -1 => 'RedisCluster|false|int',
+    'key' => 'string',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'rediscluster::delifeq' => 
   array (
     -1 => 'RedisCluster|false|int',
     'key' => 'string',
     'value' => 'mixed',
+  ),
+  'rediscluster::digest' => 
+  array (
+    -1 => 'RedisCluster|false|string',
+    'key' => 'string',
   ),
   'rediscluster::discard' => 
   array (
@@ -76691,6 +76906,15 @@ return array (
     -1 => 'RedisCluster|bool',
     'key_or_address' => 'array<array-key, mixed>|string',
     'async=' => 'bool',
+  ),
+  'rediscluster::gcra' => 
+  array (
+    -1 => 'RedisCluster|array<array-key, mixed>|false',
+    'key' => 'string',
+    'maxBurst' => 'int',
+    'requestsPerPeriod' => 'int',
+    'period' => 'int',
+    'tokens=' => 'int',
   ),
   'rediscluster::geoadd' => 
   array (
@@ -76902,6 +77126,14 @@ return array (
     'key' => 'string',
     'member' => 'string',
   ),
+  'rediscluster::himport' => 
+  array (
+    -1 => 'RedisCluster|bool|int',
+    'op' => 'string',
+    'hash' => 'string',
+    'fieldset=' => 'null|string',
+    'fields=' => 'array<array-key, mixed>',
+  ),
   'rediscluster::hincrby' => 
   array (
     -1 => 'RedisCluster|false|int',
@@ -77042,6 +77274,13 @@ return array (
     'key' => 'string',
     'value' => 'float',
   ),
+  'rediscluster::increx' => 
+  array (
+    -1 => 'RedisCluster|array<array-key, mixed>|false',
+    'key' => 'string',
+    'value=' => 'float|int|null',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'rediscluster::info' => 
   array (
     -1 => 'RedisCluster|array<array-key, mixed>|false',
@@ -77098,6 +77337,15 @@ return array (
     'dst' => 'string',
     'wherefrom' => 'string',
     'whereto' => 'string',
+  ),
+  'rediscluster::lmovem' => 
+  array (
+    -1 => 'RedisCluster|array<array-key, mixed>|false',
+    'src' => 'string',
+    'dst' => 'string',
+    'wherefrom' => 'string',
+    'whereto' => 'string',
+    'options=' => 'array<array-key, mixed>|null',
   ),
   'rediscluster::lmpop' => 
   array (
@@ -77170,6 +77418,12 @@ return array (
   array (
     -1 => 'RedisCluster|bool',
     'key_values' => 'array<array-key, mixed>',
+  ),
+  'rediscluster::msetex' => 
+  array (
+    -1 => 'RedisCluster|false|int',
+    'key_vals' => 'array<array-key, mixed>',
+    'expiry=' => 'array<array-key, mixed>|float|int|null',
   ),
   'rediscluster::msetnx' => 
   array (
@@ -77282,6 +77536,10 @@ return array (
     'command' => 'string',
     '...args=' => 'mixed',
   ),
+  'rediscluster::reconnect' => 
+  array (
+    -1 => 'bool',
+  ),
   'rediscluster::rename' => 
   array (
     -1 => 'RedisCluster|bool',
@@ -77373,6 +77631,12 @@ return array (
     -1 => 'RedisCluster|array<array-key, mixed>|false',
     'key' => 'string',
     '...other_keys=' => 'string',
+  ),
+  'rediscluster::sdiffcard' => 
+  array (
+    -1 => 'RedisCluster|false|int',
+    'keys' => 'array<array-key, mixed>',
+    'options=' => 'array<array-key, mixed>|null',
   ),
   'rediscluster::sdiffstore' => 
   array (
@@ -77532,6 +77796,12 @@ return array (
     -1 => 'RedisCluster|array<array-key, mixed>|bool',
     'keys' => 'array<array-key, string>',
   ),
+  'rediscluster::sunioncard' => 
+  array (
+    -1 => 'RedisCluster|false|int',
+    'keys' => 'array<array-key, mixed>',
+    'options=' => 'array<array-key, mixed>|null',
+  ),
   'rediscluster::sunionstore' => 
   array (
     -1 => 'RedisCluster|false|int',
@@ -77659,6 +77929,13 @@ return array (
     'member' => 'mixed',
     'options=' => 'array<array-key, mixed>|null',
   ),
+  'rediscluster::wait' => 
+  array (
+    -1 => 'RedisCluster|false|int',
+    'key_or_address' => 'array<array-key, mixed>|string',
+    'numreplicas' => 'int',
+    'timeout' => 'int',
+  ),
   'rediscluster::waitaof' => 
   array (
     -1 => 'RedisCluster|array<array-key, mixed>|false',
@@ -77679,6 +77956,14 @@ return array (
     'key' => 'string',
     'group' => 'string',
     'ids' => 'array<array-key, mixed>',
+  ),
+  'rediscluster::xackdel' => 
+  array (
+    -1 => 'RedisCluster|array<array-key, mixed>|false',
+    'key' => 'string',
+    'group' => 'string',
+    'ids' => 'array<array-key, mixed>',
+    'mode=' => 'null|string',
   ),
   'rediscluster::xadd' => 
   array (
@@ -77715,6 +78000,13 @@ return array (
     -1 => 'RedisCluster|false|int',
     'key' => 'string',
     'ids' => 'array<array-key, mixed>',
+  ),
+  'rediscluster::xdelex' => 
+  array (
+    -1 => 'RedisCluster|array<array-key, mixed>|false',
+    'key' => 'string',
+    'ids' => 'array<array-key, mixed>',
+    'mode=' => 'null|string',
   ),
   'rediscluster::xgroup' => 
   array (
@@ -79806,7 +80098,7 @@ return array (
   'reflectionmethod::__construct\'1' => 
   array (
     0 => 'void',
-    'class_method' => 'string',
+    'objectOrMethod' => 'string',
     -2 => 'none',
   ),
   'reflectionmethod::__tostring' => 
@@ -80587,6 +80879,7 @@ return array (
   ),
   'reflectionproperty::gethooks' => 
   array (
+    0 => 'array{get?: ReflectionMethod, set?: ReflectionMethod}',
     -1 => 'array<array-key, mixed>',
   ),
   'reflectionproperty::getmangledname' => 
@@ -80749,7 +81042,7 @@ return array (
   'reflectionproperty::setvalue\'1' => 
   array (
     -1 => 'void',
-    'value' => 'mixed',
+    'objectOrValue' => 'mixed',
     -2 => 'tentative',
   ),
   'reflectionproperty::skiplazyinitialization' => 
@@ -80953,7 +81246,7 @@ return array (
     -1 => 'bool',
     'from' => 'string',
     'to' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'rename_function' => 
   array (
@@ -81127,14 +81420,14 @@ return array (
   array (
     -1 => 'bool',
     'directory' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'round' => 
   array (
     -1 => 'float',
     'num' => 'float|int',
     'precision=' => 'int',
-    'mode=' => 'RoundingMode|int<0, max>',
+    'mode=' => 'RoundingMode|int<1, 4>',
   ),
   'roundingmode::cases' => 
   array (
@@ -81791,6 +82084,18 @@ return array (
     0 => 'bool',
     'codepage' => 'int',
   ),
+  'sapi_windows_generate_ctrl_event' => 
+  array (
+    0 => 'bool',
+    'event' => 'int',
+    'pid=' => 'int',
+  ),
+  'sapi_windows_set_ctrl_handler' => 
+  array (
+    0 => 'bool',
+    'handler' => 'callable[impure]|null',
+    'add=' => 'bool',
+  ),
   'sapi_windows_vt100_support' => 
   array (
     0 => 'bool',
@@ -82426,7 +82731,7 @@ return array (
     -1 => 'array<array-key, mixed>|false',
     'directory' => 'string',
     'sorting_order=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'sdo_das_changesummary::beginlogging' => 
   array (
@@ -83012,6 +83317,7 @@ return array (
   ),
   'serialize' => 
   array (
+    0 => 'non-empty-string',
     -1 => 'string',
     'value' => 'mixed',
   ),
@@ -83214,20 +83520,20 @@ return array (
   'session_set_cookie_params\'1' => 
   array (
     -1 => 'bool',
-    'options' => 'array{domain?: null|string, httponly?: bool|null, lifetime?: int|null, path?: null|string, samesite?: null|string, secure?: bool|null}',
+    'lifetime_or_options' => 'array{domain?: null|string, httponly?: bool|null, lifetime?: int|null, path?: null|string, samesite?: null|string, secure?: bool|null}',
   ),
   'session_set_save_handler' => 
   array (
     -1 => 'bool',
     'open' => 'callable[impure](string, string):bool',
     'close=' => 'callable[impure]():bool',
-    'read=' => 'callable[impure](string):string',
+    'read=' => 'callable[impure](string):(false|string)',
     'write=' => 'callable[impure](string, string):bool',
     'destroy=' => 'callable[impure](string):bool',
-    'gc=' => 'callable[impure](string):bool',
+    'gc=' => 'callable[impure](int):(bool|int)',
     'create_sid=' => 'callable[impure]():string|null',
     'validate_sid=' => 'callable[impure](string):bool|null',
-    'update_timestamp=' => 'callable[impure](string):bool|null',
+    'update_timestamp=' => 'callable[impure](string, string):bool|null',
   ),
   'session_set_save_handler\'1' => 
   array (
@@ -83242,6 +83548,7 @@ return array (
   ),
   'session_status' => 
   array (
+    0 => '0|1|2',
     -1 => 'int',
   ),
   'session_unregister' => 
@@ -83421,7 +83728,7 @@ return array (
     -1 => 'bool',
     'name' => 'string',
     'value=' => 'string',
-    'options=' => 'array<array-key, mixed>',
+    'expires_or_options=' => 'array<array-key, mixed>',
   ),
   'setleftfill' => 
   array (
@@ -83474,7 +83781,7 @@ return array (
     -1 => 'bool',
     'name' => 'string',
     'value=' => 'string',
-    'options=' => 'array<array-key, mixed>',
+    'expires_or_options=' => 'array<array-key, mixed>',
   ),
   'setrightfill' => 
   array (
@@ -83497,6 +83804,7 @@ return array (
   ),
   'sha1' => 
   array (
+    0 => 'non-falsy-string',
     -1 => 'string',
     'string' => 'string',
     'binary=' => 'bool',
@@ -84409,7 +84717,7 @@ return array (
   'snmp_init_mib' => 
   array (
     -1 => 'void',
-    'mibdirs' => 'null|string',
+    'mibdirs=' => 'null|string',
   ),
   'snmp_read_mib' => 
   array (
@@ -84897,7 +85205,7 @@ return array (
   'socket_get_status' => 
   array (
     -1 => 'array<array-key, mixed>',
-    'stream' => 'Socket',
+    'stream' => 'resource',
   ),
   'socket_getopt' => 
   array (
@@ -85010,7 +85318,7 @@ return array (
   'socket_set_blocking' => 
   array (
     -1 => 'bool',
-    'stream' => 'Socket',
+    'stream' => 'resource',
     'enable' => 'bool',
   ),
   'socket_set_nonblock' => 
@@ -89512,6 +89820,7 @@ return array (
   ),
   'spl_object_hash' => 
   array (
+    0 => 'non-falsy-string',
     -1 => 'string',
     'object' => 'object',
   ),
@@ -89910,6 +90219,7 @@ return array (
   ),
   'splfileobject::fputcsv' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'fields' => 'array<array-key, Stringable|null|scalar>',
     'separator=' => 'string',
@@ -89957,6 +90267,7 @@ return array (
   ),
   'splfileobject::fwrite' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'data' => 'string',
     'length=' => 'int|null',
@@ -91158,6 +91469,7 @@ return array (
   ),
   'spltempfileobject::fputcsv' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'fields' => 'array<array-key, Stringable|null|scalar>',
     'separator=' => 'string',
@@ -91205,6 +91517,7 @@ return array (
   ),
   'spltempfileobject::fwrite' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'data' => 'string',
     'length=' => 'int|null',
@@ -93670,7 +93983,6 @@ return array (
   ),
   'strcasecmp' => 
   array (
-    0 => 'int<-1, 1>',
     -1 => 'int',
     'string1' => 'string',
     'string2' => 'string',
@@ -93684,7 +93996,6 @@ return array (
   ),
   'strcmp' => 
   array (
-    0 => 'int<-1, 1>',
     -1 => 'int',
     'string1' => 'string',
     'string2' => 'string',
@@ -93984,7 +94295,7 @@ return array (
   ),
   'stream_socket_pair' => 
   array (
-    0 => 'array<array-key, resource>|false',
+    0 => 'false|list{resource, resource}',
     -1 => 'array<array-key, mixed>|false',
     'domain' => 'int',
     'type' => 'int',
@@ -94014,7 +94325,7 @@ return array (
     '&w error_code=' => 'int',
     '&w error_message=' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'stream_socket_shutdown' => 
@@ -94313,7 +94624,6 @@ return array (
   ),
   'strncasecmp' => 
   array (
-    0 => 'int<-1, 1>',
     -1 => 'int',
     'string1' => 'string',
     'string2' => 'string',
@@ -94321,7 +94631,6 @@ return array (
   ),
   'strncmp' => 
   array (
-    0 => 'int<-1, 1>',
     -1 => 'int',
     'string1' => 'string',
     'string2' => 'string',
@@ -94360,6 +94669,7 @@ return array (
   ),
   'strripos' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'haystack' => 'string',
     'needle' => 'string',
@@ -94367,6 +94677,7 @@ return array (
   ),
   'strrpos' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'haystack' => 'string',
     'needle' => 'string',
@@ -101010,6 +101321,7 @@ return array (
     'uri=' => 'null|string',
     'uriOptions=' => 'array<array-key, mixed>',
     'driverOptions=' => 'array<array-key, mixed>',
+    'transport=' => 'Swoole\\RemoteObject\\Client|null',
     -2 => 'none',
   ),
   'swoole\\mongodb\\client::__get' => 
@@ -101083,6 +101395,279 @@ return array (
   'swoole\\mongodb\\client::valid' => 
   array (
     -1 => 'bool',
+  ),
+  'swoole\\mongodb\\clientpool::__construct' => 
+  array (
+    0 => 'void',
+    'size' => 'int',
+    'uri=' => 'null|string',
+    'uriOptions=' => 'array<array-key, mixed>',
+    'driverOptions=' => 'array<array-key, mixed>',
+    -2 => 'none',
+  ),
+  'swoole\\mongodb\\clientpool::close' => 
+  array (
+    -1 => 'void',
+  ),
+  'swoole\\mongodb\\clientpool::get' => 
+  array (
+    -1 => 'Swoole\\MongoDB\\Client',
+    'timeout=' => 'float',
+  ),
+  'swoole\\mongodb\\clientpool::withclient' => 
+  array (
+    -1 => 'mixed',
+    'callback' => 'callable[impure]',
+    'timeout=' => 'float',
+  ),
+  'swoole\\mongodb\\clientslot::__construct' => 
+  array (
+    0 => 'void',
+    'uri' => 'null|string',
+    'uriOptions' => 'array<array-key, mixed>',
+    'driverOptions' => 'array<array-key, mixed>',
+    -2 => 'none',
+  ),
+  'swoole\\mongodb\\clientslot::checkout' => 
+  array (
+    -1 => 'Swoole\\MongoDB\\Client',
+  ),
+  'swoole\\mongodb\\clientslot::current' => 
+  array (
+    -1 => 'Swoole\\MongoDB\\Client',
+  ),
+  'swoole\\mongodb\\cursorbatch::finitepipeline' => 
+  array (
+    -1 => 'bool',
+    'pipeline' => 'mixed',
+  ),
+  'swoole\\mongodb\\cursorbatch::read' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'cursor' => 'MongoDB\\Driver\\Cursor',
+    'start' => 'string',
+    'all=' => 'bool',
+  ),
+  'swoole\\mongodb\\cursorbatch::supports' => 
+  array (
+    -1 => 'bool',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    'options' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\cursorbuffer::__construct' => 
+  array (
+    0 => 'void',
+    'client' => 'Swoole\\RemoteObject\\Client',
+    'id' => 'int',
+    'typeMap' => 'array<array-key, mixed>',
+    -2 => 'none',
+  ),
+  'swoole\\mongodb\\cursorbuffer::advancebatch' => 
+  array (
+    -1 => 'void',
+  ),
+  'swoole\\mongodb\\cursorbuffer::call' => 
+  array (
+    -1 => 'bool',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    '&result' => 'mixed',
+  ),
+  'swoole\\mongodb\\cursorbuffer::fetch' => 
+  array (
+    -1 => 'void',
+    'all=' => 'bool',
+  ),
+  'swoole\\mongodb\\cursorbuffer::iterate' => 
+  array (
+    -1 => 'bool',
+    'method' => 'string',
+    '&result' => 'mixed',
+  ),
+  'swoole\\mongodb\\cursorbuffer::read' => 
+  array (
+    -1 => 'mixed',
+    'method' => 'string',
+  ),
+  'swoole\\mongodb\\cursorbuffer::settypemap' => 
+  array (
+    -1 => 'void',
+    'typemap' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\cursorbuffer::started' => 
+  array (
+    -1 => 'bool',
+  ),
+  'swoole\\mongodb\\cursorbuffer::supported' => 
+  array (
+    -1 => 'bool',
+  ),
+  'swoole\\mongodb\\cursorbuffer::toarray' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\remotecollection::call' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'client' => 'Swoole\\RemoteObject\\Client',
+    'id' => 'int',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\remotecollection::decode' => 
+  array (
+    -1 => 'void',
+    'client' => 'Swoole\\RemoteObject\\Client',
+    '&reply' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\remotecollection::encode' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\remotecollection::foriterator' => 
+  array (
+    -1 => 'null|string',
+    'iterator' => 'mixed',
+    'method' => 'string',
+  ),
+  'swoole\\mongodb\\remotecollection::formethod' => 
+  array (
+    -1 => 'null|string',
+    'method' => 'string',
+  ),
+  'swoole\\mongodb\\remotecollection::forobject' => 
+  array (
+    -1 => 'null|string',
+    'object' => 'mixed',
+  ),
+  'swoole\\mongodb\\remotecollection::init' => 
+  array (
+    -1 => 'void',
+  ),
+  'swoole\\mongodb\\remotecollection::invoke' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'object' => 'object',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    'context' => 'Swoole\\RemoteObject\\Context',
+  ),
+  'swoole\\mongodb\\remotecollection::iterate' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'iterator' => 'object',
+    'context' => 'Swoole\\RemoteObject\\Context',
+  ),
+  'swoole\\mongodb\\remotecollection::prepare' => 
+  array (
+    -1 => 'array<array-key, mixed>|null',
+    'collection' => 'MongoDB\\Collection',
+    'method' => 'string',
+    '&args' => 'array<array-key, mixed>',
+    'negotiated' => 'bool',
+  ),
+  'swoole\\mongodb\\remotecollection::proxy' => 
+  array (
+    -1 => 'null|string',
+    'class' => 'string',
+  ),
+  'swoole\\mongodb\\remotecollection::register' => 
+  array (
+    -1 => 'void',
+    'target' => 'string',
+    'methods' => 'array<array-key, mixed>',
+    'iterator' => 'string',
+    'operation' => 'string',
+  ),
+  'swoole\\mongodb\\remotecollection::registerproxy' => 
+  array (
+    -1 => 'void',
+    'class' => 'string',
+    'handler' => 'string',
+  ),
+  'swoole\\mongodb\\remotecollection::supportstypemap' => 
+  array (
+    -1 => 'bool',
+    'map' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\selectioncache::__construct' => 
+  array (
+    0 => 'void',
+    'client' => 'Swoole\\RemoteObject\\Client',
+    'root' => 'Swoole\\RemoteObject',
+    'database=' => 'null|string',
+    'collection=' => 'null|string',
+    -2 => 'none',
+  ),
+  'swoole\\mongodb\\selectioncache::call' => 
+  array (
+    -1 => 'bool',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    '&result' => 'mixed',
+  ),
+  'swoole\\mongodb\\selectioncache::checkconnection' => 
+  array (
+    -1 => 'void',
+  ),
+  'swoole\\mongodb\\selectioncache::defaultoptions' => 
+  array (
+    -1 => 'bool',
+    'args' => 'array<array-key, mixed>',
+    'required' => 'int',
+  ),
+  'swoole\\mongodb\\selectioncache::resolve' => 
+  array (
+    -1 => 'Swoole\\RemoteObject',
+  ),
+  'swoole\\mongodb\\selectioncache::select' => 
+  array (
+    -1 => 'Swoole\\RemoteObject',
+    'db' => 'string',
+    'collection' => 'null|string',
+    'property' => 'bool',
+  ),
+  'swoole\\mongodb\\valuecodec::decodevalue' => 
+  array (
+    -1 => 'object',
+    'raw' => 'string',
+  ),
+  'swoole\\mongodb\\valuecodec::pack' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'values' => 'array<array-key, mixed>',
+    'depth=' => 'int',
+  ),
+  'swoole\\mongodb\\valuecodec::unpack' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'payload' => 'array<array-key, mixed>',
+  ),
+  'swoole\\mongodb\\writesnapshot::__construct' => 
+  array (
+    0 => 'void',
+    'values' => 'array<array-key, mixed>',
+    -2 => 'none',
+  ),
+  'swoole\\mongodb\\writesnapshot::call' => 
+  array (
+    -1 => 'bool',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    '&result' => 'mixed',
+  ),
+  'swoole\\mongodb\\writesnapshot::capture' => 
+  array (
+    -1 => 'array<array-key, mixed>|null',
+    'result' => 'object',
+  ),
+  'swoole\\mongodb\\writesnapshot::encodeids' => 
+  array (
+    -1 => 'null|string',
+    'ids' => 'array<array-key, mixed>',
   ),
   'swoole\\multibytestringobject::__construct' => 
   array (
@@ -102803,6 +103388,7 @@ return array (
     0 => 'void',
     'coroutineId' => 'int',
     'clientId' => 'string',
+    'proxy=' => 'Swoole\\RemoteObject\\LocalProxy|null',
     -2 => 'none',
   ),
   'swoole\\remoteobject::__destruct' => 
@@ -102851,6 +103437,10 @@ return array (
   array (
     -1 => 'void',
     'property' => 'string',
+  ),
+  'swoole\\remoteobject::boundclient' => 
+  array (
+    -1 => 'Swoole\\RemoteObject\\Client',
   ),
   'swoole\\remoteobject::call' => 
   array (
@@ -102934,6 +103524,75 @@ return array (
   array (
     -1 => 'bool',
   ),
+  'swoole\\remoteobject\\adapter::call' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'client' => 'Swoole\\RemoteObject\\Client',
+    'id' => 'int',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+  ),
+  'swoole\\remoteobject\\adapter::decode' => 
+  array (
+    -1 => 'void',
+    'client' => 'Swoole\\RemoteObject\\Client',
+    '&reply' => 'array<array-key, mixed>',
+  ),
+  'swoole\\remoteobject\\adapter::encode' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+  ),
+  'swoole\\remoteobject\\adapter::foriterator' => 
+  array (
+    -1 => 'null|string',
+    'iterator' => 'mixed',
+    'method' => 'string',
+  ),
+  'swoole\\remoteobject\\adapter::formethod' => 
+  array (
+    -1 => 'null|string',
+    'method' => 'string',
+  ),
+  'swoole\\remoteobject\\adapter::forobject' => 
+  array (
+    -1 => 'null|string',
+    'object' => 'mixed',
+  ),
+  'swoole\\remoteobject\\adapter::invoke' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'object' => 'object',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    'context' => 'Swoole\\RemoteObject\\Context',
+  ),
+  'swoole\\remoteobject\\adapter::iterate' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'iterator' => 'object',
+    'context' => 'Swoole\\RemoteObject\\Context',
+  ),
+  'swoole\\remoteobject\\adapter::proxy' => 
+  array (
+    -1 => 'null|string',
+    'class' => 'string',
+  ),
+  'swoole\\remoteobject\\adapter::register' => 
+  array (
+    -1 => 'void',
+    'target' => 'string',
+    'methods' => 'array<array-key, mixed>',
+    'iterator' => 'string',
+    'operation' => 'string',
+  ),
+  'swoole\\remoteobject\\adapter::registerproxy' => 
+  array (
+    -1 => 'void',
+    'class' => 'string',
+    'handler' => 'string',
+  ),
   'swoole\\remoteobject\\client::__clone' => 
   array (
     0 => 'mixed',
@@ -102957,6 +103616,10 @@ return array (
     -1 => 'mixed',
     'fn' => 'string',
     '...args=' => 'mixed',
+  ),
+  'swoole\\remoteobject\\client::connectiontoken' => 
+  array (
+    -1 => 'WeakReference|null',
   ),
   'swoole\\remoteobject\\client::create' => 
   array (
@@ -102991,6 +103654,10 @@ return array (
   array (
     -1 => 'null|static',
     'clientId' => 'string',
+  ),
+  'swoole\\remoteobject\\client::pinconnection' => 
+  array (
+    -1 => 'void',
   ),
   'swoole\\remoteobject\\client::ping' => 
   array (
@@ -103030,6 +103697,17 @@ return array (
     -1 => 'mixed',
     'value' => 'string',
   ),
+  'swoole\\remoteobject\\context::decoderequest' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'body' => 'false|string',
+  ),
+  'swoole\\remoteobject\\context::encoderawrequest' => 
+  array (
+    -1 => 'string',
+    'params' => 'array<array-key, mixed>',
+    'field' => 'string',
+  ),
   'swoole\\remoteobject\\context::end' => 
   array (
     -1 => 'void',
@@ -103056,6 +103734,11 @@ return array (
   array (
     -1 => 'string',
     'name' => 'string',
+  ),
+  'swoole\\remoteobject\\context::rawfield' => 
+  array (
+    -1 => 'null|string',
+    'params' => 'array<array-key, mixed>',
   ),
   'swoole\\remoteobject\\exception::__construct' => 
   array (
@@ -103115,6 +103798,37 @@ return array (
   'swoole\\remoteobject\\exception::gettraceasstring' => 
   array (
     -1 => 'string',
+  ),
+  'swoole\\remoteobject\\localiterator::call' => 
+  array (
+    -1 => 'bool',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    '&result' => 'mixed',
+  ),
+  'swoole\\remoteobject\\localiterator::iterate' => 
+  array (
+    -1 => 'bool',
+    'method' => 'string',
+    '&result' => 'mixed',
+  ),
+  'swoole\\remoteobject\\localproxy::call' => 
+  array (
+    -1 => 'bool',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    '&result' => 'mixed',
+  ),
+  'swoole\\remoteobject\\localproxy::resolve' => 
+  array (
+    -1 => 'Swoole\\RemoteObject',
+  ),
+  'swoole\\remoteobject\\localresult::call' => 
+  array (
+    -1 => 'bool',
+    'method' => 'string',
+    'args' => 'array<array-key, mixed>',
+    '&result' => 'mixed',
   ),
   'swoole\\remoteobject\\server::__construct' => 
   array (
@@ -103219,6 +103933,7 @@ return array (
   array (
     -1 => 'array<array-key, mixed>',
     'ctx' => 'Swoole\\RemoteObject\\Context',
+    'key=' => 'string',
   ),
   'swoole\\remoteobject\\server::decodevalue' => 
   array (
@@ -103253,6 +103968,12 @@ return array (
   array (
     -1 => 'void',
     'fd' => 'int',
+  ),
+  'swoole\\remoteobject\\server::releaseids' => 
+  array (
+    -1 => 'array<array-key, mixed>',
+    'ctx' => 'Swoole\\RemoteObject\\Context',
+    'field' => 'string',
   ),
   'swoole\\remoteobject\\server::releaseobject' => 
   array (
@@ -109595,7 +110316,7 @@ return array (
   array (
     -1 => 'bool',
     'filename' => 'string',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
   ),
   'unpack' => 
   array (
@@ -114791,7 +115512,7 @@ return array (
   array (
     -1 => 'bool',
     'namespace' => 'string',
-    'options' => 'array<array-key, mixed>',
+    'name' => 'array<array-key, mixed>',
     -2 => 'tentative',
   ),
   'xsltprocessor::setprofiling' => 
@@ -114810,21 +115531,21 @@ return array (
   array (
     0 => 'DOMDocument|false',
     -1 => 'false|object',
-    'document' => 'DOMNode',
+    'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     'returnClass=' => 'null|string',
     -2 => 'tentative',
   ),
   'xsltprocessor::transformtouri' => 
   array (
     -1 => 'int',
-    'document' => 'DOMDocument',
+    'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     'uri' => 'string',
     -2 => 'tentative',
   ),
   'xsltprocessor::transformtoxml' => 
   array (
     -1 => 'false|null|string',
-    'document' => 'DOMDocument',
+    'document' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     -2 => 'tentative',
   ),
   'yac::__construct' => 
@@ -118943,6 +119664,7 @@ return array (
   ),
   'zend_version' => 
   array (
+    0 => 'non-empty-string',
     -1 => 'string',
   ),
   'zendapi_job::addjobtoqueue' => 
@@ -119235,7 +119957,7 @@ return array (
   ),
   'zip_read' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'zip' => 'resource',
     -2 => 'none',
   ),

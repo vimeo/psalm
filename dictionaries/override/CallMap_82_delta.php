@@ -104,11 +104,26 @@ return array (
         'skip=' => 'int',
       ),
     ),
+    'dba_fetch\'1' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|string',
+        'key' => 'array<array-key, mixed>|string',
+        'skip' => 'resource',
+      ),
+      'new' => 
+      array (
+        0 => 'false|string',
+        'key' => 'array<array-key, mixed>|string',
+        'dba' => 'resource',
+      ),
+    ),
     'dba_open' => 
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
         'handler=' => 'string',
@@ -116,7 +131,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
         'handler=' => 'null|string',
@@ -129,7 +144,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
         'handler=' => 'string',
@@ -137,7 +152,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'resource',
+        0 => 'false|resource',
         'path' => 'string',
         'mode' => 'string',
         'handler=' => 'null|string',
@@ -258,36 +273,6 @@ return array (
         'length=' => 'int<1, max>',
       ),
     ),
-    'strcasecmp' => 
-    array (
-      'old' => 
-      array (
-        0 => 'int',
-        'string1' => 'string',
-        'string2' => 'string',
-      ),
-      'new' => 
-      array (
-        0 => 'int<-1, 1>',
-        'string1' => 'string',
-        'string2' => 'string',
-      ),
-    ),
-    'strcmp' => 
-    array (
-      'old' => 
-      array (
-        0 => 'int',
-        'string1' => 'string',
-        'string2' => 'string',
-      ),
-      'new' => 
-      array (
-        0 => 'int<-1, 1>',
-        'string1' => 'string',
-        'string2' => 'string',
-      ),
-    ),
     'strnatcasecmp' => 
     array (
       'old' => 
@@ -329,7 +314,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'int<-1, 1>',
+        0 => 'int',
         'string1' => 'string',
         'string2' => 'string',
         'length' => 'int<0, max>',
@@ -346,7 +331,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'int<-1, 1>',
+        0 => 'int',
         'string1' => 'string',
         'string2' => 'string',
         'length' => 'int<0, max>',

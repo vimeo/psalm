@@ -10,7 +10,6 @@ use Psalm\Config;
 
 use function dirname;
 use function file_put_contents;
-use function is_dir;
 use function mkdir;
 use function realpath;
 use function rmdir;
@@ -72,7 +71,7 @@ final class ConfigCommandLinePathsTest extends TestCase
 
         $config = $this->load();
 
-        self::assertTrue(is_dir($this->project_dir));
+        self::assertDirectoryExists($this->project_dir);
         self::assertFalse($config->isInProjectDirs($this->outside_dir . DIRECTORY_SEPARATOR . 'a.php'));
     }
 

@@ -61,6 +61,27 @@ final class ClassLikesTest extends TestCase
         self::assertSame('Foo', $this->classlikes->getUnAliasedName('Qoo'));
     }
 
+    public function testUnAliasedNameInLowercase(): void
+    {
+        self::assertSame('foo', $this->classlikes->getUnAliasedNameLc('Foo'));
+
+        $this->classlikes->addClassAlias('Foo', 'Bar');
+        $this->classlikes->addClassAlias('Bar', 'Baz');
+
+        self::assertSame('foo', $this->classlikes->getUnAliasedNameLc('BAZ'));
+        self::assertSame('foo', $this->classlikes->getUnAliasedNameLc('baz'));
+        self::assertSame('qoo', $this->classlikes->getUnAliasedNameLc('Qoo'));
+    }
+
+    public function testAliasedClassExists(): void
+    {
+        $this->classlikes->addFullyQualifiedClassName('Foo');
+        $this->classlikes->addClassAlias('Foo', 'Bar');
+
+        self::assertTrue($this->classlikes->classExists('BAR'));
+        self::assertFalse($this->classlikes->classExists('Baz'));
+    }
+
     public function testThreadDataCarriesAliases(): void
     {
         $codebase = $this->project_analyzer->getCodebase();
@@ -75,6 +96,61 @@ final class ClassLikesTest extends TestCase
         $this->classlikes->addThreadData($worker_classlikes->getThreadData());
 
         self::assertSame('Foo', $this->classlikes->getUnAliasedName('Bar'));
+    }
+
+    public function testAliasesOfEachOtherKeepTheWrittenName(): void
+    {
+        $this->classlikes->addClassAlias('Foo', 'Bar');
+        $this->classlikes->addClassAlias('Bar', 'Foo');
+
+        self::assertSame('Bar', $this->classlikes->getUnAliasedName('Bar'));
+        self::assertSame('bar', $this->classlikes->getUnAliasedNameLc('Bar'));
+
+        $this->classlikes->addFullyQualifiedClassName('Bar');
+        $this->classlikes->addNeverDeclaredClassLike('bar');
+
+        self::assertSame('Bar', $this->classlikes->getUnAliasedName('Bar'));
+        self::assertSame('bar', $this->classlikes->getUnAliasedNameLc('Bar'));
+
+        $this->classlikes->addFullyQualifiedClassName('Foo');
+        $this->classlikes->addNeverDeclaredClassLike('foo');
+
+        self::assertSame('Bar', $this->classlikes->getUnAliasedName('Bar'));
+        self::assertSame('bar', $this->classlikes->getUnAliasedNameLc('Bar'));
+        self::assertSame('Foo', $this->classlikes->getUnAliasedName('Foo'));
+        self::assertSame('foo', $this->classlikes->getUnAliasedNameLc('Foo'));
+    }
+
+    public function testThreadDataCarriesNeverDeclaredClassLikes(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $worker_classlikes = new ClassLikes(
+            $codebase->config,
+            $this->storage_provider,
+            $codebase->file_reference_provider,
+            $codebase->scanner,
+        );
+        $worker_classlikes->addFullyQualifiedClassName('Bar');
+        $worker_classlikes->addNeverDeclaredClassLike('bar');
+        $this->classlikes->addFullyQualifiedClassName('Foo');
+        $this->classlikes->addClassAlias('Foo', 'Bar');
+
+        $this->classlikes->addThreadData($worker_classlikes->getThreadData());
+
+        self::assertSame('Foo', $this->classlikes->getUnAliasedName('Bar'));
+    }
+
+    public function testRemovedClassLikeMayBeDeclaredAgain(): void
+    {
+        $this->classlikes->addFullyQualifiedClassName('Foo');
+        $this->classlikes->addClassAlias('Foo', 'Bar');
+        $this->classlikes->addFullyQualifiedClassName('Bar');
+        $this->classlikes->addNeverDeclaredClassLike('bar');
+
+        $this->classlikes->removeClassLike('Bar');
+        $this->classlikes->addFullyQualifiedClassName('Bar');
+
+        self::assertSame('Bar', $this->classlikes->getUnAliasedName('Bar'));
     }
 
     public function testEnumRegisteredAgainAsTraitIsNoLongerAnEnum(): void

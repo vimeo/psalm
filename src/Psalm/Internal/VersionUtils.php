@@ -11,6 +11,7 @@ use Phar;
 use function class_exists;
 use function dirname;
 use function file_put_contents;
+use function preg_replace;
 use function var_export;
 
 /**
@@ -37,6 +38,14 @@ final class VersionUtils
     public static function getPsalmVersion(): string
     {
         return self::getVersions()[self::PSALM_PACKAGE];
+    }
+
+    /**
+     * A commit is recognizable by its first 7 characters, e.g. dev-master@8f422cf
+     */
+    public static function getShortPsalmVersion(): string
+    {
+        return (string) preg_replace('/@([0-9a-f]{7})[0-9a-f]{33}$/', '@$1', self::getPsalmVersion());
     }
 
     public static function getPhpParserVersion(): string

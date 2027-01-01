@@ -57,7 +57,7 @@ final class DOMException extends Exception
     public int $code;
 }
 
-/** @php-from 8.0 */
+/** @since 8.0 */
 interface DOMParentNode
 {
     /**
@@ -71,7 +71,7 @@ interface DOMParentNode
     public function prepend(...$nodes) : void;
 }
 
-/** @php-from 8.0 */
+/** @since 8.0 */
 interface DOMChildNode
 {
     public function remove() : void;
@@ -117,14 +117,14 @@ class DOMImplementation
     /**
      * @return DOMDocument|false
      * @psalm-ignore-falsable-return
-     * @php-from 8.0
+     * @since 8.0
      */
     public function createDocument(string $namespace = '', string $qualifiedName = '', ?DOMDocumentType $doctype = null) {}
 
     /**
      * @return DOMDocument|false
      * @psalm-ignore-falsable-return
-     * @php-from 8.0.3
+     * @since 8.0.3
      */
     public function createDocument(?string $namespace = null, string $qualifiedName = '', ?DOMDocumentType $doctype = null) {}
 }
@@ -281,15 +281,22 @@ class DOMDocumentFragment extends DOMNode implements DOMParentNode
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function append(...$nodes): void {}
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function prepend(...$nodes): void {}
+
+    /**
+     * @return DOMDocumentFragment|false
+     * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     */
+    public function cloneNode(bool $deep = false) {}
 }
 
 class DOMDocument extends DOMNode implements DOMParentNode
@@ -423,7 +430,7 @@ class DOMDocument extends DOMNode implements DOMParentNode
 
     /**
      * @throws DOMException
-     * @php-from 8.1
+     * @since 8.1
      * @psalm-flow ($data) -> return
      * @psalm-taint-specialize
      */
@@ -437,7 +444,7 @@ class DOMDocument extends DOMNode implements DOMParentNode
 
     /**
      * @throws DOMException
-     * @php-from 8.1
+     * @since 8.1
      */
     public function createDocumentFragment(): DOMDocumentFragment {}
 
@@ -481,7 +488,7 @@ class DOMDocument extends DOMNode implements DOMParentNode
 
     /**
      * @throws DOMException
-     * @php-from 8.1
+     * @since 8.1
      * @psalm-flow ($data) -> return
      * @psalm-taint-specialize
      */
@@ -504,7 +511,7 @@ class DOMDocument extends DOMNode implements DOMParentNode
 
     /**
      * @return DOMNodeList<DOMElement>
-     * @php-from 8.0.3
+     * @since 8.0.3
      * @psalm-capabilities read-props
      */
     public function getElementsByTagNameNS(?string $namespace, string $localName): DOMNodeList {}
@@ -520,11 +527,6 @@ class DOMDocument extends DOMNode implements DOMParentNode
     /**
      * @return bool
      * @psalm-ignore-falsable-return
-     *
-     * @psalm-taint-sink file $filename
-     * @psalm-taint-sink ssrf $filename
-     * @psalm-taint-sink url_component $filename
-     * @psalm-taint-sink url_path $filename
      **/
     public function load(string $filename, int $options = 0) {}
 
@@ -553,11 +555,6 @@ class DOMDocument extends DOMNode implements DOMParentNode
 
     /**
      * @return bool
-     *
-     * @psalm-taint-sink file $filename
-     * @psalm-taint-sink ssrf $filename
-     * @psalm-taint-sink url_component $filename
-     * @psalm-taint-sink url_path $filename
      */
     public function loadHTMLFile(string $filename, int $options = 0) {}
 
@@ -577,7 +574,7 @@ class DOMDocument extends DOMNode implements DOMParentNode
     public function saveHTMLFile(string $filename) {}
 
     /**
-     * @return string|false
+     * @return ($node is null ? ($options is 0 ? non-empty-string|false : string|false) : string|false)
      * @psalm-ignore-falsable-return
      * @psalm-capabilities read-props
      * @psalm-flow ($node) -> return
@@ -610,16 +607,23 @@ class DOMDocument extends DOMNode implements DOMParentNode
     public function adoptNode(DOMNode $node) {}
 
     /**
-     * @return DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @param DOMNode|string ...$nodes
+     * @since 8.0
      */
     public function append(...$nodes) : void {}
 
     /**
-     * @return DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @param DOMNode|string ...$nodes
+     * @since 8.0
      */
     public function prepend(...$nodes) : void {}
+
+    /**
+     * @return DOMDocument|false
+     * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     */
+    public function cloneNode(bool $deep = false) {}
 }
 
 /**
@@ -643,7 +647,7 @@ class DOMNodeList implements Traversable
  * @template-covariant TNode as DOMNode
  * @template-implements Traversable<int, TNode>
  *
- * @php-from 7.2
+ * @since 7.2
  */
 class DOMNodeList implements Traversable, Countable
 {
@@ -665,7 +669,7 @@ class DOMNodeList implements Traversable, Countable
  * @template-covariant TNode as DOMNode
  * @template-implements IteratorAggregate<int, TNode>
  *
- * @php-from 8.0
+ * @since 8.0
  */
 class DOMNodeList implements IteratorAggregate, Countable
 {
@@ -725,7 +729,7 @@ class DOMNamedNodeMap implements Traversable, Countable
  * @template-covariant TNode as DOMNode
  * @template-implements IteratorAggregate<string, TNode>
  *
- * @php-from 8.0
+ * @since 8.0
  */
 class DOMNamedNodeMap implements IteratorAggregate, Countable
 {
@@ -788,24 +792,31 @@ class DOMCharacterData extends DOMNode implements DOMChildNode
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function replaceWith(...$nodes) : void {}
 
-    /** @php-from 8.0 */
+    /** @since 8.0 */
     public function remove() : void {}
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function before(...$nodes) : void {}
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function after(...$nodes) : void {}
+
+    /**
+     * @return DOMCharacterData|false
+     * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     */
+    public function cloneNode(bool $deep = false) {}
 }
 
 class DOMAttr extends DOMNode
@@ -830,6 +841,13 @@ class DOMAttr extends DOMNode
 
     /** @psalm-capabilities read-props */
     public function isId(): bool {}
+
+    /**
+     * @return DOMAttr|false
+     * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     */
+    public function cloneNode(bool $deep = false) {}
 }
 
 class DOMElement extends DOMNode implements DOMParentNode, DOMChildNode
@@ -879,8 +897,8 @@ class DOMElement extends DOMNode implements DOMParentNode, DOMChildNode
     public function getAttributeNode(string $qualifiedName) {}
 
     /**
-     * @return DOMAttr|DOMNameSpaceNode|false
-     * @psalm-ignore-falsable-return
+     * @return DOMAttr|DOMNameSpaceNode|null
+     * @psalm-ignore-nullable-return
      * @psalm-capabilities read-props
      */
     public function getAttributeNodeNS(?string $namespace, string $localName) {}
@@ -893,13 +911,6 @@ class DOMElement extends DOMNode implements DOMParentNode, DOMChildNode
 
     /**
      * @return DOMNodeList<DOMElement>
-     * @psalm-capabilities read-props
-     */
-    public function getElementsByTagNameNS(string $namespace, string $localName): DOMNodeList {}
-
-    /**
-     * @return DOMNodeList<DOMElement>
-     * @php-from 8.0.3
      * @psalm-capabilities read-props
      */
     public function getElementsByTagNameNS(?string $namespace, string $localName): DOMNodeList {}
@@ -946,38 +957,45 @@ class DOMElement extends DOMNode implements DOMParentNode, DOMChildNode
 
     public function setIdAttributeNode(DOMAttr $attr, bool $isId): void {}
 
-    /** @php-from 8.0 */
+    /** @since 8.0 */
     public function remove() : void {}
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function before(...$nodes) : void {}
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function after(...$nodes) : void {}
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function replaceWith(...$nodes) : void {}
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function append(...$nodes) : void {}
 
     /**
      * @param DOMNode|string ...$nodes
-     * @php-from 8.0
+     * @since 8.0
      */
     public function prepend(...$nodes) : void {}
+
+    /**
+     * @return DOMElement|false
+     * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     */
+    public function cloneNode(bool $deep = false) {}
 }
 
 class DOMText extends DOMCharacterData
@@ -1001,16 +1019,37 @@ class DOMText extends DOMCharacterData
      * @psalm-ignore-falsable-return
      */
     public function splitText(int $offset) {}
+
+    /**
+     * @return DOMText|false
+     * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     */
+    public function cloneNode(bool $deep = false) {}
 }
 
 class DOMComment extends DOMCharacterData
 {
     public function __construct(string $data = '') {}
+
+    /**
+     * @return DOMComment|false
+     * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     */
+    public function cloneNode(bool $deep = false) {}
 }
 
 class DOMCdataSection extends DOMText
 {
     public function __construct(string $data) {}
+
+    /**
+     * @return DOMCdataSection|false
+     * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     */
+    public function cloneNode(bool $deep = false) {}
 }
 
 class DOMDocumentType extends DOMNode
@@ -1077,6 +1116,13 @@ class DOMProcessingInstruction extends DOMNode
     public string $data;
 
     public function __construct(string $name, string $value = '') {}
+
+    /**
+     * @return DOMProcessingInstruction|false
+     * @psalm-ignore-falsable-return
+     * @psalm-capabilities read-props
+     */
+    public function cloneNode(bool $deep = false) {}
 }
 
 class DOMXPath
@@ -1304,11 +1350,22 @@ namespace Dom {
 
         /** @return NodeList<Element> */
         public function querySelectorAll(string $selectors): NodeList {}
+
+        /**
+         * @return Element
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /** @since 8.4 */
     class HTMLElement extends Element
     {
+        /**
+         * @return HTMLElement
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /** @since 8.4 */
@@ -1327,6 +1384,12 @@ namespace Dom {
         public ?Element $ownerElement;
         /** @readonly */
         public bool $specified;
+
+        /**
+         * @return Attr
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /** @since 8.4 */
@@ -1346,6 +1409,12 @@ namespace Dom {
 
         /** @return NodeList<Element> */
         public function querySelectorAll(string $selectors): NodeList {}
+
+        /**
+         * @return DocumentFragment
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /** @since 8.4 */
@@ -1380,6 +1449,12 @@ namespace Dom {
 
         /** @return NodeList<Element> */
         public function querySelectorAll(string $selectors): NodeList {}
+
+        /**
+         * @return Document
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /** @since 8.4 */
@@ -1394,6 +1469,12 @@ namespace Dom {
          * @psalm-taint-specialize
          */
         public static function createFromString(string $source, int $options = 0, ?string $overrideEncoding = null): HTMLDocument {}
+
+        /**
+         * @return HTMLDocument
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /** @since 8.4 */
@@ -1414,6 +1495,12 @@ namespace Dom {
          * @psalm-taint-specialize
          */
         public static function createFromString(string $source, int $options = 0, ?string $overrideEncoding = null): XMLDocument {}
+
+        /**
+         * @return XMLDocument
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /**
@@ -1553,6 +1640,12 @@ namespace Dom {
          * @param Node|string ...$nodes
          */
         public function replaceWith(...$nodes): void {}
+
+        /**
+         * @return CharacterData
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /** @since 8.4 */
@@ -1563,20 +1656,46 @@ namespace Dom {
 
         /** @psalm-capabilities read-props|write-props */
         public function splitText(int $offset): Text {}
+
+        /**
+         * @return Text
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /** @since 8.4 */
-    class CDATASection extends Text {}
+    class CDATASection extends Text
+    {
+        /**
+         * @return CDATASection
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
+    }
 
     /** @since 8.4 */
     class ProcessingInstruction extends CharacterData
     {
         /** @readonly */
         public string $target;
+
+        /**
+         * @return ProcessingInstruction
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
     }
 
     /** @since 8.4 */
-    class Comment extends CharacterData {}
+    class Comment extends CharacterData
+    {
+        /**
+         * @return Comment
+         * @psalm-capabilities read-props
+         */
+        public function cloneNode(bool $deep = false): Node {}
+    }
 
     /** @since 8.4 */
     class DocumentType extends Node implements ChildNode
