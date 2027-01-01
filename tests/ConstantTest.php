@@ -6628,6 +6628,58 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => ['InvalidClassConstantType'],
                 'php_version' => '8.2',
             ],
+            'circularOverride' => [
+                'code' => '<?php
+                    class Base {
+                        /** @var int */
+                        public const X = 1;
+                    }
+
+                    final class Child extends Base {
+                        public const X = self::X;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['CircularReference'],
+                'php_version' => '8.1',
+            ],
+            'overrideOfACircularConstant' => [
+                'code' => '<?php
+                    class Base {
+                        public const X = self::Y;
+                        public const Y = self::X;
+                    }
+
+                    final class Child extends Base {
+                        public const X = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['CircularReference'],
+                'php_version' => '8.1',
+            ],
+            'overrideWhoseValueHasAPartOfUnknownType' => [
+                'code' => '<?php
+                    /** @psalm-suppress MissingReturnType */
+                    function read() { return getenv("x"); }
+                    define("READ", read());
+
+                    class Base {
+                        /** @var list<string> */
+                        public const NAMES = [];
+                        /** @var array{a: string} */
+                        public const SHAPE = ["a" => ""];
+                        /** @var int */
+                        public const LIMIT = 1;
+                    }
+
+                    final class Child extends Base {
+                        public const NAMES = [READ];
+                        public const SHAPE = ["a" => READ];
+                        public const LIMIT = READ;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'constantDefinedByANegatedDefinedGuardInANamespace' => [
                 'code' => '<?php
                     namespace App\\TextUI;

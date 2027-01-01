@@ -1313,8 +1313,12 @@ final class ClassConstAnalyzer
         $const_id = "{$class_storage->name}::{$const_name}";
         $parent_const_id = "{$parent_classlike_storage->name}::{$const_name}";
 
-        $codebase->classlikes->resolveConstant($const_storage);
-        $codebase->classlikes->resolveConstant($parent_const_storage);
+        try {
+            $codebase->classlikes->resolveConstant($const_storage);
+            $codebase->classlikes->resolveConstant($parent_const_storage);
+        } catch (CircularReferenceException) {
+            // reported on the constants themselves
+        }
 
         // without a docblock type, the type the parent constant declares natively is what overrides must keep
         $parent_signature_type = $parent_const_storage->signature_type;
@@ -1322,13 +1326,7 @@ final class ClassConstAnalyzer
             ? $parent_signature_type
             : $parent_const_storage->type;
 
-        if ($const_storage->type !== null
-            && $parent_type !== null
-            // nothing is known of the value
-            && ($const_storage->unresolved_node === null
-                || $const_storage->type->from_docblock
-                || !$const_storage->type->isMixed())
-        ) {
+        if ($const_storage->type !== null && $parent_type !== null) {
             // the same `self::A_*` names the constants of another class in the parent
             $expanded_type = self::expandDeclaredType(
                 $codebase,
@@ -1336,6 +1334,12 @@ final class ClassConstAnalyzer
                 $class_storage,
                 $const_name,
             );
+
+            if ($const_storage->unresolved_node !== null && !$const_storage->type->from_docblock) {
+                // a value of unknown type may have the type of the parent
+                $expanded_type = MixedToTypeVariableReplacer::replace($expanded_type);
+            }
+
             $expanded_parent_type = self::expandDeclaredType(
                 $codebase,
                 $parent_type,

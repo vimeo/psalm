@@ -32,17 +32,15 @@ use function array_map;
 use function array_unique;
 use function array_values;
 use function count;
-use function dirname;
 use function implode;
 use function ksort;
+use function preg_match;
 use function preg_match_all;
 use function preg_quote;
-use function str_starts_with;
 use function strlen;
 use function strtolower;
 use function substr;
 
-use const DIRECTORY_SEPARATOR;
 use const PHP_VERSION_ID;
 use const PSALM_VERSION;
 
@@ -417,26 +415,18 @@ final class ResultCache
      */
     private static function getPathSearch(): array
     {
-        $directories = [];
+        $roots = [];
         $lengths = [];
 
         foreach (FileStorageProvider::getAll() as $file_path => $_) {
-            $directories[dirname($file_path) . DIRECTORY_SEPARATOR] = true;
+            // the first directory only: the directories of a large project make too long a pattern
+            preg_match('~^(?:\w+://)?[^/\\\\]*(?:[/\\\\][^/\\\\]*)?~', $file_path, $matches);
+            $roots[preg_quote($matches[0] ?? $file_path, '~')] = true;
             $lengths[strlen($file_path)] = true;
         }
 
-        ksort($directories);
         ksort($lengths);
-        $roots = [];
-        $root = null;
 
-        foreach ($directories as $directory => $_) {
-            if ($root === null || !str_starts_with($directory, $root)) {
-                $root = $directory;
-                $roots[] = preg_quote($root, '~');
-            }
-        }
-
-        return ['~(?=((?:' . implode('|', $roots) . ')[^\x00-\x1f"]+))~i', array_keys($lengths)];
+        return ['~(?=((?:' . implode('|', array_keys($roots)) . ')[^\x00-\x1f"]*))~i', array_keys($lengths)];
     }
 }

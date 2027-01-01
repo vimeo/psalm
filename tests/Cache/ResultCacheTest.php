@@ -34,6 +34,7 @@ use function is_dir;
 use function json_encode;
 use function microtime;
 use function mkdir;
+use function realpath;
 use function sort;
 use function str_replace;
 use function sys_get_temp_dir;
@@ -67,7 +68,8 @@ final class ResultCacheTest extends TestCase
         global $argv;
         $argv = [];
 
-        self::$temporary_directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-results-' . uniqid('', true);
+        self::$temporary_directory = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR
+            . 'psalm-results-' . uniqid('', true);
     }
 
     #[Override]
@@ -343,6 +345,17 @@ final class ResultCacheTest extends TestCase
             ],
             ['Z.php' => '<?php class Z { const V = "v"; }'],
             ['B.php', 'C.php', 'Z.php'],
+        ];
+
+        $directories = [];
+        for ($i = 0; $i < 1000; $i++) {
+            $directories["a_directory_with_a_long_name_$i/C.php"] = '<?php';
+        }
+
+        yield 'manyDirectories' => [
+            ['a/A.php' => '<?php class A {}', 'b/B.php' => '<?php new A();'] + $directories,
+            ['a/A.php' => '<?php class A { public function __construct(int $i) {} }'],
+            ['A.php', 'B.php'],
         ];
 
         yield 'config' => [
