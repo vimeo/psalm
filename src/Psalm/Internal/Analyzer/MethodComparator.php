@@ -315,7 +315,11 @@ final class MethodComparator
 
     private function compareParams(): void
     {
-        $guide_params = self::getComparedParams($this->guide_method_storage);
+        // a variadic parameter that only the docblock of a library method describes does not constrain an override
+        $guide_params = array_values(array_filter(
+            self::getComparedParams($this->guide_method_storage),
+            static fn(FunctionLikeParameter $param): bool => !$param->is_docblock_only,
+        ));
         $implementer_params = self::getComparedParams($this->implementer_method_storage);
 
         foreach ($guide_params as $i => $guide_param) {
