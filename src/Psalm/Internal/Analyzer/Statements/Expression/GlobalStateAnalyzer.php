@@ -160,18 +160,19 @@ final class GlobalStateAnalyzer
 
             $arg_type = $statements_analyzer->node_data->getType($arg->value);
 
-            if ($arg_type !== null
-                && $arg_type->from_global_state
-                && ($params === null
+            if ($arg_type !== null && $arg_type->from_global_state) {
+                $may_be_mutated = $params === null
                     || !$arg_type->holdsNoObject()
-                    || ArgumentsAnalyzer::passesByReference($params, [$offset => $arg]))
-            ) {
+                    || ArgumentsAnalyzer::passesByReference($params, [$offset => $arg]);
+
                 $statements_analyzer->signalMutation(
-                    Capabilities::WRITE_GLOBALS,
+                    $may_be_mutated ? Capabilities::WRITE_GLOBALS : Capabilities::NONE,
                     $context,
                     'passing a value reached from global state to ' . $callee . ', which may mutate it,',
                     $issue_class,
                     $arg->value,
+                    // a function inferred to do less has more of its calls specialized by the taint analysis
+                    Capabilities::WRITE_GLOBALS,
                 );
             }
         }
