@@ -1042,6 +1042,66 @@ final class ThrowsAnnotationTest extends TestCase
         $this->assertSame(0, IssueBuffer::getErrorCount());
     }
 
+    public function testCatchingEitherThrowableMemberOfADirectlyThrownIntersection(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker extends Throwable {}
+                /** @param Marker&RuntimeException $m */
+                function markerFirst(object $m): void {
+                    try {
+                        throw $m;
+                    } catch (RuntimeException) {
+                    }
+                }
+                /** @param RuntimeException&Marker $m */
+                function exceptionFirst(object $m): void {
+                    try {
+                        throw $m;
+                    } catch (Marker) {
+                    }
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+        $this->assertSame(0, IssueBuffer::getErrorCount());
+    }
+
+    public function testDeclaringEitherThrowableMemberOfADirectlyThrownIntersection(): void
+    {
+        Config::getInstance()->check_for_throws_docblock = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface Marker extends Throwable {}
+                /**
+                 * @param Marker&RuntimeException $m
+                 * @throws RuntimeException
+                 */
+                function markerFirst(object $m): void {
+                    throw $m;
+                }
+                /**
+                 * @param RuntimeException&Marker $m
+                 * @throws Marker
+                 */
+                function exceptionFirst(object $m): void {
+                    throw $m;
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+        $this->assertSame(0, IssueBuffer::getErrorCount());
+    }
+
     public function testDeclaringTheExceptionOfADirectlyThrownIntersection(): void
     {
         Config::getInstance()->check_for_throws_docblock = true;

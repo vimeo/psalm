@@ -1936,6 +1936,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     self::resolveThrownClass($expected_exception, $context),
                 );
 
+                // a directly thrown intersection is declared by a `@throws` naming any of its
+                // throwable members, not only the member it was recorded as
+                $alternatives = [];
+                $recorded_alternatives = $context->possibly_thrown_exception_alternatives[$possibly_thrown_exception]
+                    ?? [];
+                foreach ($recorded_alternatives as $members) {
+                    $alternatives = [...$alternatives, ...$members];
+                }
+
                 if ($expected_class === $possibly_thrown_exception
                     || (
                         $codebase->classOrInterfaceExists($possibly_thrown_exception, null, $context)
@@ -1943,6 +1952,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             $codebase->interfaceExtends($possibly_thrown_exception, $expected_class)
                             || $codebase->classExtendsOrImplements($possibly_thrown_exception, $expected_class)
                         )
+                    )
+                    || array_any(
+                        $alternatives,
+                        fn(string $alternative): bool => $expected_class === $alternative
+                            || ($codebase->classOrInterfaceExists($alternative, null, $context)
+                                && ($codebase->interfaceExtends($alternative, $expected_class)
+                                    || $codebase->classExtendsOrImplements($alternative, $expected_class))),
                     )
                 ) {
                     // `@throws E` covers what is thrown as an `E`, not any class of its bound
