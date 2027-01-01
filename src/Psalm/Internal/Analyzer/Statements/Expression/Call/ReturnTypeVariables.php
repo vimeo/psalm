@@ -639,7 +639,7 @@ final class ReturnTypeVariables
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isTypeArgument(Union $variable, ?Union $object_type): bool
     {
