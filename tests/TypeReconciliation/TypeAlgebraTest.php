@@ -3249,6 +3249,44 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
             ],
+            'clauseOnAReferenceToAReferenceIsKeptWhenTheMiddleReferenceIsRebound' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function f(?int $a, ?int $b, ?int $c): void {
+                        $r = &$a;
+                        $s = &$r;
+
+                        if ($s === null && $b === null) {
+                            return;
+                        }
+
+                        $r = &$c;
+
+                        if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+            ],
+            'clauseOnAReferenceIsKeptWhenAnotherReferenceToItsVariableIsRebound' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function f(?int $a, ?int $b, ?int $c): void {
+                        $r = &$a;
+                        $s = &$a;
+
+                        if ($s === null && $b === null) {
+                            return;
+                        }
+
+                        $r = &$c;
+
+                        if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+            ],
             'anElseifReassigningAVariableTheIfAssignedToAnotherOneDoesNotKeepItsOldValue' => [
                 'code' => '<?php
                     final class User {

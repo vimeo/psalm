@@ -2590,7 +2590,9 @@ final class AssignmentAnalyzer
             self::bindItemToReference($statements_analyzer, $stmt->var, $lhs_var_id, $rhs_var_id, $context);
         }
 
-        // the variable is another value now: what was known of it before holds no more
+        // the variable is another value now: what was known of it before holds no more, unlike what is known of the
+        // variables it was bound to
+        unset($context->references_in_scope[$lhs_var_id]);
         $context->removeVarFromConflictingClauses($lhs_var_id);
 
         // bind to the variable the chain starts from, so no reference points to another reference
