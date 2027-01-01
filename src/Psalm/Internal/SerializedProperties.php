@@ -92,7 +92,7 @@ final class SerializedProperties
     {
         return match ($class) {
             CodeLocation::class => ['file_path', 'file_name'],
-            IssueData::class => ['file_path', 'file_name', 'type', 'link', 'severity'],
+            IssueData::class => ['file_path', 'file_name', 'type', 'link', 'severity', 'analyzed_file'],
             default => [],
         };
     }

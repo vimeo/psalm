@@ -230,6 +230,7 @@ final class ArrayAssignmentAnalyzer
         $codebase = $statements_analyzer->codebase;
 
         $root_type = $statements_analyzer->node_data->getType($root_array_expr) ?? Type::getMixed();
+        $root_type_before_write = $root_type;
 
         // in a loop, the append may have been done already
         $append = $context->inside_loop
@@ -415,6 +416,24 @@ final class ArrayAssignmentAnalyzer
         // the clauses of an item that is assigned are dropped by AssignmentAnalyzer
         if ($by_reference) {
             self::forgetClausesOfWrittenLocation($statements_analyzer, $stmt, $context);
+        }
+
+        // the count of the list is no longer its count once an item may have been added to it
+        if ($root_var_id !== null
+            && ($stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch
+                ? self::mayAddAnItem(
+                    $statements_analyzer,
+                    $child_stmts[count($child_stmts) - 1],
+                    $root_type_before_write,
+                    $root_var_id,
+                )
+                : !$offset_already_existed
+                    && !self::isKeyOfList(
+                        $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null,
+                        $root_var_id,
+                    ))
+        ) {
+            $context->releaseKeysBoundToList($root_var_id, count_only: true);
         }
 
         if ($root_array_expr instanceof PhpParser\Node\Expr\MethodCall
@@ -815,17 +834,19 @@ final class ArrayAssignmentAnalyzer
         // an append writes to an item of its own
         $fills_items = $array_before_item_writes === null && $is_nested_write && $current_dim !== null;
 
+        $key_type = $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null;
+
+        // the item written at count($list) is the one an append adds
+        $writes_at_count = !$is_nested_write && self::isCountOfList($key_type, $parent_var_id, $array_type);
+
         $new_child_type = self::updateArrayAssignmentChildType(
             $statements_analyzer,
             $codebase,
-            $current_dim,
+            $writes_at_count ? null : $current_dim,
             $context,
             $fills_items ? self::keepItemsPossiblyEmpty($array_type, $current_type, $codebase) : $current_type,
             $array_type,
-            $offset_already_existed || self::isKeyOfList(
-                $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null,
-                $parent_var_id,
-            ),
+            $offset_already_existed || self::isKeyOfList($key_type, $parent_var_id),
             $parent_var_id,
             $fills_items,
             $is_nested_write && $current_dim !== null && !$is_string_offset_write,
@@ -1560,6 +1581,7 @@ final class ArrayAssignmentAnalyzer
         Union $written_type,
         bool $has_several_keys,
         ?Union $rest_type,
+        bool $in_loop,
         bool $is_list = false,
         bool $writes_each_rest_key = false,
     ): Union {
@@ -1569,9 +1591,9 @@ final class ArrayAssignmentAnalyzer
 
         if ($item_type->possibly_undefined && !$item_type->isNever()) {
             // a loop over the keys writes each of them, a list is one only with the items before
-            return $is_list
-                ? Type::combineUnionTypes($item_type, $written_type, $codebase)->setPossiblyUndefined(true)
-                : $written_type;
+            return $in_loop && !$is_list
+                ? $written_type
+                : Type::combineUnionTypes($item_type, $written_type, $codebase)->setPossiblyUndefined(true);
         }
 
         if ($item_type->isNever()) {
@@ -1841,6 +1863,7 @@ final class ArrayAssignmentAnalyzer
                     $current_type,
                     $key_values,
                     $has_several_keys,
+                    $in_loop,
                 ) as $written_type) {
                     $types[$written_type->getKey()] = $written_type;
                 }
@@ -1871,6 +1894,7 @@ final class ArrayAssignmentAnalyzer
                                 : null) ?? $current_type,
                             $has_several_keys,
                             $type->fallback_params[1] ?? null,
+                            $in_loop,
                             $type->is_list,
                             // a loop over the keys writes each of them, and the rest takes back a key a pass added
                             $in_loop && !$type->is_list && $type->fallback_params !== null,
@@ -1889,6 +1913,7 @@ final class ArrayAssignmentAnalyzer
                                 : null) ?? $current_type,
                             true,
                             $type->fallback_params[1] ?? null,
+                            $in_loop,
                         );
                         $leaves_a_gap = $leaves_a_gap || (is_int($key_value->value)
                             && $key_value->value > 0
@@ -1914,6 +1939,11 @@ final class ArrayAssignmentAnalyzer
                     );
                 } else {
                     $type = $type->setProperties($properties);
+                }
+
+                // whichever of the keys is written, the shape has an item
+                if ($has_matching_objectlike_property && $type instanceof TKeyedArray) {
+                    $type = $type->setNonEmpty();
                 }
             } elseif ($type instanceof TClassStringMap
                 && self::isItemOfClassStringMap($codebase, $type, $key_values, $current_type)
@@ -2040,6 +2070,7 @@ final class ArrayAssignmentAnalyzer
         Union $current_type,
         array $key_values,
         bool $has_several_keys,
+        bool $in_loop,
     ): array {
         if (!$has_several_keys) {
             $written_type = TypeCombiner::writeItemOfEachShape(
@@ -2064,9 +2095,14 @@ final class ArrayAssignmentAnalyzer
                     $current_type,
                     $has_several_keys,
                     null,
+                    $in_loop,
                 );
             }
-            $written_shapes[] = $shape->setProperties($properties);
+            $written_shape = $shape->setProperties($properties);
+            // whichever of the keys is written, the shape has an item
+            $written_shapes[] = $written_shape instanceof TKeyedArray
+                ? $written_shape->setNonEmpty()
+                : $written_shape;
         }
 
         return TypeCombiner::combine($written_shapes, $codebase)->getAtomicTypes();
@@ -3123,16 +3159,21 @@ final class ArrayAssignmentAnalyzer
                         : $property;
                 }
 
+                $item_type = Type::combineUnionTypes(
+                    $atomic_root_type_array->fallback_params[1] ?? null,
+                    $value_type,
+                    $codebase,
+                );
+
+                // the list has its first item once one is appended
+                $properties[0] = isset($properties[0]) ? $properties[0]->setPossiblyUndefined(false) : $item_type;
+
                 $array_atomic_type = TKeyedArray::make(
                     $properties,
                     null,
                     [
                         Type::getListKey(),
-                        Type::combineUnionTypes(
-                            $atomic_root_type_array->fallback_params[1] ?? null,
-                            $value_type,
-                            $codebase,
-                        ),
+                        $item_type,
                     ],
                     true,
                 );
@@ -4079,6 +4120,39 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * Whether a write nested in the item of $root_dim_fetch may add an item to the root list: it doesn't under a key of
+     * the list, or under a key the list has for sure
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function mayAddAnItem(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $root_dim_fetch,
+        Union $root_type,
+        string $root_var_id,
+    ): bool {
+        $key_type = $root_dim_fetch->dim ? $statements_analyzer->node_data->getType($root_dim_fetch->dim) : null;
+
+        if ($key_type === null) {
+            return true;
+        }
+
+        if (self::isKeyOfList($key_type, $root_var_id)) {
+            return false;
+        }
+
+        $key = $key_type->isSingleIntLiteral() ? $key_type->getSingleIntLiteral()->value : null;
+
+        return $key === null
+            || !array_all(
+                $root_type->getAtomicTypes(),
+                static fn(Atomic $root_atomic_type): bool => $root_atomic_type instanceof TKeyedArray
+                    && isset($root_atomic_type->properties[$key])
+                    && !$root_atomic_type->properties[$key]->possibly_undefined,
+            );
+    }
+
+    /**
      * Whether the key was taken from the list (by a foreach over it, array_key_last()...), which has not lost it since
      *
      * @psalm-pure
@@ -4094,6 +4168,33 @@ final class ArrayAssignmentAnalyzer
         return $key_atomic_type instanceof TIntRange
             && $key_atomic_type->dependent_list_key === $list_var_id
             && $key_atomic_type->isPositiveOrZero();
+    }
+
+    /**
+     * Whether the key is the count of the list (see CountReturnTypeProvider), which has not changed since. The count
+     * of a list with a known number of items is a literal one, and a list without more items (`list{0: int, 1?: int}`)
+     * is left to the write under a key whose value isn't known.
+     *
+     * @psalm-pure
+     */
+    private static function isCountOfList(?Union $key_type, ?string $list_var_id, Union $array_type): bool
+    {
+        if ($key_type === null || $list_var_id === null || !$key_type->isSingleAtomic()) {
+            return false;
+        }
+
+        foreach ($array_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TKeyedArray
+                || !$atomic_type->is_list
+                || $atomic_type->fallback_params === null
+            ) {
+                return false;
+            }
+        }
+
+        $key_atomic_type = $key_type->getSingleAtomic();
+
+        return $key_atomic_type instanceof TIntRange && $key_atomic_type->dependent_list_count === $list_var_id;
     }
 
     /**

@@ -1115,6 +1115,44 @@ final class TypeChecker extends TypeVisitor
     }
 
     /**
+     * Checks the constants of the `int-mask<...>`s of a type that is not checked otherwise
+     *
+     * @param array<string> $suppressed_issues
+     */
+    public static function checkIntMasks(
+        Union $type,
+        StatementsSource $source,
+        CodeLocation $code_location,
+        array $suppressed_issues,
+    ): void {
+        $self = $source->getFQCLN();
+        $type = TypeExpander::expandUnion($source->getCodebase(), $type, $self, $self, $source->getParentFQCLN());
+
+        $collector = new class extends TypeVisitor {
+            /** @var list<TIntMask> */
+            public array $int_masks = [];
+
+            /**
+             * @psalm-external-mutation-free
+             */
+            #[Override]
+            protected function enterNode(TypeNode $type): ?int
+            {
+                if ($type instanceof TIntMask) {
+                    $this->int_masks[] = $type;
+                }
+
+                return null;
+            }
+        };
+        $collector->traverse($type);
+
+        foreach ($collector->int_masks as $int_mask) {
+            (new self($source, $code_location, $suppressed_issues, [], false))->check($int_mask);
+        }
+    }
+
+    /**
      * Reports an intersection deferred until the class constants and type aliases it refers to are known, when
      * Psalm has no type for it or no value has all of its types, as for one Psalm intersects when parsing it
      */

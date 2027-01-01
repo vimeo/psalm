@@ -33,6 +33,7 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
+use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\DeprecatedClass;
 use Psalm\Issue\DeprecatedInterface;
 use Psalm\Issue\DeprecatedSyntax;
@@ -76,6 +77,7 @@ use function gettype;
 use function implode;
 use function in_array;
 use function preg_match;
+use function reset;
 use function str_starts_with;
 use function strlen;
 use function strtolower;
@@ -1339,6 +1341,12 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                     new InvalidDocblock('Invalid type alias ' . $alias_name . ' provided: ' . $error, $location),
                     $suppressed_issues,
                 );
+            }
+        }
+
+        if ($location !== null) {
+            foreach ($storage->template_types ?? [] as $bounds) {
+                TypeChecker::checkIntMasks(reset($bounds), $source, $location, $suppressed_issues);
             }
         }
 

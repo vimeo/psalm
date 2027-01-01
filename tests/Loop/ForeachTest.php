@@ -7369,6 +7369,289 @@ final class ForeachTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'variableAssignedBeforeABreakOfTheOuterLoopIsUndefinedAfterTheInnerLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, bool $c): void {
+                        foreach ($l as $_) {
+                            while (true) {
+                                if ($c) {
+                                    $r = 1;
+                                    break 2;
+                                }
+                                break;
+                            }
+                            echo $r;
+                        }
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:34 - Cannot find referenced variable $r',
+            ],
+            'variableAssignedBeforeABreakOfTheCaseIsUndefinedAfterTheInnerLoop' => [
+                'code' => '<?php
+                    function f(string $s, bool $c, bool $d): void {
+                        switch ($s) {
+                            case "A":
+                                while (true) {
+                                    if ($d) {
+                                        echo "d";
+                                    } elseif ($c) {
+                                        $r = 1;
+                                        break 2;
+                                    }
+                                    break;
+                                }
+                                echo $r;
+                                break;
+                        }
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:38 - Cannot find referenced variable $r',
+            ],
+            'variableAssignedInACaseLeavingTwoLoopsIsUndefinedAfterTheInnerLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, int $s): void {
+                        foreach ($l as $_) {
+                            foreach ($l as $_k) {
+                                switch ($s) {
+                                    case 1:
+                                        $r = 1;
+                                        break 3;
+                                }
+                            }
+                            echo $r;
+                        }
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:34 - Cannot find referenced variable $r',
+            ],
+            'variableAssignedBeforeAContinueOfTheOuterLoopIsPossiblyUndefinedAfterTheInnerLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, bool $c): void {
+                        foreach ($l as $_) {
+                            while (true) {
+                                if ($c) {
+                                    $r = 1;
+                                    continue 2;
+                                }
+                                break;
+                            }
+                            echo $r;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:34',
+            ],
+            'variableAssignedInAnElseBeforeABreakOfTheOuterLoopIsUndefinedAfterTheInnerLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, bool $c): void {
+                        foreach ($l as $_) {
+                            while (true) {
+                                if (!$c) {
+                                    echo "c";
+                                } else {
+                                    $r = 1;
+                                    break 2;
+                                }
+                                break;
+                            }
+                            echo $r;
+                        }
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:34 - Cannot find referenced variable $r',
+            ],
+            'variableAssignedBeforeABreakOfTheOuterLoopInTheInnerLoopBodyIsUndefinedAfterIt' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, bool $b): void {
+                        foreach ($l as $_) {
+                            while ($b) {
+                                $r = 1;
+                                break 2;
+                            }
+                            echo $r;
+                        }
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34 - Cannot find referenced variable $r',
+            ],
+            'variableTheConditionOfTheInnerLoopAssignsIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $l
+                     * @param resource $h
+                     */
+                    function f(array $l, $h): void {
+                        foreach ($l as $i) {
+                            while ($i > 0 && ($b = fgets($h)) !== false) {
+                                break 2;
+                            }
+                            var_dump($b);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:38 - Possibly undefined variable $b',
+            ],
+            'variableThePostExpressionsAssignIsPossiblyUndefinedAfterALoopWhoseBodyContinues' => [
+                'code' => '<?php
+                    function f(int $n, bool $c): void {
+                        for ($i = 0; $i < $n; $i++, $p = $i) {
+                            if ($c) {
+                                continue;
+                            }
+                            return;
+                        }
+                        echo $p;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:30 - Possibly undefined variable $p',
+            ],
+            'variableThePostExpressionsOfAnInnerLoopAssignIsPossiblyUndefinedAfterItWhenItsBodyContinues' => [
+                'code' => '<?php
+                    function f(int $n, bool $c): void {
+                        while (rand(0, 1)) {
+                            for ($i = 0; $i < $n; $i++, $p = $i) {
+                                if ($c) {
+                                    continue;
+                                }
+                                break 2;
+                            }
+                            echo $p;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34 - Possibly undefined variable $p',
+            ],
+            'variableAssignedBeforeABreakOfTheOuterLoopInAnInnerLoopThatRunsAgainIsUndefinedAfterIt' => [
+                'code' => '<?php
+                    function f(bool $a, bool $b, bool $c): void {
+                        while ($a) {
+                            while ($b) {
+                                $g = 1;
+                                if ($c) {
+                                    break 2;
+                                }
+                                return;
+                            }
+                            echo $g;
+                        }
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:34 - Cannot find referenced variable $g',
+            ],
+            'variableAssignedInAFinallyABreakRunsIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function f(bool $c): void {
+                        while (true) {
+                            if ($c) {
+                                try {
+                                    break;
+                                } finally {
+                                    $r = 1;
+                                }
+                            }
+                            break;
+                        }
+                        echo $r;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:30',
+            ],
+            'variableAssignedInAFinallyABreakOfACaseRunsIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function f(int $s): void {
+                        while (true) {
+                            switch ($s) {
+                                case 1:
+                                    try {
+                                        break 2;
+                                    } finally {
+                                        $r = 1;
+                                    }
+                            }
+                            break;
+                        }
+                        echo $r;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:30',
+            ],
+            'variableTheTryAndTheFinallyABreakRunsAssignIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function f(bool $x, bool $c): void {
+                        while (true) {
+                            if ($x) {
+                                try {
+                                    if ($c) {
+                                        break;
+                                    }
+                                    $r = 1;
+                                } finally {
+                                    $r = 2;
+                                }
+                                return;
+                            }
+                            break;
+                        }
+                        echo $r;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:30 - Possibly undefined variable $r',
+            ],
+            'variableAssignedInAFinallyAContinueOfTheOuterLoopRunsIsPossiblyUndefinedInItsNextIteration' => [
+                'code' => '<?php
+                    function f(bool $c, int $n): void {
+                        for ($i = 0; $i < $n; $i++) {
+                            while (true) {
+                                if ($c) {
+                                    try {
+                                        continue 2;
+                                    } finally {
+                                        $s = 1;
+                                    }
+                                }
+                                break;
+                            }
+                            echo $s;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:34 - Possibly undefined variable $s',
+            ],
+            'variableAssignedInTheFinallysAContinueOfTheOuterLoopRunsIsPossiblyUndefinedInItsNextIteration' => [
+                'code' => '<?php
+                    function f(bool $c, int $n): void {
+                        for ($i = 0; $i < $n; $i++) {
+                            while (true) {
+                                if ($c) {
+                                    try {
+                                        try {
+                                            continue 2;
+                                        } finally {
+                                            $r = 1;
+                                        }
+                                    } finally {
+                                        $s = 1;
+                                    }
+                                }
+                                break;
+                            }
+                            echo $s . $r;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:34 - Possibly undefined variable $s',
+            ],
+            'variableAssignedInTheFinallysABreakRunsIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function f(bool $c): void {
+                        while (true) {
+                            if ($c) {
+                                try {
+                                    try {
+                                        break;
+                                    } finally {
+                                        $r = 1;
+                                    }
+                                } finally {
+                                    $q = 1;
+                                }
+                            }
+                            break;
+                        }
+                        echo $q . $r;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:30 - Possibly undefined variable $q',
+            ],
             'issetOfAKeyTheItemsDoNotHaveInAForeachByReferenceKeepsTheLaterReadInvalid' => [
                 'code' => '<?php
                     /** @param list<string> $labels */

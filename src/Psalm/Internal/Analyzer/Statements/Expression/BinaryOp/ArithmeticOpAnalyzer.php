@@ -9,6 +9,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\IncDecExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -117,7 +118,53 @@ final class ArithmeticOpAnalyzer
     ): void {
         $codebase ??= $statements_source?->getCodebase();
 
-        [$left_type, $right_type] = self::getOperandTypes($codebase, $nodes->getType($left), $nodes->getType($right));
+        $left_type = $nodes->getType($left);
+        $right_type = $nodes->getType($right);
+
+        if ($codebase) {
+            $left_type = $left_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $left_type) : null;
+            $right_type = $right_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $right_type) : null;
+        }
+
+        $never_operand = CastAnalyzer::cantExist($left_type) ? $left_type : null;
+        if (CastAnalyzer::cantExist($right_type) && ($never_operand === null || $never_operand->kind_from_docblock)) {
+            $never_operand = $right_type;
+        }
+
+        // Keep checking operands even when the expression can't produce a value.
+        self::analyzeOperation(
+            $statements_source,
+            $codebase,
+            $left,
+            $right,
+            $parent,
+            $left_type,
+            $right_type,
+            $result_type,
+            $context,
+        );
+
+        // `++` and `--` are left out, so that a loop that is never entered is analyzed as before
+        if ($never_operand !== null && !$parent->hasAttribute(IncDecExpressionAnalyzer::INC_DEC_ATTRIBUTE)) {
+            // an operation that always throws has no value, whatever a docblock says of the operands
+            $result_type = $right_type !== null && self::alwaysThrows($parent, $right_type)
+                ? Type::getNever()
+                : CastAnalyzer::getNeverFrom($never_operand);
+        }
+    }
+
+    private static function analyzeOperation(
+        ?StatementsSource $statements_source,
+        ?Codebase $codebase,
+        PhpParser\Node\Expr $left,
+        PhpParser\Node\Expr $right,
+        PhpParser\Node $parent,
+        ?Union $left_type,
+        ?Union $right_type,
+        ?Union &$result_type,
+        ?Context $context,
+    ): void {
+        [$left_type, $right_type] = self::getOperandTypes($left_type, $right_type);
 
         if ($left_type && $right_type) {
             if (self::reportNullOperand($statements_source, $left, $left_type, 'Left')
@@ -225,15 +272,11 @@ final class ArithmeticOpAnalyzer
     /**
      * The types the operation is computed with: an operand that is never takes the type of the other one
      *
+     * @psalm-pure
      * @return array{?Union, ?Union}
      */
-    private static function getOperandTypes(?Codebase $codebase, ?Union $left_type, ?Union $right_type): array
+    private static function getOperandTypes(?Union $left_type, ?Union $right_type): array
     {
-        if ($codebase) {
-            $left_type = $left_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $left_type) : null;
-            $right_type = $right_type ? TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $right_type) : null;
-        }
-
         if ($left_type && $left_type->isNever()) {
             return [$right_type, $right_type];
         }
@@ -1483,7 +1526,7 @@ final class ArithmeticOpAnalyzer
     ): Union {
         $is_bitwise = $operation !== null && self::isBitwiseOperator($operation);
 
-        if (!$is_bitwise && $operation !== null && self::isIntegerOperator($operation)) {
+        if ($result_type->isNever() || (!$is_bitwise && $operation !== null && self::isIntegerOperator($operation))) {
             return $result_type;
         }
 
@@ -1493,11 +1536,6 @@ final class ArithmeticOpAnalyzer
             $operand_type = $nodes->getType($operand);
 
             if ($operand_type === null) {
-                continue;
-            }
-
-            // a division by zero never gives a value, whatever a docblock says of the operands
-            if ($result_type->isNever() && !$operand_type->isNever()) {
                 continue;
             }
 

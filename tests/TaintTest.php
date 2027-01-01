@@ -539,6 +539,79 @@ final class TaintTest extends TestCase
         $this->analyzeFile($file_path, new Context(), false);
     }
 
+    public function testReadingAnItemOfAnArrayReturnedByReferenceDoesNotTaintTheArray(): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        foreach (self::IGNORE as $issue_name) {
+            $this->testConfig->setCustomErrorLevel($issue_name, Config::REPORT_SUPPRESS);
+        }
+        $this->testConfig->setCustomErrorLevel('PossiblyUndefinedStringArrayOffset', Config::REPORT_SUPPRESS);
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface State
+                {
+                    public function &getValues(): array;
+                }
+
+                function read(State $state, bool $b): void
+                {
+                    $_x = ($b ? $state->getValues() : $_GET)["a"];
+                }
+
+                function show(State $state): void
+                {
+                    echo (string) $state->getValues()["q"];
+                    extract($state->getValues());
+                }',
+        );
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame([], IssueBuffer::getIssuesData());
+    }
+
+    public function testWritingThroughAnItemReferenceOfAnArrayReturnedByReferenceTaintsTheArray(): void
+    {
+        foreach (self::IGNORE as $issue_name) {
+            $this->testConfig->setCustomErrorLevel($issue_name, Config::REPORT_SUPPRESS);
+        }
+        $this->testConfig->setCustomErrorLevel('PossiblyUndefinedStringArrayOffset', Config::REPORT_SUPPRESS);
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface State
+                {
+                    public function &getValues(): array;
+                }
+
+                function fill(string &$value): void
+                {
+                    $value = (string) $_GET["x"];
+                }
+
+                function write(State $state): void
+                {
+                    fill($state->getValues()["a"]);
+                    extract($state->getValues());
+                }',
+        );
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/\bTaintedExtract\b/');
+
+        $this->analyzeFile($file_path, new Context(), false);
+    }
+
     /**
      * A taint flow longer than the old hard-coded resolution depth of 40 hops is
      * now detected: resolution runs to a fixed point rather than stopping at an
@@ -13045,6 +13118,31 @@ final class TaintTest extends TestCase
                     $run = Shell::run(...);
                     $run("ls");',
                 'php_version' => '8.1',
+            ],
+            'noTaintReturnedByACopyOfACallableParameterReplacedBeforeTheCall' => [
+                'code' => '<?php
+                    /** @param callable(string): string $e */
+                    function show(callable $e): void {
+                        $h = $e;
+                        $h = strrev(...);
+                        echo $h("x");
+                    }
+
+                    show(fn(string $s): string => $s . (string) $_GET["a"]);',
+                'php_version' => '8.1',
+            ],
+            'noTaintPassedToTheFactoryParameterByCallingWhatItReturns' => [
+                'code' => '<?php
+                    /** @param Closure(string): Closure(string): void $make */
+                    function show(Closure $make): void {
+                        $run = $make("safe");
+                        $run((string) $_GET["x"]);
+                    }
+
+                    show(function (string $s): Closure {
+                        echo $s;
+                        return function (string $_): void {};
+                    });',
             ],
             'noTaintPassedToTheListenerOfAnotherSpecializedCall' => [
                 'code' => '<?php
@@ -29904,6 +30002,43 @@ final class TaintTest extends TestCase
 
                     show(fn(): string => (string) $_GET["a"]);
                     show("a");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheReturnOfACopyOfACallableParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param callable(string): string $e */
+                    function show(callable $e): void {
+                        $h = $e;
+                        echo $h("x");
+                    }
+
+                    show(fn(string $s): string => $s . (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheReturnOfACallableParameterGivenADefaultWithCoalesceAssign' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param ?callable(string): string $e */
+                    function show(?callable $e = null): void {
+                        $e ??= strrev(...);
+                        echo $e("x");
+                    }
+
+                    show(fn(string $s): string => $s . (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintTheReturnOfACallableParameterOnTheRightOfACoalesce' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param callable(string): string $e
+                     * @param ?callable(string): string $override
+                     */
+                    function show(callable $e, ?callable $override = null): void {
+                        $h = $override ?? $e;
+                        echo $h("x");
+                    }
+
+                    show(fn(string $s): string => $s . (string) $_GET["a"]);',
                 'error_message' => 'TaintedHtml',
             ],
             'taintThroughTheThisOfAFirstClassCallableOfATaintSpecializedObject' => [
@@ -52838,6 +52973,22 @@ final class TaintTest extends TestCase
                     $a = ["test" => $_GET["name"]];
                     $get = array_map("trim", $a);
                     echo $get["test"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintThroughArrayMapImplicitFunctionCallOnInputThatMayBeAnArray' => [
+                'code' => '<?php
+                    $get = array_map("trim", $_GET["names"]);
+                    echo implode(",", $get);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintInAFunctionArrayFilterCallsOnInputThatMayBeAnArray' => [
+                'code' => '<?php
+                    function show(string $name): bool {
+                        echo $name;
+                        return true;
+                    }
+
+                    array_filter($_GET["names"], "show");',
                 'error_message' => 'TaintedHtml',
             ],
             'taintFilterVarCallback' => [

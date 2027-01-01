@@ -38,7 +38,6 @@ use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\MethodIdentifier;
-use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicKind;
@@ -2325,7 +2324,7 @@ final class AssertionFinder
             $failedMessage = self::isPropertyImmutableOnArgument(
                 $property,
                 $source->getNodeTypeProvider()->getType($arg_value),
-                $source->getCodebase()->classlike_storage_provider,
+                $source->getCodebase(),
                 $arg_var_id,
             );
 
@@ -2787,16 +2786,6 @@ final class AssertionFinder
         return $is_one_of
             && !$expr->isPartialFunctionApplication()
             && count($expr->getArgs()) >= $min_args;
-    }
-
-    /**
-     * The array a count() or sizeof() call counts the items of, if $expr is one
-     */
-    public static function getCountedArray(PhpParser\Node\Expr $expr, FileSource $source): ?PhpParser\Node\Expr
-    {
-        $args = self::getBuiltinCall($expr, $source, self::COUNT_FUNCTIONS)[1] ?? null;
-
-        return $args !== null && self::isTopLevelCount($args, $source) ? $args[0]->value : null;
     }
 
     /**
@@ -7003,6 +6992,7 @@ final class AssertionFinder
                 ) {
                     // the check is only decided when none of the classes it may name is possible
                     $impossible_types = [];
+                    $trait_analyzer = $source->getSource()->getSource();
 
                     foreach ($instanceof_assertions as $instanceof_assertion) {
                         $instanceof_type = $instanceof_assertion->getAtomicType();
@@ -7011,6 +7001,11 @@ final class AssertionFinder
                         if (!$instanceof_type instanceof TNamedObject
                             || $codebase->interfaceExists($instanceof_type->value)
                             || !$codebase->classOrInterfaceOrEnumExists($instanceof_type->value)
+                            // `!$this instanceof Invoice` in a trait used by `Order` and by `Invoice` is false for
+                            // `Invoice`
+                            || ($var_name === '$this'
+                                && $trait_analyzer instanceof TraitAnalyzer
+                                && $trait_analyzer->isUsedByAClassRelatedTo($codebase, $instanceof_type->value))
                             // instanceof only checks the class: compared with the type arguments, the bare
                             // class would not fit an `Iterator<K, V>` whose K is a template
                             || UnionTypeComparator::canExpressionTypesBeIdentical(
@@ -7244,7 +7239,7 @@ final class AssertionFinder
     public static function isPropertyImmutableOnArgument(
         string                       $property,
         ?Union                       $type,
-        ClassLikeStorageProvider     $class_provider,
+        Codebase                     $codebase,
         string                       $arg_var_id,
     ): ?string {
         $name = ltrim($arg_var_id, '$');
@@ -7270,7 +7265,11 @@ final class AssertionFinder
                 return 'Variable ' . $name . ' is not an object so the assertion cannot be applied';
             }
 
-            $class_definition = $class_provider->get($type->value);
+            $class_definition = $codebase->classlikes->getStorageFor($type->value);
+            if ($class_definition === null) {
+                return "Cannot resolve class {$type->value} so the assertion cannot be applied";
+            }
+
             $property_definition = $class_definition->properties[$property] ?? null;
 
             if (!$property_definition instanceof PropertyStorage) {
@@ -7283,10 +7282,46 @@ final class AssertionFinder
                     );
                 }
 
-                $magic_getter = $class_definition->methods['__get'] ?? null;
-                if ($magic_getter === null || !$magic_getter->isMutationFree()) {
-                    return "{$class_definition->name}::__get needs more than read-props,"
-                        . " so the assertion cannot be applied";
+                // Another part can supply the getter when the main type has none.
+                $has_magic_getter = false;
+                foreach ([$type, ...array_values($type->extra_types)] as $part) {
+                    if ($part instanceof TTemplateParam) {
+                        return "Cannot resolve the getter for template {$part->param_name}"
+                            . " so the assertion cannot be applied";
+                    }
+
+                    if (!$part instanceof TNamedObject) {
+                        continue;
+                    }
+
+                    $part_class = $codebase->classlikes->getStorageFor($part->value);
+                    if ($part_class === null) {
+                        return "Cannot resolve class {$part->value} so the assertion cannot be applied";
+                    }
+
+                    $magic_getter_id = $codebase->methods->getDeclaringMethodId(
+                        new MethodIdentifier($part_class->name, '__get'),
+                    );
+                    if ($magic_getter_id === null) {
+                        continue;
+                    }
+
+                    if (!$codebase->methods->getStorage($magic_getter_id)->isMutationFree()) {
+                        return "{$part_class->name}::__get needs more than read-props,"
+                            . " so the assertion cannot be applied";
+                    }
+
+                    $has_magic_getter = true;
+                    if ($part === $type) {
+                        break;
+                    }
+                }
+
+                if (!$has_magic_getter
+                    && !PropertyAccessAnalyzer::hasPseudoPropertiesWithoutMagicMethod($codebase, $class_definition)
+                ) {
+                    return "{$class_definition->name} has no __get(), and the @property is only readable"
+                        . " with #[AllowDynamicProperties] or usePhpDocPropertiesWithoutMagicCall";
                 }
             }
         }

@@ -3445,14 +3445,14 @@ return array (
         0 => 'array<array-key, mixed>|false',
         'formatter' => 'IntlDateFormatter',
         'string' => 'string',
-        '&position=' => 'int',
+        '&w position=' => 'int',
       ),
       'new' => 
       array (
         0 => 'array<array-key, mixed>|false',
         'formatter' => 'IntlDateFormatter',
         'string' => 'string',
-        '&offset=' => 'int',
+        '&w offset=' => 'int',
       ),
     ),
     'datefmt_parse' => 
@@ -3462,14 +3462,14 @@ return array (
         0 => 'false|float|int',
         'formatter' => 'IntlDateFormatter',
         'string' => 'string',
-        '&position=' => 'int',
+        '&w position=' => 'int',
       ),
       'new' => 
       array (
         0 => 'false|float|int',
         'formatter' => 'IntlDateFormatter',
         'string' => 'string',
-        '&offset=' => 'int',
+        '&w offset=' => 'int',
       ),
     ),
     'datefmt_set_calendar' => 
@@ -15575,13 +15575,13 @@ return array (
       array (
         0 => 'array<array-key, mixed>',
         'string' => 'string',
-        '&position=' => 'int',
+        '&w position=' => 'int',
       ),
       'new' => 
       array (
         0 => 'array<array-key, mixed>|false',
         'string' => 'string',
-        '&offset=' => 'int',
+        '&w offset=' => 'int',
       ),
     ),
     'intldateformatter::parse' => 
@@ -15590,13 +15590,13 @@ return array (
       array (
         0 => 'float|int',
         'string' => 'string',
-        '&position=' => 'int',
+        '&w position=' => 'int',
       ),
       'new' => 
       array (
         0 => 'false|float|int',
         'string' => 'string',
-        '&offset=' => 'int',
+        '&w offset=' => 'int',
       ),
     ),
     'intldateformatter::setcalendar' => 
@@ -21712,14 +21712,14 @@ return array (
         0 => 'false|float|int',
         'string' => 'string',
         'type=' => 'int',
-        '&position=' => 'int',
+        '&w position=' => 'int',
       ),
       'new' => 
       array (
         0 => 'false|float|int',
         'string' => 'string',
         'type=' => 'int',
-        '&offset=' => 'int',
+        '&w offset=' => 'int',
       ),
     ),
     'numberformatter::parsecurrency' => 
@@ -21729,14 +21729,14 @@ return array (
         0 => 'false|float',
         'string' => 'string',
         '&w currency' => 'string',
-        '&position=' => 'int',
+        '&w position=' => 'int',
       ),
       'new' => 
       array (
         0 => 'false|float',
         'string' => 'string',
         '&w currency' => 'string',
-        '&offset=' => 'int',
+        '&w offset=' => 'int',
       ),
     ),
     'numberformatter::setattribute' => 
@@ -21942,7 +21942,7 @@ return array (
         'formatter' => 'NumberFormatter',
         'string' => 'string',
         'type=' => 'int',
-        '&position=' => 'int',
+        '&w position=' => 'int',
       ),
       'new' => 
       array (
@@ -21950,7 +21950,7 @@ return array (
         'formatter' => 'NumberFormatter',
         'string' => 'string',
         'type=' => 'int',
-        '&offset=' => 'int',
+        '&w offset=' => 'int',
       ),
     ),
     'numfmt_parse_currency' => 
@@ -21961,7 +21961,7 @@ return array (
         'formatter' => 'NumberFormatter',
         'string' => 'string',
         '&w currency' => 'string',
-        '&position=' => 'int',
+        '&w position=' => 'int',
       ),
       'new' => 
       array (
@@ -21969,7 +21969,7 @@ return array (
         'formatter' => 'NumberFormatter',
         'string' => 'string',
         '&w currency' => 'string',
-        '&offset=' => 'int',
+        '&w offset=' => 'int',
       ),
     ),
     'numfmt_set_attribute' => 

@@ -2753,6 +2753,60 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'propertySetToAStaticPropertyWithoutDefaultIsInitialized' => [
+                'code' => '<?php
+                    final class Locale {
+                        public static string $default;
+                        private string $name;
+
+                        private string $fallback;
+                        private string $copy;
+
+                        public function __construct(bool $c) {
+                            self::load();
+                            $this->name = self::$default;
+                            echo $this->name;
+                            $this->fallback = $c ? self::$default : "x";
+                            $default = self::$default;
+                            $this->copy = $default;
+                        }
+
+                        private static function load(): void {
+                            self::$default = "en";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticPropertyWithoutDefaultInitializedLazilyInTheConstructorIsNotRedundant' => [
+                'code' => '<?php
+                    final class A {
+                        private static \\Closure $create;
+                        /** @var array<string, int> */
+                        private static $keys;
+                        private static string $prefix;
+
+                        public function __construct() {
+                            self::$create ??= static fn(string $s): string => $s . "x";
+                            if (!isset(self::$keys)) {
+                                self::$keys = ["a" => 1];
+                            }
+                            echo self::$prefix ?? "default";
+                        }
+
+                        public function get(): \\Closure {
+                            return self::$create;
+                        }
+
+                        public static function has(string $k): bool {
+                            return isset(self::$keys[$k]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'offsetWriteInitializesAnUninitializedArrayProperty' => [
                 'code' => '<?php
                     final class Bag
@@ -9872,6 +9926,40 @@ final class PropertyTypeTest extends TestCase
                     'MixedAssignment',
                 ],
             ],
+            'propertyOfAMixedValueIsStillAnArrayAfterAnItemOfItIsWritten' => [
+                'code' => '<?php
+                    /** @param mixed $r */
+                    function f($r, bool $b): int {
+                        if (is_array($r->items) && $b) {
+                            $r->items["a"] = 1;
+                            $r->items["b"] = 2;
+                            return count($r->items);
+                        }
+                        return 0;
+                    }
+
+                    /** @param mixed $r */
+                    function g($r): int {
+                        if (isset($r->items) && is_array($r->items)) {
+                            $r->items["a"] = 1;
+                            return count($r->items);
+                        }
+                        return 0;
+                    }
+
+                    /** @param mixed $r */
+                    function h($r, bool $b): int {
+                        if (is_array($r->items) && $b) {
+                            while (rand(0, 1)) {
+                                $r->items["a"] = 1;
+                            }
+                            return count($r->items);
+                        }
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedPropertyFetch', 'MixedPropertyAssignment'],
+            ],
             'propertySetInBothIfBranches' => [
                 'code' => '<?php
                     class Foo
@@ -14715,6 +14803,65 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41',
                 'error_levels' => [],
+            ],
+            'readOfAnUninitializedPropertyAssignedToAnotherInTheConstructorIsReported' => [
+                'code' => '<?php
+                    final class A {
+                        private string $a;
+                        private string $b;
+
+                        public function __construct() {
+                            $this->a = $this->b;
+                            echo $this->a;
+                            $this->b = "x";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:40 - Cannot use uninitialized property $this->b',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'propertySetToItsOwnValueOrANullableParamInAMethodTheConstructorCallsIsNotSet' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var string */
+                        private $message;
+
+                        public function __construct(?string $message) {
+                            $this->init($message);
+                        }
+
+                        private function init(?string $message): void {
+                            $this->message = $message ?? $this->message;
+                        }
+
+                        public function get(): string {
+                            return $this->message;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33',
+            ],
+            'propertySetToAPropertyNotSetYetInAMethodTheConstructorCallsIsNotSet' => [
+                'code' => '<?php
+                    final class B {
+                        private string $a;
+                        private string $b;
+
+                        public function __construct() {
+                            $this->init();
+                            $this->b = "x";
+                        }
+
+                        private function init(): void {
+                            $this->a = $this->b;
+                        }
+
+                        public function get(): string {
+                            return $this->a . $this->b;
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:40',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'promotedPropertyOfTheParentReadInAnArgumentOfItsConstructor' => [
                 'code' => '<?php
@@ -21369,6 +21516,28 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'MixedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - f() of type mixed cannot be assigned to',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'propertyOfAMixedValueAssignedAfterAConditionOnItIsMixed' => [
+                'code' => '<?php
+                    /** @param mixed $response */
+                    function f($response, bool $b): void {
+                        if ($response->error === false && $b) {
+                            $response->error = "text";
+                            echo strlen($response->error);
+                        }
+                    }',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:41',
+                'error_levels' => ['MixedPropertyFetch', 'MixedPropertyAssignment'],
+            ],
+            'propertyOfAMixedValueReadAfterItIsAssignedIsAFetchOnTheMixedValue' => [
+                'code' => '<?php
+                    /** @param mixed $response */
+                    function f($response): void {
+                        $response->error = "text";
+                        echo $response->error;
+                    }',
+                'error_message' => 'MixedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30',
+                'error_levels' => ['MixedPropertyAssignment'],
             ],
             'arrayOffsetObjectOfPropertyAssignmentIsNamed' => [
                 'code' => '<?php
