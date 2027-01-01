@@ -2600,6 +2600,19 @@ final class Context
     }
 
     /**
+     * Marks the variables as changed here
+     *
+     * @param array<string, true> $changed_ids ids of $parent_remove_vars
+     * @internal
+     */
+    public function markVarsChanged(array $changed_ids): void
+    {
+        foreach ($changed_ids as $var_id => $_) {
+            $this->markChanged($var_id, ++self::$clause_removal_count);
+        }
+    }
+
+    /**
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function markChanged(string $var_id, int $stamp): void

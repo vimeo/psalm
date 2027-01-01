@@ -214,6 +214,26 @@ final class LoopPassesTest extends TestCase
                 }',
             4,
         ];
+        yield 'nestedLoopsWritingThroughAReference' => [
+            '<?php
+                function counted(): void {}
+
+                /** @param list<list<list<string>>> $lists */
+                function f(array $lists): string {
+                    $s = "";
+                    $r = &$s;
+                    foreach ($lists as $list) {
+                        foreach ($list as $values) {
+                            foreach ($values as $value) {
+                                counted();
+                                $r = $value;
+                            }
+                        }
+                    }
+                    return $s;
+                }',
+            2,
+        ];
         yield 'nestedForeachDefiningAVariable' => [
             '<?php
                 function counted(): void {}
