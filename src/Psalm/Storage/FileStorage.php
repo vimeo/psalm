@@ -58,6 +58,15 @@ final class FileStorage
     public array $required_interfaces = [];
 
     /**
+     * The keys of $referenced_classlikes, $required_classes, $required_interfaces and $required_file_paths that only
+     * the code of functions and methods gives: a scan that skips their bodies doesn't queue them
+     *
+     * @internal
+     * @var array<lowercase-string, true>
+     */
+    public array $references_of_bodies = [];
+
+    /**
      * The classes whose constants and imported type aliases the declarations of the file use (class constants, enum
      * case values, parameter defaults, `@psalm-import-type`): a change to one of them changes those declarations where
      * they are read, so the file depends on it as on a parent
@@ -70,6 +79,15 @@ final class FileStorage
      * @var array<string, FunctionStorage>
      */
     public array $functions = [];
+
+    /**
+     * The keys of $functions that functions and methods of the file declare: a scan that skips their bodies doesn't
+     * make them known everywhere
+     *
+     * @internal
+     * @var array<lowercase-string, true>
+     */
+    public array $functions_of_bodies = [];
 
     /** @var array<string, string> */
     public array $declaring_function_ids = [];

@@ -36,6 +36,7 @@ use Throwable;
 use UnexpectedValueException;
 
 use function Amp\Future\await;
+use function array_diff_key;
 use function array_filter;
 use function array_keys;
 use function array_merge;
@@ -1060,7 +1061,10 @@ final class Scanner
      */
     private function replayCachedScan(FileStorage $file_storage, bool $will_analyze): void
     {
-        foreach ($file_storage->required_file_paths as $required_file_path) {
+        // a shallow scan does not visit the functions
+        $skipped = $will_analyze ? [] : $file_storage->references_of_bodies;
+
+        foreach (array_diff_key($file_storage->required_file_paths, $skipped) as $required_file_path) {
             if ($will_analyze) {
                 $this->addFileToDeepScan($required_file_path);
             } else {
@@ -1068,15 +1072,15 @@ final class Scanner
             }
         }
 
-        foreach ($file_storage->required_classes as $fq_classlike_name) {
+        foreach (array_diff_key($file_storage->required_classes, $skipped) as $fq_classlike_name) {
             $this->queueClassLikeForScanning($fq_classlike_name, $will_analyze, false);
         }
 
-        foreach ($file_storage->required_interfaces as $fq_classlike_name) {
+        foreach (array_diff_key($file_storage->required_interfaces, $skipped) as $fq_classlike_name) {
             $this->queueClassLikeForScanning($fq_classlike_name, false, false);
         }
 
-        foreach ($file_storage->referenced_classlikes as $fq_classlike_name) {
+        foreach (array_diff_key($file_storage->referenced_classlikes, $skipped) as $fq_classlike_name) {
             $this->queueClassLikeForScanning($fq_classlike_name, false, false);
         }
 
@@ -1091,7 +1095,11 @@ final class Scanner
         if ($this->codebase->register_autoload_files
             || $this->codebase->all_functions_global
         ) {
-            foreach ($file_storage->functions as $function_id => $function_storage) {
+            $functions = $will_analyze
+                ? $file_storage->functions
+                : array_diff_key($file_storage->functions, $file_storage->functions_of_bodies);
+
+            foreach ($functions as $function_id => $function_storage) {
                 // a closure has no name
                 if ($function_storage->cased_name !== null) {
                     $this->codebase->functions->addGlobalFunctionOfCode(
