@@ -10,6 +10,7 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
 use function count;
 use function in_array;
@@ -111,6 +112,28 @@ final class InterpreterArguments
         }
 
         return $sinks;
+    }
+
+    /**
+     * Whether the list is the command of an interpreter running a script, which gets all of the next arguments
+     *
+     * @psalm-pure
+     */
+    public static function runsScript(TKeyedArray $list): bool
+    {
+        $program = $list->properties[0] ?? null;
+        $names = $program ? self::getProgramNames($program) : [];
+
+        return $program
+            && count($names) === count($program->getAtomicTypes())
+            && array_all(
+                $names,
+                // `bun x` and `R CMD` run the next argument
+                static fn(string $name): bool => (isset(self::SHELLS[$name]) || isset(self::INTERPRETERS[$name]))
+                    && !in_array($name, [...self::WITHOUT_SCRIPT, 'bun', 'r'], true),
+            )
+            && !self::mayMatch($list, 1, '/^[-+]/')
+            && self::getSinks($list) === [];
     }
 
     /**

@@ -89,6 +89,24 @@ final class BaselineMatcherTest extends TestCase
         self::assertSame(['src/A.php' => ['UndefinedFunction' => ['o' => 1, 's' => ['a()']]]], $baseline);
     }
 
+    public function testAnUnsuppressibleTypeTheBaselineCanHoldIsConsumed(): void
+    {
+        $baseline = ['src/A.php' => ['UndefinedFunction' => ['o' => 1, 's' => ['a()']]]];
+        $config = new TestConfig();
+        $config->addUnsuppressibleIssue('UndefinedFunction', allow_baseline: true);
+
+        self::assertTrue(BaselineMatcher::consume($config, $baseline, 'src/A.php', 'UndefinedFunction', 'a()'));
+    }
+
+    public function testAnUnsuppressibleTypeAllowingSuppressionsIsNeverConsumed(): void
+    {
+        $baseline = ['src/A.php' => ['UndefinedFunction' => ['o' => 1, 's' => ['a()']]]];
+        $config = new TestConfig();
+        $config->addUnsuppressibleIssue('UndefinedFunction', allow_suppressions: true);
+
+        self::assertFalse(BaselineMatcher::consume($config, $baseline, 'src/A.php', 'UndefinedFunction', 'a()'));
+    }
+
     public function testARunOfSomePathsKeepsTheEntriesOfTheFilesItChecks(): void
     {
         $entries = ['UndefinedClass' => ['o' => 1, 's' => ['Gone']]];

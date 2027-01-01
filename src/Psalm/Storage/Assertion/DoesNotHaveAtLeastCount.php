@@ -21,7 +21,7 @@ final class DoesNotHaveAtLeastCount extends Assertion
     }
 
     #[Override]
-    public function getNegation(): Assertion
+    public function getNegation(): HasAtLeastCount
     {
         return new HasAtLeastCount($this->count);
     }

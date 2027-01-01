@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
@@ -63,6 +64,64 @@ final class Php84Test extends TestCase
                     $foo->bar = 5;
                     $foo->bar = "five";',
                 'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'writeToAPromotedPropertyTakesTheTypeOfItsSetHookParameter' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function __construct(
+                            public string $bar {
+                                set(string|int $value) {
+                                    $this->bar = (string) $value;
+                                }
+                            },
+                        ) {}
+                    }
+
+                    $foo = new Foo("one");
+                    $foo->bar = 5;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'parameterWithHooksIsPromotedWithoutAVisibility' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function __construct(
+                            string $bar {
+                                set(string|int $value) {
+                                    $this->bar = (string) $value;
+                                }
+                            },
+                        ) {}
+                    }
+
+                    $foo = new Foo("one");
+                    $foo->bar = 5;
+                    $bar = (new Foo("one"))->bar;',
+                'assertions' => [
+                    '$bar===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'promotedPropertyWithASetHookDoesNotKeepTheConstructorArgument' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function __construct(
+                            public string $bar {
+                                set(string $value) {
+                                    $this->bar = strtoupper($value);
+                                }
+                            },
+                        ) {}
+                    }
+
+                    $bar = (new Foo("one"))->bar;',
+                'assertions' => [
+                    '$bar===' => 'string',
+                ],
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
@@ -153,6 +212,23 @@ final class Php84Test extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'hooksOfAReflectionPropertyAreReflectionMethodsKeyedByGetAndSet' => [
+                'code' => '<?php
+                    final class User {
+                        public string $name = "" {
+                            get => ucfirst($this->name);
+                        }
+                    }
+                    $hooks = (new ReflectionProperty(User::class, "name"))->getHooks();
+                    $get = $hooks["get"] ?? null;
+                    $doc = $get?->getDocComment();',
+                'assertions' => [
+                    '$hooks===' => 'array{get?: ReflectionMethod, set?: ReflectionMethod}',
+                    '$get===' => 'ReflectionMethod|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'propertyHook' => [
                 'code' => '<?php
                     class Foo {
@@ -170,6 +246,42 @@ final class Php84Test extends TestCase
                     ',
                 'assertions' => [
                     '$property_hook->test' => 'int|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'readOfAPropertyWithAGetHookIsNotTheValueAssigned' => [
+                'code' => '<?php
+                    final class User {
+                        public string $name = "" {
+                            get => ucfirst($this->name);
+                        }
+                    }
+
+                    $user = new User();
+                    $user->name = "bob";
+                    if ($user->name === "Bob") {
+                        echo "capitalized";
+                    }',
+                'assertions' => [
+                    '$user->name===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'assignmentToAFloatPropertyWithAGetHookIsAFloat' => [
+                'code' => '<?php
+                    final class A {
+                        public float $f = 0.0 {
+                            get => $this->f * 2.0;
+                        }
+                    }
+
+                    $a = new A();
+                    $x = $a->f = 1;',
+                'assertions' => [
+                    '$x===' => 'float(1)',
+                    '$a->f===' => 'float',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.4',
@@ -422,6 +534,58 @@ final class Php84Test extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'parentSetHookTakesWhatItDeclares' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a" {
+                            set(string|int $value) { $this->name = (string) $value; }
+                        }
+                    }
+                    final class Bar extends Foo {
+                        public string $name {
+                            set(string|int $value) { parent::$name::set(12); parent::$name::set(value: $value); }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'parentHooksOfAGenericProperty' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box {
+                        /** @var T */
+                        public mixed $value;
+                        /** @var list<T> */
+                        public array $values = [];
+                        /** @param T $value */
+                        public function __construct(mixed $value) { $this->value = $value; }
+                    }
+                    /** @extends Box<int> */
+                    final class IntBox extends Box {
+                        public mixed $value {
+                            get { return parent::$value::get() + 1; }
+                            set { parent::$value::set(5); }
+                        }
+                        public array $values = [] {
+                            set { parent::$values::set([1, 2]); }
+                        }
+                    }
+                    /**
+                     * @template U
+                     * @extends Box<U>
+                     */
+                    final class SameBox extends Box {
+                        /** @var U */
+                        public mixed $value {
+                            get { return parent::$value::get(); }
+                            set { parent::$value::set($value); }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'propertyHookBodySuppressedOnProperty' => [
                 'code' => '<?php
                     final class Foo {
@@ -493,7 +657,8 @@ final class Php84Test extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.4',
+                // before 8.5, PHP refuses a trait redeclaring a property of the parent with hooks
+                'php_version' => '8.5',
             ],
             'propertyHookWithMethodAttribute' => [
                 'code' => '<?php
@@ -1108,6 +1273,48 @@ final class Php84Test extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'parentSetHookGetsAnInvalidType' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a";
+                    }
+                    final class Bar extends Foo {
+                        public string $name {
+                            set { parent::$name::set([$value]); }
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:54 - Argument 1 of Foo::$name::set expects string, but list{string} provided',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'parentSetHookWithoutAValue' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a";
+                    }
+                    final class Bar extends Foo {
+                        public string $name {
+                            set { parent::$name::set(); }
+                        }
+                    }',
+                'error_message' => 'TooFewArguments',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'parentGetHookWithAnArgument' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a";
+                    }
+                    final class Bar extends Foo {
+                        public string $name {
+                            get => parent::$name::get(1);
+                        }
+                    }',
+                'error_message' => 'TooManyArguments',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'closureInPropertyHookIsAnalysed' => [
                 'code' => '<?php
                     final class Foo {
@@ -1209,6 +1416,37 @@ final class Php84Test extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.4',
             ],
+            'parentHookCallInAClosureOfAHook' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a";
+                    }
+                    final class Bar extends Foo {
+                        public string $name {
+                            get {
+                                $read = fn(): string => parent::$name::get();
+                                return $read();
+                            }
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'parentGetHookCallInASetHook' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $name = "a";
+                    }
+                    final class Bar extends Foo {
+                        public string $name = "b" {
+                            set { $this->name = $value; echo parent::$name::get(); }
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'readingANativePropertyNewerThanTheAnalysedVersion' => [
                 'code' => '<?php
                     function f(Dom\Element $e): string {
@@ -1253,6 +1491,90 @@ final class Php84Test extends TestCase
 
         $this->expectException(CodeException::class);
         $this->expectExceptionMessage('PossiblyFalseArgument');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testInterfacePropertyDocblockTypeMustFitItsNativeType(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface I {
+                    /** @var string */
+                    public int $mismatch { get; }
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('MismatchingDocblockPropertyType');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testInterfacePropertyDocblockIntersectionMustBePossible(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface I {
+                    public const string S = "a";
+
+                    /** @var self::S&int */
+                    public mixed $inter { get; }
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('InvalidDocblock');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testInterfacePropertyDocblockMissingTypeArgumentsIsReported(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+        $this->project_analyzer->getConfig()->setCustomErrorLevel('MissingTypeArguments', Config::REPORT_ERROR);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @template TKey of array-key
+                 * @template TValue
+                 */
+                interface Coll {}
+
+                interface I {
+                    public Coll $raw { get; }
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('MissingTypeArguments');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testInterfacePropertyDocblockIssuesHonourStatementSuppression(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @psalm-suppress MismatchingDocblockPropertyType */
+                if (rand(0, 1) === 1) {
+                    interface I {
+                        /** @var string */
+                        public int $a { get; }
+                    }
+                }',
+        );
 
         $this->analyzeFile('somefile.php', new Context());
     }

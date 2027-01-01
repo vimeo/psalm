@@ -62,7 +62,7 @@ final class ClassLikeStorageCacheTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|write-globals
      */
     #[Override]
     public function tearDown(): void
@@ -112,7 +112,7 @@ final class ClassLikeStorageCacheTest extends TestCase
 
         $providers_without_classlikes = new Providers(
             $file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             $providers->file_storage_provider->cache,
             new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -184,7 +184,7 @@ final class ClassLikeStorageCacheTest extends TestCase
             $file_provider,
             new Providers(
                 $file_provider,
-                new ParserCacheProvider($config, '', CacheMode::Memory),
+                new ParserCacheProvider($config, CacheMode::Memory),
                 new FileStorageCacheProvider($config, '', CacheMode::Memory),
                 new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
                 new FileReferenceCacheProvider($config, '', CacheMode::Memory),

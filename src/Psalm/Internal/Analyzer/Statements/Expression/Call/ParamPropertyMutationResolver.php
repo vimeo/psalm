@@ -6,11 +6,13 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IncludedBodies;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ImpureFunctionsList;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
@@ -33,7 +35,7 @@ use function substr;
  */
 final class ParamPropertyMutationResolver
 {
-    /** Stands for what a builtin writes of an object: it has no body telling which properties */
+    /** Stands for what a builtin, or a function-like whose body is not known, writes of an object */
     public const UNKNOWN_PROPERTY = '{}';
 
     /**
@@ -66,10 +68,10 @@ final class ParamPropertyMutationResolver
         FunctionLikeStorage $storage,
     ): array {
         if (!$storage->param_calls) {
-            return $storage->param_property_mutations;
+            return self::getOwnParamPropertyMutations($statements_analyzer->codebase, $storage);
         }
 
-        $file_key = $statements_analyzer->getRootFilePath() . "\0" . $statements_analyzer->getFilePath();
+        $file_key = IncludedBodies::getMemoKey($statements_analyzer);
 
         if (self::$resolved === null || self::$resolved_file !== $file_key) {
             /** @var WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> */
@@ -90,11 +92,39 @@ final class ParamPropertyMutationResolver
         StatementsAnalyzer $statements_analyzer,
         MethodStorage $storage,
     ): ?array {
-        $passed_this = self::getParamPropertyMutations($statements_analyzer, $storage)['this'] ?? [];
+        $passed_this = self::getThisPropertyMutationsOfCalls($statements_analyzer, $storage);
 
         return $passed_this === []
             ? $storage->this_property_mutations
             : self::mergeWrites($storage->this_property_mutations ?? [], $passed_this);
+    }
+
+    /**
+     * Those of getThisPropertyMutations() that the calls the method passes `$this` or its properties to write
+     *
+     * @return array<string, bool>
+     */
+    public static function getThisPropertyMutationsOfCalls(
+        StatementsAnalyzer $statements_analyzer,
+        MethodStorage $storage,
+    ): array {
+        return self::getParamPropertyMutations($statements_analyzer, $storage)['this'] ?? [];
+    }
+
+    /**
+     * The static properties a function-like writes, as its storage gives them, with those the calls it passes them
+     * to write
+     *
+     * @return array<string, bool>
+     */
+    public static function getStaticPropertyMutations(
+        StatementsAnalyzer $statements_analyzer,
+        MethodStorage|FunctionStorage $storage,
+    ): array {
+        return self::mergeWrites(
+            $storage->static_property_mutations ?? [],
+            self::getParamPropertyMutations($statements_analyzer, $storage)['::'] ?? [],
+        );
     }
 
     /**
@@ -114,7 +144,9 @@ final class ParamPropertyMutationResolver
             $storage->captured_vars,
         );
 
-        foreach ($storage->param_calls as [$var_name, $callee_id, $arg]) {
+        $codebase = $statements_analyzer->codebase;
+
+        foreach ($storage->param_calls as [$var_name, $callee_id, $arg, $property]) {
             if (!isset($storage->captured_vars[$var_name]) || !str_starts_with($callee_id, '$')) {
                 continue;
             }
@@ -127,7 +159,7 @@ final class ParamPropertyMutationResolver
                 }
 
                 foreach (self::getMethodStorages(
-                    $statements_analyzer->getCodebase(),
+                    $codebase,
                     $context->vars_in_scope['$' . $captured_name] ?? null,
                     $method_name,
                 ) as $method_storage) {
@@ -136,9 +168,8 @@ final class ParamPropertyMutationResolver
                     $param_name = self::getParamName($method_storage, $arg);
 
                     $written = match (true) {
-                        $arg === null => self::writesUnknownProperty($method_storage)
-                            ? [self::UNKNOWN_PROPERTY => true]
-                            : self::getThisPropertyMutations($statements_analyzer, $method_storage) ?? [],
+                        $property !== null => self::getPassedPropertyMutations($method_storage, $arg, $property),
+                        $arg === null => self::getReceiverPropertyMutations($statements_analyzer, $method_storage),
                         $param_name === null => [],
                         default => self::resolve($statements_analyzer, $method_storage, $resolved)[$param_name] ?? [],
                     };
@@ -154,10 +185,25 @@ final class ParamPropertyMutationResolver
     }
 
     /**
-     * Whether the function is a builtin that changes the objects it is given, as `date_add()`. One that may do
-     * anything, as `class_exists()` through the autoloader, isn't known to change them.
+     * The properties a method writes of the object it is called on, as getThisPropertyMutations() gives them: any of
+     * them where its body is not known and it may write them
      *
-     * @psalm-external-mutation-free
+     * @return array<string, bool>
+     */
+    public static function getReceiverPropertyMutations(
+        StatementsAnalyzer $statements_analyzer,
+        MethodStorage $storage,
+    ): array {
+        return self::writesUnknownProperty($statements_analyzer->codebase, $storage)
+            ? [self::UNKNOWN_PROPERTY => true]
+            : self::getThisPropertyMutations($statements_analyzer, $storage) ?? [];
+    }
+
+    /**
+     * Whether the function is a builtin that changes the objects it is given, as `date_add()`. One that may do
+     * anything, as `call_user_func()` through its callable, isn't known to change them.
+     *
+     * @psalm-capabilities read-globals|write-globals
      */
     public static function isBuiltinWritingItsArguments(string $function_id): bool
     {
@@ -166,14 +212,55 @@ final class ParamPropertyMutationResolver
         return $capabilities !== Capabilities::ALL && ($capabilities & Capabilities::WRITE_PROPS) !== 0;
     }
 
-    /**
-     * @psalm-mutation-free
-     */
-    private static function writesUnknownProperty(MethodStorage $storage): bool
+    private static function writesUnknownProperty(Codebase $codebase, MethodStorage $storage): bool
     {
-        return $storage->builtin
+        return ($storage->builtin || self::hasUnknownBody($codebase, $storage))
             && !$storage->is_static
             && ($storage->capabilities & Capabilities::WRITE_THIS_PROPS) !== 0;
+    }
+
+    /**
+     * The properties of the objects its parameters hold that the body of a function-like writes itself, by parameter
+     * name: any of them where its body is not known and it may write properties
+     *
+     * @return array<string, array<string, bool>>
+     */
+    private static function getOwnParamPropertyMutations(Codebase $codebase, FunctionLikeStorage $storage): array
+    {
+        if (($storage->capabilities & Capabilities::WRITE_PROPS) === 0 || !self::hasUnknownBody($codebase, $storage)) {
+            return $storage->param_property_mutations;
+        }
+
+        $mutations = $storage->param_property_mutations;
+
+        foreach ($storage->params as $param) {
+            $mutations[$param->name][self::UNKNOWN_PROPERTY] = true;
+        }
+
+        return $mutations;
+    }
+
+    /**
+     * Whether what the function-like writes is not recorded from its body: it has none, as a method of an interface, or
+     * Psalm doesn't scan it, as the body of a method in a file it doesn't analyze, or of a stub, which is not what runs
+     */
+    private static function hasUnknownBody(Codebase $codebase, FunctionLikeStorage $storage): bool
+    {
+        if ($storage instanceof MethodStorage
+            && ($storage->abstract
+                || $storage->stubbed
+                || ($storage->defining_fqcln !== null
+                    && $codebase->classlike_storage_provider->has($storage->defining_fqcln)
+                    && $codebase->classlike_storage_provider->get($storage->defining_fqcln)->is_interface))
+        ) {
+            return true;
+        }
+
+        $file_path = $storage->location?->file_path;
+
+        return $file_path !== null
+            && $codebase->file_storage_provider->has($file_path)
+            && !$codebase->file_storage_provider->get($file_path)->deep_scan;
     }
 
     /**
@@ -192,7 +279,7 @@ final class ParamPropertyMutationResolver
         }
 
         if (!$storage->param_calls) {
-            return $storage->param_property_mutations;
+            return self::getOwnParamPropertyMutations($statements_analyzer->codebase, $storage);
         }
 
         /** @var WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> */
@@ -235,10 +322,11 @@ final class ParamPropertyMutationResolver
         }
 
         if (!$storage->param_calls) {
-            return $storage->param_property_mutations;
+            return self::getOwnParamPropertyMutations($statements_analyzer->codebase, $storage);
         }
 
-        $found_before = $found[$storage] ?? $storage->param_property_mutations;
+        $found_before = $found[$storage]
+            ?? self::getOwnParamPropertyMutations($statements_analyzer->codebase, $storage);
 
         if (isset($visited[$storage])) {
             return $found_before;
@@ -247,8 +335,8 @@ final class ParamPropertyMutationResolver
         $visited[$storage] = true;
         $mutations = $found_before;
 
-        foreach ($storage->param_calls as [$param_name, $callee_id, $arg]) {
-            if ($arg !== null && self::isBuiltinWritingItsArguments($callee_id)) {
+        foreach ($storage->param_calls as [$param_name, $callee_id, $arg, $property]) {
+            if ($arg !== null && $property === null && self::isBuiltinWritingItsArguments($callee_id)) {
                 $mutations[$param_name][self::UNKNOWN_PROPERTY] = true;
                 continue;
             }
@@ -257,9 +345,10 @@ final class ParamPropertyMutationResolver
                 $callee_param_name = self::getParamName($callee_storage, $arg);
 
                 $written = match (true) {
+                    $property !== null => self::getPassedPropertyMutations($callee_storage, $arg, $property),
                     $arg === null => $callee_storage instanceof MethodStorage
                         ? self::mergeWrites(
-                            self::writesUnknownProperty($callee_storage)
+                            self::writesUnknownProperty($statements_analyzer->codebase, $callee_storage)
                                 ? [self::UNKNOWN_PROPERTY => true]
                                 : $callee_storage->this_property_mutations ?? [],
                             self::resolveOnce(
@@ -289,11 +378,49 @@ final class ParamPropertyMutationResolver
             }
         }
 
+        /** @psalm-suppress LooseEqualityComparison the same writes, in any order */
         if ($mutations != $found_before) {
             $changed = true;
         }
 
         return $found[$storage] = $mutations;
+    }
+
+    /**
+     * Whether a call writes the variable given as the argument at offset or name $arg: false when it only writes items
+     * of the array the variable holds, null when it takes it by value
+     *
+     * @param array<int, FunctionLikeParameter> $params
+     * @psalm-mutation-free
+     */
+    public static function writesArgumentByReference(array $params, int|string $arg): ?bool
+    {
+        foreach ($params as $offset => $param) {
+            if ($arg === $offset || $arg === $param->name || $param->is_variadic) {
+                return $param->by_ref
+                    ? !$param->type?->isArray() || ($param->out_type !== null && !$param->out_type->isArray())
+                    : null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * What a call writes of the property given to it as argument $arg (see FunctionLikeStorage::$param_calls)
+     *
+     * @param array{string, bool} $property
+     * @return array<string, bool>
+     * @psalm-mutation-free
+     */
+    private static function getPassedPropertyMutations(
+        FunctionLikeStorage $callee_storage,
+        int|string|null $arg,
+        array $property,
+    ): array {
+        $writes_variable = $arg === null ? null : self::writesArgumentByReference($callee_storage->params, $arg);
+
+        return $writes_variable === null ? [] : [$property[0] => $writes_variable && $property[1]];
     }
 
     /**
@@ -340,7 +467,7 @@ final class ParamPropertyMutationResolver
         FunctionLikeStorage $storage,
         string $callee_id,
     ): array {
-        $codebase = $statements_analyzer->getCodebase();
+        $codebase = $statements_analyzer->codebase;
 
         if (!str_starts_with($callee_id, '$')) {
             $callee_storage = GlobalAnalyzer::getCalleeStorage($codebase, $statements_analyzer, $callee_id);
@@ -348,7 +475,7 @@ final class ParamPropertyMutationResolver
             return $callee_storage === null ? [] : [$callee_storage];
         }
 
-        // a method of a parameter: the method of each class the parameter may hold
+        // a method of a parameter or of a property of `$this`: the method of each class it may hold
         $parts = explode('::', substr($callee_id, 1), 2);
 
         if (!isset($parts[1])) {
@@ -358,6 +485,16 @@ final class ParamPropertyMutationResolver
         [$param_name, $method_name] = $parts;
         $param_type = null;
 
+        if (str_starts_with($param_name, 'this->')) {
+            return self::getMethodStorages(
+                $codebase,
+                $storage instanceof MethodStorage
+                    ? self::getPropertyType($codebase, $storage, substr($param_name, 6))
+                    : null,
+                $method_name,
+            );
+        }
+
         foreach ($storage->params as $param) {
             if (strtolower($param->name) === $param_name) {
                 $param_type = $param->type;
@@ -366,6 +503,32 @@ final class ParamPropertyMutationResolver
         }
 
         return self::getMethodStorages($codebase, $param_type, $method_name);
+    }
+
+    /**
+     * The declared type of a property of the class of a method, by its name in any case
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getPropertyType(Codebase $codebase, MethodStorage $storage, string $property_name): ?Union
+    {
+        if ($storage->defining_fqcln === null
+            || !$codebase->classlike_storage_provider->has($storage->defining_fqcln)
+        ) {
+            return null;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($storage->defining_fqcln);
+
+        foreach ($class_storage->declaring_property_ids as $name => $declaring_class) {
+            if (strtolower($name) !== $property_name || !$codebase->classlike_storage_provider->has($declaring_class)) {
+                continue;
+            }
+
+            return $codebase->classlike_storage_provider->get($declaring_class)->properties[$name]->type ?? null;
+        }
+
+        return null;
     }
 
     /**

@@ -45,6 +45,7 @@ class Memcached
      * Indicates whether igbinary serializer support is available.
      * Type: boolean.
      * @link https://php.net/manual/en/memcached.constants.php
+     * @var bool
      */
     public const HAVE_IGBINARY = false;
 
@@ -52,6 +53,7 @@ class Memcached
      * Indicates whether JSON serializer support is available.
      * Type: boolean.
      * @link https://php.net/manual/en/memcached.constants.php
+     * @var bool
      */
     public const HAVE_JSON = false;
 
@@ -61,6 +63,7 @@ class Memcached
      * Available as of Memcached 3.0.0.
      * @since 3.0.0
      * @link https://php.net/manual/en/memcached.constants.php
+     * @var bool
      */
     public const HAVE_MSGPACK = false;
 
@@ -68,13 +71,17 @@ class Memcached
      * Indicate whether set_encoding_key is available
      * Type: boolean.
      * @link https://github.com/php-memcached-dev/php-memcached/blob/v3.1.5/memcached-api.php, https://github.com/php-memcached-dev/php-memcached/blob/v3.1.5/php_memcached.c#L4387
+     * @var bool
      */
     public const HAVE_ENCODING = false;
 
     /**
      * Feature support
+     *
+     * @var bool
      */
     public const HAVE_SESSION = true;
+    /** @var bool */
     public const HAVE_SASL = false;
 
     /**

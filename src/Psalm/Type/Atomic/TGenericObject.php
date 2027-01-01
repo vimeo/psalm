@@ -11,17 +11,18 @@ use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_values;
 use function count;
 use function implode;
 use function in_array;
 use function sort;
-use function substr;
 
 /**
  * Denotes an object type that has generic parameters e.g. `ArrayObject<string, Foo\Bar>`
@@ -67,10 +68,6 @@ final class TGenericObject extends TNamedObject
         array $extra_types = [],
         bool $from_docblock = false,
     ) {
-        if ($value[0] === '\\') {
-            $value = substr($value, 1);
-        }
-
         $this->type_params = $type_params;
         parent::__construct(
             $value,
@@ -94,6 +91,21 @@ final class TGenericObject extends TNamedObject
     {
         return $this->value . $this->getTypeParamsId($exact) . ($this->is_static ? '&static' : '')
             . $this->getIntersectionTypesId($exact);
+    }
+
+    /**
+     * @param  array<lowercase-string, string> $aliased_classes
+     */
+    #[Override]
+    public function toNamespacedString(
+        ?string $namespace,
+        array $aliased_classes,
+        ?string $this_class,
+        bool $use_phpdoc_format,
+    ): string {
+        return $this->getNamespacedClassName($namespace, $aliased_classes, $this_class)
+            . ($use_phpdoc_format ? '' : $this->getNamespacedTypeParams($namespace, $aliased_classes, $this_class))
+            . $this->getNamespacedIntersectionTypes($namespace, $aliased_classes, $this_class, $use_phpdoc_format);
     }
 
     /**
@@ -132,13 +144,10 @@ final class TGenericObject extends TNamedObject
      */
     public function hasUnknownArgument(): bool
     {
-        foreach ($this->projections as $projection) {
-            if ($projection->isUnknown()) {
-                return true;
-            }
-        }
-
-        return false;
+        return array_any(
+            $this->projections,
+            static fn(TypeArgumentProjection $projection): bool => $projection->isUnknown(),
+        );
     }
 
     /**
@@ -164,9 +173,8 @@ final class TGenericObject extends TNamedObject
      * variance, which is written next to the type it holds.
      *
      * @param non-empty-list<Union> $type_params
-     * @return static
      */
-    public function setTypeParams(array $type_params): self
+    public function setTypeParams(array $type_params): static
     {
         if ($this->type_params === $type_params) {
             return $this;
@@ -198,9 +206,8 @@ final class TGenericObject extends TNamedObject
      *
      * @internal
      * @param non-empty-list<Union> $type_params
-     * @return static
      */
-    public function setHeldTypes(array $type_params): self
+    public function setHeldTypes(array $type_params): static
     {
         if ($this->type_params === $type_params) {
             return $this;
@@ -210,6 +217,40 @@ final class TGenericObject extends TNamedObject
         $cloned->type_params = $type_params;
 
         return $cloned;
+    }
+
+    /**
+     * The type arguments must be the same objects: combining keeps those as they are, while it may drop flags of equal
+     * ones
+     *
+     * @internal
+     */
+    #[Override]
+    public function isSameAs(Atomic $other): bool
+    {
+        return $this === $other
+            || ($other instanceof self
+                && $this->value === $other->value
+                && $this->type_params === $other->type_params
+                && $this->projections === $other->projections
+                && $this->extra_types === $other->extra_types
+                && $this->is_static === $other->is_static
+                && $this->is_static_resolved === $other->is_static_resolved
+                && $this->from_docblock === $other->from_docblock
+                && $this->from_type_variable === $other->from_type_variable
+                && !$this->hasFlagsLostByCombining()
+                && !$other->hasFlagsLostByCombining());
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function hasFlagsLostByCombining(): bool
+    {
+        return $this->remapped_params
+            || $this->definite_class
+            || $this->from_mixed
+            || $this->imported_constant !== null;
     }
 
     #[Override]
@@ -237,6 +278,10 @@ final class TGenericObject extends TNamedObject
      */
     public static function getTypeParamKey(Union $type_param): string
     {
+        if ($type_param->getRecursiveParts() !== null) {
+            return $type_param->getId();
+        }
+
         $keys = [];
 
         foreach ($type_param->getAtomicTypes() as $atomic_type) {
@@ -287,8 +332,8 @@ final class TGenericObject extends TNamedObject
 
             // a left out argument is the type it holds; the type of a `*` is a function of the class and the other
             // arguments (a bound mixin's `*` may hold a refinement of it, see StarProjection, which this ignores)
-            if (($projection !== $other_projection
-                    && ($projection?->isUnknown() || $other_projection?->isUnknown()))
+            if (($projection ?? TypeArgumentProjection::Omitted)
+                    !== ($other_projection ?? TypeArgumentProjection::Omitted)
                 || ($projection !== TypeArgumentProjection::Star
                     && !$type_param->equals($other_type->type_params[$i], $ensure_source_equality, false))
             ) {
@@ -314,9 +359,6 @@ final class TGenericObject extends TNamedObject
         return [...parent::getChildNodeKeys(), 'type_params'];
     }
 
-    /**
-     * @return static
-     */
     #[Override]
     public function replaceTemplateTypesWithStandins(
         TemplateResult $template_result,
@@ -329,7 +371,7 @@ final class TGenericObject extends TNamedObject
         bool $replace = true,
         bool $add_lower_bound = false,
         int $depth = 0,
-    ): self {
+    ): static {
         $types = $this->replaceTypeParamsTemplateTypesWithStandins(
             $template_result,
             $codebase,
@@ -357,7 +399,7 @@ final class TGenericObject extends TNamedObject
         if (!$types && !$intersection) {
             return $this;
         }
-        return (new static(
+        return (new self(
             $this->value,
             $types ?? $this->type_params,
             $this->remapped_params,
@@ -366,11 +408,8 @@ final class TGenericObject extends TNamedObject
         ))->setIsStatic($this->is_static, $this->is_static_resolved)->setProjections($this->projections);
     }
 
-    /**
-     * @return static
-     */
     #[Override]
-    public function replaceTemplateTypesWithArgTypes(TemplateResult $template_result, ?Codebase $codebase): self
+    public function replaceTemplateTypesWithArgTypes(TemplateResult $template_result, ?Codebase $codebase): static
     {
         // the projection of an argument of a receiver already keeps its methods from writing into what it mentions, so
         // inside it a covariant argument reads what the template is read as
@@ -389,11 +428,12 @@ final class TGenericObject extends TNamedObject
             $template_result,
             $codebase,
         );
-        if (!$type_params && !$intersection) {
+        $star_bound_projections = $this->getStarBoundProjections($template_result, $codebase);
+
+        if (!$type_params && $intersection === null && $star_bound_projections === []) {
             return $this;
         }
 
-        $star_bound_projections = $this->getStarBoundProjections($template_result, $codebase);
         // an argument that mentions a template bound to an unknown type takes the marker of what is read from it
         $projections = $star_bound_projections + $this->projections;
         $type_params ??= $this->type_params;
@@ -406,7 +446,7 @@ final class TGenericObject extends TNamedObject
             }
         }
 
-        return (new static(
+        return (new self(
             $this->value,
             array_values($type_params),
             true,
@@ -415,6 +455,48 @@ final class TGenericObject extends TNamedObject
         ))
             ->setIsStatic($this->is_static, $this->is_static_resolved)
             ->setProjections($projections);
+    }
+
+    /**
+     * Contravariant argument flips side, like callable params: `EventSource<covariant OrderEvent>` method's
+     * `Listener<contravariant T>` must listen to every `OrderEvent`
+     *
+     * @internal
+     */
+    public function getTypeParamTemplateResult(
+        int $offset,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): TemplateResult {
+        if ($template_result->star_bindings === [] || $codebase === null) {
+            return $template_result;
+        }
+
+        $variance = $this->getArgumentVariance($offset, $this->getClassStorage($codebase));
+
+        return $variance === TemplateVariance::Contravariant
+            ? $template_result->flipStarPosition()
+            : $template_result;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function getClassStorage(Codebase $codebase): ?ClassLikeStorage
+    {
+        return $codebase->classlike_storage_provider->has($this->value)
+            ? $codebase->classlike_storage_provider->get($this->value)
+            : null;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function getArgumentVariance(int $offset, ?ClassLikeStorage $class_storage): ?TemplateVariance
+    {
+        return $this->getProjection($offset) === TypeArgumentProjection::Contravariant
+            ? TemplateVariance::Contravariant
+            : $class_storage?->getTemplateVariance($offset);
     }
 
     /**
@@ -436,19 +518,16 @@ final class TGenericObject extends TNamedObject
         }
 
         // `static<T>` names no class here, so it is read as an invariant argument list
-        $class_storage = $codebase->classlike_storage_provider->has($this->value)
-            ? $codebase->classlike_storage_provider->get($this->value)
-            : null;
+        $class_storage = $this->getClassStorage($codebase);
         $projections = [];
 
         foreach ($this->type_params as $offset => $type_param) {
-            $variance = $this->getProjection($offset) === TypeArgumentProjection::Contravariant
-                ? TemplateVariance::Contravariant
-                : $class_storage?->getTemplateVariance($offset);
+            $variance = $this->getArgumentVariance($offset, $class_storage);
 
-            // a covariant argument reads what the template is read as
+            // a covariant argument reads what the template is read as, and so does a contravariant argument of an input
             if (($variance === TemplateVariance::Covariant && !$template_result->star_receiver)
                 || $this->getProjection($offset) === TypeArgumentProjection::Covariant
+                || ($variance === TemplateVariance::Contravariant && $template_result->star_input)
             ) {
                 continue;
             }

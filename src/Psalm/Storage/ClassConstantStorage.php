@@ -7,6 +7,7 @@ namespace Psalm\Storage;
 use Override;
 use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\PhpVisitor\Reflector\ExpressionResolver;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -102,17 +103,50 @@ final class ClassConstantStorage implements HasAttributesInterface
     }
 
     /**
+     * The constant of a trait as the class using it has it: `self` in its value is that class
+     *
+     * @psalm-mutation-free
+     */
+    public function inClassUsingTrait(string $trait_name, string $class_name): self
+    {
+        $type = $this->type;
+        $inferred_type = $this->inferred_type;
+        $unresolved_node = $this->unresolved_node;
+
+        if ($unresolved_node !== null) {
+            $unresolved_node = ExpressionResolver::replaceSelf($unresolved_node, $class_name);
+            $inferred_type = $inferred_type?->replaceClassLike($trait_name, $class_name);
+            $type = $type?->from_docblock ? $type : $inferred_type;
+        }
+
+        return new self(
+            $type,
+            $inferred_type,
+            $this->visibility,
+            $this->location,
+            $this->type_location,
+            $this->stmt_location,
+            $this->deprecated,
+            $this->final,
+            $unresolved_node,
+            $this->attributes,
+            $this->suppressed_issues,
+            $this->description,
+            $this->since_php_version_id,
+            $this->signature_type,
+            $this->taint_source_types,
+            $this->value_constants,
+        );
+    }
+
+    /**
      * Used in the Language Server
      *
      * @psalm-mutation-free
      */
     public function getHoverMarkdown(string $const): string
     {
-        $visibility_text = match ($this->visibility) {
-            ClassLikeAnalyzer::VISIBILITY_PRIVATE => 'private',
-            ClassLikeAnalyzer::VISIBILITY_PROTECTED => 'protected',
-            default => 'public',
-        };
+        $visibility_text = PropertyStorage::getVisibilityText($this->visibility);
 
         $value = '';
         if ($this->type) {

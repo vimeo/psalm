@@ -36,12 +36,13 @@ final class InitAnalyzerTask implements Task
             $codebase->taint_flow_graph = new TaintFlowGraph();
         }
 
+        $codebase->analyzer->rememberInheritedData();
+
         // workers only report the references they found themselves
         $codebase->code_use_graph->clear();
         $codebase->use_referencing_locations = [];
 
         $file_reference_provider->setMethodDependencies([]);
-        $file_reference_provider->setReferencesToMixedMemberNames([]);
         $file_reference_provider->setMethodParamUses([]);
     }
 }

@@ -107,7 +107,7 @@
                 {
                     "ruleId": "PossiblyInvalidCast",
                     "message": {
-                        "text": "non-empty-array<int|non-empty-string, array<int|non-empty-string, mixed>|string> cannot be cast to string"
+                        "text": "array<int|non-empty-string, Psalm\\RecursiveTypes::RequestInput> cannot be cast to string"
                     },
                     "level": "error",
                     "rank": 95,

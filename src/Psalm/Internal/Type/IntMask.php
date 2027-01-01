@@ -79,6 +79,18 @@ final class IntMask
     }
 
     /**
+     * The type without its mask bits if a type that replaced one of its templates may hold other bits
+     *
+     * @psalm-pure
+     */
+    public static function forgetUnfitBits(Union $type): Union
+    {
+        return $type->int_mask_bits !== null && !self::fits($type, $type->int_mask_bits)
+            ? $type->setProperties(['int_mask_bits' => null])
+            : $type;
+    }
+
+    /**
      * The bits of a mask expanded to literals, or null when it could not be.
      *
      * @param list<Atomic> $expanded
