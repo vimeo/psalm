@@ -956,13 +956,7 @@ final class ForeachAnalyzer
         }
 
         // a goto may leave the loop early
-        if ($offset_types === []
-            || (new NodeFinder())->findFirst(
-                $stmt->stmts,
-                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\Goto_
-                    || ExpressionIdentifier::mayWriteAnyVariable($node),
-            ) !== null
-        ) {
+        if ($offset_types === [] || KeysWrittenByForeach::mayJumpOrWriteAnyVariable($stmt->stmts)) {
             return;
         }
 
@@ -979,10 +973,7 @@ final class ForeachAnalyzer
 
         // what the body writes or a reference shares
         $may_change = static fn(string $var_id): bool => isset($written_var_ids[$var_id])
-            || $statements_analyzer->isCapturedByReference($var_id)
-            || isset($context->references_in_scope[$var_id])
-            || isset($context->references_to_external_scope[$var_id])
-            || ($context->referenced_counts[$var_id] ?? 0) > 0;
+            || KeysWrittenByForeach::isSharedByReference($statements_analyzer, $context, $var_id);
 
         $codebase = $statements_analyzer->codebase;
 

@@ -5302,6 +5302,116 @@ final class ArrayAssignmentTest extends TestCase
                     '$switch===' => 'array{a: 1, b: 1|2}|array{a: 1|2, b: 2}',
                 ],
             ],
+            'writeInALoopUnderAKeyComputedFromKnownItemsSetsEachKey' => [
+                'code' => '<?php
+                    final class Map {
+                        const NAMES = ["a" => "first", "b" => "second"];
+                    }
+
+                    $interpolated = [];
+                    foreach (["width", "height"] as $side) {
+                        $interpolated["max_$side"] = 10;
+                    }
+
+                    $concatenated = [];
+                    foreach (["a" => "x", "b" => "y"] as $k => $v) {
+                        $concatenated[$k . "_" . $v] = 1;
+                    }
+
+                    $copied = [];
+                    foreach (["a", "b"] as $k) {
+                        $key = "$k-1";
+                        if (rand(0, 1)) {
+                            $copied[$key] = 1;
+                        } else {
+                            $copied[$key] = 2;
+                        }
+                    }
+
+                    $cast = [];
+                    foreach (["a", 2] as $k) {
+                        $cast[(string) $k] = 1;
+                    }
+
+                    $mapped = [];
+                    foreach (["a", "b"] as $k) {
+                        $mapped[Map::NAMES[$k]] = 1;
+                    }
+
+                    $below = [];
+                    foreach (["a", "b"] as $k) {
+                        $below["x_$k"]["y"] = 1;
+                    }
+
+                    $conditional = [];
+                    foreach (["a", "b"] as $k) {
+                        if (rand(0, 1)) {
+                            $conditional["x_$k"] = 1;
+                        }
+                    }
+
+                    $skipped = [];
+                    foreach (["a", "b"] as $k) {
+                        if (rand(0, 1)) {
+                            continue;
+                        }
+                        $skipped["x_$k"] = 1;
+                    }
+
+                    $left = [];
+                    foreach (["a", "b"] as $k) {
+                        $left["x_$k"] = 1;
+                        if (rand(0, 1)) {
+                            break;
+                        }
+                    }
+
+                    $removed = [];
+                    foreach (["a", "b"] as $k) {
+                        $removed["x_$k"] = 1;
+                        unset($removed["x_a"]);
+                    }
+
+                    $late = [];
+                    $late_key = rand(0, 1) ? "a" : "b";
+                    foreach (["a", "b"] as $k) {
+                        $late["x_$late_key"] = 1;
+                        $late_key = $k;
+                    }
+
+                    $maybe_copied = [];
+                    $maybe_key = rand(0, 1) ? "a" : "b";
+                    foreach (["a", "b"] as $k) {
+                        if (rand(0, 1)) {
+                            $maybe_key = $k;
+                        }
+                        $maybe_copied["x_$maybe_key"] = 1;
+                    }
+
+                    $copied_twice = [];
+                    foreach (["a", "b"] as $k) {
+                        $twice_key = $k;
+                        if (rand(0, 1)) {
+                            $twice_key = "a";
+                        }
+                        $copied_twice[$twice_key] = 1;
+                    }',
+                'assertions' => [
+                    '$interpolated===' => 'array{max_height: 10, max_width: 10}',
+                    '$concatenated' => 'array{a_x: int, a_y?: int, b_x?: int, b_y: int}',
+                    '$copied===' => "array{'a-1': 1|2, 'b-1': 1|2}",
+                    '$cast===' => 'array{2: 1, a: 1}',
+                    '$mapped===' => 'array{first: 1, second: 1}',
+                    '$below===' => 'array{x_a: array{y: 1}, x_b: array{y: 1}}',
+                    '$conditional===' => 'array{x_a?: 1, x_b?: 1}',
+                    '$skipped===' => 'array{x_a?: 1, x_b?: 1}',
+                    '$left===' => 'array{x_a?: 1, x_b?: 1}',
+                    '$removed===' => 'array{x_b?: 1}',
+                    '$late===' => 'non-empty-array{x_a?: 1, x_b?: 1}',
+                    '$maybe_copied===' => 'non-empty-array{x_a?: 1, x_b?: 1}',
+                    '$copied_twice===' => 'non-empty-array{a?: 1, b?: 1}',
+                ],
+            ],
             'writeInALoopOverKnownItemsSetsEachKey' => [
                 'code' => '<?php
                     enum Suit: string {
