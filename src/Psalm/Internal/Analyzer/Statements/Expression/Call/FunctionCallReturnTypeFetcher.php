@@ -1120,13 +1120,13 @@ final class FunctionCallReturnTypeFetcher
         $param_nodes = [];
 
         foreach ($storage->params as $offset => $param) {
-            if ($param->name !== $stmt->name->name || $param->location === null) {
+            if ($param->location === null) {
                 continue;
             }
 
-            // the variable may hold what the parameter was given
-            $param_node = DataFlowNode::getForAssignment($var_id, $param->location);
-            if (!DataFlowNode::mayHoldValueOf($var_type->parent_nodes, $param_node)) {
+            // the variable may hold what the parameter was given, also through a copy of it
+            $param_node = DataFlowNode::getForAssignment('$' . $param->name, $param->location);
+            if (!$graph->mayHoldCopyOf($var_type->parent_nodes, $param_node)) {
                 continue;
             }
 
@@ -3316,6 +3316,11 @@ final class FunctionCallReturnTypeFetcher
         // where the values are embedded in the formatted string
         $arg_position_removed_taints = [];
         $arg_contexts = $formats !== [] ? StringContext::getForFormatArguments($formats, $values_in_array) : [];
+        // `%'/10s` may put slashes before a value
+        $has_custom_padding = array_any(
+            $formats,
+            static fn(string $format): bool => preg_match('~%[^%a-zA-Z]*\'~', $format) === 1,
+        );
 
         foreach ($args as $i => $arg) {
             if ($arg === $format_arg || ($format_arg === null && $i === 0) || $arg->unpack) {
@@ -3328,10 +3333,15 @@ final class FunctionCallReturnTypeFetcher
             // the value only loses what it loses in each of its positions
             $removed_by_context = TaintKind::ALL;
             $position_removed_by_context = TaintKind::ALL;
+            // see ConcatAnalyzer::isEncodedQuery()
+            $is_url_encoded = !$values_in_array
+                && !$has_custom_padding
+                && ConcatAnalyzer::isUrlEncoded($statements_analyzer, $arg->value);
 
             foreach ($contexts as $arg_context) {
                 $removed_by_context &= $arg_context->getRemovedTaints();
-                $position_removed_by_context &= $arg_context->getPositionRemovedTaints();
+                $position_removed_by_context &= $arg_context->getPositionRemovedTaints()
+                    | ($is_url_encoded && $arg_context->isUrlQueryValue() ? TaintKind::INPUT_SSRF : 0);
             }
 
             $removed_by_format = $arg_removed_taints[$i] ?? 0;

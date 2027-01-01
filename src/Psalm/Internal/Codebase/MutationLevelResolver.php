@@ -12,7 +12,6 @@ use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
-use Psalm\Codebase;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
@@ -267,7 +266,7 @@ final class MutationLevelResolver
             )) {
                 $file_path = $info['location']->file_path;
 
-                $stmt = self::findFunctionLike($codebase, $file_path, $info['start']);
+                $stmt = self::findFunctionLike($project_analyzer, $file_path, $info['start']);
 
                 if ($stmt !== null) {
                     $manipulator = FunctionDocblockManipulator::getForFunction(
@@ -287,12 +286,12 @@ final class MutationLevelResolver
      * Finds the function-like starting at the given offset.
      */
     private static function findFunctionLike(
-        Codebase $codebase,
+        ProjectAnalyzer $project_analyzer,
         string $file_path,
         int $start_pos,
     ): Closure|Function_|ClassMethod|ArrowFunction|null {
         try {
-            $stmts = $codebase->getStatementsForFile($file_path);
+            $stmts = $project_analyzer->getStatementsForMutations($file_path);
         } catch (Throwable) {
             return null;
         }

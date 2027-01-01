@@ -58,6 +58,8 @@ final class BuiltinStringConversionAnalyzer
         'array_intersect_uassoc' => 1,
         'array_fill_keys' => [[0, 'keys']],
         'strtr' => [[1, 'from']],
+        'collator_sort' => [[1, 'array']],
+        'collator_asort' => [[1, 'array']],
     ];
 
     /**

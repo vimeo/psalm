@@ -6187,6 +6187,113 @@ final class ForeachTest extends TestCase
                     }
                 PHP,
             ],
+            'itemAtTheKeyOfTheIterationIsSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{adults?: int, children?: int} $tickets */
+                    function countTickets(array $tickets): int
+                    {
+                        $total = 0;
+                        foreach ($tickets as $category => $_count) {
+                            $total += $tickets[$category];
+                        }
+
+                        return $total;
+                    }
+                PHP,
+            ],
+            'itemAtTheKeyOfTheIterationIsSetUnderANarrowedKey' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a?: int, b?: string} $row */
+                    function f(array $row): void {
+                        foreach ($row as $k => $_) {
+                            if ($k === 'a') {
+                                $a = $row[$k];
+                                /** @psalm-check-type-exact $a = int */;
+                            }
+                            $any = $row[$k];
+                            /** @psalm-check-type-exact $any = int|string */;
+                        }
+                    }
+                PHP,
+            ],
+            'itemAtTheKeyOfTheIterationIsSetWhenTheBodyWritesOrUnsetsItAfterwards' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a?: int, b?: int} $row */
+                    function f(array $row): void {
+                        foreach ($row as $k => $_) {
+                            $row[$k] = $row[$k] * 2;
+                            printf('%s: %d', $k, $row[$k]);
+                            unset($row[$k]);
+                        }
+                    }
+                PHP,
+            ],
+            'itemAtTheKeyOfTheIterationIsSetWhenTheBodyPassesTheArrayByValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, int> $row */
+                    function size(array $row): int {
+                        return count($row);
+                    }
+
+                    /** @param array{a?: int, b?: int} $row */
+                    function f(array $row): void {
+                        foreach ($row as $k => $_) {
+                            echo $row[$k] / count($row), $k === array_key_last($row) ? '' : ',', size($row);
+                        }
+                    }
+                PHP,
+            ],
+            'itemAtTheKeyOfTheIterationOverAnItemOrAPropertyIsSet' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @var array{a?: int, b?: int} */
+                        private array $row = [];
+
+                        private int $total = 0;
+
+                        private static int $grand_total = 0;
+
+                        /** @param array{row: array{a?: int, b?: int}} $data */
+                        public function sum(array $data): int {
+                            $sum = 0;
+                            foreach ($this->row as $k => $_) {
+                                $sum += $this->row[$k];
+                                $this->total += $this->row[$k];
+                                self::$grand_total += $this->row[$k];
+                            }
+                            foreach ($data['row'] as $k => $_) {
+                                $sum += $data['row'][$k];
+                            }
+                            return $sum;
+                        }
+                    }
+                PHP,
+            ],
+            'checkOfTheItemAtTheKeyOfTheIterationIsNotRedundant' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a?: int, b?: int} $row */
+                    function f(array $row): void {
+                        foreach ($row as $k => $_) {
+                            if ($k === 'a' && isset($row[$k])) {
+                                echo 'a';
+                            }
+                            if (isset($row[$k])) {
+                                echo 'set';
+                            }
+                            echo $row[$k] ?? 'none';
+                            if (array_key_exists($k, $row)) {
+                                echo 'exists';
+                            }
+                        }
+                    }
+                PHP,
+            ],
             'foreachOverAListTheCovariantTemplateOfNewInferredAsNeverHasNoItem' => [
                 'code' => <<<'PHP'
                     <?php
@@ -6847,6 +6954,379 @@ final class ForeachTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
+            'itemAtTheKeyOfTheIterationUnsetBeforeTheReadIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{a?: int, b?: int} $row
+                     * @param array{a?: int, b?: int} $others
+                     * @param 'a'|'b' $other
+                     */
+                    function f(array $row, array $others, string $other): void {
+                        foreach ($row as $k => $_) {
+                            if (rand(0, 1)) {
+                                unset($row[$k]);
+                            }
+                            echo $row[$k];
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationUnsetByAnEarlierIterationIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{a?: int, b?: int} $row
+                     * @param array{a?: int, b?: int} $others
+                     * @param 'a'|'b' $other
+                     */
+                    function f(array $row, array $others, string $other): void {
+                        foreach ($row as $k => $_) {
+                            echo $row[$k];
+                            unset($row['b']);
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationUnsetAtAnUnknownKeyIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{a?: int, b?: int} $row
+                     * @param array{a?: int, b?: int} $others
+                     * @param 'a'|'b' $other
+                     */
+                    function f(array $row, array $others, string $other): void {
+                        foreach ($row as $k => $_) {
+                            unset($row[$other]);
+                            echo $row[$k];
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationUnsetAfterTheKeyChangedIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{a?: int, b?: int} $row
+                     * @param array{a?: int, b?: int} $others
+                     * @param 'a'|'b' $other
+                     */
+                    function f(array $row, array $others, string $other): void {
+                        foreach ($row as $k => $_) {
+                            echo $row[$k];
+                            $k = $other;
+                            unset($row[$k]);
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOfAnArrayReplacedByAnEarlierIterationIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{a?: int, b?: int} $row
+                     * @param array{a?: int, b?: int} $others
+                     * @param 'a'|'b' $other
+                     */
+                    function f(array $row, array $others, string $other): void {
+                        foreach ($row as $k => $_) {
+                            echo $row[$k];
+                            $row = $others;
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOfAnArrayPassedByReferenceIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param-out array{a?: int, b?: int} $row */
+                    function clear(array &$row): void {
+                        $row = [];
+                    }
+
+                    /**
+                     * @param array{a?: int, b?: int} $row
+                     * @param array{a?: int, b?: int} $others
+                     * @param 'a'|'b' $other
+                     */
+                    function f(array $row, array $others, string $other): void {
+                        foreach ($row as $k => $_) {
+                            echo $row[$k];
+                            clear($row);
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtAnotherKeyThanTheOneOfTheIterationIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{a?: int, b?: int} $row
+                     * @param array{a?: int, b?: int} $others
+                     * @param 'a'|'b' $other
+                     */
+                    function f(array $row, array $others, string $other): void {
+                        foreach ($row as $k => $_) {
+                            $k = $other;
+                            echo $row[$k];
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemOfAnotherArrayAtTheKeyOfTheIterationIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{a?: int, b?: int} $row
+                     * @param array{a?: int, b?: int} $others
+                     * @param 'a'|'b' $other
+                     */
+                    function f(array $row, array $others, string $other): void {
+                        foreach ($row as $k => $_) {
+                            echo $others[$k];
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOfAnArrayWrittenThroughAReferenceIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array{a?: int, b?: int} $row
+                     * @param array{a?: int, b?: int} $others
+                     * @param 'a'|'b' $other
+                     */
+                    function f(array $row, array $others, string $other): void {
+                        $reference = &$row;
+                        foreach ($row as $k => $_) {
+                            echo $row[$k];
+                            $reference = [];
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'foreachKeyThatIsAlsoAnOffsetOfTheIteratedArrayReadsAnotherArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function takesInt(int $_i): void {}
+
+                    /** @param array{a: array{a?: int, b?: int}, b: array{a?: string, b?: string}} $data */
+                    function f(array $data): void {
+                        $k = 'a';
+                        foreach ($data[$k] as $k => $_) {
+                            takesInt($data[$k][$k] ?? 0);
+                        }
+                    }
+                PHP,
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'foreachValueAssignedToTheIteratedArrayHasNoItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{row: array{a?: int, b?: int}} $data */
+                    function f(array $data): void {
+                        foreach ($data['row'] as $k => $data['row']) {
+                            echo $data['row'][$k];
+                        }
+                    }
+                PHP,
+                'error_message' => 'InvalidArrayAccess',
+            ],
+            'foreachValueBoundToTheIteratedArrayHasNoItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a?: int, b?: int} $row */
+                    function f(array $row): void {
+                        $v = &$row;
+                        foreach ($row as $k => $v) {
+                            echo $row[$k];
+                        }
+                    }
+                PHP,
+                'error_message' => 'InvalidArrayAccess',
+            ],
+            'itemAtTheKeyOfTheIterationOverAnOffsetTheBodyChangesIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, array{a?: int, b?: int}> $data */
+                    function f(array $data, string $i): void {
+                        foreach ($data[$i] as $k => $_) {
+                            echo $data[$i][$k];
+                            $i = 'y';
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOverAnOffsetNamedLikeTheStartOfTheArrayIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, array{a?: int, b?: int}> $items */
+                    function f(array $items, string $i): void {
+                        foreach ($items[$i] as $k => $_) {
+                            echo $items[$i][$k];
+                            $i = 'y';
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOverAPropertyOfAReplacedObjectIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @var array{a?: int, b?: int} */
+                        public array $row = [];
+                    }
+
+                    function f(A $a, A $other): void {
+                        foreach ($a->row as $k => $_) {
+                            echo $a->row[$k];
+                            $a = $other;
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOverAPropertyWrittenThroughAnotherVariableIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @var array{a?: int, b?: int} */
+                        public array $row = [];
+                    }
+
+                    function f(A $a, A $same): void {
+                        foreach ($a->row as $k => $_) {
+                            echo $a->row[$k];
+                            $same->row = [];
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOverAGlobalAFunctionWritesIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function resetRow(): void {
+                        global $row;
+                        $row = [];
+                    }
+
+                    /** @var array{a?: int, b?: int} $row */
+                    $row = json_decode('{}', true);
+                    foreach ($row as $k => $_) {
+                        echo $row[$k];
+                        resetRow();
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOverAGlobalWrittenThroughGlobalsIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var array{a?: int, b?: int} $row */
+                    $row = json_decode('{}', true);
+                    foreach ($row as $k => $_) {
+                        echo $row[$k];
+                        $GLOBALS['row'] = [];
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationUnsetAfterTheKeyWasPassedByReferenceIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function nextKey(string &$k): void {
+                        $k = 'b';
+                    }
+
+                    /** @param array{a?: int, b?: int} $row */
+                    function f(array $row): void {
+                        foreach ($row as $k => $_) {
+                            echo $row[$k];
+                            nextKey($k);
+                            unset($row[$k]);
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationUnsetAfterACharacterOfTheKeyWasWrittenIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a?: int, b?: int} $row */
+                    function f(array $row): void {
+                        foreach ($row as $k => $_) {
+                            echo $row[$k];
+                            $k[0] = 'b';
+                            unset($row[$k]);
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationUnsetAfterAReferenceToTheKeyWasWrittenIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array{a?: int, b?: int} $row */
+                    function f(array $row): void {
+                        $k = 'a';
+                        $reference = &$k;
+                        foreach ($row as $k => $_) {
+                            echo $row[$k];
+                            $reference = 'b';
+                            unset($row[$k]);
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOverAStaticPropertyWrittenThroughStaticIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class A {
+                        /** @var array{a?: int, b?: int} */
+                        public static array $row = [];
+
+                        public function f(): void {
+                            foreach (self::$row as $k => $_) {
+                                echo self::$row[$k];
+                                static::$row = [];
+                            }
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOverAPropertyIsPossiblyUndefinedAfterAYield' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @var array{a?: int, b?: int} */
+                        public array $row = [];
+
+                        /** @return Generator<int, int> */
+                        public function f(): Generator {
+                            foreach ($this->row as $k => $_) {
+                                yield 1;
+                                echo $this->row[$k];
+                            }
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
             'undefinedVariableReadInALoopIsMixedOnEveryIteration' => [
                 'code' => '<?php
                     function takesInt(int $_i): void {}
@@ -7368,6 +7848,289 @@ final class ForeachTest extends TestCase
                 'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:10',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'variableAssignedBeforeABreakOfTheOuterLoopIsUndefinedAfterTheInnerLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, bool $c): void {
+                        foreach ($l as $_) {
+                            while (true) {
+                                if ($c) {
+                                    $r = 1;
+                                    break 2;
+                                }
+                                break;
+                            }
+                            echo $r;
+                        }
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:34 - Cannot find referenced variable $r',
+            ],
+            'variableAssignedBeforeABreakOfTheCaseIsUndefinedAfterTheInnerLoop' => [
+                'code' => '<?php
+                    function f(string $s, bool $c, bool $d): void {
+                        switch ($s) {
+                            case "A":
+                                while (true) {
+                                    if ($d) {
+                                        echo "d";
+                                    } elseif ($c) {
+                                        $r = 1;
+                                        break 2;
+                                    }
+                                    break;
+                                }
+                                echo $r;
+                                break;
+                        }
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:38 - Cannot find referenced variable $r',
+            ],
+            'variableAssignedInACaseLeavingTwoLoopsIsUndefinedAfterTheInnerLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, int $s): void {
+                        foreach ($l as $_) {
+                            foreach ($l as $_k) {
+                                switch ($s) {
+                                    case 1:
+                                        $r = 1;
+                                        break 3;
+                                }
+                            }
+                            echo $r;
+                        }
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:34 - Cannot find referenced variable $r',
+            ],
+            'variableAssignedBeforeAContinueOfTheOuterLoopIsPossiblyUndefinedAfterTheInnerLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, bool $c): void {
+                        foreach ($l as $_) {
+                            while (true) {
+                                if ($c) {
+                                    $r = 1;
+                                    continue 2;
+                                }
+                                break;
+                            }
+                            echo $r;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:34',
+            ],
+            'variableAssignedInAnElseBeforeABreakOfTheOuterLoopIsUndefinedAfterTheInnerLoop' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, bool $c): void {
+                        foreach ($l as $_) {
+                            while (true) {
+                                if (!$c) {
+                                    echo "c";
+                                } else {
+                                    $r = 1;
+                                    break 2;
+                                }
+                                break;
+                            }
+                            echo $r;
+                        }
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:34 - Cannot find referenced variable $r',
+            ],
+            'variableAssignedBeforeABreakOfTheOuterLoopInTheInnerLoopBodyIsUndefinedAfterIt' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, bool $b): void {
+                        foreach ($l as $_) {
+                            while ($b) {
+                                $r = 1;
+                                break 2;
+                            }
+                            echo $r;
+                        }
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34 - Cannot find referenced variable $r',
+            ],
+            'variableTheConditionOfTheInnerLoopAssignsIsPossiblyUndefinedAfterIt' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $l
+                     * @param resource $h
+                     */
+                    function f(array $l, $h): void {
+                        foreach ($l as $i) {
+                            while ($i > 0 && ($b = fgets($h)) !== false) {
+                                break 2;
+                            }
+                            var_dump($b);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:38 - Possibly undefined variable $b',
+            ],
+            'variableThePostExpressionsAssignIsPossiblyUndefinedAfterALoopWhoseBodyContinues' => [
+                'code' => '<?php
+                    function f(int $n, bool $c): void {
+                        for ($i = 0; $i < $n; $i++, $p = $i) {
+                            if ($c) {
+                                continue;
+                            }
+                            return;
+                        }
+                        echo $p;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:30 - Possibly undefined variable $p',
+            ],
+            'variableThePostExpressionsOfAnInnerLoopAssignIsPossiblyUndefinedAfterItWhenItsBodyContinues' => [
+                'code' => '<?php
+                    function f(int $n, bool $c): void {
+                        while (rand(0, 1)) {
+                            for ($i = 0; $i < $n; $i++, $p = $i) {
+                                if ($c) {
+                                    continue;
+                                }
+                                break 2;
+                            }
+                            echo $p;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:34 - Possibly undefined variable $p',
+            ],
+            'variableAssignedBeforeABreakOfTheOuterLoopInAnInnerLoopThatRunsAgainIsUndefinedAfterIt' => [
+                'code' => '<?php
+                    function f(bool $a, bool $b, bool $c): void {
+                        while ($a) {
+                            while ($b) {
+                                $g = 1;
+                                if ($c) {
+                                    break 2;
+                                }
+                                return;
+                            }
+                            echo $g;
+                        }
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:34 - Cannot find referenced variable $g',
+            ],
+            'variableAssignedInAFinallyABreakRunsIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function f(bool $c): void {
+                        while (true) {
+                            if ($c) {
+                                try {
+                                    break;
+                                } finally {
+                                    $r = 1;
+                                }
+                            }
+                            break;
+                        }
+                        echo $r;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:30',
+            ],
+            'variableAssignedInAFinallyABreakOfACaseRunsIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function f(int $s): void {
+                        while (true) {
+                            switch ($s) {
+                                case 1:
+                                    try {
+                                        break 2;
+                                    } finally {
+                                        $r = 1;
+                                    }
+                            }
+                            break;
+                        }
+                        echo $r;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:30',
+            ],
+            'variableTheTryAndTheFinallyABreakRunsAssignIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function f(bool $x, bool $c): void {
+                        while (true) {
+                            if ($x) {
+                                try {
+                                    if ($c) {
+                                        break;
+                                    }
+                                    $r = 1;
+                                } finally {
+                                    $r = 2;
+                                }
+                                return;
+                            }
+                            break;
+                        }
+                        echo $r;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:30 - Possibly undefined variable $r',
+            ],
+            'variableAssignedInAFinallyAContinueOfTheOuterLoopRunsIsPossiblyUndefinedInItsNextIteration' => [
+                'code' => '<?php
+                    function f(bool $c, int $n): void {
+                        for ($i = 0; $i < $n; $i++) {
+                            while (true) {
+                                if ($c) {
+                                    try {
+                                        continue 2;
+                                    } finally {
+                                        $s = 1;
+                                    }
+                                }
+                                break;
+                            }
+                            echo $s;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:34 - Possibly undefined variable $s',
+            ],
+            'variableAssignedInTheFinallysAContinueOfTheOuterLoopRunsIsPossiblyUndefinedInItsNextIteration' => [
+                'code' => '<?php
+                    function f(bool $c, int $n): void {
+                        for ($i = 0; $i < $n; $i++) {
+                            while (true) {
+                                if ($c) {
+                                    try {
+                                        try {
+                                            continue 2;
+                                        } finally {
+                                            $r = 1;
+                                        }
+                                    } finally {
+                                        $s = 1;
+                                    }
+                                }
+                                break;
+                            }
+                            echo $s . $r;
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:34 - Possibly undefined variable $s',
+            ],
+            'variableAssignedInTheFinallysABreakRunsIsPossiblyUndefinedAfterTheLoop' => [
+                'code' => '<?php
+                    function f(bool $c): void {
+                        while (true) {
+                            if ($c) {
+                                try {
+                                    try {
+                                        break;
+                                    } finally {
+                                        $r = 1;
+                                    }
+                                } finally {
+                                    $q = 1;
+                                }
+                            }
+                            break;
+                        }
+                        echo $q . $r;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:30 - Possibly undefined variable $q',
             ],
             'issetOfAKeyTheItemsDoNotHaveInAForeachByReferenceKeepsTheLaterReadInvalid' => [
                 'code' => '<?php

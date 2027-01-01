@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Provider\ReturnTypeProvider\ArrayMapReturnTypeProvider;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\CallableTemplates;
@@ -269,7 +270,9 @@ final class ArrayFunctionArgumentsAnalyzer
         $array_arg_types = [];
         $unpacked_arg_count = 0;
 
-        foreach ($is_array_map ? array_slice($args, 1) : array_slice($args, 0, 1) as $arg) {
+        $array_args = $is_array_map ? array_slice($args, 1) : array_slice($args, 0, 1);
+
+        foreach ($array_args as $arg) {
             // any number of arrays, the values of the unpacked one
             if ($arg->unpack && $is_array_map) {
                 $unpacked_arg_count++;
@@ -290,6 +293,16 @@ final class ArrayFunctionArgumentsAnalyzer
                 $array_arg_type = new TArray([
                     ClassStringMapBoundReplacer::getKeyType($array_arg_type),
                     ClassStringMapBoundReplacer::getValueType($array_arg_type),
+                ]);
+            }
+
+            if ($array_arg_type !== null
+                && $is_array_map
+                && ArrayMapReturnTypeProvider::isPadded($statements_analyzer, $arg, $array_args)
+            ) {
+                $array_arg_type = new TArray([
+                    $array_arg_type->type_params[0],
+                    Type::combineUnionTypes($array_arg_type->type_params[1], Type::getNull()),
                 ]);
             }
 

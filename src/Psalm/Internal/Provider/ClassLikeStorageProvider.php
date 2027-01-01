@@ -7,10 +7,12 @@ namespace Psalm\Internal\Provider;
 use InvalidArgumentException;
 use LogicException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Issue\DuplicateClass;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
 
+use function array_diff_key;
 use function strcmp;
 use function strtolower;
 
@@ -20,16 +22,49 @@ use function strtolower;
 final class ClassLikeStorageProvider
 {
     /**
+     * The PHP version of the classes that replaced a resource: they have no method the callmaps would date, and no stub
+     * of PhpVersionedClasses.phpstub
+     */
+    private const VERSIONS_OF_CLASSES_WITHOUT_METHODS = [
+        'addressinfo' => 8_00_00,
+        'deflatecontext' => 8_00_00,
+        'enchantbroker' => 8_00_00,
+        'enchantdictionary' => 8_00_00,
+        'gdfont' => 8_01_00,
+        'gdimage' => 8_00_00,
+        'inflatecontext' => 8_00_00,
+        'opensslasymmetrickey' => 8_00_00,
+        'opensslcertificate' => 8_00_00,
+        'opensslcertificatesigningrequest' => 8_00_00,
+        'shmop' => 8_00_00,
+        'soap\sdl' => 8_04_00,
+        'soap\url' => 8_04_00,
+        'sysvmessagequeue' => 8_00_00,
+        'sysvsemaphore' => 8_00_00,
+        'sysvsharedmemory' => 8_00_00,
+        'xmlparser' => 8_00_00,
+    ];
+
+    /**
      * Storing this statically is much faster (at least in PHP 7.2.1)
+     *
+     * Only this class may write it: the lookups done for each call read it without calling get().
      *
      * @var array<string, ClassLikeStorage>
      */
-    private static array $storage = [];
+    public static array $storage = [];
 
     /**
      * @var array<string, ClassLikeStorage>
      */
     private static array $new_storage = [];
+
+    /**
+     * The class-likes having each method, declared or inherited, or null until getAllWithMethod() needs them
+     *
+     * @var array<lowercase-string, list<ClassLikeStorage>>|null
+     */
+    private static ?array $storages_by_method = null;
 
     /**
      * @psalm-mutation-free
@@ -100,6 +135,28 @@ final class ClassLikeStorageProvider
     }
 
     /**
+     * The class-likes having the method, declared or inherited, once the codebase is populated
+     *
+     * @param lowercase-string $method_name_lc
+     * @return list<ClassLikeStorage>
+     * @psalm-capabilities read-props|read-globals|write-globals
+     */
+    public static function getAllWithMethod(string $method_name_lc): array
+    {
+        if (self::$storages_by_method === null) {
+            self::$storages_by_method = [];
+
+            foreach (self::$storage as $storage) {
+                foreach ($storage->declaring_method_ids as $name_lc => $_) {
+                    self::$storages_by_method[$name_lc][] = $storage;
+                }
+            }
+        }
+
+        return self::$storages_by_method[$method_name_lc] ?? [];
+    }
+
+    /**
      * @return array<string, ClassLikeStorage>
      * @psalm-capabilities read-globals
      */
@@ -114,19 +171,36 @@ final class ClassLikeStorageProvider
      */
     public function addMore(array $more, array $earlier, int $analysis_php_version_id): void
     {
-        $analyzer = ProjectAnalyzer::getInstance()->getCodebase()->analyzer;
+        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
+        $analyzer = $codebase->analyzer;
 
         foreach ($more as $k => $storage) {
             if (isset(self::$storage[$k])) {
                 $duplicate_storage = self::$storage[$k];
                 $duplicate_location = $duplicate_storage->location ?? $duplicate_storage->stmt_location;
                 $location = $storage->location ?? $storage->stmt_location;
-                // a project polyfill of a native class stubbed with an `@since` newer than the analysed
-                // version replaces the stub, as in ClassLikeNodeScanner
-                $is_polyfill = $duplicate_storage->stubbed
-                    && $duplicate_storage->since_php_version_id !== null
-                    && $analysis_php_version_id < $duplicate_storage->since_php_version_id
-                    && $storage->user_defined;
+                // as in ClassLikeNodeScanner
+                $is_polyfill = $storage->user_defined
+                    && self::isNativeOfLaterPhpVersion($duplicate_storage, $analysis_php_version_id);
+
+                if ($is_polyfill) {
+                    if ($duplicate_storage->populated) {
+                        $this->repopulateDescendants($duplicate_storage);
+                    }
+                } elseif ($duplicate_location === null && $location !== null && $storage->user_defined) {
+                    // the native class, which reflection gives without a location, is kept as in ClassLikeNodeScanner
+                    if ($analyzer->isOwnCodeFile($location->file_path)) {
+                        IssueBuffer::maybeAdd(
+                            new DuplicateClass('Class ' . $storage->name . ' has already been defined', $location),
+                        );
+
+                        $duplicate_storage->has_visitor_issues = true;
+                    }
+
+                    $codebase->file_storage_provider->setHasVisitorIssues($location->file_path);
+
+                    continue;
+                }
 
                 if (!$is_polyfill
                     && $duplicate_location !== null
@@ -164,6 +238,8 @@ final class ClassLikeStorageProvider
                         $kept->has_visitor_issues = true;
                     }
 
+                    $codebase->file_storage_provider->setHasVisitorIssues($dropped_location->file_path);
+
                     if (!$new_is_kept) {
                         continue;
                     }
@@ -175,6 +251,70 @@ final class ClassLikeStorageProvider
 
             self::$new_storage[$k] = $storage;
             self::$storage[$k] = $storage;
+        }
+    }
+
+    /**
+     * Whether the storage is the one of a class-like of PHP that the analysed version doesn't have yet. A stub dates it
+     * with `@since`, and the callmaps date the methods of one known by reflection only.
+     */
+    public static function isNativeOfLaterPhpVersion(ClassLikeStorage $storage, int $analysis_php_version_id): bool
+    {
+        if ($storage->user_defined) {
+            return false;
+        }
+
+        if ($storage->stubbed) {
+            return $storage->since_php_version_id !== null
+                && $analysis_php_version_id < $storage->since_php_version_id;
+        }
+
+        $is_later = $analysis_php_version_id
+            < (self::VERSIONS_OF_CLASSES_WITHOUT_METHODS[strtolower($storage->name)] ?? 0);
+
+        foreach ($storage->declaring_method_ids as $method_name_lc => $_) {
+            $method_id = $storage->name . '::' . $method_name_lc;
+
+            // a class-like the analysed version has can have got other methods since
+            if (InternalCallMapHandler::inCallMap($method_id)) {
+                return false;
+            }
+
+            // DOMNameSpaceNode is older than these methods, its only ones
+            $is_later = $is_later
+                || ($method_name_lc !== '__sleep'
+                    && $method_name_lc !== '__wakeup'
+                    && InternalCallMapHandler::getIntroducingPhpVersionId($method_id) !== null);
+        }
+
+        return $is_later;
+    }
+
+    /**
+     * Makes the descendants of the class-like populated again, from the storage of the class-like as scanned now
+     */
+    public function repopulateDescendants(ClassLikeStorage $storage): void
+    {
+        // without the taint analysis, dependent_classlikes only lists the direct ones
+        $descendants = $storage->dependent_classlikes;
+        $level = $descendants;
+
+        while ($level !== []) {
+            $next_level = [];
+
+            foreach ($level as $descendant_name_lc => $_) {
+                try {
+                    $descendant_storage = $this->get($descendant_name_lc);
+                } catch (InvalidArgumentException) {
+                    continue;
+                }
+                $descendant_storage->populated = false;
+                $this->makeNew($descendant_name_lc);
+                $next_level += $descendant_storage->dependent_classlikes;
+            }
+
+            $level = array_diff_key($next_level, $descendants);
+            $descendants += $level;
         }
     }
 
@@ -212,6 +352,7 @@ final class ClassLikeStorageProvider
         $this->cache?->evict($fq_classlike_name_lc, $file_path);
 
         unset(self::$storage[$fq_classlike_name_lc], self::$new_storage[$fq_classlike_name_lc]);
+        self::$storages_by_method = null;
     }
 
     /**
@@ -221,6 +362,7 @@ final class ClassLikeStorageProvider
     {
         self::$storage = [];
         self::$new_storage = [];
+        self::$storages_by_method = null;
     }
 
     /**
@@ -229,5 +371,6 @@ final class ClassLikeStorageProvider
     public static function populated(): void
     {
         self::$new_storage = [];
+        self::$storages_by_method = null;
     }
 }

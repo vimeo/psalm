@@ -39,6 +39,13 @@ final class IssueData
     public ?string $headline_outline = null;
 
     /**
+     * The file whose analysis found the issue
+     *
+     * @internal
+     */
+    public ?string $analyzed_file = null;
+
+    /**
      * @internal
      * @param self::SEVERITY_* $severity
      * @param ?list<DataFlowNodeData|array{label: string, entry_path_type: string}> $taint_trace
@@ -101,6 +108,7 @@ final class IssueData
             $fields['is_fixable'],
             $fields['headline'],
             $fields['headline_outline'],
+            $fields['analyzed_file'],
         );
 
         return $fields;

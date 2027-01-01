@@ -1456,6 +1456,44 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidArrayAccess'],
             ],
+            'issetOfAnOffsetOfAnObjectOfAnUnknownClassLikeKeepsTheObject' => [
+                'code' => '<?php
+                    final class Container extends Vendor\Container {}
+
+                    /** @param array<string, int>|Container $c */
+                    function f($c, string $k): void {
+                        if (isset($c[$k])) {
+                            /** @psalm-check-type-exact $c = Container|non-empty-array<string, int> */
+                            echo 1;
+                        }
+                    }
+
+                    /** @param array<string, int>|Vendor\Unknown $c */
+                    function g($c, int $k): void {
+                        if (isset($c[$k])) {
+                            /** @psalm-check-type-exact $c = Vendor\Unknown|non-empty-array<string, int> */
+                            echo 1;
+                        }
+                    }
+
+                    /** @return array<string, int|null>|Container */
+                    function container() {
+                        return [];
+                    }
+
+                    $c = container();
+                    $item = isset($c["k"]) ? $c["k"] : 0;',
+                'assertions' => [
+                    '$item===' => 'int|mixed',
+                ],
+                'ignored_issues' => [
+                    'UndefinedClass',
+                    'UndefinedDocblockClass',
+                    'MissingDependency',
+                    'UndefinedMethod',
+                    'MixedAssignment',
+                ],
+            ],
             'offsetOfAStringAssertedSetIsReadAgainFromTheString' => [
                 'code' => '<?php
                     function ofAString(string $s): void {
@@ -2818,6 +2856,163 @@ final class IssetTest extends TestCase
                         }
                         return 0;
                     }',
+            ],
+            'issetSaysNothingOfAVariableALaterOperandWrites' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $a
+                     * @param array<string, int> $b
+                     */
+                    function f(array $a, array $b, ?string $k, string $l): string {
+                        if (isset($k, $a[$k], $b[$k = rand(0, 1) ? $l : null])) {
+                            /** @psalm-check-type-exact $k = string|null */;
+                            return "set";
+                        }
+                        /** @psalm-check-type-exact $k = string|null */;
+                        return $k ?? "not set";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyNullArrayOffset'],
+            ],
+            'issetNarrowsTheKeyToTheKeysOfAGlobalConstant' => [
+                'code' => '<?php
+                    const MAP = ["asc" => 1, "desc" => 2];
+                    const INTS = [1 => "a", 5 => "b"];
+                    const LETTERS = ["a", "b", "c"];
+                    const BOTH = [1 => "a", "x" => "b"];
+                    const EMPTY_KEY = ["" => "a", "x" => "b"];
+                    const NULLABLE = ["a" => null, "b" => 1];
+                    const CLASSES = [Exception::class => 1, "asc" => 2];
+                    define("OTHERS", ["a" => 1, strtolower((string) getenv("KEY")) => 2]);
+
+                    function strings(string $x, string $y): void {
+                        if (isset(MAP[$x])) {
+                            /** @psalm-check-type-exact $x = "asc"|"desc" */;
+                            $x = $y;
+                            /** @psalm-check-type-exact $x = string */;
+                        } else {
+                            /** @psalm-check-type-exact $x = string */;
+                        }
+                        if (isset(INTS[$y])) {
+                            /** @psalm-check-type-exact $y = "1"|"5" */;
+                        }
+                    }
+
+                    function keyOfAnArrayThatHasOthers(string $x): void {
+                        if (isset(OTHERS[$x])) {
+                            /** @psalm-check-type-exact $x = string */;
+                        }
+                    }
+
+                    function notSetMayBeNull(string $x): void {
+                        if (isset(NULLABLE[$x])) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $x = string */;
+                        if ($x === "a") {
+                            echo "null";
+                        }
+                    }
+
+                    function intsMayComeFromAnotherType(int|string $x, float $y, bool $z): void {
+                        if (isset(BOTH[$x])) {
+                            /** @psalm-check-type-exact $x = int|string */;
+                        }
+                        if (isset(INTS[$y])) {
+                            /** @psalm-check-type-exact $y = float */;
+                        }
+                        if (isset(INTS[$z])) {
+                            /** @psalm-check-type-exact $z = bool */;
+                        }
+                    }
+
+                    /** @param resource $x */
+                    function resourceFindsAnInt($x): void {
+                        if (isset(INTS[$x])) {
+                            /** @psalm-check-type-exact $x = resource */;
+                        }
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param T $x
+                     * @return T
+                     */
+                    function keepsTheTemplate(string $x): string {
+                        if (!isset(MAP[$x])) {
+                            throw new Exception("unknown");
+                        }
+                        return $x;
+                    }
+
+                    /**
+                     * @template T of array-key
+                     * @param T $x
+                     * @return T
+                     */
+                    function keepsTheTemplateOfAKey(int|string $x): int|string {
+                        if (!isset(MAP[$x])) {
+                            throw new Exception("unknown");
+                        }
+                        return $x;
+                    }
+
+                    function nullFindsTheEmptyKey(?string $x, ?string $y): void {
+                        if (isset(EMPTY_KEY[$x])) {
+                            /** @psalm-check-type-exact $x = ""|"x"|null */;
+                        }
+                        if (isset(BOTH[$y])) {
+                            /** @psalm-check-type-exact $y = "1"|"x" */;
+                        }
+                    }
+
+                    function othersFindAnInt(bool|string $x, mixed $y): void {
+                        if (isset(INTS[$x])) {
+                            /** @psalm-check-type-exact $x = bool|string */;
+                        }
+                        if (isset(INTS[$y])) {
+                            /** @psalm-check-type-exact $y = mixed */;
+                        }
+                        if (isset(MAP[$y])) {
+                            /** @psalm-check-type-exact $y = "asc"|"desc" */;
+                        }
+                    }
+
+                    /** @param class-string $x */
+                    function classStringOfAnUnknownClass(string $x): void {
+                        if (isset(CLASSES[$x])) {
+                            /** @psalm-check-type-exact $x = class-string */;
+                        }
+                    }
+
+                    /** @param "asc"|"desc" $x */
+                    function alreadyKnown(string $x): string {
+                        if (isset(MAP[$x]) && isset(MAP[$x])) {
+                            return $x;
+                        }
+                        return "";
+                    }
+
+                    function checkedTwice(string $x): string {
+                        if (isset(MAP[$x])) {
+                            return isset(MAP[$x]) ? $x : "";
+                        } elseif (isset(INTS[$x]) || $x === "a") {
+                            return $x;
+                        }
+                        return isset(MAP[$x]) ? "" : $x;
+                    }
+
+                    function inALoop(): void {
+                        for ($i = 0; isset(LETTERS[$i]); $i++) {
+                            echo LETTERS[$i];
+                        }
+                        if ($i === 3) {
+                            echo $i;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayOffset', 'InvalidArrayOffset', 'PossiblyInvalidArrayOffset', 'PossiblyNullArrayOffset'],
+                'php_version' => '8.0',
             ],
             'offsetUnderSeveralLiteralKeysNoneOfWhichASealedShapeListsIsItsValue' => [
                 'code' => '<?php

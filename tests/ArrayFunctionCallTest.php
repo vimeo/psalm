@@ -2712,6 +2712,99 @@ final class ArrayFunctionCallTest extends TestCase
                     '$a===' => 'non-empty-list<int>',
                 ],
             ],
+            'arrayMapPadsTheShorterArrayForANullableParameter' => [
+                'code' => '<?php
+                    function add(?int $first, ?int $second): int {
+                        return (int) $first + (int) $second;
+                    }
+
+                    $a = array_map("add", [1], [1, 2]);
+                    $b = array_map("max", [1], [1, 2]);
+                    $c = array_map(fn(?int $x, int $y): int => (int) $x + $y, [1], [1, 2]);
+                    $d = array_map(fn(?int $x, int $y): ?int => $x, [1, null], [2, 3, 4]);',
+                'assertions' => [
+                    '$a===' => 'non-empty-list<int>',
+                    '$b===' => 'non-empty-list<1|2|null>',
+                    '$c===' => 'non-empty-list<1|2|3>',
+                    '$d===' => 'non-empty-list<1|null>',
+                ],
+            ],
+            'arrayMapPadsTheShorterArrayForAnUntypedClosureParameter' => [
+                'code' => '<?php
+                    $a = array_map(fn($x, $y) => [$x, $y], [1], [1, 2]);
+                    $b = array_map(fn($x, $y) => [$x, $y], [1, 2], [1]);
+                    $c = array_map(fn(mixed $x, int $y) => $x, [1], [1, 2]);
+                    $d = array_map(fn(...$values) => $values[0], [1], [1, 2]);',
+                'assertions' => [
+                    '$a===' => 'non-empty-list<list{1|null, 1|2}>',
+                    '$b===' => 'non-empty-list<list{1|2, 1|null}>',
+                    '$c===' => 'non-empty-list<1|null>',
+                    '$d===' => 'non-empty-list<1|2|null>',
+                ],
+                'ignored_issues' => [
+                    'MissingClosureParamType',
+                    'MissingClosureReturnType',
+                    'PossiblyUndefinedIntArrayOffset',
+                ],
+                'php_version' => '8.0',
+            ],
+            'arrayMapPadsNoArrayThatIsNotKnownToBeShorter' => [
+                'code' => '<?php
+                    function add(int $first, int $second): int {
+                        return $first + $second;
+                    }
+
+                    function addKey(int|string $key, int $value): int {
+                        return (int) $key + $value;
+                    }
+
+                    /**
+                     * @param list<int> $list
+                     * @param non-empty-list<int> $nonEmptyList
+                     * @param array{a: int, b?: int} $shape
+                     * @param list{int, int, ...<int>} $open
+                     * @param list{0: int, 1?: int} $optional
+                     * @param list<list<int>> $lists
+                     * @param array<string, int> $map
+                     */
+                    function f(
+                        array $list,
+                        array $nonEmptyList,
+                        array $shape,
+                        array $open,
+                        array $optional,
+                        array $lists,
+                        array $map
+                    ): void {
+                        $add = fn(int $first, int $second): int => $first + $second;
+                        $sameLength = array_map("add", [1, 2], [3, 4]);
+                        $single = array_map("abs", [1]);
+                        $ofLists = array_map("add", $list, [1, 2]);
+                        $ofNonEmptyLists = array_map("add", $nonEmptyList, [1, 2]) + array_map("add", [1], $nonEmptyList);
+                        $ofOpenShape = array_map("add", $open, [1, 2]);
+                        $ofUnpacked = array_map("add", [1], ...$lists);
+                        $ofKeys = array_map("addKey", array_keys($shape), $shape);
+                        $ofValues = array_map("add", array_values($shape), $shape);
+                        $closureOfLists = array_map($add, $list, [1, 2]);
+                        $closureOfValues = array_map($add, array_values($shape), $shape);
+
+                        if (count($optional) === 2) {
+                            $ofCounted = array_map("add", $optional, [1, 2]);
+                        }
+
+                        if (count($map) === 2) {
+                            $ofCountedMap = array_map("add", $map, [1, 2]);
+                            $ofCountedKeys = array_map("addKey", array_keys($map), $map);
+                        }
+
+                        if (count($map) >= 2) {
+                            $ofLongMap = array_map("add", $map, [1, 2, 3]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayMapAndFilterOfAnArrayAnIncludedFileMayFill' => [
                 'code' => '<?php
                     function f(string $file): void {
@@ -9063,6 +9156,36 @@ final class ArrayFunctionCallTest extends TestCase
                 ],
                 'ignored_issues' => ['PossiblyFalseArgument'],
             ],
+            'arrayPadOfAnAccumulatorInALoop' => [
+                'code' => '<?php
+                    /** @param list<list<int>> $rows */
+                    function pad(array $rows): void {
+                        $r = null;
+                        foreach ($rows as $row) {
+                            $r = $r === null ? $row : array_pad($r, 10, 0);
+                        }
+                        /** @psalm-check-type-exact $r = list<int>|null */;
+                    }',
+            ],
+            'arrayPadOfANeverLengthForAShape' => [
+                'code' => '<?php
+                    /** @param list<list{1, 2}> $lengths */
+                    function padToLength(array $lengths): void {
+                        $r = null;
+                        foreach ($lengths as $next) {
+                            $r = $r === null ? $next : array_pad([1, 2], $r[0], 0);
+                        }
+                        /** @psalm-check-type-exact $r = list{1, 2}|null */;
+                    }',
+            ],
+            'arrayPadOfANeverValueForAShape' => [
+                'code' => '<?php
+                    function padWithValue(bool $skip, string $value): void {
+                        /** @var never $value */
+                        $r = $skip ? ["fallback"] : array_pad(["a", "b"], 1, $value);
+                        /** @psalm-check-type-exact $r = list{\'fallback\'} */;
+                    }',
+            ],
             'arrayChunk' => [
                 'code' => '<?php
                     /** @var array{a: int, b: int, c: int, d: int} $arr */
@@ -11689,6 +11812,18 @@ final class ArrayFunctionCallTest extends TestCase
                     '$array===' => 'non-empty-list<int<0, 5>>',
                 ],
             ],
+            'arrayMergeWithANullableAccumulatorInALoop' => [
+                'code' => '<?php
+                    /** @param list<array{a: int}> $rows */
+                    function merge(array $rows): void {
+                        $r = null;
+                        foreach ($rows as $row) {
+                            $r = $r === null ? $row : array_merge($r, ["b" => "x"]);
+                        }
+                        $a = $r === null ? null : $r["a"];
+                        /** @psalm-check-type-exact $a = int|null */;
+                    }',
+            ],
             'arrayMergeAfterAnArrayOfUnknownLengthPutsTheNextElementsInTheRest' => [
                 'code' => '<?php
                     /** @param list{int, ...<string>} $list */
@@ -12645,6 +12780,18 @@ final class ArrayFunctionCallTest extends TestCase
                         foo($d);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'arrayPadOfWhatADocblockRulesOutIsReachable' => [
+                'code' => '<?php
+                    /** @param list<int> $list */
+                    function pad($list): void {
+                        if (!is_array($list)) {
+                            array_pad($list, 10, 0);
+                            missingFunction();
+                        }
+                    }',
+                'error_message' => 'UndefinedFunction',
+                'error_levels' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType'],
             ],
             'arrayColumnIndexColumnOfAnObjectIsNotAnArrayKey' => [
                 'code' => '<?php
@@ -14141,6 +14288,135 @@ final class ArrayFunctionCallTest extends TestCase
                     $empty = [];
                     $a = array_map("add", $empty, [1, 2]);',
                 'error_message' => 'NullArgument',
+            ],
+            'arrayMapPadsTheFirstArray' => [
+                'code' => '<?php
+                    function add(int $first, int $second): int {
+                        return $first + $second;
+                    }
+
+                    $a = array_map("add", [1], [1, 2]);',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:43 - Argument 1 of add',
+            ],
+            'arrayMapPadsTheSecondArray' => [
+                'code' => '<?php
+                    function add(int $first, int $second): int {
+                        return $first + $second;
+                    }
+
+                    $a = array_map("add", [1, 2], [1]);',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:51 - Argument 2 of add',
+            ],
+            'arrayMapPadsAShapeThatMayLackAnOptionalKey' => [
+                'code' => '<?php
+                    function add(int $first, int $second): int {
+                        return $first + $second;
+                    }
+
+                    /** @param array{0: int, 1?: int} $shape */
+                    function f(array $shape): array {
+                        return array_map("add", $shape, [1, 2]);
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:49 - Argument 1 of add',
+            ],
+            'arrayMapPadsAnArrayShorterThanAShapeWithAnOptionalKey' => [
+                'code' => '<?php
+                    function add(int $first, int $second): int {
+                        return $first + $second;
+                    }
+
+                    /** @param array{0: int, 1?: int} $shape */
+                    function f(array $shape): array {
+                        return array_map("add", [1], $shape);
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:49 - Argument 1 of add',
+            ],
+            'arrayMapPadsAnArrayShorterThanTheKnownKeysOfAnOpenShape' => [
+                'code' => '<?php
+                    function add(int $first, int $second): int {
+                        return $first + $second;
+                    }
+
+                    /** @param list{int, int, ...<int>} $open */
+                    function f(array $open): array {
+                        return array_map("add", [1], $open);
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:49 - Argument 1 of add',
+            ],
+            'arrayMapPadsAnArrayOfAKnownCount' => [
+                'code' => '<?php
+                    function add(int $first, int $second): int {
+                        return $first + $second;
+                    }
+
+                    /** @param array<string, int> $map */
+                    function f(array $map): array {
+                        return count($map) === 1 ? array_map("add", $map, [1, 2]) : [];
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:69 - Argument 1 of add',
+            ],
+            'arrayMapPadsAnArrayShorterThanTheLeastCountOfAnother' => [
+                'code' => '<?php
+                    function add(int $first, int $second): int {
+                        return $first + $second;
+                    }
+
+                    /** @param array<string, int> $map */
+                    function f(array $map): array {
+                        return count($map) >= 2 ? array_map("add", [1], $map) : [];
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:68 - Argument 1 of add',
+            ],
+            'arrayMapNamesThePaddedArrayOfAnImpossibleAssertion' => [
+                'code' => '<?php
+                    final class Check {
+                        /** @psalm-assert string $value */
+                        public static function isString(?int $value, int $other): bool {
+                            return $value === $other;
+                        }
+                    }
+
+                    $short = [1];
+                    $_mapped = array_map("Check::isString", $short, [1, 2]);',
+                'error_message' => 'Type 1|null for an item of $short is never string',
+            ],
+            'arrayMapPadsAnArgumentThatMayNotBeAnArray' => [
+                'code' => '<?php
+                    function add(int $first, int $second): int {
+                        return $first + $second;
+                    }
+
+                    /** @param array{int}|int $array */
+                    function f(array|int $array): array {
+                        return array_map("add", $array, [1, 2]);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => ['PossiblyInvalidArgument'],
+                'php_version' => '8.0',
+            ],
+            'arrayMapPadsAnArrayOfAnUnpackedArgument' => [
+                'code' => '<?php
+                    function add(int $first, int $second): int {
+                        return $first + $second;
+                    }
+
+                    $a = array_map("add", ...[[1], [1, 2]]);',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'arrayMapPadsAnArrayForAClosure' => [
+                'code' => '<?php
+                    $a = array_map(fn(int $x, int $y): int => $x + $y, [1], [1, 2]);',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:36 - Parameter 1 of closure passed to function array_map expects int, but possibly different type 1|null provided',
+            ],
+            'arrayMapPadsAnEmptyArrayForAClosure' => [
+                'code' => '<?php
+                    $a = array_map(fn(int $x, int $y): int => $x + $y, [], [1, 2]);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:36 - Parameter 1 of closure passed to function array_map expects int, but null provided',
+            ],
+            'arrayMapPadsAnArrayForAVariadicClosure' => [
+                'code' => '<?php
+                    $a = array_map(fn(int ...$values): int => array_sum($values), [1, 2], [1]);',
+                'error_message' => 'PossiblyInvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:36 - Parameter 2 of closure passed to function array_map expects int',
             ],
             'arrayMapWithAnInvokableObjectChecksTheElements' => [
                 'code' => '<?php

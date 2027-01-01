@@ -15405,7 +15405,7 @@ return array (
     0 => 'array<array-key, mixed>|false',
     'formatter' => 'IntlDateFormatter',
     'string' => 'string',
-    '&position=' => 'int',
+    '&w position=' => 'int',
     -2 => 'none',
   ),
   'datefmt_parse' => 
@@ -15413,7 +15413,7 @@ return array (
     0 => 'false|float|int',
     'formatter' => 'IntlDateFormatter',
     'string' => 'string',
-    '&position=' => 'int',
+    '&w position=' => 'int',
     -2 => 'none',
   ),
   'datefmt_set_calendar' => 
@@ -45220,14 +45220,14 @@ return array (
   array (
     0 => 'array<array-key, mixed>',
     'string' => 'string',
-    '&position=' => 'int',
+    '&w position=' => 'int',
     -2 => 'none',
   ),
   'intldateformatter::parse' => 
   array (
     0 => 'float|int',
     'string' => 'string',
-    '&position=' => 'int',
+    '&w position=' => 'int',
     -2 => 'none',
   ),
   'intldateformatter::setcalendar' => 
@@ -58849,7 +58849,7 @@ return array (
     0 => 'false|float|int',
     'string' => 'string',
     'type=' => 'int',
-    '&position=' => 'int',
+    '&w position=' => 'int',
     -2 => 'none',
   ),
   'numberformatter::parsecurrency' => 
@@ -58857,7 +58857,7 @@ return array (
     0 => 'false|float',
     'string' => 'string',
     '&w currency' => 'string',
-    '&position=' => 'int',
+    '&w position=' => 'int',
     -2 => 'none',
   ),
   'numberformatter::setattribute' => 
@@ -58963,7 +58963,7 @@ return array (
     'formatter' => 'NumberFormatter',
     'string' => 'string',
     'type=' => 'int',
-    '&position=' => 'int',
+    '&w position=' => 'int',
     -2 => 'none',
   ),
   'numfmt_parse_currency' => 
@@ -58972,7 +58972,7 @@ return array (
     'formatter' => 'NumberFormatter',
     'string' => 'string',
     '&w currency' => 'string',
-    '&position=' => 'int',
+    '&w position=' => 'int',
     -2 => 'none',
   ),
   'numfmt_set_attribute' => 
