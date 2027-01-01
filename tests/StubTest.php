@@ -4465,7 +4465,7 @@ final class StubTest extends DeferredAnalyzerTestCase
 
         // stubs only override classes declared outside the project directories
         $this->addFile(
-            (string) getcwd() . '/vendor/Request.php',
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'Request.php',
             '<?php
                 namespace Vendor;
 
@@ -4483,7 +4483,7 @@ final class StubTest extends DeferredAnalyzerTestCase
                 }',
         );
 
-        $file_path = (string) getcwd() . '/src/somefile.php';
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
 
         $this->addFile($file_path, $code);
 
