@@ -67,6 +67,23 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingClosureReturnType'],
                 'safe_types' => false,
             ],
+            'dontAddMissingClosureReturnTypeVoidOrNeverToAClosureReturningAValue' => [
+                'input' => '<?php
+                    function log_it(): void {}
+                    $a = fn() => log_it();
+                    $b = function () { return log_it(); };
+                    $c = fn() => throw new Exception();
+                    $d = function () { throw new Exception(); return 1; };',
+                'output' => '<?php
+                    function log_it(): void {}
+                    $a = fn() => log_it();
+                    $b = function () { return log_it(); };
+                    $c = fn(): never => throw new Exception();
+                    $d = function () { throw new Exception(); return 1; };',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingClosureReturnType'],
+                'safe_types' => false,
+            ],
             'fixInvalidIntReturnType56' => [
                 'input' => '<?php
                     /**
@@ -121,6 +138,158 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                     }',
                 'output' => '<?php
                     function foo(): never {
+                        exit;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'dontFixInvalidReturnTypeToNeverWithAnUnreachableReturnOfAValue' => [
+                'input' => '<?php
+                    final class Field
+                    {
+                        public string $name = "a";
+
+                        /** @var Field */
+                        public $parent = null;
+
+                        /** @return string */
+                        public function getId()
+                        {
+                            $el = $this;
+                            $slugs = [];
+
+                            while ($el) {
+                                $slugs[] = $el->name;
+                                $el = $el->parent;
+                            }
+
+                            return implode("-", $slugs);
+                        }
+                    }',
+                'output' => '<?php
+                    final class Field
+                    {
+                        public string $name = "a";
+
+                        /** @var Field */
+                        public $parent = null;
+
+                        /** @return string */
+                        public function getId()
+                        {
+                            $el = $this;
+                            $slugs = [];
+
+                            while ($el) {
+                                $slugs[] = $el->name;
+                                $el = $el->parent;
+                            }
+
+                            return implode("-", $slugs);
+                        }
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'dontFixInvalidReturnTypeToVoidWithAnUnreachableReturnOfAValue' => [
+                'input' => '<?php
+                    final class Parser
+                    {
+                        /** @return string */
+                        public function getHandle()
+                        {
+                            $handle = $this->find();
+
+                            if ($handle === null) {
+                                throw new Exception("none");
+                            }
+
+                            return $handle;
+                        }
+
+                        /** @return null */
+                        protected function find()
+                        {
+                            return null;
+                        }
+                    }',
+                'output' => '<?php
+                    final class Parser
+                    {
+                        /** @return string */
+                        public function getHandle()
+                        {
+                            $handle = $this->find();
+
+                            if ($handle === null) {
+                                throw new Exception("none");
+                            }
+
+                            return $handle;
+                        }
+
+                        /** @return null */
+                        protected function find()
+                        {
+                            return null;
+                        }
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'dontFixInvalidReturnTypeToVoidWithTheReturnOfAVoidCall' => [
+                'input' => '<?php
+                    function log_it(): void {}
+
+                    /** @return string */
+                    function foo() {
+                        return log_it();
+                    }',
+                'output' => '<?php
+                    function log_it(): void {}
+
+                    /** @return string */
+                    function foo() {
+                        return log_it();
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'fixInvalidReturnTypeToNeverInDocblockOnlyWithAnUnreachableReturnWithoutValue' => [
+                'input' => '<?php
+                    /** @return string */
+                    function foo() {
+                        exit;
+                        return;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @return never
+                     */
+                    function foo() {
+                        exit;
+                        return;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'fixInvalidReturnTypeToNeverWithTheReturnsOfAClosureAndAClass' => [
+                'input' => '<?php
+                    /** @return string */
+                    function foo() {
+                        array_map(function (int $i) { return $i; }, [1]);
+                        new class { public function bar(): int { return 1; } };
+                        exit;
+                    }',
+                'output' => '<?php
+                    function foo(): never {
+                        array_map(function (int $i) { return $i; }, [1]);
+                        new class { public function bar(): int { return 1; } };
                         exit;
                     }',
                 'php_version' => '8.1',

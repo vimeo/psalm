@@ -33,6 +33,7 @@ use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
+use Psalm\Internal\PhpVisitor\ReturnVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -542,11 +543,38 @@ final class ReturnTypeAnalyzer
         }
 
         // Psalter can be given a path with ignored files, and a method may come from an ignored trait
-        $write_return_type = static fn(
+        $write_return_type = static function (
             Union $type,
             bool $docblock_only = false,
-        ): bool => $codebase->config->mustBeIgnored($source->getFilePath())
-            || self::addOrUpdateReturnType(
+        ) use (
+            $codebase,
+            $function,
+            $function_like_storage,
+            $function_stmts,
+            $has_yield,
+            $project_analyzer,
+            $source,
+            $unsafe_return_type,
+        ): bool {
+            if ($codebase->config->mustBeIgnored($source->getFilePath())) {
+                return true;
+            }
+
+            // PHP checks the returns that are never reached too
+            if (!$has_yield) {
+                $returns = ReturnVisitor::visit($function_stmts);
+
+                if ($returns->returns_a_value
+                    // PHP accepts never for an arrow function, whose body is a return here
+                    && ($type->isVoid() || ($type->isNever() && !$function instanceof ArrowFunction))
+                ) {
+                    return false;
+                }
+
+                $docblock_only = $docblock_only || ($returns->returns_without_value && !$type->isVoid());
+            }
+
+            return self::addOrUpdateReturnType(
                 $function,
                 $project_analyzer,
                 $type,
@@ -554,6 +582,7 @@ final class ReturnTypeAnalyzer
                 $docblock_only || self::isDocblockOnlyFix($project_analyzer, $unsafe_return_type, $type),
                 $function_like_storage,
             );
+        };
 
         if (!$return_type) {
             if ($function instanceof Closure || $function instanceof ArrowFunction) {
@@ -568,9 +597,9 @@ final class ReturnTypeAnalyzer
                             return;
                         }
 
-                        $write_return_type($inferred_return_type);
-
-                        return;
+                        if ($write_return_type($inferred_return_type)) {
+                            return;
+                        }
                     }
 
                     IssueBuffer::maybeAdd(
