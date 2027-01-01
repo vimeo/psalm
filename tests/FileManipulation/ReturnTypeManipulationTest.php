@@ -297,6 +297,188 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidNullableReturnType'],
                 'safe_types' => true,
             ],
+            'returnTypeOfAnOverrideDoesNotNameATemplateOfTheDocblockItInherits' => [
+                'input' => '<?php
+                    interface Call {}
+
+                    interface CallFilter
+                    {
+                        /**
+                         * @template T of Call
+                         * @param T $call
+                         * @return T
+                         */
+                        public function filter(Call $call): Call;
+                    }
+
+                    final class DefinitionCall implements Call {}
+
+                    final class Transformer implements CallFilter
+                    {
+                        public function filter(Call $call): Call
+                        {
+                            if (!$call instanceof DefinitionCall) {
+                                return $call;
+                            }
+
+                            return new DefinitionCall();
+                        }
+                    }',
+                'output' => '<?php
+                    interface Call {}
+
+                    interface CallFilter
+                    {
+                        /**
+                         * @template T of Call
+                         * @param T $call
+                         * @return T
+                         */
+                        public function filter(Call $call): Call;
+                    }
+
+                    final class DefinitionCall implements Call {}
+
+                    final class Transformer implements CallFilter
+                    {
+                        /**
+                         * @return Call
+                         */
+                        public function filter(Call $call): Call
+                        {
+                            if (!$call instanceof DefinitionCall) {
+                                return $call;
+                            }
+
+                            return new DefinitionCall();
+                        }
+                    }',
+                'php_version' => '8.3',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
+            'returnTypeOfAnOverrideIsTheBoundOfATemplateOfTheDocblockItInherits' => [
+                'input' => '<?php
+                    interface Call {}
+
+                    interface CallFilter
+                    {
+                        /**
+                         * @template T of Call
+                         * @param T $call
+                         * @return T
+                         */
+                        public function filter(Call $call): object;
+                    }
+
+                    final class DefinitionCall implements Call {}
+
+                    final class Transformer implements CallFilter
+                    {
+                        public function filter(Call $call): object
+                        {
+                            if (!$call instanceof DefinitionCall) {
+                                return $call;
+                            }
+
+                            return new DefinitionCall();
+                        }
+                    }',
+                'output' => '<?php
+                    interface Call {}
+
+                    interface CallFilter
+                    {
+                        /**
+                         * @template T of Call
+                         * @param T $call
+                         * @return T
+                         */
+                        public function filter(Call $call): object;
+                    }
+
+                    final class DefinitionCall implements Call {}
+
+                    final class Transformer implements CallFilter
+                    {
+                        public function filter(Call $call): Call
+                        {
+                            if (!$call instanceof DefinitionCall) {
+                                return $call;
+                            }
+
+                            return new DefinitionCall();
+                        }
+                    }',
+                'php_version' => '8.3',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+            ],
+            'returnTypeOfAnOverrideNamesATemplateItDeclaresAgain' => [
+                'input' => '<?php
+                    interface Call {}
+
+                    interface CallFilter
+                    {
+                        /**
+                         * @template T of Call
+                         * @param T $call
+                         * @return T
+                         */
+                        public function filter(Call $call): object;
+                    }
+
+                    final class DefinitionCall implements Call {}
+
+                    final class Transformer implements CallFilter
+                    {
+                        /**
+                         * @template T of Call
+                         * @param T $call
+                         */
+                        public function filter(Call $call): object
+                        {
+                            if (!$call instanceof DefinitionCall) {
+                                return $call;
+                            }
+
+                            return new DefinitionCall();
+                        }
+                    }',
+                'output' => '<?php
+                    interface Call {}
+
+                    interface CallFilter
+                    {
+                        /**
+                         * @template T of Call
+                         * @param T $call
+                         * @return T
+                         */
+                        public function filter(Call $call): object;
+                    }
+
+                    final class DefinitionCall implements Call {}
+
+                    final class Transformer implements CallFilter
+                    {
+                        /**
+                         * @template T of Call
+                         * @param T $call
+                         */
+                        public function filter(Call $call): object
+                        {
+                            if (!$call instanceof DefinitionCall) {
+                                return $call;
+                            }
+
+                            return new DefinitionCall();
+                        }
+                    }',
+                'php_version' => '8.3',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+            ],
             'dontFixInvalidNullableReturnTypeSuppressedByTheConfig' => [
                 'input' => '<?php
                     function foo(): string {

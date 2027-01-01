@@ -1507,7 +1507,10 @@ final class ReturnTypeAnalyzer
         ?Union $signature_return_type = null,
     ): bool {
         $codebase = $project_analyzer->getCodebase();
-        $inferred_return_type = TemplateInferredTypeReplacer::getWritableType($inferred_return_type, $codebase);
+        $inferred_return_type = TemplateInferredTypeReplacer::getWritableType(
+            self::replaceInheritedTemplates($inferred_return_type, $function_like_storage, $codebase),
+            $codebase,
+        );
 
         if ($inferred_return_type === null) {
             return true;
@@ -1592,6 +1595,40 @@ final class ReturnTypeAnalyzer
         );
 
         return true;
+    }
+
+    /**
+     * The type with the templates a method takes from the docblock of the methods it overrides replaced by their
+     * bounds: the docblock written on it doesn't declare them
+     */
+    private static function replaceInheritedTemplates(
+        Union $type,
+        ?FunctionLikeStorage $storage,
+        Codebase $codebase,
+    ): Union {
+        if (!$storage instanceof MethodStorage || $storage->own_signature === null) {
+            return $type;
+        }
+
+        $inherited_templates = [];
+
+        foreach ($type->getTemplateTypes() as $template_type) {
+            $name = $template_type->param_name;
+
+            if (isset($storage->template_types[$name][$template_type->defining_class])
+                && !isset($storage->own_signature->template_types[$name])
+            ) {
+                $inherited_templates[$name][$template_type->defining_class] = Type::combineUnionTypes(
+                    $inherited_templates[$name][$template_type->defining_class] ?? null,
+                    $template_type->as,
+                    $codebase,
+                );
+            }
+        }
+
+        return $inherited_templates === []
+            ? $type
+            : TemplateInferredTypeReplacer::replace($type, new TemplateResult([], $inherited_templates), $codebase);
     }
 
     /**
