@@ -20,13 +20,12 @@ use function str_ends_with;
  *     types_left: array<string, Union>,
  *     forgotten_var_ids: array<string, true>,
  *     changed_var_ids: array<string, true>,
- *     list_key_bound_lists: array<string, true>,
  *     references_in_scope: array<string, string>,
  *     references_to_external_scope: array<string, bool>,
  *     mixed_var_ids: list<string>,
  * } what a pass over the body of a loop left in the variables it changed, the variables it forgot or unset, those
- *   whose clauses no longer hold (see Context::$parent_remove_vars), the lists it took keys from, the references it
- *   started and ended with, and the variables it changed that were mixed before the loop
+ *   whose clauses no longer hold (see Context::$parent_remove_vars), the references it started and ended with, and the
+ *   variables it changed that were mixed before the loop
  */
 final class LoopScope
 {

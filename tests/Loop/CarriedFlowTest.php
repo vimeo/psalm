@@ -183,6 +183,17 @@ final class CarriedFlowTest extends TestCase
                         $clear();
                     }
                 }'],
+            'itemsWrittenByAnInnerLoopThatDoesNotSettle' => ['
+                $form = ["s" => ["tree" => true, "header" => ["a"]]];
+                foreach ($rows as $id => $row) {
+                    $form["s"][$id]["o"] = ["p" => 1];
+                    for ($i = 0; $i < count($row); $i++) {
+                        $form["s"][$id]["tr"][$i] = ["v" => 1];
+                    }
+                    if ($b) {
+                        $form["s"][$id]["tr"][1]["t"] = "p";
+                    }
+                }'],
             'referenceBoundAgainAfterTheInnerLoop' => ['
                 $a = "";
                 $c = "";
@@ -232,6 +243,24 @@ final class CarriedFlowTest extends TestCase
                         $y = $w->p;
                     }
                     /** @psalm-check-type-exact $y = 0|1|\'i\'|null|list{0|1|\'i\'|null|list{0|1|\'i\'|null|array<array-key, mixed>}} */;
+                }'],
+            'keyOfAListTheInnerLoopShortens' => ['<?php
+                /**
+                 * @param list<list<int>> $rows
+                 * @param list<string> $l
+                 */
+                function f(array $rows, array $l): void {
+                    foreach ($rows as $row) {
+                        foreach ($l as $k => $_) {
+                            foreach ($row as $i) {
+                                $l[$k] = "b";
+                                /** @psalm-check-type-exact $l = non-empty-array<int<0, max>, string> */;
+                                if ($i > 3) {
+                                    $l = array_slice($l, 2);
+                                }
+                            }
+                        }
+                    }
                 }'],
             'itemsReadAtTheOffsetsAnotherIterationWrote' => ['<?php
                 /** @param list<int> $old */

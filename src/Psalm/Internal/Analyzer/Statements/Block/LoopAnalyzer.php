@@ -381,14 +381,13 @@ final class LoopAnalyzer
                 $known_first_pass = null;
             }
 
+            // the last passes don't check the types the `return`s of a closure left
             $starts_with_draft = !$is_in_draft
                 && $known_first_pass === null
                 && !$loop_scope->iterations_are_closure_calls
                 && self::hasLoop($stmts);
 
             if ($known_first_pass !== null) {
-                $continue_context->list_key_bound_lists += $known_first_pass['list_key_bound_lists'];
-
                 foreach ($known_first_pass['types_left'] as $var_id => $type) {
                     $continue_context->vars_in_scope[$var_id] = $type;
                 }
@@ -442,6 +441,7 @@ final class LoopAnalyzer
             $max_passes = $is_in_draft ? ($known_first_pass === null ? 0 : 1) : $assignment_depth;
             $draft_pass_added = !$starts_with_draft && $known_first_pass === null;
             $data_flow_pass_added = false;
+            $ends_as_started = false;
             $widening_passes = 0;
             $string_passes = 0;
             $growing_string_var_ids = [];
@@ -1002,6 +1002,8 @@ final class LoopAnalyzer
                         $vars_at_end,
                     ) !== []) {
                         ++$max_passes;
+                    } else {
+                        $ends_as_started = true;
                     }
                 }
 
@@ -1042,12 +1044,14 @@ final class LoopAnalyzer
             // kept for the next analysis of this loop when the variables it defines no longer change; a variable the
             // body unsets would also have to start possibly undefined
             if ($loop_id !== null) {
-                $outermost_loop_scope->inner_loop_first_passes[$loop_id] = self::getKnownFirstPass(
-                    $statements_analyzer,
-                    $continue_context,
-                    $pre_loop_context,
-                    $always_assigned_before_loop_body_vars,
-                );
+                $outermost_loop_scope->inner_loop_first_passes[$loop_id] = $settled || $is_in_draft || $ends_as_started
+                    ? self::getKnownFirstPass(
+                        $statements_analyzer,
+                        $continue_context,
+                        $pre_loop_context,
+                        $always_assigned_before_loop_body_vars,
+                    )
+                    : null;
 
                 if ($unset_in_loop_vars
                     || (!$settled && !self::doLoopVarsEndAsTheyStarted(
@@ -2851,13 +2855,16 @@ final class LoopAnalyzer
             ? new ContainsTypeVariableVisitor()
             : null;
 
+        // startTheSame() doesn't compare the lists the types hold a key of
+        $may_hold_key_of_list = $continue_context->list_key_bound_lists !== [];
+
         foreach ($continue_context->vars_in_scope as $var_id => $type) {
             $type_before = $pre_loop_context->vars_in_scope[$var_id] ?? null;
 
             if ($type !== $type_before
                 && !isset($is_assigned_before[$var_id])
                 && ($type_before !== null || self::isLoopVar($var_id))
-                && ($type_before === null || !self::startTheSame($type, $type_before))
+                && ($type_before === null || $may_hold_key_of_list || !self::startTheSame($type, $type_before))
             ) {
                 if ($contains_type_variable?->isIn($type) === true) {
                     return null;
@@ -2889,7 +2896,6 @@ final class LoopAnalyzer
             'types_left' => $types_left,
             'forgotten_var_ids' => array_fill_keys(array_keys($var_ids_forgotten), true),
             'changed_var_ids' => $var_ids_changed,
-            'list_key_bound_lists' => $continue_context->list_key_bound_lists,
             'references_in_scope' => $pre_loop_context->references_in_scope,
             'references_to_external_scope' => $pre_loop_context->references_to_external_scope,
             'mixed_var_ids' => $mixed_var_ids,
