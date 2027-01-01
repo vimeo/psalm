@@ -1955,7 +1955,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     )
                     || array_any(
                         $alternatives,
-                        fn(string $alternative): bool => $expected_class === $alternative
+                        static fn(string $alternative): bool => $expected_class === $alternative
                             || ($codebase->classOrInterfaceExists($alternative, null, $context)
                                 && ($codebase->interfaceExtends($alternative, $expected_class)
                                     || $codebase->classExtendsOrImplements($alternative, $expected_class))),
