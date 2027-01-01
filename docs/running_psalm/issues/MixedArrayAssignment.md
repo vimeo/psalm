@@ -5,5 +5,7 @@ Emitted when trying to assign a value to an array offset on a value whose type P
 ```php
 <?php
 
-$GLOBALS['foo'][0] = "5";
+function setFirst(mixed $value): void {
+    $value[0] = "5"; // MixedArrayAssignment
+}
 ```

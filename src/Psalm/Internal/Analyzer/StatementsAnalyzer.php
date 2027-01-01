@@ -305,6 +305,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /** Whether the code is followed to collect the properties the constructor of a class initialises */
     public bool $collects_initializations = false;
 
+    /** Whether the statements run in the global scope, where `$GLOBALS['x']` is the variable `$x` */
+    public bool $in_global_scope = false;
+
     /**
      * Tracks bounds for the type variables minted while these statements are
      * analyzed. Shared with the enclosing function-like's statements analyzer

@@ -316,6 +316,7 @@ class FileAnalyzer extends SourceAnalyzer
         }
 
         $statements_analyzer = new StatementsAnalyzer($source, $this->node_data, true);
+        $statements_analyzer->in_global_scope = $this->context->is_global;
 
         if ($statements_analyzer->analyze($stmts, $this->context, $this->global_context) === false) {
             $this->analysis_stopped = true;

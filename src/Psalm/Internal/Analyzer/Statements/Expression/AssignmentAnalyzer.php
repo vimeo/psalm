@@ -106,6 +106,7 @@ use Psalm\Node\Expr\BinaryOp\VirtualShiftLeft;
 use Psalm\Node\Expr\BinaryOp\VirtualShiftRight;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualAssign;
+use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\Scalar\VirtualInt;
 use Psalm\Node\Scalar\VirtualString;
 use Psalm\Storage\Assertion\Falsy;
@@ -628,6 +629,28 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * The target with `$GLOBALS['x']` written as `$x`, which it is in the global scope
+     */
+    public static function getWrittenGlobalVariable(StatementsAnalyzer $statements_analyzer, Expr $target): Expr
+    {
+        if ($target instanceof ArrayDimFetch
+            && ExpressionIdentifier::getGlobalVarId($target, $statements_analyzer) !== null
+            && $target->dim instanceof PhpParser\Node\Scalar\String_
+        ) {
+            return new VirtualVariable($target->dim->value, $target->getAttributes());
+        }
+
+        if (($target instanceof ArrayDimFetch || $target instanceof PropertyFetch)
+            && ($var = self::getWrittenGlobalVariable($statements_analyzer, $target->var)) !== $target->var
+        ) {
+            $target = clone $target;
+            $target->var = $var;
+        }
+
+        return $target;
+    }
+
+    /**
      * @psalm-capabilities read-props
      */
     public static function isGlobals(Expr $expr): bool
@@ -659,6 +682,8 @@ final class AssignmentAnalyzer
     ): ?Union {
         self::checkConstantObjectWrite($statements_analyzer, $assign_var);
         self::checkGlobalsWrite($statements_analyzer, $assign_var);
+
+        $assign_var = self::getWrittenGlobalVariable($statements_analyzer, $assign_var);
 
         $was_in_assignment = $context->inside_assignment;
 
@@ -3176,6 +3201,8 @@ final class AssignmentAnalyzer
         // a condition holding the call is then known to assign the argument (see FormulaGenerator::getAssignedVarIds())
         $statements_analyzer->node_data->markWrittenByReference($stmt);
         self::markCapturedByRefWrite($statements_analyzer, $context, $stmt);
+
+        $stmt = self::getWrittenGlobalVariable($statements_analyzer, $stmt);
 
         if ($may_keep_reference) {
             PropertyWrites::record($statements_analyzer, $context, $stmt);
