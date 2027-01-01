@@ -166,6 +166,25 @@ final class StorageFingerprintTest extends TestCase
         yield 'a builtin that writes its argument' => ['date_add($d, $v)', Strategy::SIGNATURE];
     }
 
+    /**
+     * The storage of the file groups these properties, and has no group before the overlay
+     */
+    public function testConstantAndAliasAddedToAFileNeedAFreshProcess(): void
+    {
+        $file_path = self::$src_dir_path . 'A.php';
+        $this->addFile($file_path, self::ORIGINAL);
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanner->addFileToDeepScan($file_path);
+        $codebase->scanFilesWithoutPopulating();
+
+        foreach (["\nconst ADDED = 1;\n", "\nclass_alias(A::class, 'Added');\n"] as $added) {
+            $signatures = Pass::applyOverlays($this->project_analyzer, [$file_path => self::ORIGINAL . $added]);
+
+            $this->assertSame([Strategy::FRESH, []], Pass::classify($signatures, []));
+        }
+    }
+
     public function testFunctionOfAFileTheScanRegisteredGloballyNeedsAFreshProcess(): void
     {
         $file_path = self::$src_dir_path . 'functions.php';

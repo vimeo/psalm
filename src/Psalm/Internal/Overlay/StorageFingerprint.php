@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Issue\CodeIssue;
+use Psalm\Storage\PackedPropertiesMap;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 use Throwable;
@@ -179,7 +180,7 @@ final class StorageFingerprint
 
         if (is_object($value)) {
             $data = ['#' => $value::class];
-            $properties = (array) $value;
+            $properties = self::unpackProperties($value);
             foreach (array_keys($properties) as $key) {
                 $nul = strrpos((string) $key, "\0");
                 $name = $nul === false ? (string) $key : substr((string) $key, $nul + 1);
@@ -215,6 +216,36 @@ final class StorageFingerprint
 
         // resources and closed resources are not part of a storage
         return is_scalar($value) ? $value : null;
+    }
+
+    /**
+     * The properties of an object, with each flag and each property of a group of a storage as a property of its own: a
+     * group that is missing is the same as one with the default values
+     *
+     * @return array<array-key, mixed>
+     */
+    private static function unpackProperties(object $object): array
+    {
+        $properties = (array) $object;
+        $groups = [];
+        foreach (PackedPropertiesMap::BY_CLASS[$object::class] ?? [] as $name => $packed) {
+            if (is_array($packed)) {
+                $groups[$packed[0]] = $packed[1];
+            } else {
+                $properties[$name] = ((int) $properties['flags'] & $packed) !== 0;
+            }
+        }
+
+        foreach ($groups as $group => $class) {
+            $properties += (array) ($properties[$group] ?? new $class());
+            unset($properties[$group]);
+        }
+
+        if (isset(PackedPropertiesMap::BY_CLASS[$object::class])) {
+            unset($properties['flags']);
+        }
+
+        return $properties;
     }
 
     /**

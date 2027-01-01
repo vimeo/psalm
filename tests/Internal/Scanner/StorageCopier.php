@@ -12,6 +12,7 @@ use Psalm\Internal\Type\TypeAlias\InlineTypeAlias;
 use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\AttributeStorage;
+use Psalm\Storage\ClassConstantDetails;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
@@ -40,6 +41,7 @@ final class StorageCopier
         Assertion::class,
         Atomic::class,
         AttributeStorage::class,
+        ClassConstantDetails::class,
         CodeLocation::class,
         InlineTypeAlias::class,
         LinkableTypeAlias::class,
