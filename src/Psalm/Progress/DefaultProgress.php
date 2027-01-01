@@ -72,14 +72,14 @@ class DefaultProgress extends LongProgress
      */
     private static function renderInnerProgressBar(int $length, float $p): string
     {
-        $current_float = $p * $length;
+        $current_float = $p * (float) $length;
         $current = (int)$current_float;
         $rest = max($length - $current, 0);
 
         if (!self::doesTerminalSupportUtf8()) {
             // Show a progress bar of "XXXX>------" in Windows when utf-8 is unsupported.
             $progress_bar = str_repeat('X', $current);
-            $delta = $current_float - $current;
+            $delta = $current_float - (float) $current;
             if ($delta > 0.5) {
                 $progress_bar .= '>' . str_repeat('-', $rest - 1);
             } else {
@@ -91,12 +91,12 @@ class DefaultProgress extends LongProgress
 
         // The left-most characters are "Light shade"
         $progress_bar = str_repeat("\u{2588}", $current);
-        $delta = $current_float - $current;
-        if ($delta > 3.0 / 4) {
+        $delta = $current_float - (float) $current;
+        if ($delta > 0.75) {
             $progress_bar .= "\u{258A}" . str_repeat("\u{2591}", $rest - 1);
-        } elseif ($delta > 2.0 / 4) {
+        } elseif ($delta > 0.5) {
             $progress_bar .= "\u{258C}" . str_repeat("\u{2591}", $rest - 1);
-        } elseif ($delta > 1.0 / 4) {
+        } elseif ($delta > 0.25) {
             $progress_bar .= "\u{258E}" . str_repeat("\u{2591}", $rest - 1);
         } else {
             $progress_bar .= str_repeat("\u{2591}", $rest);
