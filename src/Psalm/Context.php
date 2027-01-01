@@ -1956,14 +1956,50 @@ final class Context
     public function containsNeedle(string $haystack_id, string $comparand): bool
     {
         $contained_id = ExpressionIdentifier::getContainedId($haystack_id, $comparand);
-        $found_at = $contained_id !== null ? $this->getCheckStamp($contained_id) : null;
 
-        if ($contained_id === null || $found_at === null) {
+        return $contained_id !== null && $this->isCheckCurrent($contained_id);
+    }
+
+    /**
+     * The taints the checks of an item showed it can't carry, and those it can't carry as long as it stays whole, if it
+     * didn't change since (see ExpressionIdentifier::getCheckedId())
+     *
+     * @return array{int, int}
+     * @internal
+     * @psalm-capabilities read-props
+     */
+    public function getTaintsRemovedByChecks(string $var_id): array
+    {
+        $removed_taints = 0;
+        $whole_removed_taints = 0;
+
+        foreach ($this->vars_in_scope as $checked_id => $_) {
+            $taints = ExpressionIdentifier::getTaintsOfCheckedId($checked_id, $var_id);
+
+            if ($taints !== null && $this->isCheckCurrent($checked_id)) {
+                $removed_taints |= $taints[0];
+                $whole_removed_taints |= $taints[1];
+            }
+        }
+
+        return [$removed_taints, $whole_removed_taints & ~$removed_taints];
+    }
+
+    /**
+     * Whether the check recorded under $check_id was made, and nothing it depends on changed since
+     *
+     * @psalm-capabilities read-props
+     */
+    private function isCheckCurrent(string $check_id): bool
+    {
+        $checked_at = $this->getCheckStamp($check_id);
+
+        if ($checked_at === null) {
             return false;
         }
 
         foreach ($this->parent_remove_vars as $changed_var_id => $changed_at) {
-            if ($changed_at > $found_at && ExpressionIdentifier::dependsOnVar($contained_id, $changed_var_id)) {
+            if ($changed_at > $checked_at && ExpressionIdentifier::dependsOnVar($check_id, $changed_var_id)) {
                 return false;
             }
         }

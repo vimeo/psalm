@@ -387,6 +387,16 @@ final class ArrayFetchAnalyzer
                 );
             }
 
+            // the offset methods may return something else than what was checked
+            if (!$stmt_var_type->hasObjectType()) {
+                $stmt_type = self::removeTaintsOfChecks(
+                    $statements_analyzer,
+                    $keyed_array_var_id,
+                    $stmt_type,
+                    $context,
+                );
+            }
+
             self::setKeyType($statements_analyzer, $stmt->dim, $used_key_type);
 
             $statements_analyzer->node_data->setType(
@@ -632,6 +642,48 @@ final class ArrayFetchAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Gives an item nodes that the taints the checks of it showed it can't carry don't go through. They aren't removed
+     * on the paths from the array: two nodes have one path, and the fetch may be analysed where no check was made too.
+     */
+    private static function removeTaintsOfChecks(
+        StatementsAnalyzer $statements_analyzer,
+        string $keyed_array_var_id,
+        Union $type,
+        Context $context,
+    ): Union {
+        if (!$statements_analyzer->taint_flow_graph
+            || $type->parent_nodes === []
+            || !($graph = $statements_analyzer->getDataFlowGraphWithSuppressed())
+        ) {
+            return $type;
+        }
+
+        [$removed_taints, $whole_removed_taints] = $context->getTaintsRemovedByChecks($keyed_array_var_id);
+
+        if ($removed_taints === 0 && $whole_removed_taints === 0) {
+            return $type;
+        }
+
+        $narrowed_nodes = [];
+
+        foreach ($type->parent_nodes as $parent_node) {
+            $narrowed_node = DataFlowNode::getForNarrowingAway(
+                $parent_node,
+                $removed_taints | TaintShadows::of($whole_removed_taints),
+            );
+
+            if ($narrowed_node->id !== $parent_node->id) {
+                $graph->addNode($narrowed_node);
+                $graph->addPath($parent_node, $narrowed_node, '=', 0, $removed_taints, $whole_removed_taints);
+            }
+
+            $narrowed_nodes[$narrowed_node->id] = $narrowed_node;
+        }
+
+        return $type->setParentNodes($narrowed_nodes);
     }
 
     /**
