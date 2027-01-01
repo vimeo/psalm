@@ -94,7 +94,9 @@ final class MethodCallProhibitionAnalyzer
         $codebase_methods = $statements_analyzer->codebase->methods;
         $declaring_method_id = $codebase_methods->getDeclaringMethodId($method_id);
 
-        if ($declaring_method_id !== null && $codebase_methods->getStorage($declaring_method_id)->deprecated) {
+        if ($declaring_method_id !== null && $codebase_methods->hasStorage($declaring_method_id)
+            && $codebase_methods->getStorage($declaring_method_id)->deprecated
+        ) {
             IssueBuffer::maybeAdd(
                 new DeprecatedMethod(
                     'The method ' . $codebase_methods->getCasedMethodId($declaring_method_id) .
@@ -273,9 +275,10 @@ final class MethodCallProhibitionAnalyzer
                 => ['The mode argument of mysqli::store_result()', 8_04_00, null],
             $method_id === 'finfo::buffer' && $count > 2
                 => ['The context argument of finfo::buffer()', 8_05_00, null],
-            ($method_id === 'arrayobject::__construct'
-                || $method_id === 'arrayiterator::__construct'
-                || $method_id === 'arrayobject::exchangearray'
+            in_array(
+                $method_id,
+                ['arrayobject::__construct', 'arrayiterator::__construct', 'arrayobject::exchangearray'],
+                true,
             ) && ($types[0] ?? null)?->hasObjectType() === true
                 => ['Wrapping an object in ArrayObject or ArrayIterator', 8_05_00, 'get_object_vars()'],
             $method_id === 'mysqli_stmt::__construct' && $count === 1

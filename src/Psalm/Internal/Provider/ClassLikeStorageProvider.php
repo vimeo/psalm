@@ -101,7 +101,7 @@ final class ClassLikeStorageProvider
 
     /**
      * @return array<string, ClassLikeStorage>
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function getNew(): array
     {
@@ -179,7 +179,7 @@ final class ClassLikeStorageProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public function makeNew(string $fq_classlike_name_lc): void
     {
@@ -215,7 +215,7 @@ final class ClassLikeStorageProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function deleteAll(): void
     {
@@ -224,7 +224,7 @@ final class ClassLikeStorageProvider
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function populated(): void
     {

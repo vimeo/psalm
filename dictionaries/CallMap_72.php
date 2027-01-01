@@ -17188,7 +17188,7 @@ return array (
   ),
   'dba_open' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'path' => 'string',
     'mode' => 'string',
     'handlername=' => 'string',
@@ -17203,7 +17203,7 @@ return array (
   ),
   'dba_popen' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'path' => 'string',
     'mode' => 'string',
     'handlername=' => 'string',
@@ -27562,7 +27562,7 @@ return array (
     0 => 'false|list<string>',
     'filename' => 'string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'file_exists' => 
@@ -27585,9 +27585,9 @@ return array (
   array (
     0 => 'false|int<0, max>',
     'filename' => 'string',
-    'data' => 'array<array-key, string>|resource|string',
+    'data' => 'array<array-key, float|int|stringable-object|string>|float|int|stringable-object|resource|string',
     'flags=' => 'int',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'fileatime' => 
@@ -27982,7 +27982,7 @@ return array (
     0 => 'false|string',
     'string' => 'string',
     'options=' => 'int',
-    'context=' => 'null|resource',
+    'context=' => 'resource',
     -2 => 'none',
   ),
   'finfo::file' => 
@@ -27990,7 +27990,7 @@ return array (
     0 => 'false|string',
     'filename' => 'string',
     'options=' => 'int',
-    'context=' => 'null|resource',
+    'context=' => 'resource',
     -2 => 'none',
   ),
   'finfo::finfo' => 
@@ -28090,7 +28090,7 @@ return array (
     'filename' => 'string',
     'mode' => 'string',
     'use_include_path=' => 'bool',
-    'context=' => 'null|resource',
+    'context=' => 'resource',
     -2 => 'none',
   ),
   'forward_static_call' => 
@@ -62443,7 +62443,7 @@ return array (
   ),
   'odbc_do' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'connection_id' => 'resource',
     'query' => 'string',
     'flags=' => 'int',
@@ -62463,7 +62463,7 @@ return array (
   ),
   'odbc_exec' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'connection_id' => 'resource',
     'query' => 'string',
     'flags=' => 'int',
@@ -62567,7 +62567,7 @@ return array (
   ),
   'odbc_gettypeinfo' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'connection_id' => 'resource',
     'data_type=' => 'int',
     -2 => 'none',
@@ -66586,35 +66586,35 @@ return array (
     0 => 'bool',
     'table_name' => 'string',
     'rows' => 'array<array-key, mixed>',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'delimiter=' => 'string',
+    'null_as=' => 'string',
+    'fields=' => 'string',
   ),
   'pdo::pgsqlcopyfromfile' => 
   array (
     0 => 'bool',
     'table_name' => 'string',
     'filename' => 'string',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'delimiter=' => 'string',
+    'null_as=' => 'string',
+    'fields=' => 'string',
   ),
   'pdo::pgsqlcopytoarray' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array<array-key, mixed>|false',
     'table_name' => 'string',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'delimiter=' => 'string',
+    'null_as=' => 'string',
+    'fields=' => 'string',
   ),
   'pdo::pgsqlcopytofile' => 
   array (
     0 => 'bool',
     'table_name' => 'string',
     'filename' => 'string',
-    'delimiter' => 'string',
-    'null_as' => 'string',
-    'fields' => 'string',
+    'delimiter=' => 'string',
+    'null_as=' => 'string',
+    'fields=' => 'string',
   ),
   'pdo::pgsqlgetnotify' => 
   array (
@@ -66628,11 +66628,11 @@ return array (
   ),
   'pdo::pgsqllobcreate' => 
   array (
-    0 => 'string',
+    0 => 'false|string',
   ),
   'pdo::pgsqllobopen' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'oid' => 'string',
     'mode=' => 'string',
   ),
@@ -71855,7 +71855,7 @@ return array (
     0 => 'false|int',
     'filename' => 'string',
     'flags=' => 'bool',
-    'context=' => 'resource',
+    'context=' => 'null|resource',
     -2 => 'none',
   ),
   'readgzfile' => 
@@ -81013,13 +81013,13 @@ return array (
     0 => 'bool',
     'open' => 'callable[impure](string, string):bool',
     'close=' => 'callable[impure]():bool',
-    'read=' => 'callable[impure](string):string',
+    'read=' => 'callable[impure](string):(false|string)',
     'write=' => 'callable[impure](string, string):bool',
     'destroy=' => 'callable[impure](string):bool',
-    'gc=' => 'callable[impure](string):bool',
+    'gc=' => 'callable[impure](int):(bool|int)',
     'create_sid=' => 'callable[impure]():string',
     'validate_sid=' => 'callable[impure](string):bool',
-    'update_timestamp=' => 'callable[impure](string):bool',
+    'update_timestamp=' => 'callable[impure](string, string):bool',
     -2 => 'none',
   ),
   'session_set_save_handler\'1' => 
@@ -82559,13 +82559,13 @@ return array (
   ),
   'socket_addrinfo_bind' => 
   array (
-    0 => 'null|resource',
+    0 => 'false|resource',
     'addr' => 'resource',
     -2 => 'none',
   ),
   'socket_addrinfo_connect' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'addr' => 'resource',
     -2 => 'none',
   ),
@@ -91159,7 +91159,7 @@ return array (
   ),
   'stream_socket_pair' => 
   array (
-    0 => 'array<array-key, resource>|false',
+    0 => 'false|list{resource, resource}',
     'domain' => 'int',
     'type' => 'int',
     'protocol' => 'int',
@@ -113122,13 +113122,13 @@ return array (
   ),
   'xml_parser_create' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'encoding=' => 'string',
     -2 => 'none',
   ),
   'xml_parser_create_ns' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'encoding=' => 'string',
     'sep=' => 'string',
     -2 => 'none',
@@ -114174,20 +114174,20 @@ return array (
   'xsltprocessor::transformtodoc' => 
   array (
     0 => 'DOMDocument|false',
-    'doc' => 'DOMNode',
+    'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     -2 => 'none',
   ),
   'xsltprocessor::transformtouri' => 
   array (
     0 => 'int',
-    'doc' => 'DOMDocument',
+    'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     'uri' => 'string',
     -2 => 'none',
   ),
   'xsltprocessor::transformtoxml' => 
   array (
     0 => 'false|string',
-    'doc' => 'DOMDocument',
+    'doc' => 'DOMNode|Dom\\Node|SimpleXMLElement',
     -2 => 'none',
   ),
   'yac::__construct' => 
@@ -118607,7 +118607,7 @@ return array (
   ),
   'zip_read' => 
   array (
-    0 => 'resource',
+    0 => 'false|resource',
     'zip' => 'resource',
     -2 => 'none',
   ),

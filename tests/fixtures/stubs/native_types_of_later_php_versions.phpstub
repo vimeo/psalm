@@ -20,6 +20,10 @@ final class Box
 
 class Registry
 {
+    public const int LIMIT = 10;
+
+    public int $size { get => 1; }
+
     public object $last;
 
     public function add(object $item): void {}

@@ -680,8 +680,10 @@ final class ReturnTypeAnalyzer
                 return;
             }
 
+            // without a return the function gives null, which a docblock type that is nullable or mixed allows
             if (!$declared_return_type->isVoid()
-                && (!$declared_return_type->from_docblock || !$declared_return_type->isNullable())
+                && (!$declared_return_type->from_docblock
+                    || (!$declared_return_type->isNullable() && !$declared_return_type->isVanillaMixed()))
             ) {
                 IssueBuffer::maybeAdd(
                     new InvalidReturnType(

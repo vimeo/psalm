@@ -535,6 +535,267 @@ final class ConditionalReturnTypeTest extends TestCase
                     '$set===' => "'int'",
                 ],
             ],
+            'conditionalOnAnArgumentTheDocblockTypesLeaveNoValueForTakesBothBranches' => [
+                'code' => '<?php
+                    /** @return ($value is array ? list<int> : string) */
+                    function arrayFirst(mixed $value): array|string {
+                        return is_array($value) ? [] : "";
+                    }
+
+                    /** @return ($value is string ? string : list<int>) */
+                    function stringFirst(mixed $value): array|string {
+                        return is_string($value) ? "" : [];
+                    }
+
+                    /** @param int $width */
+                    function f($width): void {
+                        if (is_string($width)) {
+                            $array_first = arrayFirst($width);
+                            /** @psalm-check-type-exact $array_first = list<int>|string */
+                            $string_first = stringFirst($width);
+                            /** @psalm-check-type-exact $string_first = list<int>|string */
+                            echo gettype([$array_first, $string_first]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType'],
+                'php_version' => '8.0',
+            ],
+            'conditionalKeepingTheKeysOfAnArgumentTheDocblockTypesLeaveNoValueForTakesBothBranches' => [
+                'code' => '<?php
+                    /** @param int $width */
+                    function f($width): void {
+                        if (is_string($width)) {
+                            $digits = str_replace(".", "", $width);
+                            /** @psalm-check-type-exact $digits = array<never, string>|string */
+                            echo gettype($digits);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType'],
+            ],
+            'nestedConditionalsOnAnArgumentTheDocblockTypesLeaveNoValueForTakeEveryBranch' => [
+                'code' => '<?php
+                    /** @return ($value is string ? string : ($value is int ? int : null)) */
+                    function ofParam(mixed $value): int|string|null {
+                        return is_string($value) || is_int($value) ? $value : null;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return (T is string ? (T is numeric-string ? 1 : 2) : (T is int ? 3 : 4))
+                     */
+                    function ofTemplate(mixed $value): int {
+                        return is_string($value) ? (is_numeric($value) ? 1 : 2) : (is_int($value) ? 3 : 4);
+                    }
+
+                    /**
+                     * @template T of array
+                     * @param T $value
+                     * @return (key-of<T> is string ? 1 : (key-of<T> is 0 ? 2 : 3))
+                     */
+                    function ofKey(array $value): int {
+                        $key = array_key_first($value);
+
+                        return is_string($key) ? 1 : ($key === 0 ? 2 : 3);
+                    }
+
+                    /** @param int $width */
+                    function f($width): void {
+                        if (is_array($width)) {
+                            $of_param = ofParam($width);
+                            /** @psalm-check-type-exact $of_param = int|null|string */
+                            $of_template = ofTemplate($width);
+                            /** @psalm-check-type-exact $of_template = 1|2|3|4 */
+                            $of_key = ofKey($width);
+                            /** @psalm-check-type-exact $of_key = 1|2|3 */
+                            echo gettype([$of_param, $of_template, $of_key]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType'],
+                'php_version' => '8.0',
+            ],
+            'callReturningTheTypeOfAnArgumentTheDocblockTypesLeaveNoValueForReturns' => [
+                'code' => '<?php
+                    /**
+                     * @template T of non-empty-array
+                     * @param T $value
+                     * @return key-of<T>
+                     */
+                    function firstKey(array $value): int|string {
+                        return array_key_first($value);
+                    }
+
+                    /**
+                     * @template T of non-empty-array
+                     * @param T $value
+                     * @return value-of<T>
+                     * @psalm-suppress InvalidReturnType
+                     */
+                    function firstValue(array $value): mixed {
+                        exit;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function same(mixed $value): mixed {
+                        return $value;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return (T is string ? T : T)
+                     */
+                    function sameOfBranches(mixed $value): mixed {
+                        return $value;
+                    }
+
+                    /** @return int */
+                    function width() {
+                        return 1;
+                    }
+
+                    function fail(): never {
+                        throw new Exception();
+                    }
+
+                    $width = width();
+                    $after_key = $after_value = $after_same = $after_branches = $after_assignment = $after_never = "no";
+                    if (is_array($width)) {
+                        firstKey($width);
+                        $after_key = "yes";
+                    }
+                    if (is_array($width)) {
+                        firstValue($width);
+                        $after_value = "yes";
+                    }
+                    if (is_array($width)) {
+                        same($width);
+                        $after_same = "yes";
+                    }
+                    if (is_array($width)) {
+                        sameOfBranches($width);
+                        $after_branches = "yes";
+                    }
+                    if (is_array($width)) {
+                        $key = firstKey($width);
+                        $value = firstValue($width);
+                        $after_assignment = "yes";
+                    }
+                    if (rand(0, 1)) {
+                        same(fail());
+                        $after_never = "yes";
+                    }',
+                'assertions' => [
+                    '$after_key===' => "'no'|'yes'",
+                    '$after_value===' => "'no'|'yes'",
+                    '$after_same===' => "'no'|'yes'",
+                    '$after_branches===' => "'no'|'yes'",
+                    '$after_assignment===' => "'no'|'yes'",
+                    '$after_never===' => "'no'",
+                ],
+                'ignored_issues' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType', 'UnevaluatedCode'],
+                'php_version' => '8.1',
+            ],
+            'conditionalOnTheKeysOfAnArgumentTheDocblockTypesLeaveNoValueForHasNoKey' => [
+                'code' => '<?php
+                    /** @param string $value */
+                    function f($value): int|string {
+                        if (is_array($value)) {
+                            $key = array_key_first($value);
+                            /** @psalm-check-type-exact $key = null */
+                            return array_key_last($value) ?? "none";
+                        }
+
+                        return $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction', 'NoValueGivenDocblockType'],
+                'php_version' => '8.0',
+            ],
+            'conditionalOnAnArgumentWithoutValueForAnotherReasonTakesTheIfBranch' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array<T> $values
+                     * @return (T is string ? string : int)
+                     */
+                    function first(array $values): int|string {
+                        return is_string(reset($values)) ? "" : 1;
+                    }
+
+                    /** @return ($value is string ? string : int) */
+                    function same(mixed $value): int|string {
+                        return is_string($value) ? "" : 1;
+                    }
+
+                    function fail(): never {
+                        throw new Exception();
+                    }
+
+                    /** @param list<string> $names */
+                    function f(array $names, int $native): void {
+                        $of_literal = first([]);
+                        /** @psalm-check-type-exact $of_literal = string */
+                        echo $of_literal;
+
+                        if ($names === []) {
+                            $of_empty = first($names);
+                            /** @psalm-check-type-exact $of_empty = string */
+                            echo $of_empty;
+                        }
+
+                        if (is_string($native)) {
+                            $of_native = same($native);
+                            /** @psalm-check-type-exact $of_native = string */
+                            echo $of_native;
+                        }
+
+                        $of_call = same(fail());
+                        /** @psalm-check-type-exact $of_call = string */
+                        echo $of_call;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType', 'NoValue', 'UnevaluatedCode'],
+                'php_version' => '8.1',
+            ],
+            'conditionalParamOutOfAnArrayStillEmptyInTheFirstPassOfALoopKeepsItsItems' => [
+                'code' => '<?php
+                    final class Reason
+                    {
+                        public string $owner = "";
+                    }
+
+                    /**
+                     * @param list<Reason> $reasons
+                     * @return list<Reason>
+                     */
+                    function sorted(array $reasons): array
+                    {
+                        $sorted = [];
+                        $run = [];
+                        foreach ($reasons as $reason) {
+                            if ($run !== [] && $run[0]->owner !== $reason->owner) {
+                                usort($run, static fn(Reason $a, Reason $b): int => $a->owner <=> $b->owner);
+                                $sorted = [...$sorted, ...$run];
+                                $run = [];
+                            }
+
+                            $run[] = $reason;
+                        }
+
+                        return [...$sorted, ...$run];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'conditionalOnNeverIsOnlyTrueForNever' => [
                 'code' => '<?php
                     /**
@@ -1345,6 +1606,146 @@ final class ConditionalReturnTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'conditionNamingATemplateNoParamNamesBindsItFromTheArgument' => [
+                'code' => '<?php
+                    final class Mailer {
+                        public function send(): void {}
+                    }
+
+                    interface Container {
+                        /**
+                         * @template T
+                         * @param string $id
+                         * @return ($id is class-string<T> ? T : mixed)
+                         */
+                        public function get($id);
+                    }
+
+                    function f(Container $container, string $id, bool $b): void {
+                        $mailer = $container->get(Mailer::class);
+                        /** @psalm-check-type-exact $mailer = Mailer */;
+                        $mailer->send();
+
+                        $either = $container->get($b ? Mailer::class : stdClass::class);
+                        /** @psalm-check-type-exact $either = Mailer|stdClass */;
+
+                        $any = $container->get($id);
+                        /** @psalm-check-type-exact $any = mixed */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'conditionNamingATemplateNoParamNamesBindsItFromAClassStringOfATemplateOfTheCaller' => [
+                'code' => '<?php
+                    interface Container {
+                        /**
+                         * @template T
+                         * @param string $id
+                         * @return ($id is class-string<T> ? T : mixed)
+                         */
+                        public function get($id);
+                    }
+
+                    final class Locator {
+                        public function __construct(private Container $c) {}
+
+                        /**
+                         * @template U of object
+                         * @param class-string<U> $id
+                         * @return U
+                         */
+                        public function get(string $id): object {
+                            $service = $this->c->get($id);
+                            return $service;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionNamingATemplateAParamNamesBindsItFromAClassStringOfATemplateOfTheCaller' => [
+                'code' => '<?php
+                    interface Manager {
+                        /**
+                         * @template T of object
+                         * @param string|class-string<T> $className
+                         * @return ($className is class-string<T> ? T : object)
+                         */
+                        public function get(string $className): object;
+
+                        /**
+                         * @template T of object
+                         * @param class-string<T>|null $className
+                         * @return ($className is class-string<T> ? T : object)
+                         */
+                        public function getOrNull(?string $className): object;
+                    }
+
+                    final class Locator {
+                        public function __construct(private Manager $m) {}
+
+                        /**
+                         * @template U of object
+                         * @param class-string<U> $id
+                         * @return U
+                         */
+                        public function get(string $id): object {
+                            return $this->m->get($id);
+                        }
+
+                        /**
+                         * @template U of object
+                         * @param class-string<U> $id
+                         * @return U
+                         */
+                        public function getOrNull(string $id): object {
+                            return $this->m->getOrNull($id);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionNamingABoundedTemplateNoParamNamesGivesItsBoundForAnyClassName' => [
+                'code' => '<?php
+                    class Foo {}
+                    final class Bar extends Foo {}
+
+                    interface Container {
+                        /**
+                         * @template T of Foo
+                         * @param string $id
+                         * @return ($id is class-string<T> ? T : null)
+                         */
+                        public function get($id);
+                    }
+
+                    function f(Container $container, string $id): void {
+                        $any = $container->get($id);
+                        /** @psalm-check-type-exact $any = Foo|null */;
+
+                        $bar = $container->get(Bar::class);
+                        /** @psalm-check-type-exact $bar = Bar */;
+                    }',
+            ],
+            'negatedConditionNamingATemplateNoParamNamesBindsItFromTheArgument' => [
+                'code' => '<?php
+                    final class Mailer {}
+
+                    interface Container {
+                        /**
+                         * @template T
+                         * @param string $id
+                         * @return ($id is not class-string<T> ? null : T)
+                         */
+                        public function get($id);
+                    }
+
+                    function f(Container $container): void {
+                        $mailer = $container->get(Mailer::class);
+                        /** @psalm-check-type-exact $mailer = Mailer */;
+                    }',
             ],
             'negatedConditionalReturnType' => [
                 'code' => '<?php

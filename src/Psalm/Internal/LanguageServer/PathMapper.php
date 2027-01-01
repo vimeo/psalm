@@ -38,9 +38,7 @@ final class PathMapper
     public function configureClientRoot(string $client_root): void
     {
         // ignore if preconfigured
-        if ($this->client_root === null) {
-            $this->client_root = $this->sanitizeFolderPath($client_root);
-        }
+        $this->client_root ??= $this->sanitizeFolderPath($client_root);
     }
 
     /**

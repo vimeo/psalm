@@ -50,16 +50,12 @@ trait InvalidCodeAnalysisTestTrait
     ): void {
         $test_name = $this->getTestName();
         if (str_contains($test_name, 'PHP80-')) {
-            if ($php_version === null) {
-                $php_version = '8.0';
-            }
+            $php_version ??= '8.0';
         } elseif (str_contains($test_name, 'SKIPPED-')) {
             $this->markTestSkipped('Skipped due to a bug.');
         }
 
-        if ($php_version === null) {
-            $php_version = '7.4';
-        }
+        $php_version ??= '7.4';
 
         // sanity check - do we have a PHP tag?
         if (!str_contains($code, '<?php')) {

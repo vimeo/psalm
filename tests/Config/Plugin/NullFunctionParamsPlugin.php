@@ -10,7 +10,6 @@ use Psalm\Plugin\RegistrationInterface;
 use Psalm\Tests\Config\Plugin\Hook\NullFunctionParamsProvider;
 use SimpleXMLElement;
 
-/** @psalm-suppress UnusedClass */
 final class NullFunctionParamsPlugin implements PluginEntryPointInterface
 {
     #[Override]

@@ -331,6 +331,71 @@ final class BinaryOperationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testAppendOfAFloatWithACompoundAssignmentInStrictMode(): void
+    {
+        Config::getInstance()->strict_binary_operands = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param list<float> $sums
+                 * @return list<float>
+                 */
+                function add(array $sums, float $f): array {
+                    $sums[] += $f;
+                    $sums[] -= 1.5;
+                    $sums[] *= $f;
+                    $sums[] /= 1.5;
+
+                    return $sums;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testAppendOfAnIntComputedWithAFloatInStrictMode(): void
+    {
+        Config::getInstance()->strict_binary_operands = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param list<int> $list */
+                function add(array $list, float $f): void {
+                    $list[] %= $f;
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('Cannot process ints and floats in strict binary operands mode');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testAppendOfANumericStringWithACompoundAssignmentInStrictMode(): void
+    {
+        Config::getInstance()->strict_binary_operands = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @param list<int|float> $sums
+                 * @param numeric-string $n
+                 */
+                function add(array $sums, string $n): void {
+                    $sums[] += $n;
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('Cannot process numeric types together in strict binary operands mode');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testDifferingNumericTypesAdditionInStrictMode(): void
     {
         $config = Config::getInstance();
@@ -1338,6 +1403,92 @@ final class BinaryOperationTest extends TestCase
                     '$minusRange===' => '-3|-1|int<1, max>',
                     '$overflow===' => '2|4|float(9.223372036854776E+18)',
                 ],
+            ],
+            'arithmeticOnALiteralOrAStringThatMayBeNumeric' => [
+                'code' => '<?php
+                    /** @var array<string, string> */
+                    $query = $GLOBALS["query"];
+                    $page = $query["page"] ?? 1;
+
+                    $offset = ($page - 1) * 20;
+                    $ratio = 1.5 * $page;
+                    $modulo = $page % 5;
+                    /** @var numeric-string */
+                    $digits = $GLOBALS["digits"];
+                    $check = $digits % 97;
+
+                    /** @var float|string */
+                    $price = $GLOBALS["price"];
+                    /** @var string */
+                    $tax = $GLOBALS["tax"];
+                    $sum = $price + $tax;
+                    $product = $tax * $price;',
+                'assertions' => [
+                    '$offset===' => 'float|int',
+                    '$sum===' => 'float|int',
+                    '$product===' => 'float|int',
+                    '$ratio===' => 'float',
+                    '$modulo===' => 'int<-4, 4>',
+                    '$check===' => 'int<-96, 96>',
+                ],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand'],
+            ],
+            'arithmeticOnAnArrayKeyIsAnInt' => [
+                'code' => '<?php
+                    /** @param array<string> $items */
+                    function insertAfter(array $items): void {
+                        $key = array_search("x", $items, true);
+                        if ($key !== false) {
+                            /** @psalm-check-type-exact $next = int */
+                            $next = $key + 1;
+                            array_splice($items, $next, 0, ["y"]);
+                        }
+                    }
+
+                    /** @param array<int|string, string> $items */
+                    function intOrStringKeys(array $items): void {
+                        foreach ($items as $i => $_) {
+                            /** @psalm-check-type-exact $next = int */
+                            $next = $i + 1;
+                        }
+                    }
+
+                    /** @param array<int<0, max>|string, string> $items */
+                    function rangeOrStringKeys(array $items): void {
+                        foreach ($items as $i => $_) {
+                            /** @psalm-check-type-exact $next = int<1, max> */
+                            $next = $i + 1;
+                        }
+                    }
+
+                    /** @param array<string> $items */
+                    function incrementedKeys(array $items): void {
+                        foreach ($items as $i => $_) {
+                            $i++;
+                            /** @psalm-check-type-exact $next = int */
+                            $next = $i + 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidOperand', 'StringIncrement'],
+            ],
+            'bitwiseOperationOnAnIntRangeOrAStringIsAnInt' => [
+                'code' => '<?php
+                    /** @var array<string, string> */
+                    $options = $GLOBALS["options"];
+                    /** @var int */
+                    $default = $GLOBALS["default"];
+
+                    $mode = $options["mode"] ?? ($default & 7);
+                    $flags = $mode ^ 1;
+                    $added = 8 | $mode;
+                    $masked = $mode & 12;',
+                'assertions' => [
+                    '$flags===' => 'int',
+                    '$added===' => 'int',
+                    '$masked===' => 'int',
+                ],
+                'ignored_issues' => ['PossiblyInvalidOperand'],
             ],
             'arithmeticOnUnionsOfLiteralsWithMoreResultsThanTheLiteralLimit' => [
                 'code' => '<?php
@@ -3384,6 +3535,7 @@ final class BinaryOperationTest extends TestCase
                     '$verbose===' => 'true',
                     '$quiet===' => 'false',
                 ],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
             'comparisonOfConstantsOfAnotherClassInAConstantExpression' => [
                 'code' => '<?php
@@ -3419,6 +3571,7 @@ final class BinaryOperationTest extends TestCase
                     '$chained===' => 'true',
                     '$high===' => 'true',
                 ],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
             'comparisonOfABuiltinConstantOfAnotherClassInAConstantExpression' => [
                 'code' => '<?php
@@ -3438,6 +3591,7 @@ final class BinaryOperationTest extends TestCase
                     '$verbose===' => 'bool',
                     '$big===' => 'true',
                 ],
+                'ignored_issues' => ['RedundantCondition'],
             ],
             'comparisonOfAConstantOfSeveralValuesIsABool' => [
                 'code' => '<?php
@@ -3599,7 +3753,7 @@ final class BinaryOperationTest extends TestCase
                         return $result;
                     }',
             ],
-            'comparisonOfConstantsInAConditionIsNotReported' => [
+            'comparisonOfConstantsInACondition' => [
                 'code' => '<?php
                     final class Settings {
                         public const LEVEL = 3;
@@ -3639,7 +3793,7 @@ final class BinaryOperationTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
                 'php_version' => '8.0',
             ],
             'comparisonOfAVariableThatMayBeUndefinedIsABool' => [
@@ -3675,7 +3829,7 @@ final class BinaryOperationTest extends TestCase
                     '$smaller===' => 'bool',
                 ],
             ],
-            'comparisonOfConstantsInALogicalOperandIsNotReported' => [
+            'comparisonOfConstantsInALogicalOperand' => [
                 'code' => '<?php
                     final class Settings {
                         public const LEVEL = 3;
@@ -3699,6 +3853,8 @@ final class BinaryOperationTest extends TestCase
                     {
                         return Settings::LEVEL < 2 || $b;
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
             'booleanXor' => [
                 'code' => '<?php
@@ -4012,14 +4168,105 @@ final class BinaryOperationTest extends TestCase
                     $concatenated = ($int . $digits) % 97;
                     PHP,
                 'assertions' => [
-                    '$string===' => 'int',
-                    '$bool===' => 'int',
+                    '$string===' => 'int<-96, 96>',
+                    '$bool===' => 'int<-1, 1>',
                     '$divisor===' => 'int',
                     '$union===' => 'int<-2, 2>',
-                    '$concatenated===' => 'int',
+                    '$concatenated===' => 'int<-96, 96>',
                 ],
                 'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand'],
                 'php_version' => '8.3',
+            ],
+            'arithmeticOnABoolIsAsOnAnInt' => [
+                'code' => '<?php
+                    function compare(bool $a, bool $b): int {
+                        return $a - $b;
+                    }
+
+                    /** @param list<bool> $flags */
+                    function countSet(array $flags): int {
+                        $count = 0;
+                        foreach ($flags as $flag) {
+                            $count += $flag;
+                        }
+                        return $count;
+                    }
+
+                    function f(bool $flag, int $i, float $f, string $s, ?bool $nullable): void {
+                        $product = $i * $flag;
+                        /** @psalm-check-type-exact $product = int */;
+                        $true = true + 1;
+                        /** @psalm-check-type-exact $true = int */;
+                        $with_nullable = $nullable + $i;
+                        /** @psalm-check-type-exact $with_nullable = int */;
+                        $float = $flag + $f;
+                        /** @psalm-check-type-exact $float = float */;
+                        $quotient = $i / $flag;
+                        /** @psalm-check-type-exact $quotient = float|int */;
+                        $power = $flag ** $i;
+                        /** @psalm-check-type-exact $power = float|int */;
+                        $with_string = $flag + $s;
+                        /** @psalm-check-type-exact $with_string = float|int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyNullOperand'],
+            ],
+            'arithmeticOnAUnionCountsItsBool' => [
+                'code' => '<?php
+                    /**
+                     * @param bool|float $bool_or_float
+                     * @param bool|int $bool_or_int
+                     * @param int|numeric-string $number
+                     */
+                    function f($bool_or_float, $bool_or_int, $number, bool $flag, int $i): void {
+                        $sum = $bool_or_float + $i;
+                        /** @psalm-check-type-exact $sum = float|int */;
+                        $product = $bool_or_int * $bool_or_int;
+                        /** @psalm-check-type-exact $product = int */;
+                        $with_number = $flag + $number;
+                        /** @psalm-check-type-exact $with_number = float|int */;
+                    }
+
+                    /** @param 2|true $literal */
+                    function literal($literal): int {
+                        $sum = $literal + 3;
+                        /** @psalm-check-type-exact $sum = int */;
+                        return $sum;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand'],
+            ],
+            'falseAndNullWithABoolGiveAnInt' => [
+                'code' => '<?php
+                    /** @param float|false $float_or_false */
+                    function f($float_or_false, ?float $nullable, bool $flag): void {
+                        $sum = $float_or_false + $flag;
+                        /** @psalm-check-type-exact $sum = float|int */;
+                        $difference = $flag - $nullable;
+                        /** @psalm-check-type-exact $difference = float|int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand', 'PossiblyFalseOperand', 'PossiblyNullOperand'],
+            ],
+            'incrementOfABoolGivesNoInt' => [
+                'code' => '<?php
+                    /** @param "a"|bool $letter_or_bool */
+                    function increment($letter_or_bool): string|bool {
+                        $letter_or_bool++;
+                        return $letter_or_bool;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand', 'StringIncrement'],
+                'php_version' => '8.0',
+            ],
+            'constantOfABoolAndAnIntIsAnInt' => [
+                'code' => '<?php
+                    class A {
+                        const SUM = true + 1;
+                    }
+                    $sum = A::SUM;',
+                'assertions' => ['$sum===' => 'int'],
+                'ignored_issues' => ['InvalidOperand'],
             ],
             'literalNumericStringsAreComputedAsNumbers' => [
                 'code' => <<<'PHP'
@@ -6082,7 +6329,7 @@ final class BinaryOperationTest extends TestCase
                     /** @var array{string} $parts */
                     $parts = ["a"];
 
-                    $a = mb_strlen(encoding: $enc, str: $s) > 0 ? $enc : "x";
+                    $a = mb_strlen(encoding: $enc, string: $s) > 0 ? $enc : "x";
                     $b = strlen(...$parts) > 0 ? $parts : ["x"];
                     $c = strlen(...) > 0;',
                 'assertions' => [
@@ -6090,6 +6337,8 @@ final class BinaryOperationTest extends TestCase
                     '$b===' => 'list{string}',
                     '$c===' => 'bool',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'stringLengthInConditionMatchesANonEmptyReturnType' => [
                 'code' => '<?php
@@ -6138,6 +6387,7 @@ final class BinaryOperationTest extends TestCase
                     '$o===' => 'string',
                     '$t===' => 'string',
                 ],
+                'ignored_issues' => ['RedundantConditionGivenDocblockType'],
             ],
             'stringLengthComparisonsThatImplyANonEmptyStringInOneBranch' => [
                 'code' => '<?php
@@ -7051,6 +7301,95 @@ final class BinaryOperationTest extends TestCase
                     $a = "hi" + (new stdClass);',
                 'error_message' => 'InvalidOperand',
             ],
+            'arrayAddedToTheItemAnAppendDoesNotRead' => [
+                'code' => '<?php
+                    $a = [[1]];
+                    $a[] += [2];',
+                'error_message' => 'InvalidOperand',
+            ],
+            'appendWithACompoundAssignmentReadsAnObject' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int|null, mixed> */
+                    final class Box implements ArrayAccess {
+                        public function offsetExists($offset): bool { return true; }
+                        public function offsetGet($offset): stdClass { return new stdClass; }
+                        public function offsetSet($offset, $value): void {}
+                        public function offsetUnset($offset): void {}
+                    }
+
+                    final class A {
+                        public function __construct(private Box $box) {}
+
+                        public function add(): void {
+                            $this->box[] += 1;
+                        }
+                    }',
+                'error_message' => 'InvalidOperand',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'appendWithACompoundAssignmentReadsThePropertyOfAnotherObject' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int|null, mixed> */
+                    final class Box implements ArrayAccess {
+                        public function offsetExists($offset): bool { return true; }
+                        public function offsetGet($offset): stdClass { return new stdClass; }
+                        public function offsetSet($offset, $value): void {}
+                        public function offsetUnset($offset): void {}
+                    }
+
+                    final class Holder {
+                        public function __construct(public Box $box) {}
+                    }
+
+                    function add(Holder $holder): void {
+                        $holder->box[] += 1;
+                    }',
+                'error_message' => 'InvalidOperand',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'appendWithACompoundAssignmentReadsAnObjectOfAnArray' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int|null, mixed> */
+                    final class Box implements ArrayAccess {
+                        public function offsetExists($offset): bool { return true; }
+                        public function offsetGet($offset): stdClass { return new stdClass; }
+                        public function offsetSet($offset, $value): void {}
+                        public function offsetUnset($offset): void {}
+                    }
+
+                    /** @param array{Box} $boxes */
+                    function add(array $boxes): void {
+                        $boxes[0][] += 1;
+                    }',
+                'error_message' => 'InvalidOperand',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'appendWithACompoundAssignmentToAnUninitializedProperty' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<string> */
+                        private array $list;
+
+                        public function __construct() {
+                            $this->list[] .= "a";
+                            echo count($this->list);
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'appendWithACompoundAssignmentReadsWhatMayBeAnObject' => [
+                'code' => '<?php
+                    /** @param mixed $box */
+                    function add($box): void {
+                        $box[] += 1;
+                    }',
+                'error_message' => 'MixedArrayAccess',
+            ],
             'arrayKeyOperandIsOnlyPossiblyInvalid' => [
                 'code' => '<?php
                     final class H {
@@ -7239,6 +7578,15 @@ final class BinaryOperationTest extends TestCase
                     $a = false;
                     $a++;',
                 'error_message' => 'FalseOperand',
+            ],
+            'incrementOfABoolIsNotAnInt' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidOperand */
+                    function increment(bool $flag): int {
+                        $flag++;
+                        return $flag;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'trueIncrement' => [
                 'code' => '<?php
