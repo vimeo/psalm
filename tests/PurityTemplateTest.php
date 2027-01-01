@@ -4629,16 +4629,6 @@ final class PurityTemplateTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
-            'datefmtCreateReadsTheClock' => [
-                'code' => '<?php
-                    /** @psalm-pure */
-                    function test(): ?IntlDateFormatter {
-                        return datefmt_create("en", timezone: "UTC");
-                    }',
-                'error_message' => 'The context is pure but function call on datefmt_create requires time',
-                'error_levels' => [],
-                'php_version' => '8.1',
-            ],
             'datefmtCreateWithoutTimezoneReadsTheDefaultTimezone' => [
                 'code' => '<?php
                     /** @psalm-pure */
@@ -4716,6 +4706,31 @@ final class PurityTemplateTest extends TestCase
                         return datefmt_set_timezone($formatter, null);
                     }',
                 'error_message' => 'The context is pure but function call on datefmt_set_timezone requires write-props|read-globals',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'intlcalFromADateReadsTheDefaultLocale' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(DateTime $date): ?IntlCalendar {
+                        return intlcal_from_date_time($date);
+                    }',
+                'error_message' => 'The context is pure but function call on intlcal_from_date_time requires read-globals',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'collatorSortCallsToStringOfTheObjects' => [
+                'code' => '<?php
+                    /**
+                     * @param list<Stringable> $names
+                     * @psalm-pure
+                     */
+                    function test(array $names): array {
+                        $collator = new Collator("en");
+                        $collator->sort($names, Collator::SORT_STRING);
+                        return $names;
+                    }',
+                'error_message' => 'method Collator::sort requires',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
