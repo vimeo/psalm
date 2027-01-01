@@ -3636,6 +3636,53 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'offsetOfAResourceBundleIsRead' => [
+                'code' => '<?php
+                    function read(ResourceBundle $bundle, int|string $key): void {
+                        $by_name = $bundle["Currencies"];
+                        $by_position = $bundle[0];
+                        $by_either = $bundle[$key];
+                        $with_default = $bundle["Currencies"] ?? false;
+                        /** @psalm-check-type-exact $by_name = ResourceBundle|array<array-key, mixed>|int|string|null */
+                        /** @psalm-check-type-exact $by_position = ResourceBundle|array<array-key, mixed>|int|string|null */
+                        /** @psalm-check-type-exact $by_either = ResourceBundle|array<array-key, mixed>|int|string|null */
+                        /** @psalm-check-type-exact $with_default = ResourceBundle|array<array-key, mixed>|false|int|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'nestedOffsetOfAResourceBundleIsReadWithADefault' => [
+                'code' => '<?php
+                    function read(ResourceBundle $bundle): mixed {
+                        return $bundle["Currencies"]["USD"] ?? null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'offsetOfAResourceBundleComparedToNullIsNotNull' => [
+                'code' => '<?php
+                    function show(ResourceBundle|array|int|string $item): void {}
+                    function read(ResourceBundle $bundle): void {
+                        if (($bundle["Currencies"] ?? null) !== null) {
+                            show($bundle["Currencies"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'issetOfAnOffsetOfAResourceBundleImplementingArrayAccess' => [
+                'code' => '<?php
+                    /** @param ResourceBundle&ArrayAccess<string, int> $bundle */
+                    function has(ResourceBundle $bundle): bool {
+                        return isset($bundle["a"]) && !empty($bundle["b"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'coalesceOfAnOffsetOfATemplateBoundedByAnObjectAndAShape' => [
                 'code' => '<?php
                     /**
@@ -8600,6 +8647,54 @@ final class ArrayAccessTest extends TestCase
                 'error_message' => 'InvalidArrayAssignment',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'writeToAnOffsetOfAResourceBundleIsInvalid' => [
+                'code' => '<?php
+                    function b(ResourceBundle $bundle): void { $bundle["a"] = "b"; }',
+                'error_message' => 'InvalidArrayAssignment',
+            ],
+            'issetOfAnOffsetOfAResourceBundleIsInvalid' => [
+                'code' => '<?php
+                    function b(ResourceBundle $bundle): bool { return isset($bundle["a"]); }',
+                'error_message' => 'InvalidArrayAccess',
+            ],
+            'issetOfAReadOffsetOfAResourceBundleIsInvalid' => [
+                'code' => '<?php
+                    function b(ResourceBundle $bundle): bool {
+                        $a = $bundle["a"];
+                        return $a === 1 || isset($bundle["a"]);
+                    }',
+                'error_message' => 'InvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:50',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'issetOfAnOffsetOfAResourceBundleOrArrayIsPossiblyInvalid' => [
+                'code' => '<?php
+                    function b(ResourceBundle|array $bundle): bool { return isset($bundle["a"]); }',
+                'error_message' => 'PossiblyInvalidArrayAccess',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'issetOfAnOffsetOfATemplateOfResourceBundleOrArrayIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ResourceBundle|array<string, int>
+                     * @param T $bundle
+                     */
+                    function b($bundle): bool { return isset($bundle["a"]); }',
+                'error_message' => 'PossiblyInvalidArrayAccess',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'emptyOfAnOffsetOfAResourceBundleIsInvalid' => [
+                'code' => '<?php
+                    function b(ResourceBundle $bundle): bool { return empty($bundle["a"]); }',
+                'error_message' => 'InvalidArrayAccess',
+            ],
+            'readAFloatOffsetOfAResourceBundleIsInvalid' => [
+                'code' => '<?php
+                    function b(ResourceBundle $bundle): void { $bundle[1.5]; }',
+                'error_message' => 'InvalidScalarArgument',
             ],
             'unsetAnOffsetOfADomNamedNodeMapIsInvalid' => [
                 'code' => '<?php

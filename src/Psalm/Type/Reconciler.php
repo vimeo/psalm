@@ -1259,6 +1259,18 @@ class Reconciler
                 || ($is_surely_absent && $result_type->isNever())
             ) {
                 $result_type = $result_type->setPossiblyUndefined(true);
+            } elseif ($result_type->possibly_undefined
+                && !self::missingOffsetPassesAssertions(
+                    $new_type_parts,
+                    $key,
+                    $statements_analyzer,
+                    $inside_loop,
+                    $template_type_map,
+                    $negated,
+                )
+            ) {
+                // it is defined: when it is not, it reads as null, which would fail the assertions
+                $result_type = $result_type->setPossiblyUndefined(false);
             }
 
             if (!$has_object_array_access) {
@@ -2936,7 +2948,7 @@ class Reconciler
                         ) {
                             $dom_offset_type = $has_isset && !$has_inverted_isset && !$has_inverted_key_exists
                                 && $key_parts === []
-                                ? ArrayFetchAnalyzer::getDeclaredDomCollectionOffsetType(
+                                ? ArrayFetchAnalyzer::getDeclaredNativeOffsetType(
                                     $codebase,
                                     $existing_key_type_part,
                                 )
@@ -3026,9 +3038,11 @@ class Reconciler
                                 return null;
                             }
 
-                            // the offset is possibly undefined only if an assertion is about it: as the array of a
-                            // nested offset, it is what a read of it gives, like the offset of a generic array
-                            $possibly_undefined = isset($new_assertions[$new_base_key]);
+                            // the offset is possibly undefined only if an assertion is about whether it is set: as the
+                            // array of a nested offset, or checked by its value, it is what a read of it gives, like
+                            // the offset of a generic array
+                            $possibly_undefined = isset($new_assertions[$new_base_key])
+                                && ($has_isset || $has_inverted_isset || $has_inverted_key_exists);
                             $new_base_type_candidate = (isset($existing_keys[$lookup_key])
                                 ? ArrayFetchAnalyzer::getValueTypeForIntOffset(
                                     $existing_key_type_part,
@@ -5061,7 +5075,8 @@ class Reconciler
     }
 
     /**
-     * A value assertion can narrow a DOM collection even when it says nothing about any one array key.
+     * A value assertion can narrow a DOM collection or a ResourceBundle even when it says nothing about any one
+     * array key.
      *
      * @param string[] $key_parts
      * @param array<string, Union> $existing_types
@@ -5323,7 +5338,8 @@ class Reconciler
     }
 
     /**
-     * An offset-value assertion rules out a DOM collection if its declared item type cannot satisfy it.
+     * An offset-value assertion rules out a DOM collection or a ResourceBundle if its declared item type cannot
+     * satisfy it.
      */
     private static function narrowDomCollectionsByOffset(
         Codebase $codebase,
@@ -5347,7 +5363,7 @@ class Reconciler
                     }
                 }
             } elseif ($atomic_type instanceof TNamedObject
-                && ($declared_type = ArrayFetchAnalyzer::getDeclaredDomCollectionOffsetType(
+                && ($declared_type = ArrayFetchAnalyzer::getDeclaredNativeOffsetType(
                     $codebase,
                     $atomic_type,
                 )) !== null

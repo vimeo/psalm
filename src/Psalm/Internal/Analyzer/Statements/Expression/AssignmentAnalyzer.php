@@ -2351,6 +2351,11 @@ final class AssignmentAnalyzer
 
         $was_inside_by_ref_offset = $context->inside_by_ref_offset;
         $context->inside_by_ref_offset = $stmt->expr instanceof ArrayDimFetch;
+
+        if ($stmt->expr instanceof PropertyFetch) {
+            $stmt->expr->setAttribute(InstancePropertyFetchAnalyzer::REFERENCE_TO_NULL_ATTRIBUTE, true);
+        }
+
         ExpressionAnalyzer::analyze($statements_analyzer, $stmt->expr, $context, false, null, null, true);
         $context->inside_by_ref_offset = $was_inside_by_ref_offset;
         $context->inside_general_use = $was_inside_general_use;

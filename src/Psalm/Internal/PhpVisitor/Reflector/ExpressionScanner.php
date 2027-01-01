@@ -1159,10 +1159,14 @@ final class ExpressionScanner
         foreach (self::getIncludablePathExprs($stmt->expr) as $path_expr) {
             $path_to_file = IncludeAnalyzer::getIncludedFilePath($path_expr, null, $file_storage->file_path, $config);
 
-            if ($path_to_file === null
-                || $file_storage->file_path === $path_to_file
-                || !$codebase->fileExists($path_to_file)
-            ) {
+            if ($path_to_file === null || $file_storage->file_path === $path_to_file) {
+                continue;
+            }
+
+            if (!$codebase->fileExists($path_to_file)) {
+                // the include has to be found once the file is there
+                $codebase->scanner->doNotCacheCurrentFile();
+
                 continue;
             }
 

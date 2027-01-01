@@ -3499,13 +3499,15 @@ final class ArrayFetchAnalyzer
     }
 
     /**
-     * DOM collections declare the same item type for positional and named reads.
+     * DOM collections and ResourceBundle declare the same item type for positional and named reads.
      */
-    public static function getDeclaredDomCollectionOffsetType(Codebase $codebase, TNamedObject $type): ?Union
+    public static function getDeclaredNativeOffsetType(Codebase $codebase, TNamedObject $type): ?Union
     {
-        $accessor = $type->getDomCollectionOffsetAccessor();
+        $accessor = $type->getNativeOffsetAccessor();
 
-        return $accessor === null ? null : self::getDeclaredOffsetMethodType($codebase, $accessor['type'], 'item');
+        return $accessor === null
+            ? null
+            : self::getDeclaredOffsetMethodType($codebase, $accessor['type'], strtolower($accessor['method']));
     }
 
     /** @param lowercase-string $method */
@@ -3566,11 +3568,12 @@ final class ArrayFetchAnalyzer
 
     /**
      * Unknown classlikes (traits included), and those with an unknown parent, are left to the method calls, which
-     * report them. The DOM collections are indexable for reads only: PHP throws for a write or an unset of an offset.
+     * report them. The DOM collections and ResourceBundle are indexable for reads only: PHP throws for a write or an
+     * unset of an offset.
      */
     public static function isIndexableObject(Codebase $codebase, TNamedObject $type, bool $is_read): bool
     {
-        return ($is_read && $type->getDomCollectionOffsetAccessor() !== null) || array_any(
+        return ($is_read && $type->getNativeOffsetAccessor() !== null) || array_any(
             [$type, ...$type->extra_types],
             static fn(Atomic $part): bool => !$part instanceof TNamedObject
                 || !$codebase->classOrInterfaceOrEnumExists($part->value)
@@ -3672,16 +3675,41 @@ final class ArrayFetchAnalyzer
         }
 
         $dim_type = $stmt->dim ? $statements_analyzer->node_data->getType($stmt->dim) : null;
-        $dom_method = $type->getDomCollectionOffsetAccessor($dim_type?->isString() ?? false)['method'] ?? null;
+        $native_method = $type->getNativeOffsetAccessor($dim_type?->isString() ?? false)['method'] ?? null;
+
+        if ($native_method === 'get'
+            && $context->inside_isset
+            && $context->isset_root_id === spl_object_id($stmt)
+            && $stmt->getAttribute(CoalesceAnalyzer::COALESCED_READ_ATTRIBUTE) !== true
+        ) {
+            if (!$type->hasArrayAccessInterface($codebase)) {
+                $message = 'isset() and empty() throw for an offset of a ResourceBundle, which can only be read';
+                $code_location = new CodeLocation($statements_analyzer, $stmt);
+                $var_type = $statements_analyzer->node_data->getType($stmt->var) ?? new Union([$type]);
+
+                IssueBuffer::maybeAdd(
+                    self::replaceTemplatesWithBounds($var_type)->isSingleAtomic()
+                        ? new InvalidArrayAccess($message, $code_location)
+                        : new PossiblyInvalidArrayAccess($message, $code_location),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+
+                return Type::getMixed();
+            }
+
+            // a child class that implements ArrayAccess is read natively, but isset() calls its offsetExists()
+            $native_method = null;
+        }
 
         $suppressions = [
             'PossiblyInvalidMethodCall' => 'PossiblyInvalidMethodCall',
             'MixedMethodCall' => 'MixedMethodCall',
         ];
 
-        if ($stmt->dim && $dom_method !== null) {
-            // an `int|string` offset is read by position or by name, whichever it is, with the same result
-            if ($dim_type !== null && !$dim_type->isInt() && !$dim_type->isString()) {
+        if ($stmt->dim && $native_method !== null) {
+            // an `int|string` offset is read by position or by name, whichever it is, with the same result; the DOM
+            // collections cast the others, ResourceBundle throws for them
+            if ($native_method !== 'get' && $dim_type !== null && !$dim_type->isInt() && !$dim_type->isString()) {
                 $suppressions['InvalidScalarArgument'] = 'InvalidScalarArgument';
             }
         } elseif ($context->inside_isset || $context->inside_unset) {
@@ -3700,12 +3728,12 @@ final class ArrayFetchAnalyzer
         }
 
         try {
-            if ($stmt->dim && $dom_method !== null) {
+            if ($stmt->dim && $native_method !== null) {
                 $call = self::analyzeCallWithOffset(
                     $statements_analyzer,
                     $stmt,
                     $stmt->dim,
-                    $dom_method,
+                    $native_method,
                     $context,
                     true,
                 );

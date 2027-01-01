@@ -277,7 +277,36 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
      */
     private static function analyzeCalledMethod(MethodAnalyzer $method_analyzer, Context $context): void
     {
+        // the code calling the method may use its result, which says nothing of the calls the method makes
+        $inside_use = [
+            $context->inside_assignment,
+            $context->inside_return,
+            $context->inside_call,
+            $context->inside_general_use,
+            $context->inside_conditional,
+            $context->inside_throw,
+            $context->inside_isset,
+        ];
+
+        $context->inside_assignment = false;
+        $context->inside_return = false;
+        $context->inside_call = false;
+        $context->inside_general_use = false;
+        $context->inside_conditional = false;
+        $context->inside_throw = false;
+        $context->inside_isset = false;
+
         $method_analyzer->analyze($context, new NodeDataProvider(), null, true);
+
+        [
+            $context->inside_assignment,
+            $context->inside_return,
+            $context->inside_call,
+            $context->inside_general_use,
+            $context->inside_conditional,
+            $context->inside_throw,
+            $context->inside_isset,
+        ] = $inside_use;
 
         if ($method_analyzer->mayReturn()) {
             $context->has_returned = false;

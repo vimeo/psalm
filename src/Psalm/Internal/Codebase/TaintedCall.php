@@ -10,7 +10,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFet
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
-use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Union;
@@ -77,8 +76,12 @@ final class TaintedCall
             $param = $storage->params[$param_offset];
             $argument_type = $argument_types[$offset] ?? null;
 
-            [$added_taints, $removed_taints] = $event_dispatcher->dispatchAddRemoveCallTaints(
-                new AddRemoveCallTaintsEvent($codebase, $cased_function_id, $offset, $argument_type, $call_location),
+            [$added_taints, $removed_taints] = $event_dispatcher->getCallTaints(
+                $codebase,
+                $cased_function_id,
+                $offset,
+                $argument_type,
+                $call_location,
             );
             // a type that can't hold user input doesn't take its taints
             $removed_taints |= $argument_type?->getTaintsToRemove($input_taints) ?? 0;
@@ -174,8 +177,12 @@ final class TaintedCall
 
         FunctionCallReturnTypeFetcher::taintUsingStorage($storage, $graph, $return_node, $input_taints);
 
-        [$added_taints, $removed_taints] = $event_dispatcher->dispatchAddRemoveCallTaints(
-            new AddRemoveCallTaintsEvent($codebase, $cased_function_id, null, null, $call_location),
+        [$added_taints, $removed_taints] = $event_dispatcher->getCallTaints(
+            $codebase,
+            $cased_function_id,
+            null,
+            null,
+            $call_location,
         );
 
         // a node of this call's own: what it removes depends on its arguments, and $return_node may be shared with

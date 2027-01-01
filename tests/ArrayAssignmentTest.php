@@ -5374,6 +5374,63 @@ final class ArrayAssignmentTest extends TestCase
                     '$l===' => 'list{0: list{1|2, ...<2>}, 1?: non-empty-list<2>}',
                 ],
             ],
+            'writeUnderOneOfSeveralKeysMayLeaveAnOptionalKeyUnset' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|"b" $k
+                     * @param "a"|"b" $l
+                     */
+                    function twoWrites(string $k, string $l): void {
+                        $counts = [];
+                        $counts[$k] = 1;
+                        $counts[$l] = 2;
+                        /** @psalm-check-type-exact $counts = non-empty-array{a?: 1|2, b?: 1|2} */;
+
+                        if (isset($counts["a"])) {
+                            echo $counts["a"];
+                        }
+                    }
+
+                    /** @param "a"|"b" $k */
+                    function twoNestedWrites(string $k): void {
+                        $groups = [];
+                        $groups[$k][] = 1;
+                        $groups[$k][] = 2;
+
+                        if (isset($groups["a"])) {
+                            echo count($groups["a"]);
+                        }
+                    }
+
+                    /**
+                     * @param array{a?: int, b?: int} $options
+                     * @param "a"|"b" $k
+                     * @return non-empty-array<"a"|"b", int>
+                     */
+                    function optionalKeys(array $options, string $k): array {
+                        $options[$k] = 5;
+                        /** @psalm-check-type-exact $options = non-empty-array{a?: int, b?: int} */;
+
+                        return $options;
+                    }',
+            ],
+            'writeInALoopThroughAReferenceToOneOfSeveralKeysMayLeaveAKeyUnset' => [
+                'code' => '<?php
+                    /** @param "a"|"b" $k */
+                    function f(string $k): void {
+                        $a = [];
+                        $a[$k] = 1;
+                        $r = &$a[$k];
+                        foreach ([2, 3] as $i) {
+                            $r = $i;
+                        }
+                        /** @psalm-check-type-exact $a = non-empty-array{a?: 1|2|3, b?: 1|2|3} */;
+
+                        if (isset($a["a"])) {
+                            echo $a["a"];
+                        }
+                    }',
+            ],
             'nestedWriteUnderOneOfSeveralKeysWritesTheItemOfTheRestUnderAKeyTheShapeLacks' => [
                 'code' => '<?php
                     /**
@@ -5431,6 +5488,38 @@ final class ArrayAssignmentTest extends TestCase
                     $a[$k] = 1;',
                 'assertions' => [
                     '$a===' => "array{a: 'x'|1, c: 1|null}|array{a: 1|null, c?: 1}",
+                ],
+            ],
+            'secondWriteUnderOneOfSeveralKeysOfDisjointShapesMayLeaveAKeyUnset' => [
+                'code' => '<?php
+                    $k = rand(0, 1) ? "a" : "b";
+                    $a = rand(0, 1) ? ["t" => 1] : ["t" => "x", "c" => null];
+                    $a[$k] = 1;
+                    $a[$k] = 2;',
+                'assertions' => [
+                    '$a===' => "array{a?: 1|2, b?: 1|2, c: null, t: 'x'}|array{a?: 1|2, b?: 1|2, t: 1}",
+                ],
+            ],
+            'writeUnderOneOfSeveralKeysOfDisjointShapesLeavesAnItem' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: int}|array{b?: int} $a
+                     * @param "a"|"b" $k
+                     * @return non-empty-array<string, int>
+                     */
+                    function f(array $a, string $k): array {
+                        $a[$k] = 5;
+                        return $a;
+                    }',
+            ],
+            'loopWritingEachLiteralKeyOfDisjointShapesWritesAllOfThem' => [
+                'code' => '<?php
+                    $a = rand(0, 1) ? ["t" => 1] : ["t" => "x", "c" => null];
+                    foreach (["a", "b"] as $k) {
+                        $a[$k] = 1;
+                    }',
+                'assertions' => [
+                    '$a===' => "array{a: 1, b: 1, c: null, t: 'x'}|array{a: 1, b: 1, t: 1}",
                 ],
             ],
             'writeUnderOneOfSeveralRestKeysKeepsWhatTheRestHolds' => [

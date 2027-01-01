@@ -2361,6 +2361,12 @@ final class AssertionFinder
 
             $expanded = TypeExpander::expandAtomic($codebase, $rule_type, null, null, null);
 
+            // see CallAnalyzer::getRulesAtCall()
+            if (TypeExpander::isOfUnknownAlias($codebase, [$rule_type], new Union($expanded))) {
+                $rules[] = new Any();
+                continue;
+            }
+
             if (count($expanded) === 1) {
                 $rules[] = $rule->setAtomicType($expanded[0]);
             } elseif ($rule instanceof IsType) {
