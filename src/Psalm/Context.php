@@ -584,6 +584,14 @@ final class Context
 
     public bool $inside_loop = false;
 
+    /**
+     * The variables the conditions of the `if`s around the code read. What is never there may be so because such a
+     * condition can't hold
+     *
+     * @var array<string, bool>
+     */
+    public array $condition_read_var_ids = [];
+
     public ?LoopScope $loop_scope = null;
 
     public ?CaseScope $case_scope = null;

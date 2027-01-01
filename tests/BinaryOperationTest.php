@@ -4003,6 +4003,72 @@ final class BinaryOperationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['NullOperand'],
             ],
+            'guardedDecrementOfAnItemOfAnArrayThatStartsEmptyLeavesNoNull' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $keys
+                     * @return array<string, int>
+                     */
+                    function notEmpty(array $keys): array {
+                        $e = [];
+                        foreach ($keys as $key) {
+                            if (!empty($e[$key])) {
+                                $e[$key]--;
+                            } else {
+                                $e[$key] = 10;
+                            }
+                        }
+                        return $e;
+                    }
+
+                    /**
+                     * @param list<string> $keys
+                     * @return array<string, int>
+                     */
+                    function positive(array $keys): array {
+                        $e = [];
+                        foreach ($keys as $key) {
+                            if (($e[$key] ?? 0) > 0) {
+                                $e[$key]--;
+                            } else {
+                                $e[$key] = 10;
+                            }
+                        }
+                        return $e;
+                    }
+
+                    /** @param list<string> $keys */
+                    function incremented(array $keys): void {
+                        $e = [];
+                        foreach ($keys as $key) {
+                            if (!empty($e[$key])) {
+                                $e[$key]++;
+                            } else {
+                                $e[$key] = 5;
+                            }
+                        }
+                        /** @psalm-check-type-exact $e = array<string, int<5, max>> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'compoundAssignmentOfMissingItemsOfArraysThatStartEmpty' => [
+                'code' => '<?php
+                    /** @param list<string> $keys */
+                    function f(array $keys): void {
+                        $sums = [];
+                        $other = [];
+                        $products = [];
+                        foreach ($keys as $key) {
+                            $sums[$key] += $other[$key];
+                            $products[$key] *= 3;
+                        }
+                        /** @psalm-check-type-exact $sums = array<string, 0> */;
+                        /** @psalm-check-type-exact $products = array<string, int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['EmptyArrayAccess'],
+            ],
             'intArithmeticAssignmentAdditionFromFunction' => [
                 'code' => '<?php
                     function intFunc(): int {
