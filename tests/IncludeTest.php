@@ -4287,6 +4287,59 @@ final class IncludeTest extends TestCase
         $this->assertSame(['inc.php: UnusedFunctionCall@2'], $this->analyzeIncluder());
     }
 
+    #[DataProvider('providerOnlyIncludesFileRequiredAgain')]
+    public function testVariablesOfAnOnlyIncludesFileRequiredAgain(string $require, string $plain, array $expected): void
+    {
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'main.php', '<?php
+            function first(): int {
+                ' . $require . ' __DIR__ . "/plain.php";
+                return $x;
+            }
+
+            function second(): int {
+                ' . $require . ' __DIR__ . "/plain.php";
+                return $x;
+            }');
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'plain.php', '<?php
+            ' . $plain . '
+            require __DIR__ . "/values.php";');
+        $this->addFile((string) getcwd() . DIRECTORY_SEPARATOR . 'values.php', '<?php
+            $x = 5;');
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+        $files = [];
+        foreach (['main.php', 'plain.php', 'values.php'] as $file_name) {
+            $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . $file_name;
+            $codebase->addFilesToAnalyze([$file_path => $file_path]);
+            $files[] = $file_path;
+        }
+
+        $codebase->scanFiles();
+        $main = (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php';
+        (new FileAnalyzer($this->project_analyzer, $main, $codebase->config->shortenFileName($main)))->analyze();
+
+        $issues = [];
+        foreach ($files as $file_path) {
+            foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+                $issues[] = basename($file_path) . ': ' . $issue->type . '@' . $issue->line_from;
+            }
+        }
+
+        $this->assertSame($expected, $issues);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerOnlyIncludesFileRequiredAgain(): iterable
+    {
+        yield 'required twice' => ['require', '', []];
+        yield 'required twice, plain.php has a @var docblock' => ['require', '/** @var int $y */', []];
+        yield 'require_once' => ['require_once', '', ['main.php: UndefinedVariable@9', 'main.php: MixedReturnStatement@9']];
+    }
+
     public function testRequireOfAPathNamedByANamespacedConstantPsalmKnows(): void
     {
         define('Psalm\Tests\INCLUDED_DIRECTORY', (string) getcwd());
