@@ -92,7 +92,6 @@ use Psalm\Storage\Assertion\NotNonEmptyCountable;
 use Psalm\Storage\Assertion\PassesCtype;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Storage\Possibilities;
-use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\DependentType;
@@ -7274,9 +7273,8 @@ final class AssertionFinder
                 return "Cannot resolve class {$type->value} so the assertion cannot be applied";
             }
 
-            $property_definition = $class_definition->properties[$property] ?? null;
-
-            if (!$property_definition instanceof PropertyStorage) {
+            // a property of a parent is one of the class too
+            if (!isset($class_definition->declaring_property_ids[$property])) {
                 $magic_type = $class_definition->pseudo_property_get_types['$' . $property] ?? null;
                 if ($magic_type === null) {
                     return sprintf(
