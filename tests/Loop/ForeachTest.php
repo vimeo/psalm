@@ -6254,11 +6254,17 @@ final class ForeachTest extends TestCase
                         /** @var array{a?: int, b?: int} */
                         private array $row = [];
 
+                        private int $total = 0;
+
+                        private static int $grand_total = 0;
+
                         /** @param array{row: array{a?: int, b?: int}} $data */
                         public function sum(array $data): int {
                             $sum = 0;
                             foreach ($this->row as $k => $_) {
                                 $sum += $this->row[$k];
+                                $this->total += $this->row[$k];
+                                self::$grand_total += $this->row[$k];
                             }
                             foreach ($data['row'] as $k => $_) {
                                 $sum += $data['row'][$k];
@@ -7158,6 +7164,82 @@ final class ForeachTest extends TestCase
                             echo $data[$i][$k];
                             $i = 'y';
                         }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOverAnOffsetNamedLikeTheStartOfTheArrayIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, array{a?: int, b?: int}> $items */
+                    function f(array $items, string $i): void {
+                        foreach ($items[$i] as $k => $_) {
+                            echo $items[$i][$k];
+                            $i = 'y';
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOverAPropertyOfAReplacedObjectIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @var array{a?: int, b?: int} */
+                        public array $row = [];
+                    }
+
+                    function f(A $a, A $other): void {
+                        foreach ($a->row as $k => $_) {
+                            echo $a->row[$k];
+                            $a = $other;
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOverAPropertyWrittenThroughAnotherVariableIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @var array{a?: int, b?: int} */
+                        public array $row = [];
+                    }
+
+                    function f(A $a, A $same): void {
+                        foreach ($a->row as $k => $_) {
+                            echo $a->row[$k];
+                            $same->row = [];
+                        }
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOverAGlobalAFunctionWritesIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function resetRow(): void {
+                        global $row;
+                        $row = [];
+                    }
+
+                    /** @var array{a?: int, b?: int} $row */
+                    $row = json_decode('{}', true);
+                    foreach ($row as $k => $_) {
+                        echo $row[$k];
+                        resetRow();
+                    }
+                PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'itemAtTheKeyOfTheIterationOverAGlobalWrittenThroughGlobalsIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var array{a?: int, b?: int} $row */
+                    $row = json_decode('{}', true);
+                    foreach ($row as $k => $_) {
+                        echo $row[$k];
+                        $GLOBALS['row'] = [];
                     }
                 PHP,
                 'error_message' => 'PossiblyUndefinedArrayOffset',

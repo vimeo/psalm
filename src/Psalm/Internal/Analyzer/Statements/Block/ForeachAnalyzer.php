@@ -760,61 +760,19 @@ final class ForeachAnalyzer
             return;
         }
 
-        $written_exprs = [
-            ...FormulaGenerator::getWrittenExprs($stmt->stmts, false),
-            ...self::getArgumentsPossiblyWritten($statements_analyzer, $stmt->stmts),
-        ];
-        $written_var_ids = FormulaGenerator::getRootVarIds($written_exprs, $statements_analyzer->getFQCLN());
+        $item_var_id = $array_var_id . '[' . $key_var_id . ']';
         $target_var_ids = AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar)
             + [$key_var_id => true];
 
-        // `foreach ($a as $k => $a)`, or `$i++` in a loop over `$a[$i]`: the id names another array afterwards
+        // `foreach ($a as $k => $a)`: the id names another array afterwards
         if (FormulaGenerator::isChangedByAnyAssigned($array_var_id, $target_var_ids)
             || array_any(
-                $written_var_ids,
-                static fn(bool $_, string $var_id): bool => ExpressionIdentifier::dependsOnVar($array_var_id, $var_id)
-                    && !str_starts_with($array_var_id, $var_id),
+                $target_var_ids,
+                static fn(bool $_, string $var_id): bool
+                    => self::isSharedByReference($statements_analyzer, $foreach_context, $var_id),
             )
-            || self::namesAVariableSharedByReference($statements_analyzer, $stmt, $foreach_context)
+            || self::mayLoseAnItem($statements_analyzer, $stmt, $array_var_id, $key_var_id, $foreach_context)
         ) {
-            return;
-        }
-
-        $item_var_id = $array_var_id . '[' . $key_var_id . ']';
-
-        // what an iteration does to its own item leaves the ones of the next iterations as they are
-        if (!isset($written_var_ids[$key_var_id])) {
-            $written_exprs = array_values(array_filter(
-                $written_exprs,
-                static function (PhpParser\Node\Expr|string $target) use ($statements_analyzer, $item_var_id): bool {
-                    while ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-                        if (ExpressionIdentifier::getExtendedVarId(
-                            $target,
-                            $statements_analyzer->getFQCLN(),
-                            $statements_analyzer,
-                        ) === $item_var_id) {
-                            return false;
-                        }
-
-                        $target = $target->var;
-                    }
-
-                    return true;
-                },
-            ));
-        }
-
-        if (self::mayWriteTheArrayOtherwise(
-            $statements_analyzer,
-            $stmt,
-            $written_exprs,
-            $array_var_id,
-            $key_var_id,
-            $foreach_context,
-        ) || (new NodeFinder())->findFirst(
-            $stmt->stmts,
-            ExpressionIdentifier::mayWriteAnyVariable(...),
-        ) !== null) {
             return;
         }
 
@@ -864,24 +822,133 @@ final class ForeachAnalyzer
     }
 
     /**
-     * Whether a write to another variable may change the key or value variable, or an offset of the iterated array
+     * Whether an iteration may change the array otherwise than by writing or removing its own item, which leaves those
+     * of the next iterations as they are
+     */
+    private static function mayLoseAnItem(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+        string $array_var_id,
+        string $key_var_id,
+        Context $context,
+    ): bool {
+        $finder = new NodeFinder();
+        $names = self::getNamesInPath($stmt->expr);
+
+        if ($names === null
+            || self::isSharedByReference($statements_analyzer, $context, $array_var_id)
+            || self::isSharedByReference($statements_analyzer, $context, $names[0])
+            || $finder->findFirst($stmt->stmts, ExpressionIdentifier::mayWriteAnyVariable(...)) !== null
+        ) {
+            return true;
+        }
+
+        if ($context->is_global) {
+            $names[] = '$GLOBALS';
+        }
+
+        // other code can write a property or a global variable
+        if (($context->is_global || count($names) > 1 || !str_starts_with($names[0], '$'))
+            && $finder->findFirst(
+                $stmt->stmts,
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\CallLike
+                    || $node instanceof PhpParser\Node\Expr\Yield_
+                    || $node instanceof PhpParser\Node\Expr\YieldFrom,
+            ) !== null
+        ) {
+            return true;
+        }
+
+        $written_exprs = [
+            ...FormulaGenerator::getWrittenExprs($stmt->stmts, false),
+            ...self::getArgumentsPossiblyWritten($statements_analyzer, $stmt->stmts),
+        ];
+        $writes_key = array_any(
+            $written_exprs,
+            static fn(PhpParser\Node\Expr|string $target): bool
+                => $target instanceof PhpParser\Node\Expr && self::getPlainVarId($target) === $key_var_id,
+        );
+
+        foreach ($written_exprs as $target) {
+            while ($target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                if (!$writes_key && ExpressionIdentifier::getExtendedVarId(
+                    $target,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                ) === $array_var_id . '[' . $key_var_id . ']') {
+                    continue 2;
+                }
+
+                $target = $target->var;
+            }
+
+            $written_name = is_string($target) ? $target : self::getWrittenName($target);
+
+            if ($written_name === null || in_array($written_name, $names, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The names of the variable and of the properties an array is reached through, null when it is also reached through
+     * something else: a call, an offset that is not a literal (`$a[$i]`)...
+     *
+     * @return non-empty-list<string>|null
+     * @psalm-capabilities read-props
+     */
+    private static function getNamesInPath(PhpParser\Node\Expr $expr): ?array
+    {
+        $names = [];
+
+        while (true) {
+            if ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                if (!$expr->dim instanceof PhpParser\Node\Scalar) {
+                    return null;
+                }
+
+                $expr = $expr->var;
+
+                continue;
+            }
+
+            $name = self::getWrittenName($expr);
+
+            if ($name === null || $name === '') {
+                return null;
+            }
+
+            $names = [$name, ...$names];
+
+            if (!$expr instanceof PhpParser\Node\Expr\PropertyFetch
+                && !$expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            ) {
+                return $names;
+            }
+
+            $expr = $expr->var;
+        }
+    }
+
+    /**
+     * The name of the variable or property, whatever object or class the property is one of. Null when it is not known,
+     * and an empty string for anything else.
      *
      * @psalm-capabilities read-props
      */
-    private static function namesAVariableSharedByReference(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Stmt\Foreach_ $stmt,
-        Context $context,
-    ): bool {
-        $array_root = self::getRootVariableName($stmt->expr);
-
-        return (new NodeFinder())->findFirst(
-            array_values(array_filter([$stmt->expr, $stmt->keyVar, $stmt->valueVar])),
-            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Variable
-                && is_string($node->name)
-                && $node->name !== $array_root
-                && self::isSharedByReference($statements_analyzer, $context, '$' . $node->name),
-        ) !== null;
+    private static function getWrittenName(PhpParser\Node\Expr $expr): ?string
+    {
+        return match (true) {
+            $expr instanceof PhpParser\Node\Expr\Variable => is_string($expr->name) ? '$' . $expr->name : null,
+            $expr instanceof PhpParser\Node\Expr\PropertyFetch,
+            $expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                => $expr->name instanceof PhpParser\Node\Identifier ? '->' . $expr->name->name : null,
+            $expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
+                => $expr->name instanceof PhpParser\Node\VarLikeIdentifier ? '::' . $expr->name->name : null,
+            default => '',
+        };
     }
 
     /**
@@ -1622,13 +1689,7 @@ final class ForeachAnalyzer
         $any_call_writes = $is_reference || str_contains($array_var_id, '->') || str_contains($array_var_id, '::');
 
         if ($any_call_writes
-            && (new NodeFinder())->findFirst(
-                $stmt->stmts,
-                // the code that resumes a generator may write it too
-                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\CallLike
-                    || $node instanceof PhpParser\Node\Expr\Yield_
-                    || $node instanceof PhpParser\Node\Expr\YieldFrom,
-            ) !== null
+            && (new NodeFinder())->findFirstInstanceOf($stmt->stmts, PhpParser\Node\Expr\CallLike::class) !== null
         ) {
             return true;
         }
@@ -1644,8 +1705,6 @@ final class ForeachAnalyzer
 
                 return $root === null
                     || $root === $array_root
-                    // `self::$a` may be `static::$a`
-                    || (str_starts_with($array_root, '::') && str_starts_with($root, '::'))
                     || ($is_reference && $root !== '' && $root !== $value_var_name);
             },
         );
