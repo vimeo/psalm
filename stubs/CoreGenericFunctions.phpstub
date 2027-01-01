@@ -1445,7 +1445,7 @@ function preg_replace(array|string $pattern, array|string $replacement, array|st
  * @psalm-purity-template P
  *
  * @param non-empty-string|non-empty-string[] $pattern
- * @param callable[P](string[]):string $callback
+ * @param callable[P](string[]):(string|int|float|Stringable) $callback
  * @param string|array<TKey, string|int|float> $subject
  * @param mixed $count
  * @param-out int<0, max> $count
@@ -1466,7 +1466,7 @@ function preg_replace_callback(array|string $pattern, $callback, array|string $s
  * @template TKey of array-key
  * @psalm-purity-template P
  *
- * @param array<string, callable[P](array<array-key, mixed>):string> $pattern
+ * @param array<string, callable[P](array<array-key, mixed>):(string|int|float|Stringable)> $pattern
  * @param string|array<TKey, string|int|float> $subject
  * @param mixed $count
  * @param-out int<0, max> $count
