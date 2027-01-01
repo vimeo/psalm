@@ -29,7 +29,7 @@ use function strtolower;
 final class ClosureVariableCalls extends NodeVisitorAbstract
 {
     /** functions that read or write the variables of the scope by name */
-    private const SCOPE_FUNCTIONS = ['compact', 'extract', 'get_defined_vars', 'parse_str'];
+    public const SCOPE_FUNCTIONS = ['compact', 'extract', 'get_defined_vars', 'parse_str'];
 
     /** @var array<string, int> */
     private array $assignments = [];
@@ -57,12 +57,14 @@ final class ClosureVariableCalls extends NodeVisitorAbstract
 
     /**
      * The untyped parameters of each such closure, by variable id and offset. The types an earlier analysis
-     * inferred for them are forgotten.
+     * inferred for them are forgotten. A variable the body starts with (a parameter, a captured variable) may hold
+     * another value, or give the closure out through a reference, so it is left out.
      *
      * @param array<PhpParser\Node\Stmt> $stmts
+     * @param array<string, mixed> $vars_in_scope
      * @return array<string, non-empty-array<int, FunctionLikeParameter>>
      */
-    public static function find(array $stmts, Codebase $codebase, string $file_path): array
+    public static function find(array $stmts, Codebase $codebase, string $file_path, array $vars_in_scope): array
     {
         $finder = new self();
         $finder->traverser->traverse($stmts);
@@ -74,7 +76,10 @@ final class ClosureVariableCalls extends NodeVisitorAbstract
         $params_by_var = [];
 
         foreach ($finder->closures as $var_id => $closure) {
-            if ($finder->assignments[$var_id] !== 1 || isset($finder->other_uses[$var_id])) {
+            if ($finder->assignments[$var_id] !== 1
+                || isset($finder->other_uses[$var_id])
+                || isset($vars_in_scope[$var_id])
+            ) {
                 continue;
             }
 
@@ -193,16 +198,19 @@ final class ClosureVariableCalls extends NodeVisitorAbstract
             return NodeVisitor::STOP_TRAVERSAL;
         }
 
-        if ($node instanceof PhpParser\Node\Expr\Assign
-            && $node->var instanceof PhpParser\Node\Expr\Variable
-            && is_string($node->var->name)
-            && ($node->expr instanceof PhpParser\Node\Expr\Closure
-                || $node->expr instanceof PhpParser\Node\Expr\ArrowFunction)
+        // only a statement of its own: an assignment whose value goes somewhere else too (`$alias = $f = ...`) is
+        // another use
+        if ($node instanceof PhpParser\Node\Stmt\Expression
+            && ($assign = $node->expr) instanceof PhpParser\Node\Expr\Assign
+            && $assign->var instanceof PhpParser\Node\Expr\Variable
+            && is_string($assign->var->name)
+            && ($assign->expr instanceof PhpParser\Node\Expr\Closure
+                || $assign->expr instanceof PhpParser\Node\Expr\ArrowFunction)
         ) {
-            $var_id = '$' . $node->var->name;
+            $var_id = '$' . $assign->var->name;
             $this->assignments[$var_id] = ($this->assignments[$var_id] ?? 0) + 1;
-            $this->closures[$var_id] = $node->expr;
-            $this->traverser->traverse([$node->expr]);
+            $this->closures[$var_id] = $assign->expr;
+            $this->traverser->traverse([$assign->expr]);
 
             return NodeVisitor::DONT_TRAVERSE_CHILDREN;
         }

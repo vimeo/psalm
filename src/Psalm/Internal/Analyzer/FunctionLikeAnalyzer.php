@@ -791,7 +791,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
         }
 
-        $this->inferClosureVariableParams($function_stmts, $context, $global_context, $statements_analyzer);
+        $this->inferClosureVariableParams(
+            $function_stmts,
+            $context,
+            $global_context,
+            $statements_analyzer,
+            $byref_uses && $this instanceof ClosureAnalyzer,
+        );
 
         if ($byref_uses && $this instanceof ClosureAnalyzer) {
             $ref_context = clone $context;
@@ -4047,14 +4053,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Adds return types for the given function. A finally block runs before the function-like is left: what it
-     * changes is added to these variables once it was analyzed.
-     *
-     * @psalm-capabilities read-props|write-this-props|write-props
-     */
-    /**
-     * The untyped parameters of a closure in a variable that is only called take what the calls give them: a pass
-     * whose issues are dropped collects the arguments, on a copy of this analyzer, which drops what it infers too
+     * Types each untyped parameter of a closure that a variable only calls with the arguments of those calls, which a
+     * first pass over the body collects; that pass's issues are dropped. A pass analysing the body around it, and a
+     * closure with by-reference captures, whose body is analysed with the values of later calls, leave them untyped.
      *
      * @param array<PhpParser\Node\Stmt> $function_stmts
      */
@@ -4063,10 +4064,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         Context $context,
         ?Context $global_context,
         StatementsAnalyzer $statements_analyzer,
+        bool $has_byref_uses,
     ): void {
-        $params_by_var = ClosureVariableCalls::find($function_stmts, $this->codebase, $this->getFilePath());
+        $params_by_var = ClosureVariableCalls::find(
+            $function_stmts,
+            $this->codebase,
+            $this->getFilePath(),
+            $context->vars_in_scope,
+        );
 
-        if ($params_by_var === []) {
+        if ($params_by_var === [] || $has_byref_uses || $statements_analyzer->collects_closure_variable_calls) {
             return;
         }
 
@@ -4082,6 +4089,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $calls_analyzer->data_flow_graph = $calls_analyzer->variable_use_graph;
 
         $bounds_before = $statements_analyzer->type_variable_tracker->snapshotBounds();
+        // an issue that is dropped doesn't make a suppression used
+        $used_suppressions = IssueBuffer::getUsedSuppressions();
         $edits_before = IssueBuffer::startDiscardedRecording();
         $calls_analyzer->analyze(
             $function_stmts,
@@ -4089,6 +4098,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $global_context !== null ? clone $global_context : null,
         );
         IssueBuffer::stopDiscardedRecording($edits_before);
+        IssueBuffer::restoreUsedSuppressions($used_suppressions);
         $statements_analyzer->type_variable_tracker->discardBoundsRecordedBetween($bounds_before);
 
         ClosureVariableCalls::inferParamTypes(
@@ -4098,6 +4108,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         );
     }
 
+    /**
+     * Adds return types for the given function. A finally block runs before the function-like is left: what it
+     * changes is added to these variables once it was analyzed.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props
+     */
     public function addReturnTypes(Context $context): void
     {
         if ($this->return_vars_in_scope === null) {

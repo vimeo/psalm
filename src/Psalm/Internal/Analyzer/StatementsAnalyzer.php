@@ -305,6 +305,11 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /** Whether the code is followed to collect the properties the constructor of a class initialises */
     public bool $collects_initializations = false;
 
+    /**
+     * Whether these statements are analysed in a pass that collects the calls of closure variables, or in a
+     * function-like that such a pass analyses: its results are dropped
+     */
+    public readonly bool $collects_closure_variable_calls;
 
     /**
      * Tracks bounds for the type variables minted while these statements are
@@ -351,9 +356,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
             ? $source->getSource()
             : null;
 
+        $this->collects_closure_variable_calls = $closure_variable_calls !== null
+            || ($function_source instanceof self && $function_source->collects_closure_variable_calls);
+
         // a closure counts like the method around it
         $this->counts_mixed = $this->file_analyzer->counts_mixed
-            && $closure_variable_calls === null
+            && !$this->collects_closure_variable_calls
             && ($function_source instanceof self
                 ? $function_source->counts_mixed
                 : !$function_source instanceof TraitAnalyzer);
@@ -374,6 +382,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
         if ($this->codebase->taint_flow_graph
             && $root_scope
+            && !$this->collects_closure_variable_calls
             && $this->codebase->config->trackTaintsInPath($this->getFilePath())
         ) {
             $this->data_flow_graph = $this->codebase->taint_flow_graph;

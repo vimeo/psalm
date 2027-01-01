@@ -191,9 +191,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         PhpParser\Node\Expr\FuncCall $stmt,
         string $var_id,
     ): void {
-        $calls = $statements_analyzer->closure_variable_calls[$var_id] ?? false;
-
-        if ($calls === false) {
+        if (($statements_analyzer->closure_variable_calls[$var_id] ?? false) === false) {
             return;
         }
 
@@ -209,8 +207,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $arg_types[] = $statements_analyzer->node_data->getType($arg->value);
         }
 
-        $calls[] = $arg_types;
-        $statements_analyzer->closure_variable_calls[$var_id] = $calls;
+        $statements_analyzer->closure_variable_calls[$var_id][] = $arg_types;
     }
 
     /**
