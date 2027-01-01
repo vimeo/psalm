@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace Psalm\Internal\Incremental;
 
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\PhpVisitor\Reflector\StringStartScanner;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
+use Psalm\Type\Union;
 use RuntimeException;
 use UnexpectedValueException;
 
+use function array_key_exists;
 use function array_keys;
 use function hash;
 use function ksort;
@@ -133,17 +136,26 @@ final class Fingerprints
                     $codebase->getStubbedConstantType($name),
                     $codebase->getUnresolvedGlobalConstant($name),
                     $codebase->isDeprecatedGlobalConstant($name),
+                    self::getPredefinedConstantType($codebase->config->getPredefinedConstants(), $name),
                 ]);
 
             case self::ALL_GLOBAL_CONSTANTS:
                 $constants = $codebase->getAllStubbedConstants();
                 $unresolved = $codebase->getAllUnresolvedGlobalConstants();
                 $deprecated = $codebase->getAllDeprecatedGlobalConstants();
+                $predefined = $codebase->config->getPredefinedConstants();
+                $predefined_types = [];
+
+                foreach ($predefined as $const_name => $_) {
+                    $predefined_types[$const_name] = self::getPredefinedConstantType($predefined, $const_name);
+                }
+
                 ksort($constants);
                 ksort($unresolved);
                 ksort($deprecated);
+                ksort($predefined_types);
 
-                return $this->hasher->hash([$constants, $unresolved, $deprecated]);
+                return $this->hasher->hash([$constants, $unresolved, $deprecated, $predefined_types]);
 
             case self::TEMPLATE_LOWER_BOUND:
                 if ($name === ' ') {
@@ -222,5 +234,18 @@ final class Fingerprints
         }
 
         return $this->hasher->hash($declarations);
+    }
+
+    /**
+     * The type the analysis gives a constant of this process: one of PHP, or one the autoloader of the project defines
+     *
+     * @param array<string, mixed> $predefined_constants
+     * @psalm-pure
+     */
+    private static function getPredefinedConstantType(array $predefined_constants, string $name): ?Union
+    {
+        return array_key_exists($name, $predefined_constants)
+            ? ClassLikeAnalyzer::getTypeFromValue($predefined_constants[$name])
+            : null;
     }
 }

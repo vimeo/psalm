@@ -64,6 +64,9 @@ final class StorageHasher
         // what the config memoizes, see Fingerprints::COMPOSER_PACKAGE
         "\0Psalm\\Config\0composer_packages" => true,
         "\0Psalm\\Config\0project_vendor_dir" => true,
+        // which may differ at each run, as the time it starts at: see Fingerprints::GLOBAL_CONSTANT
+        "\0Psalm\\Config\0collected_constants" => true,
+        "\0Psalm\\Config\0predefined_constants" => true,
         // in the key of the cache, with the time the files were read at here
         "\0Psalm\\Config\0plugin_file_reads" => true,
         'config_warnings' => true,
@@ -93,6 +96,7 @@ final class StorageHasher
     private const IGNORED_OF_FILES = [
         'referenced_classlikes' => true,
         'referenced_extensions' => true,
+        'references_of_bodies' => true,
         'classlikes_queued_by_plugins' => true,
         'required_by_file_paths' => true,
         'string_starts' => true,

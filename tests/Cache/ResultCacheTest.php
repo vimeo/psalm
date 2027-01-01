@@ -30,6 +30,7 @@ use Psalm\Tests\TestConfig;
 
 use function array_map;
 use function basename;
+use function define;
 use function dirname;
 use function file_put_contents;
 use function gc_collect_cycles;
@@ -40,6 +41,7 @@ use function mkdir;
 use function realpath;
 use function sort;
 use function str_replace;
+use function strtoupper;
 use function sys_get_temp_dir;
 use function uniqid;
 
@@ -93,6 +95,26 @@ final class ResultCacheTest extends TestCase
         parent::setUp();
 
         $this->cache_directory = self::$temporary_directory . DIRECTORY_SEPARATOR . uniqid('', true);
+    }
+
+    /**
+     * The autoloader of a project may define the time of the run
+     */
+    public function testConstantThatTheAutoloaderDefines(): void
+    {
+        $name = 'PSALM_TEST_' . strtoupper(uniqid());
+        $files = [
+            'A.php' => '<?php function a(): string { return ' . $name . '; }',
+            'B.php' => '<?php function b(): string { return "b"; }',
+        ];
+        $this->runPsalm($files, '', true);
+        define($name, 1);
+
+        [, $expected] = $this->runPsalm($files, '', false);
+        [$analyzed_files, $issues] = $this->runPsalm($files, '', true);
+
+        self::assertSame($expected, $issues);
+        self::assertSame(['A.php'], $analyzed_files);
     }
 
     /**
@@ -235,6 +257,27 @@ final class ResultCacheTest extends TestCase
             ],
             ['A.php' => '<?php trait T { public function f(): int { return "a"; } abstract function g(): int; }'],
             ['A.php', 'B.php'],
+        ];
+
+        yield 'mixedAssignmentInALoopOfATraitOfTwoClasses' => [
+            [
+                'A.php' => '<?php class A { use T; }',
+                'B.php' => '<?php class B { use T; }',
+                'C.php' => $unrelated,
+                'T.php' => '<?php trait T {
+                    /** @param array<string, mixed> $config */
+                    public function read(array $config, string $key): mixed {
+                        $return = $config;
+                        foreach (explode(".", $key) as $k) {
+                            if (!is_array($return) || !isset($return[$k])) { return null; }
+                            $return = $return[$k];
+                        }
+                        return $return;
+                    }
+                }',
+            ],
+            ['C.php' => '<?php function c(): int { return "c"; }'],
+            ['C.php'],
         ];
 
         yield 'interfaceMethodAdded' => [
@@ -569,6 +612,7 @@ final class ResultCacheTest extends TestCase
         $config = $this->loadConfig($attributes);
         $config->setIncludeCollector(new IncludeCollector());
         $config->cache_directory = $this->cache_directory;
+        $config->collectPredefinedConstants();
 
         $file_provider = new FakeFileProvider();
         foreach ($files as $name => $contents) {
