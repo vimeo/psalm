@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 
 use function array_column;
@@ -93,7 +94,7 @@ final class PurityAnnotationSuggestionTest extends TestCase
 
         $issues = array_values(array_filter(
             IssueBuffer::getIssuesDataForFile($file_path),
-            static fn($issue): bool => in_array($issue->type, self::SUGGESTIONS, true),
+            static fn(IssueData $issue): bool => in_array($issue->type, self::SUGGESTIONS, true),
         ));
 
         $types = array_values(array_unique(array_column($issues, 'type')));
@@ -109,5 +110,250 @@ final class PurityAnnotationSuggestionTest extends TestCase
             $mentions,
             implode("\n", array_column($issues, 'message')),
         );
+    }
+
+    public function testClassOfABracketedGlobalNamespaceIsSuggestedAnImmutableAnnotation(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->suggest_purity_annotations = true;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace {
+                    final class InGlobal {
+                        public function get(): int { return 1; }
+                    }
+                }
+                namespace Foo {
+                    final class InFoo {
+                        public function get(): int { return 1; }
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'MissingImmutableAnnotation') {
+                $lines[] = $issue->line_from;
+            }
+        }
+
+        self::assertSame([3, 8], $lines);
+    }
+
+    public function testToStringCastInfersUnannotatedCallerLikeExplicitCall(): void
+    {
+        $file_path = $this->addSuggestionFile(
+            '<?php
+                final class Name {
+                    public function __toString(): string {
+                        return "x";
+                    }
+                }
+
+                function viaCast(Name $n): string {
+                    return (string) $n;
+                }
+
+                function viaCall(Name $n): string {
+                    return $n->__toString();
+                }',
+        );
+
+        self::assertSame(
+            [
+                '__toString could be marked @psalm-pure to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+                'viaCall could be marked @psalm-pure to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+                'viaCast could be marked @psalm-pure to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+            ],
+            $this->getPureSuggestions($file_path),
+        );
+    }
+
+    public function testConcatenationAndComparisonInferUnannotatedCallerLikeExplicitCall(): void
+    {
+        $file_path = $this->addSuggestionFile(
+            '<?php
+                final class Name {
+                    public function __toString(): string {
+                        return "x";
+                    }
+                }
+
+                final class LoudName {
+                    public function __toString(): string {
+                        echo "x";
+                        return "x";
+                    }
+                }
+
+                function viaConcatenation(Name $n): string {
+                    return $n . "!";
+                }
+
+                function viaComparison(Name $n): bool {
+                    return $n == "x";
+                }
+
+                function viaCall(Name $n): string {
+                    return $n->__toString();
+                }
+
+                function loudConcatenation(LoudName $n): string {
+                    return $n . "!";
+                }
+
+                function loudComparison(LoudName $n): bool {
+                    return $n == "x";
+                }',
+        );
+
+        self::assertSame(
+            [
+                '__toString could be marked @psalm-pure to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+                'viaCall could be marked @psalm-pure to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+                'viaComparison could be marked @psalm-pure to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+                'viaConcatenation could be marked @psalm-pure to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+            ],
+            $this->getPureSuggestions($file_path),
+        );
+    }
+
+    public function testToStringCastOfAPrivateToStringOfANonFinalClassLeavesTheCallerUninferred(): void
+    {
+        // a subclass may declare a public __toString, which the conversion calls instead
+        $file_path = $this->addSuggestionFile(
+            '<?php
+                class Name {
+                    private function __toString(): string {
+                        return "x";
+                    }
+                }
+
+                function viaCast(Name $n): string {
+                    return (string) $n;
+                }',
+        );
+
+        self::assertSame(
+            [
+                '__toString could be marked @psalm-pure to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+            ],
+            $this->getPureSuggestions($file_path),
+        );
+    }
+
+    public function testToStringCastOfAReceiverThatMayTakeTheWildcardInfersUnannotatedCallerLikeExplicitCall(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        // what the purity template of the iterator is bound to is left to the callers, with a `_`
+        $file_path = $this->addSuggestionFile(
+            '<?php
+                /**
+                 * @param CachingIterator<int, int, Iterator<int, int>> $it
+                 */
+                function viaCast(CachingIterator $it): string {
+                    return (string) $it;
+                }
+
+                /**
+                 * @param CachingIterator<int, int, Iterator<int, int>> $it
+                 */
+                function viaCall(CachingIterator $it): string {
+                    return $it->__toString();
+                }',
+        );
+
+        self::assertSame(
+            [
+                'viaCall could be marked @psalm-pure, with the _ purity for $it (Closure[_], Traversable[_], ...), to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+                'viaCast could be marked @psalm-pure, with the _ purity for $it (Closure[_], Traversable[_], ...), to document what it may do and let Psalm enforce it, run with --alter --issues=MissingPureAnnotation to fix this',
+            ],
+            $this->getPureSuggestions($file_path),
+        );
+    }
+
+    #[DataProvider('providerTracksTaints')]
+    public function testReadingAPropertyOfAMixinIsNotCheckedAsACallOfTheGetter(bool $tracks_taints): void
+    {
+        $file_path = $this->addSuggestionFile(
+            '<?php
+                final class Data {
+                    public string $name = "";
+                }
+
+                /** @mixin Data */
+                final class Proxy {
+                    /** @deprecated */
+                    public function __get(string $name): string {
+                        echo "read";
+                        return $name;
+                    }
+                }
+
+                function name(Proxy $proxy): string {
+                    return $proxy->name;
+                }',
+        );
+
+        if ($tracks_taints) {
+            $this->project_analyzer->trackTaintedInputs();
+        }
+
+        $suggestions = $this->getPureSuggestions($file_path);
+
+        self::assertCount(1, $suggestions);
+        self::assertStringStartsWith('name could be marked @psalm-capabilities read-props', $suggestions[0]);
+        self::assertNotContains(
+            'DeprecatedMethod',
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
+    /**
+     * @return array<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function providerTracksTaints(): array
+    {
+        return ['with taints' => [true], 'without taints' => [false]];
+    }
+
+    private function addSuggestionFile(string $code): string
+    {
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->suggest_purity_annotations = true;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+
+        return $file_path;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function getPureSuggestions(string $file_path): array
+    {
+        $this->analyzeFile($file_path, new Context());
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $messages = array_column(
+            array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => $issue->type === 'MissingPureAnnotation',
+            ),
+            'message',
+        );
+        sort($messages);
+
+        return $messages;
     }
 }

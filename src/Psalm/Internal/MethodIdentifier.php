@@ -66,10 +66,10 @@ final class MethodIdentifier implements Stringable
         return new self($method_id_parts[0], strtolower($method_id_parts[1]));
     }
 
-    /** @return non-empty-string */
+    /** @return non-falsy-string */
     #[Override]
     public function __toString(): string
     {
-        return $this->fq_class_name . '::' . $this->method_name;
+        return "$this->fq_class_name::$this->method_name";
     }
 }

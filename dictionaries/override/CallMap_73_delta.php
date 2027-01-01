@@ -203,21 +203,21 @@ return array (
     'session_set_cookie_params\'1' => 
     array (
       0 => 'bool',
-      'options' => 'array{domain?: null|string, httponly?: bool|null, lifetime?: int|null, path?: null|string, samesite?: null|string, secure?: bool|null}',
+      'lifetime_or_options' => 'array{domain?: null|string, httponly?: bool|null, lifetime?: int|null, path?: null|string, samesite?: null|string, secure?: bool|null}',
     ),
     'setcookie\'1' => 
     array (
       0 => 'bool',
       'name' => 'string',
       'value=' => 'string',
-      'options=' => 'array<array-key, mixed>',
+      'expires_or_options=' => 'array<array-key, mixed>',
     ),
     'setrawcookie\'1' => 
     array (
       0 => 'bool',
       'name' => 'string',
       'value=' => 'string',
-      'options=' => 'array<array-key, mixed>',
+      'expires_or_options=' => 'array<array-key, mixed>',
     ),
     'socket_wsaprotocol_info_export' => 
     array (
@@ -290,6 +290,23 @@ return array (
         'scale=' => 'int',
       ),
     ),
+    'copy' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'source_file' => 'string',
+        'destination_file' => 'string',
+        'context=' => 'resource',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'source_file' => 'string',
+        'destination_file' => 'string',
+        'context=' => 'null|resource',
+      ),
+    ),
     'dateinterval::__set_state' => 
     array (
       'old' => 
@@ -329,6 +346,25 @@ return array (
         'constant_name' => 'string',
         'value' => 'array<array-key, mixed>|null|scalar',
         'case_insensitive=' => 'false',
+      ),
+    ),
+    'fopen' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|resource',
+        'filename' => 'string',
+        'mode' => 'string',
+        'use_include_path=' => 'bool',
+        'context=' => 'resource',
+      ),
+      'new' => 
+      array (
+        0 => 'false|resource',
+        'filename' => 'string',
+        'mode' => 'string',
+        'use_include_path=' => 'bool',
+        'context=' => 'null|resource',
       ),
     ),
     'ftp_append' => 
@@ -459,7 +495,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ftp' => 'resource',
         'local_file' => 'string',
         'remote_file' => 'string',
@@ -468,7 +504,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ftp' => 'resource',
         'local_file' => 'string',
         'remote_file' => 'string',
@@ -480,7 +516,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ftp' => 'resource',
         'remote_file' => 'string',
         'local_file' => 'string',
@@ -489,7 +525,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ftp' => 'resource',
         'remote_file' => 'string',
         'local_file' => 'string',
@@ -860,6 +896,38 @@ return array (
         'postfix' => 'string',
       ),
     ),
+    'rename' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'old_name' => 'string',
+        'new_name' => 'string',
+        'context=' => 'resource',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'old_name' => 'string',
+        'new_name' => 'string',
+        'context=' => 'null|resource',
+      ),
+    ),
+    'rmdir' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'dirname' => 'string',
+        'context=' => 'resource',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'dirname' => 'string',
+        'context=' => 'null|resource',
+      ),
+    ),
     'session_get_cookie_params' => 
     array (
       'old' => 
@@ -988,11 +1056,11 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'optname' => 'string',
       ),
     ),
@@ -1029,11 +1097,11 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'filename' => 'string',
         'config_file=' => 'array<array-key, mixed>|string',
         'encoding=' => 'string',
@@ -1044,11 +1112,11 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'data' => 'string',
         'config_file=' => 'array<array-key, mixed>|string',
         'encoding=' => 'string',
@@ -1130,11 +1198,11 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'false|string',
         'object' => 'tidy',
       ),
     ),
@@ -1208,6 +1276,21 @@ return array (
       array (
         0 => 'int',
         'object' => 'tidy',
+      ),
+    ),
+    'unlink' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'filename' => 'string',
+        'context=' => 'resource',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'filename' => 'string',
+        'context=' => 'null|resource',
       ),
     ),
   ),

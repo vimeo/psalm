@@ -66,6 +66,24 @@ final class UnsuppressibleIssuesTest extends TestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testSuppressingAnUnsuppressibleTaintWhereItIsReportedDoesntHideIt(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('TaintedHtml');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @psalm-suppress TaintedHtml, TaintedTextWithQuotes */
+                echo (string) filter_input(INPUT_GET, "x");',
+        );
+
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testTaintedInputSuppressionThatCantStopTaintTrackingIsReportedUnused(): void
     {
         $this->expectException(CodeException::class);
@@ -122,6 +140,7 @@ final class UnsuppressibleIssuesTest extends TestCase
                 'assertions' => [],
                 // the suppression of the user can't be used
                 'ignored_issues' => ['UnusedPsalmSuppress'],
+                'php_version' => '8.0',
             ],
         ];
     }

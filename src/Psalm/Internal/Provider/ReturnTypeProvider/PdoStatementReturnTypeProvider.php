@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use PhpParser\Node\Arg;
 use Psalm\Config;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\MethodReturnTypeProviderInterface;
@@ -23,6 +24,20 @@ use Psalm\Type\Union;
  */
 final class PdoStatementReturnTypeProvider implements MethodReturnTypeProviderInterface
 {
+    // the values of the PDO::FETCH_* constants, which need the pdo extension
+    private const FETCH_LAZY = 1;
+    private const FETCH_ASSOC = 2;
+    private const FETCH_NUM = 3;
+    private const FETCH_BOTH = 4;
+    private const FETCH_OBJ = 5;
+    private const FETCH_BOUND = 6;
+    private const FETCH_COLUMN = 7;
+    private const FETCH_CLASS = 8;
+    private const FETCH_NAMED = 11;
+    private const FETCH_KEY_PAIR = 12;
+    // its value changed in PHP 8.5
+    private const FETCH_PROPS_LATE_FLAGS = 1_048_576 | 256;
+
     /**
      * @psalm-pure
      */
@@ -55,182 +70,90 @@ final class PdoStatementReturnTypeProvider implements MethodReturnTypeProviderIn
 
     private static function handleFetch(MethodReturnTypeProviderEvent $event): ?Union
     {
-        $source = $event->getSource();
-        $call_args = $event->getCallArgs();
-        $fetch_mode = 0;
-        
-        foreach ($call_args as $call_arg) {
-            $arg_name = $call_arg->name;
-            if (!isset($arg_name) || $arg_name->name === "mode") {
-                $arg_type = $source->getNodeTypeProvider()->getType($call_arg->value);
-                if (isset($arg_type) && $arg_type->isSingleIntLiteral()) {
-                    $fetch_mode = $arg_type->getSingleIntLiteral()->value;
-                }
+        $fetch_mode = null;
+
+        foreach ($event->getCallArgs() as $call_arg) {
+            if ($call_arg->name === null || $call_arg->name->name === 'mode') {
+                $fetch_mode = self::getFetchMode($event, $call_arg);
                 break;
             }
         }
+
+        $row_type = self::getRowType($fetch_mode);
+
+        if ($row_type === null || $fetch_mode === self::FETCH_BOUND) {
+            return $row_type;
+        }
+
+        return new Union([...$row_type->getAtomicTypes(), new TFalse()]);
+    }
+
+    private static function handleFetchAll(MethodReturnTypeProviderEvent $event): ?Union
+    {
+        $call_args = $event->getCallArgs();
+        $fetch_mode = isset($call_args[0]) ? self::getFetchMode($event, $call_args[0]) : null;
+
+        // each row is an entry of the same array
+        if ($fetch_mode === self::FETCH_KEY_PAIR) {
+            return self::getRowType($fetch_mode);
+        }
+
+        if ($fetch_mode === self::FETCH_LAZY) {
+            return null;
+        }
+
+        $row_type = self::getRowType($fetch_mode);
+
+        if ($fetch_mode === self::FETCH_CLASS
+            && isset($call_args[1])
+            && ($class_type = $event->getSource()->getNodeTypeProvider()->getType($call_args[1]->value))
+            && $class_type->isSingleStringLiteral()
+            && ($class_name = $class_type->getSingleStringLiteral()->value)
+        ) {
+            $row_type = new Union([new TNamedObject($class_name)]);
+        }
+
+        return $row_type === null ? null : new Union([Type::getListAtomic($row_type)]);
+    }
+
+    /**
+     * The mode without PDO::FETCH_PROPS_LATE, which doesn't change what is fetched
+     */
+    private static function getFetchMode(MethodReturnTypeProviderEvent $event, Arg $arg): ?int
+    {
+        $type = $event->getSource()->getNodeTypeProvider()->getType($arg->value);
+
+        return $type !== null && $type->isSingleIntLiteral()
+            ? $type->getSingleIntLiteral()->value & ~self::FETCH_PROPS_LATE_FLAGS
+            : null;
+    }
+
+    /**
+     * What a fetched row is, null when the mode doesn't tell
+     */
+    private static function getRowType(?int $fetch_mode): ?Union
+    {
         return match ($fetch_mode) {
-            2 => new Union([
-                new TArray([
-                    Type::getString(),
-                    self::getColumnValueType(),
-                ]),
-                new TFalse(),
+            self::FETCH_ASSOC => new Union([new TArray([Type::getString(), self::getColumnValueType()])]),
+            self::FETCH_BOTH, self::FETCH_KEY_PAIR => new Union([
+                new TArray([Type::getArrayKey(), self::getColumnValueType()]),
             ]),
-            4 => new Union([
-                new TArray([
-                    Type::getArrayKey(),
-                    self::getColumnValueType(),
-                ]),
-                new TFalse(),
-            ]),
-            6 => Type::getBool(),
-            7 => new Union([
-                new TScalar(),
-                new TNull(),
-                new TResource(),
-                new TFalse(),
-            ]),
-            8 => new Union([
-                new TObject(),
-                new TFalse(),
-            ]),
-            1 => new Union([
-                new TObject(),
-                new TFalse(),
-            ]),
-            11 => new Union([
+            self::FETCH_NUM => new Union([Type::getListAtomic(self::getColumnValueType())]),
+            self::FETCH_NAMED => new Union([
                 new TArray([
                     Type::getString(),
                     new Union([
                         new TScalar(),
                         new TNull(),
                         new TResource(),
-                        Type::getListAtomic(
-                            self::getColumnValueType(),
-                        ),
+                        Type::getListAtomic(self::getColumnValueType()),
                     ]),
                 ]),
-                new TFalse(),
             ]),
-            12 => new Union([
-                new TArray([
-                    Type::getArrayKey(),
-                    self::getColumnValueType(),
-                ]),
-            ]),
-            3 => new Union([
-                Type::getListAtomic(
-                    self::getColumnValueType(),
-                ),
-                new TFalse(),
-            ]),
-            5 => new Union([
-                new TNamedObject('stdClass'),
-                new TFalse(),
-            ]),
-            default => null,
-        };
-    }
-
-    private static function handleFetchAll(MethodReturnTypeProviderEvent $event): ?Union
-    {
-        $source = $event->getSource();
-        $call_args = $event->getCallArgs();
-        $fetch_mode = 0;
-
-        if (isset($call_args[0])
-            && ($first_arg_type = $source->getNodeTypeProvider()->getType($call_args[0]->value))
-            && $first_arg_type->isSingleIntLiteral()
-        ) {
-            $fetch_mode = $first_arg_type->getSingleIntLiteral()->value;
-        }
-
-        $fetch_class_name = null;
-
-        if (isset($call_args[1])
-            && ($second_arg_type = $source->getNodeTypeProvider()->getType($call_args[1]->value))
-            && $second_arg_type->isSingleStringLiteral()
-        ) {
-            $fetch_class_name = $second_arg_type->getSingleStringLiteral()->value;
-        }
-        return match ($fetch_mode) {
-            2 => new Union([
-                Type::getListAtomic(
-                    new Union([
-                        new TArray([
-                            Type::getString(),
-                            self::getColumnValueType(),
-                        ]),
-                    ]),
-                ),
-            ]),
-            4 => new Union([
-                Type::getListAtomic(
-                    new Union([
-                        new TArray([
-                            Type::getArrayKey(),
-                            self::getColumnValueType(),
-                        ]),
-                    ]),
-                ),
-            ]),
-            6 => new Union([
-                Type::getListAtomic(
-                    Type::getBool(),
-                ),
-            ]),
-            7 => new Union([
-                Type::getListAtomic(
-                    self::getColumnValueType(),
-                ),
-            ]),
-            8 => new Union([
-                Type::getListAtomic(
-                    new Union([
-                        $fetch_class_name ? new TNamedObject($fetch_class_name) : new TObject(),
-                    ]),
-                ),
-            ]),
-            11 => new Union([
-                Type::getListAtomic(
-                    new Union([
-                        new TArray([
-                            Type::getString(),
-                            new Union([
-                                new TScalar(),
-                                new TNull(),
-                                new TResource(),
-                                Type::getListAtomic(
-                                    self::getColumnValueType(),
-                                ),
-                            ]),
-                        ]),
-                    ]),
-                ),
-            ]),
-            12 => new Union([
-                new TArray([
-                    Type::getArrayKey(),
-                    self::getColumnValueType(),
-                ]),
-            ]),
-            3 => new Union([
-                Type::getListAtomic(
-                    new Union([
-                        Type::getListAtomic(
-                            self::getColumnValueType(),
-                        ),
-                    ]),
-                ),
-            ]),
-            5 => new Union([
-                Type::getListAtomic(
-                    new Union([
-                        new TNamedObject('stdClass'),
-                    ]),
-                ),
-            ]),
+            self::FETCH_COLUMN => self::getColumnValueType(),
+            self::FETCH_BOUND => Type::getBool(),
+            self::FETCH_OBJ => new Union([new TNamedObject('stdClass')]),
+            self::FETCH_CLASS, self::FETCH_LAZY => new Union([new TObject()]),
             default => null,
         };
     }

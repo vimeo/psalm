@@ -22,7 +22,7 @@ class DateTimeImmutable implements DateTimeInterface
      * @return ($format is non-empty-string ? non-empty-string : string)
      * @psalm-flow ($format) -> return
      */
-    public function format($format) {}
+    public function format(string $format) {}
 
     /**
      * @psalm-mutation-free
@@ -47,7 +47,7 @@ class DateTimeImmutable implements DateTimeInterface
      * @param bool $absolute
      * @return DateInterval
      */
-    public function diff(DateTimeInterface $targetObject, $absolute = false) {}
+    public function diff(DateTimeInterface $targetObject, bool $absolute = false) {}
 
     /**
      * @psalm-mutation-free
@@ -162,7 +162,7 @@ interface Throwable
 
     /**
      * @psalm-mutation-free
-     * @return list<array{file?:string,line?:int,function?:string,class?:class-string,type?:'::'|'->',args?:array<mixed>}>
+     * @return list<array{file?:string,line?:int,function:string,class?:class-string,type?:'::'|'->',args?:array<mixed>}>
      */
     public function getTrace() : array;
 
@@ -213,7 +213,7 @@ class Exception implements Throwable
      * @param Throwable $previous
      * @psalm-external-mutation-free
      */
-    public function __construct($message = "", $code = 0, Throwable $previous = null) {}
+    public function __construct(string $message = "", $code = 0, Throwable $previous = null) {}
 
     /**
      * @psalm-mutation-free
@@ -240,7 +240,7 @@ class Exception implements Throwable
 
     /**
      * @psalm-mutation-free
-     * @return list<array{file?:string,line?:int,function?:string,class?:class-string,type?:'::'|'->',args?:array<mixed>}>
+     * @return list<array{file?:string,line?:int,function:string,class?:class-string,type?:'::'|'->',args?:array<mixed>}>
      */
     public final function getTrace() : array {}
 
@@ -291,7 +291,7 @@ class Error implements Throwable
      * @param Throwable $previous
      * @psalm-external-mutation-free
      */
-    public function __construct($message = "", $code = 0, Throwable $previous = null) {}
+    public function __construct(string $message = "", $code = 0, Throwable $previous = null) {}
 
     /**
      * @psalm-mutation-free
@@ -316,7 +316,7 @@ class Error implements Throwable
 
     /**
      * @psalm-mutation-free
-     * @return list<array{file?:string,line?:int,function?:string,class?:class-string,type?:'::'|'->',args?:array<mixed>}>
+     * @return list<array{file?:string,line?:int,function:string,class?:class-string,type?:'::'|'->',args?:array<mixed>}>
      */
     public final function getTrace() : array {}
 

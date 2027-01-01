@@ -19,12 +19,15 @@ final class ByIssueLevelAndTypeReport extends Report
 {
     use ConsoleIssueFormatter;
 
+    /**
+     * @return iterable<string>
+     */
     #[Override]
-    public function create(): string
+    public function createParts(): iterable
     {
         $this->sortIssuesByLevelAndType();
 
-        $output = <<<HEADING
+        yield <<<HEADING
 |----------------------------------------------------------------------------------------|
 |    Issues have been sorted by level and type. Feature-specific issues and the          |
 |    most serious issues that will always be reported are listed first, with             |
@@ -47,15 +50,13 @@ HEADING;
 
         foreach ($this->issues_data as $issue_data) {
             $level = $issue_data->error_level;
-            $output .= $this->formatIssue($issue_data, match (true) {
+            yield $this->formatIssue($issue_data, match (true) {
                 $level > 0 => " ($level)",
                 $level === -1 => ' (always)',
                 $level === -2 => ' (feature)',
                 default => '',
             }) . "\n" . "\n";
         }
-
-        return $output;
     }
 
     /**

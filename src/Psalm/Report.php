@@ -141,7 +141,7 @@ abstract class Report
             '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]|\r(?!\n)|\xC2[\x80-\x9F]|\xD8\x9C'
                 . '|\xE2\x80[\x8E\x8F\xAA-\xAE]|\xE2\x81[\xA6-\xA9]/',
             static function (array $match): string {
-                $matched = $match[0] ?? '';
+                $matched = $match[0];
 
                 $code_point = strlen($matched) === 1 ? ord($matched) : mb_ord($matched, 'UTF-8');
 
@@ -211,6 +211,16 @@ abstract class Report
     abstract public function create(): string;
 
     /**
+     * The report in parts that make up create() when put together, for a report too long to build as one string
+     *
+     * @return iterable<string>
+     */
+    public function createParts(): iterable
+    {
+        yield $this->create();
+    }
+
+    /**
      * @return array<string, self::TYPE_*>
      * @psalm-pure
      */
@@ -225,12 +235,12 @@ abstract class Report
             '.xml' => self::TYPE_XML,
             '.sarif.json' => self::TYPE_SARIF,
             '.json' => self::TYPE_JSON,
+            'count.txt' => self::TYPE_COUNT,
             '.txt' => self::TYPE_TEXT,
             '.emacs' => self::TYPE_EMACS,
             '.pylint' => self::TYPE_PYLINT,
             '.console' => self::TYPE_CONSOLE,
             '.sarif' => self::TYPE_SARIF,
-            'count.txt' => self::TYPE_COUNT,
         ];
     }
 }

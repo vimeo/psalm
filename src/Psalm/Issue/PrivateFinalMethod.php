@@ -9,6 +9,6 @@ namespace Psalm\Issue;
  */
 final class PrivateFinalMethod extends MethodIssue
 {
-    final public const ERROR_LEVEL = 2;
-    final public const SHORTCODE = 320;
+    public const ERROR_LEVEL = 2;
+    public const SHORTCODE = 320;
 }

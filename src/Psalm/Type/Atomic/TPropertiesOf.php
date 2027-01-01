@@ -113,13 +113,4 @@ final class TPropertiesOf extends Atomic
     ): string {
         return 'array';
     }
-
-    /**
-     * @psalm-pure
-     */
-    #[Override]
-    public function canBeFullyExpressedInPhp(int $analysis_php_version_id): bool
-    {
-        return false;
-    }
 }
