@@ -40285,6 +40285,37 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'privateCliHelperReturnedAsACallableThatOnlyAChildNames' => [
+                'code' => '<?php
+                    abstract class Base {
+                        /** @psalm-cli-only */
+                        public function getPrinter(): Closure {
+                            $name = $this->getName();
+
+                            return $this->$name(...);
+                        }
+
+                        abstract protected function getName(): string;
+
+                        private function show(): void {
+                            echo (string) $_GET["a"];
+                        }
+                    }
+
+                    final class Child extends Base {
+                        /** @return "show" */
+                        protected function getName(): string {
+                            return "show";
+                        }
+                    }
+
+                    /** @psalm-cli-only */
+                    function getChildPrinter(Child $child): Closure {
+                        return $child->getPrinter();
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
             'privateCliHelperStillPrintsSecrets' => [
                 'code' => '<?php
                     /** @psalm-taint-source system_secret */

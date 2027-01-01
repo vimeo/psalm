@@ -1129,10 +1129,10 @@ final class CodeUseGraph
             }
         }
 
-        // a closure may be called anywhere
+        // a closure may be called anywhere, and a replayed use may be in one
         foreach ($this->forward_edges as $targets) {
             foreach ($targets as $target_node => $type) {
-                if ($type === self::EDGE_ESCAPE) {
+                if ($type === self::EDGE_ESCAPE || $type === self::EDGE_REPLAY) {
                     $outside[$target_node] = true;
                 }
             }
