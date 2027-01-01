@@ -143,14 +143,14 @@ class NumberFormatter
      * @param-out int $offset
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    public function parse(string $string, int $type = 3, int &$offset = 0): false|float|int {}
+    public function parse(string $string, int $type = 3, mixed &$offset = null): false|float|int {}
 
     /**
      * @param-out string $currency
      * @param-out int $offset
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    public function parseCurrency(string $string, mixed &$currency, int &$offset = 0): false|float {}
+    public function parseCurrency(string $string, mixed &$currency, mixed &$offset = null): false|float {}
 
     /** @psalm-capabilities read-props|write-this-props */
     public function setAttribute(int $attribute, float|int $value): bool {}
@@ -246,13 +246,13 @@ class IntlDateFormatter
      * @return array<array-key, mixed>|false
      * @psalm-capabilities read-props|write-this-props|write-refs|time
      */
-    public function localtime(string $string, int &$offset = 0): array|false {}
+    public function localtime(string $string, mixed &$offset = null): array|false {}
 
     /**
      * @param-out int $offset
      * @psalm-capabilities read-props|write-this-props|write-refs|time
      */
-    public function parse(string $string, int &$offset = 0): false|float|int {}
+    public function parse(string $string, mixed &$offset = null): false|float|int {}
 
     /**
      * @param-out int $offset
