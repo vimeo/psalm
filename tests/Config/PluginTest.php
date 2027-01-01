@@ -1037,12 +1037,10 @@ final class PluginTest extends DeferredAnalyzerTestCase
 
         $hook = new class implements AfterCodebasePopulatedInterface {
             /**
-             * @return void
-             * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
              * @psalm-mutation-free
              */
             #[Override]
-            public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event)
+            public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void
             {
             }
         };
