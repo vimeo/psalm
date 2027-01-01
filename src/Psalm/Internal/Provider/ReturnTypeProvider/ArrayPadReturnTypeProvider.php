@@ -56,7 +56,7 @@ final class ArrayPadReturnTypeProvider implements FunctionReturnTypeProviderInte
 
         // reached in the first pass over a loop, whose other passes give the argument a type
         foreach ([$array_arg_type, $size_arg_type, $value_arg_type] as $arg_type) {
-            if ($arg_type?->isNever()) {
+            if (CastAnalyzer::cantExist($arg_type)) {
                 return CastAnalyzer::getNeverFrom($arg_type);
             }
         }

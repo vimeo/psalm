@@ -11610,6 +11610,18 @@ final class ArrayFunctionCallTest extends TestCase
                     '$array===' => 'non-empty-list<int<0, 5>>',
                 ],
             ],
+            'arrayMergeWithANullableAccumulatorInALoop' => [
+                'code' => '<?php
+                    /** @param list<array{a: int}> $rows */
+                    function merge(array $rows): void {
+                        $r = null;
+                        foreach ($rows as $row) {
+                            $r = $r === null ? $row : array_merge($r, ["b" => "x"]);
+                        }
+                        $a = $r === null ? null : $r["a"];
+                        /** @psalm-check-type-exact $a = int|null */;
+                    }',
+            ],
             'arrayMergeAfterAnArrayOfUnknownLengthPutsTheNextElementsInTheRest' => [
                 'code' => '<?php
                     /** @param list{int, ...<string>} $list */
