@@ -3294,6 +3294,70 @@ final class MagicPropertyTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'propertyTagOfAnArrayObjectNeedsNoMagicMethod' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    class Annotation extends ArrayObject {
+                        public function getName(): string {
+                            return $this->name;
+                        }
+                    }
+
+                    /** @psalm-capabilities read-props|write-this-props */
+                    class Child extends Annotation {}
+
+                    /**
+                     * @property int $position
+                     * @extends ArrayIterator<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    class Items extends ArrayIterator {}
+
+                    $child = new Child(["name" => "a"], ArrayObject::ARRAY_AS_PROPS);
+                    if (isset($child->name)) {
+                        $child->name = $child->name . "b";
+                    }
+
+                    $items = new Items([], ArrayIterator::ARRAY_AS_PROPS);
+                    $items->position = 1;
+                    $position = $items->position;',
+                'assertions' => [
+                    '$position' => 'int',
+                ],
+            ],
+            'propertyTagOfAnArrayObjectSatisfiesAnObjectShape' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    class Annotation extends ArrayObject {}
+
+                    /** @param object{name: string, ...} $object */
+                    function nameOf(object $object): string {
+                        return $object->name;
+                    }
+
+                    nameOf(new Annotation(["name" => "a"], ArrayObject::ARRAY_AS_PROPS));',
+            ],
+            'issetOfAPropertyTagWithAllowDynamicPropertiesIsNotRedundant' => [
+                'code' => '<?php
+                    /** @property string $name */
+                    #[AllowDynamicProperties]
+                    final class Page {}
+
+                    function name(Page $page): string {
+                        return isset($page->name) ? $page->name : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'pseudoPropertyWithoutMagicGetOnNullableReceiverInCoalesce' => [
                 'code' => '<?php
                     /**
@@ -3758,6 +3822,35 @@ final class MagicPropertyTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedThisPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:36 - Instance property Page::$y is not defined, but a docblock of Page declares it: add __get() to Page, or set usePhpDocPropertiesWithoutMagicCall="true" in the config',
+            ],
+            'propertyOfAnArrayObjectWithoutATagIsUndefined' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class Annotation extends ArrayObject {}
+
+                    $annotation = new Annotation([], ArrayObject::ARRAY_AS_PROPS);
+                    $annotation->other = "a";',
+                'error_message' => 'UndefinedPropertyAssignment',
+            ],
+            'propertyTagOfAnArrayObjectIntersectedWithAnUnknownClass' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    class Annotation extends ArrayObject {}
+
+                    function write(object $object): void {
+                        if (class_exists(Missing::class) && $object instanceof Missing && $object instanceof Annotation) {
+                            $object->name = 1;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
             ],
             'annotationWithoutSetterSaysHowToWriteItThroughThis' => [
                 'code' => '<?php

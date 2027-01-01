@@ -1846,6 +1846,65 @@ final class PureAnnotationTest extends TestCase
                     }',
                 'error_message' => 'ImpurePropertyFetch',
             ],
+            'fetchOfAPropertyTagOfAnArrayObjectIsNotPure' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class Bag extends ArrayObject {}
+
+                    /** @psalm-pure */
+                    function f(Bag $bag): string {
+                        return $bag->name;
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+            ],
+            'issetOfAPropertyTagOfAnArrayObjectIsNotPure' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class Bag extends ArrayObject {}
+
+                    /** @psalm-pure */
+                    function f(Bag $bag): bool {
+                        return isset($bag->name);
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+            ],
+            'writeOfAPropertyTagOfAnArrayObjectIsNotPure' => [
+                'code' => '<?php
+                    /**
+                     * @property string $name
+                     * @extends ArrayObject<string, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class Bag extends ArrayObject {}
+
+                    /** @psalm-pure */
+                    function f(Bag $bag): void {
+                        $bag->name = "a";
+                    }',
+                'error_message' => 'ImpurePropertyAssignment',
+            ],
+            'fetchOfAPropertyTagWithAllowDynamicPropertiesIsNotPure' => [
+                'code' => '<?php
+                    /** @property string $name */
+                    #[AllowDynamicProperties]
+                    final class Bag {}
+
+                    /** @psalm-pure */
+                    function f(Bag $bag): string {
+                        return $bag->name;
+                    }',
+                'error_message' => 'ImpurePropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
             'propertySetIsNotMutationFree' => [
                 'code' => '<?php
                     class A {
