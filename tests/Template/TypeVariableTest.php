@@ -6772,6 +6772,89 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'newObjectInNestedLoopsKeepsOneVariable' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    $boxes = [];
+                    $objects = [];
+                    foreach ([[1, 2], [3]] as $ids) {
+                        foreach ($ids as $id) {
+                            $boxes[] = new Box((string) $id);
+                            $objects[] = new ArrayObject();
+                        }
+                    }',
+                'assertions' => [
+                    '$boxes===' => 'non-empty-list<Box<`_0:\'1\'|\'2\'|\'3\'>>',
+                    '$objects===' => 'non-empty-list<ArrayObject[pure]<`_1:never, `_2:never>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultInALoopGivenLongStringsThatStartAlike' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Box<T>
+                     */
+                    function box(mixed $value): Box { return new Box($value); }
+
+                    /** @param list<int> $ids */
+                    function f(array $ids): void {
+                        $text = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut";
+                        foreach ($ids as $_) {
+                            echo box($text)->value === "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt et";
+                            echo (new Box($text))->value === "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt et";
+                            $text = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt et";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultInALoopGivenAnArrayThatGrows' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Box<T>
+                     */
+                    function box(mixed $value): Box { return new Box($value); }
+
+                    /**
+                     * @param list<int> $ids
+                     * @param array<string, int> $items
+                     */
+                    function f(array $ids, array $items): void {
+                        if (count($items) !== 1) { return; }
+                        foreach ($ids as $id) {
+                            echo count(box($items)->value) === 2;
+                            echo count((new Box($items))->value) === 2;
+                            $items["k" . $id] = 1;
+                            if (count($items) !== 2) { return; }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callResultOfAClassWithATemplateMixin' => [
                 'code' => '<?php
                     final class Dog { public function bark(): int { return 1; } }

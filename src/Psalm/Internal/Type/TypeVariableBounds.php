@@ -51,6 +51,16 @@ final class TypeVariableBounds
     }
 
     /**
+     * Whether a use after the construction site gave the variable a value
+     *
+     * @psalm-mutation-free
+     */
+    public function hasLaterLowerBounds(): bool
+    {
+        return count($this->lower_bounds) > $this->initial_lower_bound_count;
+    }
+
+    /**
      * A lower bound is only what is known to have reached the variable: its constraint is what can reach it, such as
      * in a function the object is passed to
      *

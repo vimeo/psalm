@@ -70,11 +70,12 @@ final class TypeVariableTracker
     }
 
     /**
-     * The type variables of the templates of calls, by the call, the template and the types the arguments gave it
+     * The type variables of the templates of a call or a `new`, by the expression, the template and the types the
+     * arguments gave it
      *
-     * @var array<string, Union>
+     * @var array<string, TTypeVariable>
      */
-    public array $call_variables = [];
+    private array $minted_variables = [];
 
     /**
      * Mints a fresh type variable name, registering its bound storage.
@@ -86,6 +87,42 @@ final class TypeVariableTracker
         $name = '`_' . count($this->bounds);
         $this->bounds[$name] = $bounds;
         return $name;
+    }
+
+    /**
+     * The type variable an expression analyzed before, in a loop or for another type of a union, was given for the
+     * same types: a new one each time would add a type to the union the result is in (`$query = $query->map(...)`,
+     * `$items[$id] = new ArrayIterator($items[$id])`).
+     *
+     * Null if there is none, or if later code gave the one of a `new` a value (`$box->set('a')`) that the new object
+     * doesn't have yet. The result of a call keeps its variable.
+     *
+     * @psalm-mutation-free
+     */
+    public function getMintedVariable(string $key): ?Union
+    {
+        $type_variable = $this->minted_variables[$key] ?? null;
+
+        if ($type_variable === null) {
+            return null;
+        }
+
+        $bounds = $type_variable->bounds;
+
+        return $bounds !== null && !$bounds->from_call && $bounds->hasLaterLowerBounds()
+            ? null
+            : new Union([$type_variable]);
+    }
+
+    /**
+     * @param string $key see getMintedVariable()
+     * @psalm-external-mutation-free
+     */
+    public function mintVariable(string $key, TypeVariableBounds $bounds): Union
+    {
+        $this->minted_variables[$key] = new TTypeVariable($this->addVariable($bounds), $bounds);
+
+        return new Union([$this->minted_variables[$key]]);
     }
 
     /**
@@ -412,7 +449,7 @@ final class TypeVariableTracker
         $all_bounds = $this->bounds;
         $this->bounds = [];
         $this->position_orders = [];
-        $this->call_variables = [];
+        $this->minted_variables = [];
 
         // a bound may name another variable (the `list<TItem>` bounding `TList` in a `new Lists()`), which was
         // minted before it: going from the latest variable back, what the bounds of the others put on a variable

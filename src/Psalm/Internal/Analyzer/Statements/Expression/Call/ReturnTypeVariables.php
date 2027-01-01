@@ -31,7 +31,6 @@ use function array_keys;
 use function array_map;
 use function array_slice;
 use function count;
-use function implode;
 use function min;
 use function str_starts_with;
 use function strtolower;
@@ -374,17 +373,10 @@ final class ReturnTypeVariables
             $arg_upper_bound = new TemplateBound($constraint);
         }
 
-        // a call made on each type of a union, or analyzed again in a loop, gives the same variable for the same
-        // types: a new one each time would add a type to the union it is called on (`$query = $query->map(...)`)
-        $bound_ids = array_map(static fn(TemplateBound $bound): string => $bound->type->getId(), $arg_bounds);
-        $key = $stmt->getStartFilePos() . ':' . $stmt->getEndFilePos()
-            . ':' . $template->defining_class . ':' . $template->param_name
-            . ':' . implode('&', $bound_ids)
-            . ':' . ($arg_upper_bound?->type->getId() ?? '') . ':' . $constraint->getId();
-
-        return $statements_analyzer->type_variable_tracker->call_variables[$key] ??= NewAnalyzer::mintTypeVariable(
+        return NewAnalyzer::mintTypeVariable(
             $statements_analyzer,
             $stmt,
+            $template->defining_class . '::' . $template->param_name,
             $arg_bounds,
             $arg_upper_bound,
             $constraint,
