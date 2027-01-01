@@ -1395,8 +1395,6 @@ final class UnusedCodeTest extends TestCase
             'p::' => ['X::x' => true, 'Y::y' => true, 'P::run' => true, 'outside' => true, 'V::' => true],
             'd' => ['X::x' => true],
             'unknown' => ['X::x' => true],
-            // [$c, '404'] given as a callable: PHP makes the name an int key
-            '404' => ['X::x' => true],
         ]);
 
         $p_node = 'dynamic-name p::';
@@ -1438,6 +1436,34 @@ final class UnusedCodeTest extends TestCase
         }
 
         return array_keys($callees);
+    }
+
+    public function testNumericMethodNameGivenAsACallable(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        // PHP makes the name an int key where it is recorded
+        $this->addFile($file_path, '<?php
+            final class A {
+                public function show(): void {}
+            }
+
+            /** @param callable $c */
+            function call($c): void { $c(); }
+
+            /** @param mixed $c */
+            function callNumeric($c): void { call([$c, "404"]); }
+
+            callNumeric(new A());');
+
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        self::assertContains(
+            'Cannot find any calls to method A::show',
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
     }
 
     public function testUnusedCallerWithADynamicNameDoesNotReachWhatAnotherOneCalls(): void
