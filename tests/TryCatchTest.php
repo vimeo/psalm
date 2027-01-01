@@ -1575,6 +1575,57 @@ final class TryCatchTest extends TestCase
                             }
                             takesString($this->p);
                         }
+                    }
+
+                    final class B {
+                        public ?string $p = null;
+                        public static ?string $s = null;
+                    }
+
+                    final class HoldsB {
+                        public function __construct(public B $o) {}
+
+                        public function propertyOfAPropertyNarrowedByFinally(): void {
+                            try {
+                                echo "x";
+                            } finally {
+                                if ($this->o->p === null) {
+                                    throw new Exception();
+                                }
+                            }
+                            takesString($this->o->p);
+                        }
+                    }
+
+                    function propertyOfAParamNarrowedByFinally(B $o): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            if ($o->p === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString($o->p);
+                    }
+
+                    function propertyOfAParamAssertedByFinally(B $o): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            assert($o->p !== null);
+                        }
+                        takesString($o->p);
+                    }
+
+                    function staticPropertyNarrowedByFinally(): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            if (B::$s === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString(B::$s);
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -5574,6 +5625,26 @@ final class TryCatchTest extends TestCase
                         return $h;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:32',
+            ],
+            'propertyOnlyReadInTheFinallyKeepsItsTypeAfterTheTry' => [
+                'code' => '<?php
+                    final class B {
+                        public ?string $p = null;
+                    }
+
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function readInFinally(B $o): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            echo $o->p ?? "";
+                        }
+                        takesString($o->p);
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:37',
             ],
             'variableUnsetInAConditionOfAFinallyBlockIsPossiblyUndefinedAfterTheTry' => [
                 'code' => '<?php

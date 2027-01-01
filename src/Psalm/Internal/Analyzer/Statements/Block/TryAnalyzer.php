@@ -1256,13 +1256,16 @@ final class TryAnalyzer
             + $finally_context->possibly_assigned_var_ids;
 
         // a variable the finally only narrows or proves set, by a check that leaves the block where it fails, is so
-        // after the try too
+        // after the try too, and so is a property or an item only the finally reads; a plain variable only the finally
+        // knows is one a catch that leaves defines
         $finally_narrowed_var_ids = array_filter(
             $finally_context->vars_in_scope,
             static fn(Union $type, string $var_id): bool => !isset($finally_assigned_var_ids[$var_id])
-                && isset($context->vars_in_scope[$var_id], $vars_at_finally_start[$var_id])
-                && ($vars_at_finally_start[$var_id]->getId() !== $type->getId()
-                    || ($vars_at_finally_start[$var_id]->possibly_undefined && !$type->possibly_undefined)),
+                && (isset($vars_at_finally_start[$var_id])
+                    ? isset($context->vars_in_scope[$var_id])
+                        && ($vars_at_finally_start[$var_id]->getId() !== $type->getId()
+                            || ($vars_at_finally_start[$var_id]->possibly_undefined && !$type->possibly_undefined))
+                    : !isset($context->vars_in_scope[$var_id]) && !ExpressionIdentifier::isPlainVarId($var_id)),
             ARRAY_FILTER_USE_BOTH,
         );
 
