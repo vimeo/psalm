@@ -1757,7 +1757,8 @@ final class TypeExpander
             && (
                 $return_type->value === $this->self_class
                 || ($this->self_class !== null &&
-                    ($this->codebase->classExtends($return_type->value, $this->self_class)
+                    (($this->codebase->classOrInterfaceOrEnumExists($return_type->value)
+                            && $this->codebase->classExtends($return_type->value, $this->self_class))
                         || $this->codebase->classExtends($this->self_class, $return_type->value)
                     )
                 )
