@@ -562,6 +562,57 @@ final class KeyOfTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'comparisonOfATemplateBoundedByKeyOfWithALiteralKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{a: 1, b: 2}
+                     * @template K of key-of<T>
+                     * @param K $k
+                     */
+                    function viaTemplate(string $k): int {
+                        return $k === "a" ? 1 : 2;
+                    }',
+            ],
+            'indexedAccessOfATemplateBoundedByKeyOfAfterATruthyCheck' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<array-key, int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     * @return T[K]
+                     */
+                    function truthy(array $t, int|string $k): int {
+                        if ($k) {
+                            return $t[$k];
+                        }
+                        return $t[$k];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'typeCheckOfATemplateBoundedByKeyOfAfterACombinedCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<array-key, int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function afterACombinedCondition(array $t, int|string $k): void {
+                        echo count($t);
+                        if (is_int($k) && $k > 3) {
+                            return;
+                        }
+                        if (is_int($k)) {
+                            echo $k;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'acceptsArrayKeysFn' => [
                 'code' => '<?php
                     /**

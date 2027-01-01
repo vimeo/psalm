@@ -120,6 +120,50 @@ final class ValueOfTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'instanceofCheckOfATemplateBoundedByValueOfKeepsTheIntersection' => [
+                'code' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    class Foo {}
+
+                    /**
+                     * @template T of array<string, Foo>
+                     * @template V of value-of<T>
+                     * @param T $t
+                     * @param V $v
+                     */
+                    function f(array $t, Foo $v): void {
+                        echo count($t);
+                        if ($v instanceof HasName) {
+                            echo $v->name();
+                        }
+                    }',
+            ],
+            'identityWithNullOfATemplateBoundedByValueOfKeepsTheTemplate' => [
+                'code' => '<?php
+                    final class Foo {}
+                    final class Bar {}
+
+                    /**
+                     * @template T of array<string, Foo|Bar|null>
+                     * @template V of value-of<T>
+                     * @param T $t
+                     * @param V $v
+                     * @return V
+                     */
+                    function f(array $t, Foo|Bar|null $v): Foo|Bar|null {
+                        echo count($t);
+                        if ($v === null) {
+                            return $v;
+                        }
+                        return $v;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'valueOfTheCaseOfATemplateOfASpecificEnumIsValueOfTheTemplate' => [
                 'code' => '<?php
                     enum EnumA: string {
