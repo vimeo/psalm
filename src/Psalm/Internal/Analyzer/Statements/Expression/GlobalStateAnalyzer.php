@@ -7,11 +7,13 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 use PhpParser;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
+use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\CodeIssue;
 use Psalm\Storage\Capabilities;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
 use function is_string;
@@ -103,13 +105,13 @@ final class GlobalStateAnalyzer
     }
 
     /**
-     * The type of an item of $holder, whose objects are reached from global state if $holder is
+     * The type of an item of $holder, which is reached from global state if $holder is
      *
      * @psalm-pure
      */
     public static function propagateToItem(Union $item, ?Union $holder): Union
     {
-        return $holder !== null && $holder->from_global_state && !$item->from_global_state && !$item->holdsNoObject()
+        return $holder !== null && $holder->from_global_state && !$item->from_global_state
             ? $item->setProperties(['from_global_state' => true])
             : $item;
     }
@@ -168,7 +170,10 @@ final class GlobalStateAnalyzer
 
             $arg_type = $statements_analyzer->node_data->getType($arg->value);
 
-            if ($arg_type !== null && $arg_type->from_global_state) {
+            if ($arg_type !== null
+                && $arg_type->from_global_state
+                && self::mayBeMutated($arg_type, $statements_analyzer->codebase)
+            ) {
                 $statements_analyzer->signalMutation(
                     Capabilities::WRITE_GLOBALS,
                     $context,
@@ -178,5 +183,29 @@ final class GlobalStateAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * Whether a callee may mutate a value it is given: it holds an object that is no enum case. An immutable object
+     * may hold one that is not.
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function mayBeMutated(Union $type, Codebase $codebase): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TNamedObject
+                && $codebase->classlike_storage_provider->has($atomic_type->value)
+                && $codebase->classlike_storage_provider->get($atomic_type->value)->is_enum
+            ) {
+                continue;
+            }
+
+            if (!(new Union([$atomic_type]))->holdsNoObject()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

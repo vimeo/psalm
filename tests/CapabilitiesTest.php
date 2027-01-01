@@ -16234,7 +16234,7 @@ final class CapabilitiesTest extends TestCase
     public function testItemsOfWhatIsReachedFromGlobalStateAreReportedWhereTheyMayBeWritten(): void
     {
         $this->testConfig->throw_exception = false;
-        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
         $file_path = self::$src_dir_path . 'somefile.php';
         $this->addFile($file_path, '<?php
             final class Box {
@@ -16252,15 +16252,20 @@ final class CapabilitiesTest extends TestCase
                 public static array $list;
                 /** @var non-empty-list<non-empty-list<Box>> */
                 public static array $lists;
-                /** @var list<int> */
-                public static array $ids = [];
+                /** @var non-empty-list<int> */
+                public static array $ids = [1];
                 /** @var WeakMap<Box, int> */
                 public static WeakMap $keys;
+                /** @var non-empty-list<Suit> */
+                public static array $suits;
             }
+            enum Suit { case Hearts; }
             final class Counter {
                 private int $n = 0;
                 /** @psalm-capabilities read-props|write-this-props */
                 public function add(int $id): void { $this->n += $id; }
+                /** @psalm-capabilities read-props|write-this-props */
+                public function addSuit(Suit $suit): void { $this->n += $suit === Suit::Hearts ? 1 : 2; }
             }
             /**
              * @return non-empty-list<Box>
@@ -16336,6 +16341,16 @@ final class CapabilitiesTest extends TestCase
             /** @psalm-capabilities read-props|write-props|read-globals */
             function iterateIds(Counter $c): void { foreach (Registry::$ids as $id) { $c->add($id); } }
             /** @psalm-capabilities read-props|write-props|read-globals */
+            function readId(Counter $c): void { $c->add(Registry::$ids[0]); }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function iterateSuits(Counter $c): void { foreach (Registry::$suits as $suit) { $c->addSuit($suit); } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
+            function readSuit(Counter $c): void { $c->addSuit(Registry::$suits[0]); }
+            /** @psalm-capabilities read-globals|write-refs */
+            function iterateIdsByRef(): void { foreach (Registry::$ids as &$id) { $id = 2; } }
+            /** @psalm-capabilities read-globals|write-refs */
+            function iterateCopiedIdsByRef(): void { $ids = Registry::$ids; foreach ($ids as &$id) { $id = 2; } }
+            /** @psalm-capabilities read-props|write-props|read-globals */
             function destructure(): void { [$box] = shared(); $box->n = 1; }
             /** @psalm-capabilities read-props|write-props|read-globals */
             function destructureNested(): void { [[$box]] = Registry::$lists; $box->n = 1; }
@@ -16350,7 +16365,7 @@ final class CapabilitiesTest extends TestCase
         $code = explode("\n", $this->file_provider->getContents($file_path));
         $reported = [];
         foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
-            self::assertStringContainsString('reached from global state', $issue->message);
+            self::assertStringContainsString('write-globals', $issue->message);
             self::assertSame(1, preg_match('/function (\w+)/', $code[$issue->line_from - 1], $match));
             $reported[$match[1]] = $issue->type;
         }
@@ -16370,6 +16385,7 @@ final class CapabilitiesTest extends TestCase
                 'iterateWithVar' => 'ImpurePropertyAssignment',
                 'iterateListWithVar' => 'ImpurePropertyAssignment',
                 'iterateByRef' => 'ImpurePropertyAssignment',
+                'iterateIdsByRef' => 'ImpureGlobalVariable',
                 'destructure' => 'ImpurePropertyAssignment',
                 'destructureNested' => 'ImpurePropertyAssignment',
                 'destructureItems' => 'ImpurePropertyAssignment',

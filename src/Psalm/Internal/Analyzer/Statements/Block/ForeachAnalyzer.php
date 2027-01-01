@@ -334,13 +334,8 @@ final class ForeachAnalyzer
             $foreach_context->branch_point = (int) $stmt->getAttribute('startFilePos');
         }
 
-        if ($value_type !== null) {
-            $value_type = $value_type->setProperties(['by_ref' => $stmt->byRef]);
-        } else {
-            $value_type = new Union([new TMixed()], ['by_ref' => $stmt->byRef]);
-        }
-
-        $value_type = GlobalStateAnalyzer::propagateToItem($value_type, $stmt_expr_type);
+        $value_type = GlobalStateAnalyzer::propagateToItem($value_type ?? Type::getMixed(), $stmt_expr_type)
+            ->setProperties(['by_ref' => $stmt->byRef]);
 
         // nothing is iterated: the item is never, and what the body does with it is not reported
         $iterates_nothing = $value_type->isNever() || $key_type?->isNever() === true;
