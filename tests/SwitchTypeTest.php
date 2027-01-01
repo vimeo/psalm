@@ -49,6 +49,32 @@ final class SwitchTypeTest extends TestCase
         $this->assertSame([6], array_column(IssueBuffer::getIssuesDataForFile($file_path), 'line_from'));
     }
 
+    public function testSwitchTrueSplitFallthroughReportsRiskyTruthinessOnlyOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(?string $s, bool $b): void {
+                    switch (true) {
+                        case $s:
+                        case $b:
+                            echo "a";
+                            break;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['RiskyTruthyFalsyComparison'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
     public function testVariablesAreDefinedAfterASwitchWithAnImpossibleDefault(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -4477,6 +4503,102 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'switchTrueCoalescingCaseConditionWithFallthrough' => [
+                'code' => '<?php
+                    /** @param array{k?: "a"|"b"} $a */
+                    function f(array $a): string {
+                        $r = "";
+                        switch (true) {
+                            case ($a["k"] ?? "") === "a":
+                                $r .= "1";
+                            case ($a["k"] ?? "") === "b":
+                                $r .= "2";
+                        }
+
+                        return $r;
+                    }',
+            ],
+            'switchTrueFallthroughChecksTruthinessAfterEarlierLabelsDidNotMatch' => [
+                'code' => '<?php
+                    function f(?string $s, bool $b): void {
+                        switch (true) {
+                            case $s === null:
+                                echo "null";
+                            case $s:
+                                echo "a";
+                            case $b:
+                                break;
+                        }
+                    }',
+            ],
+            'switchTrueFallthroughKeepsTheSuppressionOfTheCase' => [
+                'code' => '<?php
+                    function f(?string $s, bool $b): void {
+                        switch (true) {
+                            /** @psalm-suppress RiskyTruthyFalsyComparison */
+                            case $s:
+                                echo "1";
+                            case $b:
+                                echo "2";
+                        }
+                    }',
+            ],
+            'switchTrueFallthroughKeepsTheSuppressionOfALaterEmptyCase' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        switch (true) {
+                            case $b:
+                                echo "1";
+                            /** @psalm-suppress RedundantCondition */
+                            case 1:
+                            default:
+                                echo "2";
+                        }
+                    }',
+            ],
+            'switchTrueFallthroughKeepsTheSuppressionOfAStackOfEmptyCases' => [
+                'code' => '<?php
+                    function f(bool $a, ?string $t, bool $b): void {
+                        switch (true) {
+                            /** @psalm-suppress RiskyTruthyFalsyComparison */
+                            case $a:
+                            case $t:
+                            case $b:
+                                echo "1";
+                        }
+                    }',
+            ],
+            'switchTrueFallthroughKeepsTheSuppressionOfAStackAfterACaseBody' => [
+                'code' => '<?php
+                    function f(bool $a, bool $b, ?string $t, bool $c): void {
+                        switch (true) {
+                            case $a:
+                                echo "1";
+                            /** @psalm-suppress RiskyTruthyFalsyComparison */
+                            case $b:
+                            case $t:
+                            case $c:
+                                echo "2";
+                        }
+                    }',
+            ],
+            'switchTrueMixedCaseConditionsAcrossTwoFallthroughs' => [
+                'code' => '<?php
+                    /** @param array{k?: "a"|"b"|"c"} $a */
+                    function f(array $a): string {
+                        $r = "";
+                        switch (true) {
+                            case ($a["k"] ?? "") === "a":
+                                $r .= $a["k"];
+                            case isset($a["k"]) && $a["k"] === "b":
+                                $r .= $a["k"];
+                            case ($a["k"] ?? "") === "c":
+                                $r .= "3";
+                        }
+
+                        return $r;
+                    }',
+            ],
             'aLongFallThroughGroupNarrowsToItsLabels' => [
                 'code' => '<?php
                     function f(string $s): string {
@@ -6455,6 +6577,108 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullReference',
+            ],
+            'switchTrueFallthroughReportsRiskyTruthinessBeforeGroupNarrowing' => [
+                'code' => '<?php
+                    function f(?string $s): void {
+                        switch (true) {
+                            case $s:
+                                echo "a";
+                            case $s !== null:
+                                break;
+                        }
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34',
+            ],
+            'switchTrueFallthroughReportsRiskyTruthinessOnAnEmptyLabel' => [
+                'code' => '<?php
+                    function f(?string $s, bool $b, bool $c): void {
+                        switch (true) {
+                            case $s:
+                            case $b:
+                                echo "a";
+                            case $c:
+                                break;
+                        }
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34',
+            ],
+            'switchTrueFallthroughSuppressionDoesNotCoverTheNextLabel' => [
+                'code' => '<?php
+                    function f(?string $s, ?string $t, bool $b): void {
+                        switch (true) {
+                            /** @psalm-suppress RiskyTruthyFalsyComparison */
+                            case $s:
+                                echo "1";
+                            case $t:
+                                echo "2";
+                            case $b:
+                                echo "3";
+                        }
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
+            ],
+            'switchTrueFallthroughSuppressionDoesNotCoverAnEmptyLabelAfterABody' => [
+                'code' => '<?php
+                    function f(?string $s, ?string $t, bool $b): void {
+                        switch (true) {
+                            /** @psalm-suppress RiskyTruthyFalsyComparison */
+                            case $s:
+                                echo "1";
+                            case $t:
+                            case $b:
+                                echo "2";
+                        }
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
+            ],
+            'switchTrueFallthroughStackSuppressionDoesNotCoverALabelWithABody' => [
+                'code' => '<?php
+                    function f(?string $s, ?string $t, bool $b): void {
+                        switch (true) {
+                            /** @psalm-suppress RiskyTruthyFalsyComparison */
+                            case $s:
+                            case $t:
+                                echo "1";
+                            case $b:
+                                echo "2";
+                        }
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
+            ],
+            'switchTrueFallthroughStillReportsRedundantIssetInOriginalLabel' => [
+                'code' => '<?php
+                    /** @param array{k: "a"|"b"} $a */
+                    function f(array $a): string {
+                        $r = "";
+                        switch (true) {
+                            case isset($a["k"]) && $a["k"] === "a":
+                                $r .= "1";
+                            case $a["k"] === "b":
+                                $r .= "2";
+                        }
+
+                        return $r;
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
+            ],
+            'switchTrueFallthroughStillReportsRedundantIssetInCaseBody' => [
+                'code' => '<?php
+                    /** @param array{k?: "a"|"b"} $a */
+                    function f(array $a): string {
+                        $r = "";
+                        switch (true) {
+                            case ($a["k"] ?? "") === "a":
+                                if (isset($a["k"])) {
+                                    $r .= "1";
+                                }
+                            case ($a["k"] ?? "") === "b":
+                                $r .= "2";
+                        }
+
+                        return $r;
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:37',
             ],
             'bodyReachedThroughAFallThroughIsNotNarrowedByTheCaseBeforeIt' => [
                 'code' => '<?php

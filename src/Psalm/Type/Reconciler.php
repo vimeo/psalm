@@ -25,6 +25,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
@@ -3237,7 +3238,7 @@ class Reconciler
                         ) {
                             $class_property_type = Type::getMixed();
                         } elseif ($existing_key_type_part instanceof TNamedObject) {
-                            if (!$codebase->classOrInterfaceExists($existing_key_type_part->value)) {
+                            if (!$codebase->classOrInterfaceOrEnumExists($existing_key_type_part->value)) {
                                 $class_property_type = Type::getMixed();
                             } else {
                                 if (str_ends_with($property_name, ')')) {
@@ -3300,7 +3301,14 @@ class Reconciler
                                     $part_keeps_value = $property_names !== [];
 
                                     foreach ($property_names as $name) {
-                                        $name_type = self::getPropertyType(
+                                        $name_type = AtomicPropertyFetchAnalyzer::getEnumPropertyType(
+                                            $codebase,
+                                            $codebase->classlike_storage_provider->get($existing_key_type_part->value),
+                                            $existing_key_type_part instanceof TEnumCase
+                                                ? [$existing_key_type_part->case_name]
+                                                : null,
+                                            $name,
+                                        ) ?? self::getPropertyType(
                                             $codebase,
                                             $existing_key_type_part->value,
                                             $name,

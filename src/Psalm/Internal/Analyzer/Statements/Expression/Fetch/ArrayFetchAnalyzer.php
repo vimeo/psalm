@@ -3011,6 +3011,8 @@ final class ArrayFetchAnalyzer
             $unwritten_item_type = Type::getNever()->setPossiblyUndefined($has_several_keys);
             $creates_missing_offset = $context->inside_by_ref_offset
                 || ($context->inside_isset && $stmt->getAttribute('coalesceAssignmentTarget') === true);
+            // a nested write creates the item where it is missing, as under an optional key
+            $writes_a_missing_item = false;
             foreach ($key_values as $key_value) {
                 $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt($key_value->value);
                 $key_value = $string_to_int === false ? $key_value : new TLiteralInt($string_to_int);
@@ -3068,20 +3070,20 @@ final class ArrayFetchAnalyzer
                 } elseif ($in_assignment) {
                     $properties[$key_value->value] = $unwritten_item_type;
 
-                    $array_access_type = Type::combineUnionTypes(
-                        $array_access_type,
-                        // the item may be there with any type, as for a single key
-                        !$has_listed_key
-                            && $type->fallback_params !== null
-                            && $type->fallback_params[1]->isMixed()
-                            && UnionTypeComparator::canExpressionTypesBeIdentical(
-                                $codebase,
-                                new Union([$key_value]),
-                                $type->fallback_params[0],
-                            )
-                            ? Type::getMixed()
-                            : Type::getNever(),
-                    );
+                    // the item may be there with any type, as for a single key
+                    if (!$has_listed_key
+                        && $type->fallback_params !== null
+                        && $type->fallback_params[1]->isMixed()
+                        && UnionTypeComparator::canExpressionTypesBeIdentical(
+                            $codebase,
+                            new Union([$key_value]),
+                            $type->fallback_params[0],
+                        )
+                    ) {
+                        $array_access_type = Type::combineUnionTypes($array_access_type, Type::getMixed());
+                    } else {
+                        $writes_a_missing_item = true;
+                    }
                 } elseif ($type->fallback_params !== null && !$is_no_key_of_the_list) {
                     $key_type = new Union([$key_value]);
                     $rest_key_type = $type->fallback_params[0];
@@ -3156,6 +3158,10 @@ final class ArrayFetchAnalyzer
 
                     $is_key_missing = true;
                 }
+            }
+
+            if ($writes_a_missing_item) {
+                $array_access_type = ($array_access_type ?? Type::getNever())->setPossiblyUndefined(true);
             }
 
             // the offset of a key the shape has gives its value, the missing ones are reported (as null in isset())

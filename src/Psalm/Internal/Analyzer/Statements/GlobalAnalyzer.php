@@ -138,6 +138,12 @@ final class GlobalAnalyzer
             }
 
             if (!is_string($var->name)) {
+                // PHP reads the name to know which global to bind
+                $was_inside_general_use = $context->inside_general_use;
+                $context->inside_general_use = true;
+                ExpressionAnalyzer::analyze($statements_analyzer, $var->name, $context);
+                $context->inside_general_use = $was_inside_general_use;
+
                 continue;
             }
 

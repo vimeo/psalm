@@ -34,6 +34,9 @@ final class InheritedMethodTaints
     /** The class of the object a call of an inherited method (parent::, self::, A::) runs on, set on its arguments */
     public const BODY_CLASS_ATTRIBUTE = 'inheritedMethodBodyClass';
 
+    /** Stands for all the classes only running from the command line, which share the nodes of the body of a trait */
+    public const CLI_ONLY_CLASSES = '@psalm-cli-only';
+
     /** @var array<string, string|null> class (lowercase) and declaring method id => suffix of its nodes, if any */
     private static array $bodies = [];
 
@@ -179,6 +182,7 @@ final class InheritedMethodTaints
      * Runs the analysis of a body of a trait for $class, which uses it: its nodes are those of that class, as the
      * other classes using the trait may give its code other types
      *
+     * @param string $class a class name or CLI_ONLY_CLASSES
      * @template T
      * @param callable(): T $analyze
      * @return T

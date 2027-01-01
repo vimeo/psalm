@@ -29,6 +29,7 @@ use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\ClassReferencesMigrator;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
@@ -388,11 +389,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         $project_analyzer = $this->file_analyzer->project_analyzer;
         $codebase = $this->getCodebase();
 
-        $in_moved_method = false;
+        $moved_method = null;
         if ($codebase->alter_code && $codebase->methods_to_move) {
             $calling_method_id = $codebase->classlikes->getCodeAroundAnonymousClasses($this, null)[1];
-            $in_moved_method = $calling_method_id !== null
-                && isset($codebase->methods_to_move[$calling_method_id]);
+            $moved_method = $codebase->methods_to_move[$calling_method_id ?? ''] ?? null;
         }
 
         self::registerDocblockSuppressions($storage, $this->getFilePath(), $codebase);
@@ -405,13 +405,18 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 null,
             );
 
-            if ($in_moved_method) {
-                $codebase->classlikes->handlePropertiesInMigration(
-                    $codebase,
-                    $this,
-                    $class->getDocComment(),
-                    null,
-                );
+            if ($moved_method !== null) {
+                $docblock = $class->getDocComment();
+                $codebase->classlikes->handlePropertiesInMigration($codebase, $this, $docblock, null);
+
+                if ($docblock !== null) {
+                    ClassReferencesMigrator::migrateMovedClassDocblock(
+                        $codebase,
+                        $this,
+                        $docblock,
+                        explode('::', $moved_method, 2)[0],
+                    );
+                }
             }
         }
 
@@ -531,7 +536,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $constructor_analyzer = $method_analyzer;
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\TraitUse) {
-                if ($in_moved_method) {
+                if ($moved_method !== null) {
                     foreach ((new NodeFinder())->findInstanceOf($stmt, PhpParser\Node\Name::class) as $name) {
                         $codebase->classlikes->handleClassLikeReferenceInMigration(
                             $codebase,
@@ -3142,16 +3147,28 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $global_context,
                     );
 
-                    $has_nodes_of_its_own = $codebase->taint_flow_graph !== null
-                        && TraitMethodClassDependence::dependsOnClass(
+                    $nodes_of = null;
+                    if ($codebase->taint_flow_graph !== null) {
+                        $trait_method_storage = $trait_storage->methods[strtolower($trait_stmt->name->name)] ?? null;
+
+                        if (TraitMethodClassDependence::dependsOnClass(
                             $trait_stmt,
                             $trait_node,
                             $trait_storage,
                             $storage,
-                        );
+                        )) {
+                            $nodes_of = $storage->name;
+                        } elseif ($class_context->in_cli_only_class
+                            || ($trait_method_storage !== null
+                                && CliOutput::isMethodOfCliOnlyClass($codebase, $trait_method_storage, $storage->name))
+                        ) {
+                            // what it prints is no HTML, unlike in the other classes
+                            $nodes_of = InheritedMethodTaints::CLI_ONLY_CLASSES;
+                        }
+                    }
 
-                    $trait_method_analyzer = $has_nodes_of_its_own
-                        ? InheritedMethodTaints::analyzeTraitBody($storage->name, $analyze_trait_method)
+                    $trait_method_analyzer = $nodes_of !== null
+                        ? InheritedMethodTaints::analyzeTraitBody($nodes_of, $analyze_trait_method)
                         : $analyze_trait_method();
 
                     if ($trait_stmt->name->name === '__construct') {

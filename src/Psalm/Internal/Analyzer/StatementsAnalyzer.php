@@ -1158,7 +1158,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /**
      * @return array<int, string> the issues the docblocks of a statement suppress, by offset
      */
-    private static function getDocblockSuppressions(PhpParser\Node\Stmt $stmt): array
+    public static function getDocblockSuppressions(PhpParser\Node\Stmt $stmt): array
     {
         $suppressed_issues = [];
 
