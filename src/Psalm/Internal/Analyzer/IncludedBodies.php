@@ -288,8 +288,7 @@ final class IncludedBodies
         $file_path = $source->getFilePath();
         $file_storage_provider = $codebase->file_storage_provider;
 
-        return !$codebase->alter_code
-            && !$codebase->store_node_types
+        return !$codebase->store_node_types
             && !$context->collect_initializations
             // analysed as if no file included the one of the trait
             && !$source instanceof TraitAnalyzer
