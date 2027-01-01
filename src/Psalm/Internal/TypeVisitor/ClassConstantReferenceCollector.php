@@ -59,8 +59,7 @@ final class ClassConstantReferenceCollector extends TypeVisitor
     }
 
     /**
-     * Records that the code of $context, or the class $self, uses the constants that the declared type names, and their
-     * classes
+     * Records that the code of $context uses the constants that the declared type names, and their classes
      */
     public static function addReferences(
         Codebase $codebase,
@@ -68,7 +67,7 @@ final class ClassConstantReferenceCollector extends TypeVisitor
         ?string $self,
         ?string $parent,
         CodeLocation $location,
-        ?Context $context,
+        Context $context,
     ): void {
         $collector = new self();
         $collector->traverse($type);

@@ -3317,7 +3317,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Notes that the code uses the class constants and enum cases that the declared types of its params and return name
+     * Notes that the code uses the class constants and enum cases that the declared types of its params, their
+     * `@param-out`, its return and its assertions name
      *
      * @param list<FunctionLikeParameter> $params
      */
@@ -3328,15 +3329,40 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         Context $context,
     ): void {
         foreach ($params as $param) {
-            if ($param->type !== null && $param->type_location !== null) {
-                ClassConstantReferenceCollector::addReferences(
-                    $codebase,
-                    $param->type,
-                    $context->self,
-                    $this->getParentFQCLN(),
-                    $param->type_location,
-                    $context,
-                );
+            $param_location = $param->type_location ?? $param->location;
+
+            foreach ([$param->type, $param->out_type] as $param_type) {
+                if ($param_type !== null && $param_location !== null) {
+                    ClassConstantReferenceCollector::addReferences(
+                        $codebase,
+                        $param_type,
+                        $context->self,
+                        $this->getParentFQCLN(),
+                        $param_location,
+                        $context,
+                    );
+                }
+            }
+        }
+
+        $assertions = [...$storage->assertions, ...$storage->if_true_assertions, ...$storage->if_false_assertions];
+
+        if ($storage->location !== null) {
+            foreach ($assertions as $possibilities) {
+                foreach ($possibilities->rule as $assertion) {
+                    $asserted_type = $assertion->getAtomicType();
+
+                    if ($asserted_type !== null) {
+                        ClassConstantReferenceCollector::addReferences(
+                            $codebase,
+                            new Union([$asserted_type]),
+                            $context->self,
+                            $this->getParentFQCLN(),
+                            $storage->location,
+                            $context,
+                        );
+                    }
+                }
             }
         }
 

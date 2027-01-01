@@ -51,7 +51,6 @@ use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TMixed;
@@ -71,7 +70,6 @@ use function array_map;
 use function array_pop;
 use function array_values;
 use function count;
-use function end;
 use function explode;
 use function extension_loaded;
 use function in_array;
@@ -83,7 +81,9 @@ use function str_starts_with;
 use function stripos;
 use function strlen;
 use function strpbrk;
+use function strpos;
 use function strtolower;
+use function substr;
 use function substr_count;
 
 use const EXTR_OVERWRITE;
@@ -324,6 +324,10 @@ final class NamedFunctionCallHandler
         }
 
         if ($function_id === 'defined') {
+            if ($first_arg !== null) {
+                self::addReferencesToClassConstants($statements_analyzer, $first_arg, $context);
+            }
+
             self::handleDefined($statements_analyzer, $codebase, $first_arg, $context);
 
             return;
@@ -779,7 +783,8 @@ final class NamedFunctionCallHandler
     }
 
     /**
-     * The class constants and enum cases that constant() may read: those its argument names, or those of the class of
+     * The class constants and enum cases that constant() or defined() may name: those its argument names, or those of
+     * the class its argument starts with, as in `'Foo::P_' . $name`, `"{$class}::{$name}"` or
      * `Foo::class . '::' . $name`
      */
     private static function addReferencesToClassConstants(
@@ -788,20 +793,16 @@ final class NamedFunctionCallHandler
         Context $context,
     ): void {
         $codebase = $statements_analyzer->codebase;
+        $location = new CodeLocation($statements_analyzer, $name_arg->value);
         $name_type = $statements_analyzer->node_data->getType($name_arg->value);
 
         if ($name_type !== null && $name_type->allStringLiterals()) {
             foreach ($name_type->getAtomicTypes() as $atomic) {
-                if (!$atomic instanceof TLiteralString) {
-                    continue;
-                }
+                $name_parts = $atomic instanceof TLiteralString ? explode('::', $atomic->value, 2) : [];
+                $fq_class_name = count($name_parts) === 2 ? self::getNamedClass($name_parts[0], $context) : null;
 
-                $name_parts = explode('::', ltrim($atomic->value, '\\'), 2);
-
-                if (count($name_parts) === 2) {
-                    $class_lc = strtolower($codebase->classlikes->getUnAliasedName($name_parts[0]));
-                    $location = new CodeLocation($statements_analyzer, $name_arg->value);
-
+                if ($fq_class_name !== null) {
+                    $class_lc = strtolower($codebase->classlikes->getUnAliasedName($fq_class_name));
                     $codebase->addReferenceToClass($class_lc, $location, $context);
                     $codebase->addReferenceToClassConstant($class_lc, $name_parts[1], $location, $context);
                 }
@@ -810,31 +811,83 @@ final class NamedFunctionCallHandler
             return;
         }
 
-        $operands = [];
-        $operand = $name_arg->value;
+        $fq_class_name = null;
+        $prefix = '';
 
-        while ($operand instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
-            $operands[] = $operand->right;
-            $operand = $operand->left;
+        foreach (self::getStringParts($name_arg->value) as $offset => $part) {
+            $part_type = $part instanceof PhpParser\Node\InterpolatedStringPart
+                ? null
+                : $statements_analyzer->node_data->getType($part);
+            $literal = $part_type !== null && $part_type->isSingleStringLiteral()
+                ? $part_type->getSingleStringLiteral()->value
+                : null;
+
+            if ($part instanceof PhpParser\Node\InterpolatedStringPart) {
+                $prefix .= $part->value;
+            } elseif ($literal !== null) {
+                $prefix .= $literal;
+            } elseif ($offset === 0
+                && $part_type !== null
+                && $part_type->isSingle()
+                && ($class = $part_type->getSingleAtomic()) instanceof TClassString
+                && $class->as_type !== null
+            ) {
+                // `$class . '::' . $name`
+                $fq_class_name = $class->as_type->value;
+            } else {
+                break;
+            }
         }
 
-        $separator = end($operands);
-        $class_type = $statements_analyzer->node_data->getType($operand);
-        $class = $class_type !== null && $class_type->isSingleAtomic() ? $class_type->getSingleAtomic() : null;
-        $fq_class_name = match (true) {
-            $class instanceof TLiteralClassString => $class->value,
-            $class instanceof TClassString && $class->as_type !== null => $class->as_type->value,
-            default => null,
-        };
+        if ($fq_class_name !== null) {
+            $fq_class_name = str_starts_with($prefix, '::') ? $fq_class_name : null;
+        } elseif (($separator = strpos($prefix, '::')) !== false) {
+            $fq_class_name = self::getNamedClass(substr($prefix, 0, $separator), $context);
+        }
 
-        ClassConstAnalyzer::addFetchOfAnyConstant(
-            $statements_analyzer,
-            $context,
-            $separator instanceof PhpParser\Node\Scalar\String_ && str_starts_with($separator->value, '::')
-                ? $fq_class_name
-                : null,
-            null,
-        );
+        if ($fq_class_name !== null) {
+            $codebase->addReferenceToClass(
+                strtolower($codebase->classlikes->getUnAliasedName($fq_class_name)),
+                $location,
+                $context,
+            );
+        }
+
+        ClassConstAnalyzer::addFetchOfAnyConstant($statements_analyzer, $context, $fq_class_name, null);
+    }
+
+    /**
+     * The operands of a concatenation and the parts of an interpolated string, from the left
+     *
+     * @return list<PhpParser\Node\Expr|PhpParser\Node\InterpolatedStringPart>
+     * @psalm-mutation-free
+     */
+    private static function getStringParts(PhpParser\Node\Expr $expr): array
+    {
+        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
+            return [...self::getStringParts($expr->left), ...self::getStringParts($expr->right)];
+        }
+
+        if ($expr instanceof PhpParser\Node\Scalar\InterpolatedString) {
+            return $expr->parts;
+        }
+
+        return [$expr];
+    }
+
+    /**
+     * The class a constant name such as `self::ONE` starts with
+     *
+     * @psalm-mutation-free
+     */
+    private static function getNamedClass(string $class_name, Context $context): ?string
+    {
+        return match (strtolower($class_name)) {
+            'self', 'static' => $context->self,
+            'parent' => $context->parent,
+            '' => null,
+            default => ltrim($class_name, '\\'),
+        };
     }
 
     /**

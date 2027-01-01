@@ -696,6 +696,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         ClassConstAnalyzer::analyze($storage, $this->getCodebase());
 
+        $this->addReferencesOfDocblockTypes($storage, $class_context);
+
         if ($this->uses_missing_trait) {
             // the missing trait may have the constructor or a method it calls, and assign any property
             $this->inferred_property_types = [];
@@ -2259,6 +2261,46 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         return $this->properties_only_read_under_isset = IssetGuardedProperties::find($stmts);
+    }
+
+    /**
+     * Notes that the class uses the class constants and enum cases that the types of its `@extends`, `@implements`,
+     * `@property` and `@method` annotations name
+     */
+    private function addReferencesOfDocblockTypes(ClassLikeStorage $storage, Context $class_context): void
+    {
+        if ($storage->location === null) {
+            return;
+        }
+
+        $types = [];
+
+        foreach ($storage->template_extended_offsets ?? [] as $type_args) {
+            $types = [...$types, ...$type_args];
+        }
+
+        $types = [...$types, ...$storage->pseudo_property_get_types, ...$storage->pseudo_property_set_types];
+
+        foreach ([...$storage->pseudo_methods, ...$storage->pseudo_static_methods] as $method_storage) {
+            foreach ($method_storage->params as $param) {
+                $types[] = $param->type;
+            }
+
+            $types[] = $method_storage->return_type;
+        }
+
+        foreach ($types as $type) {
+            if ($type !== null) {
+                ClassConstantReferenceCollector::addReferences(
+                    $this->getCodebase(),
+                    $type,
+                    $storage->name,
+                    $storage->parent_class,
+                    $storage->location,
+                    $class_context,
+                );
+            }
+        }
     }
 
     /**
