@@ -5610,6 +5610,44 @@ final class ArrayAssignmentTest extends TestCase
                         return $a;
                     }',
             ],
+            'nestedWriteUnderAKeyOnlySomeDisjointShapesHaveCreatesTheItemInTheOthers' => [
+                'code' => '<?php
+                    /** @param array{t: 1, x: string}|array{t: 2} $a */
+                    function f(array $a): string {
+                        $a["x"][0] = "z";
+                        /** @psalm-check-type-exact $a = array{t: 1|2, x: list{"z"}|non-empty-string} */;
+                        if (is_array($a["x"])) {
+                            return "array";
+                        }
+                        return $a["x"];
+                    }
+
+                    /** @param array{t: 1, x: array{y: string}}|array{t: 2} $a */
+                    function deeper(array $a): void {
+                        $a["x"]["y"][0] = "z";
+                        /** @psalm-check-type-exact $a = array{t: 1|2, x: array{y: list{"z"}|non-empty-string}} */;
+                    }
+
+                    /** @param list{array{x: string}}|list{array{y: int}} $a */
+                    function inAList(array $a): void {
+                        $a[0]["x"][0] = "z";
+                        /** @psalm-check-type-exact $a = list{array{x: list{"z"}|non-empty-string, y?: int}} */;
+                    }',
+            ],
+            'nestedWriteUnderAKeyEachDisjointShapeHasWritesTheItems' => [
+                'code' => '<?php
+                    /** @param array{t: 1, x: array{k: int}}|array{t: 2, x: array{k: string}} $a */
+                    function f(array $a): void {
+                        $a["x"]["k"] = 5;
+                        /** @psalm-check-type-exact $a = array{t: 1|2, x: array{k: 5}} */;
+                    }
+
+                    /** @param array{t: 1, x: list<string>}|array{t: 2} $a */
+                    function push(array $a): void {
+                        $a["x"][] = "z";
+                        /** @psalm-check-type-exact $a = array{t: 1|2, x: non-empty-list<string>} */;
+                    }',
+            ],
             'loopWritingEachLiteralKeyOfDisjointShapesWritesAllOfThem' => [
                 'code' => '<?php
                     $a = rand(0, 1) ? ["t" => 1] : ["t" => "x", "c" => null];
