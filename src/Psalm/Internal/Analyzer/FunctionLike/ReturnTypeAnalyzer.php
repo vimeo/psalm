@@ -560,7 +560,8 @@ final class ReturnTypeAnalyzer
                 return true;
             }
 
-            // PHP checks the returns that are never reached too
+            // PHP checks the returns that are never reached too. One with a value often means that a wrong docblock
+            // elsewhere makes it unreachable, so void and never are not written in the docblock either.
             if (!$has_yield) {
                 $returns = ReturnVisitor::visit($function_stmts);
 
@@ -597,9 +598,9 @@ final class ReturnTypeAnalyzer
                             return;
                         }
 
-                        if ($write_return_type($inferred_return_type)) {
-                            return;
-                        }
+                        $write_return_type($inferred_return_type);
+
+                        return;
                     }
 
                     IssueBuffer::maybeAdd(
