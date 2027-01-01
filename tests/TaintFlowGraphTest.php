@@ -35,6 +35,7 @@ use function hrtime;
 use function implode;
 use function in_array;
 use function is_array;
+use function is_object;
 use function json_decode;
 use function json_encode;
 use function ksort;
@@ -1491,6 +1492,40 @@ final class TaintFlowGraphTest extends TestCase
             $this->assertSame($edges[$a->id][$b->id], $edges[$b->id][$c->id]);
             $this->assertNotSame($edges[$a->id][$b->id], $edges[$a->id][$c->id]);
         }
+    }
+
+    /**
+     * The nodes added while a file is analysed, by it or by a file it includes, don't keep their locations past its end
+     */
+    public function testNodesAreEncodedAtTheEndOfTheirFile(): void
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $location = new Raw('$a = 1;', $file_path, 'somefile.php', 0, 4);
+        $a = DataFlowNode::getForAssignment('$a', $location);
+        $b = DataFlowNode::getForAssignment('$b', $location);
+        $c = DataFlowNode::getForAssignment('$c', $location);
+
+        $graph = new TaintFlowGraph();
+        $outer_paths = $graph->startFile('a.php');
+        $graph->addNode($a);
+        $graph->addNode($b);
+        $included_outer_paths = $graph->startFile('b.php');
+        $graph->addNode($b);
+        $graph->endAnalysis($included_outer_paths);
+        $graph->addNode($a);
+        $graph->addNode($c);
+
+        $property = new ReflectionProperty(TaintFlowGraph::class, 'nodes');
+        /** @var array<string, string|DataFlowNode> $nodes */
+        $nodes = $property->getValue($graph);
+        $this->assertSame([$a->id => $a, $c->id => $c], array_filter($nodes, is_object(...)));
+
+        $graph->endAnalysis($outer_paths);
+
+        /** @var array<string, string|DataFlowNode> $nodes */
+        $nodes = $property->getValue($graph);
+        $this->assertSame([$a->id, $b->id, $c->id], array_keys($nodes));
+        $this->assertSame([], array_filter($nodes, is_object(...)));
     }
 
     /**

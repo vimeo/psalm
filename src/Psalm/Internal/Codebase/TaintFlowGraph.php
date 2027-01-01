@@ -179,7 +179,8 @@ final class TaintFlowGraph extends DataFlowGraph
     private const GENERATOR_SEND_STACKS = 16;
 
     /**
-     * The nodes, sources and sinks are kept as rows of $table (see NodeTable)
+     * The nodes, sources and sinks are kept as rows of $table (see NodeTable), but those addNode() adds as they are
+     * until encodeNodes(): many are added several times
      *
      * @var array<string, string|DataFlowNode>
      */
@@ -239,6 +240,9 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $non_object_returns = [];
 
     private NodeTable $table;
+
+    /** @var array<string, true> the ids of the nodes added since encodeNodes() */
+    private array $added_nodes = [];
 
     /**
      * Whether the graph keeps its edges once resolved, for --dump-taint-graph to print them
@@ -815,12 +819,13 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-external-mutation-free
      */
     #[Override]
     public function addNode(DataFlowNode $node): void
     {
-        $this->nodes[$node->id] = $this->table->encode($node);
+        $this->nodes[$node->id] = $node;
+        $this->added_nodes[$node->id] = true;
 
         if ($node->unspecialized_id !== null) {
             /** @var string $node->specialization_key */
@@ -953,6 +958,24 @@ final class TaintFlowGraph extends DataFlowGraph
                 }
             }
         }
+
+        $this->encodeNodes();
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function encodeNodes(): void
+    {
+        foreach ($this->added_nodes as $id => $_) {
+            $node = $this->nodes[$id] ?? null;
+
+            if ($node instanceof DataFlowNode) {
+                $this->nodes[$id] = $this->table->encode($node);
+            }
+        }
+
+        $this->added_nodes = [];
     }
 
     /**
@@ -1291,7 +1314,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * its narrowings get their flows from a copy of its nodes with the paths from the other arguments only. The same
      * for the variables assigned a call, and what the function-like called returns that is no object.
      *
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-external-mutation-free
      */
     private function separateObjectArguments(): void
     {
@@ -1431,7 +1454,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * @param array<string, true> $variables the nodes of the variables narrowed
      * @param array<string, string> $object_ids the ids of the copies, by those of the unspecialized nodes
      * @param-out array<string, string> $object_ids
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-external-mutation-free
      */
     private function getObjectNode(
         string $id,
@@ -2418,13 +2441,16 @@ final class TaintFlowGraph extends DataFlowGraph
      * sink with the row of the node of its id is written as null.
      *
      * @return array<string, mixed>
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public function __serialize(): array
     {
+        $this->encodeNodes();
+
         $data = get_object_vars($this);
         unset(
             $data['table'],
+            $data['added_nodes'],
             $data['nodes'],
             $data['sources'],
             $data['sinks'],
