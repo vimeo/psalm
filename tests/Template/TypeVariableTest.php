@@ -9583,10 +9583,16 @@ final class TypeVariableTest extends TestCase
                     interface Model {}
 
                     /**
-                     * @template TModel of Model
-                     * @extends Coll<TModel>
+                     * @template TItem
+                     * @extends Coll<TItem>
                      */
-                    final class Models extends Coll {}
+                    abstract class SortedColl extends Coll {}
+
+                    /**
+                     * @template TModel of Model
+                     * @extends SortedColl<TModel>
+                     */
+                    final class Models extends SortedColl {}
 
                     Models::make()->add("a");',
                 'error_message' => 'IncompatibleTypeParameters',

@@ -143,8 +143,13 @@ final class ReturnTypeVariables
                                 $template,
                                 $template_result,
                                 $is_given_nothing,
-                                $receiver_storage?->template_extended_params[$storage->name][$template_names[$offset]]
-                                    ?? null,
+                                $receiver_storage !== null
+                                    ? ClassTemplateParamCollector::getExtendedType(
+                                        $receiver_storage,
+                                        $storage->name,
+                                        $template_names[$offset],
+                                    )
+                                    : null,
                             );
                             $opened = true;
                         } elseif ($is_invariant && !self::getUpperBound(
@@ -460,30 +465,31 @@ final class ReturnTypeVariables
             . ':' . implode('&', $bound_ids)
             . ':' . ($arg_upper_bound?->type->getId() ?? '') . ':' . $constraint->getId();
 
-        $call_variables = &$statements_analyzer->type_variable_tracker->call_variables;
+        $tracker = $statements_analyzer->type_variable_tracker;
+        $variable = $tracker->call_variables[$key] ?? null;
 
         // the object made from nothing in the next pass over a loop doesn't have what the last one was given
-        if ($is_given_nothing && self::hasLaterValues($call_variables[$key] ?? null)) {
-            unset($call_variables[$key]);
+        if ($variable === null || ($is_given_nothing && self::hasLaterValues($variable))) {
+            $variable = $tracker->call_variables[$key] = NewAnalyzer::mintTypeVariable(
+                $statements_analyzer,
+                $stmt,
+                $arg_bounds,
+                $arg_upper_bound,
+                $constraint,
+                bound_through_class_string: false,
+                from_call: true,
+            );
         }
 
-        return $call_variables[$key] ??= NewAnalyzer::mintTypeVariable(
-            $statements_analyzer,
-            $stmt,
-            $arg_bounds,
-            $arg_upper_bound,
-            $constraint,
-            bound_through_class_string: false,
-            from_call: true,
-        );
+        return $variable;
     }
 
     /**
      * @psalm-mutation-free
      */
-    private static function hasLaterValues(?Union $variable): bool
+    private static function hasLaterValues(Union $variable): bool
     {
-        $type_variable = $variable?->getSingleAtomic();
+        $type_variable = $variable->getSingleAtomic();
 
         return $type_variable instanceof TTypeVariable
             && $type_variable->bounds !== null
