@@ -275,6 +275,33 @@ final class InfiniteRecursionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callInACatchThatTheThrowOfTheTryMayNotReach' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Retry extends RuntimeException {}
+
+                    function retryOnLogic(): void {
+                        try {
+                            throw new Retry();
+                        } catch (LogicException $e) {
+                            retryOnLogic();
+                        }
+                    }
+
+                    function retryTimes(int $times): void {
+                        try {
+                            throw new Retry();
+                        } catch (Retry $e) {
+                            if ($times > 0) {
+                                retryTimes($times - 1);
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callInTheRestOfANullsafeChain' => [
                 'code' => <<<'PHP'
                     <?php
@@ -479,6 +506,21 @@ final class InfiniteRecursionTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'InfiniteRecursion',
+            ],
+            'callInTheCatchOfTheThrowOfTheTry' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Retry extends RuntimeException {}
+
+                    function retry(): void {
+                        try {
+                            throw new Retry();
+                        } catch (RuntimeException $e) {
+                            retry();
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InfiniteRecursion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:9',
             ],
             'callInTheBodyOfADoWhile' => [
                 'code' => <<<'PHP'

@@ -12,6 +12,7 @@ use PhpParser\NodeFinder;
 use Psalm\CodeLocation;
 use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
@@ -22,9 +23,11 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Issue\InfiniteRecursion;
 use Psalm\IssueBuffer;
+use Psalm\Type\Atomic\TNamedObject;
 
 use function in_array;
 use function is_array;
+use function strtolower;
 
 /**
  * Reports a call of a function or method to itself that runs on every path through it, before it can return
@@ -119,7 +122,8 @@ final class InfiniteRecursionAnalyzer
                         $own_id,
                         $context_self,
                         $caught || $stmt->catches !== [],
-                    ) ?? ($stmt->finally !== null && !self::mayStopBeforeFinally($statements_analyzer, $stmt)
+                    ) ?? self::findCallInCatchOfThrow($statements_analyzer, $stmt, $own_id, $context_self, $caught)
+                    ?? ($stmt->finally !== null && !self::mayStopBeforeFinally($statements_analyzer, $stmt)
                         ? self::findCall($statements_analyzer, $stmt->finally->stmts, $own_id, $context_self, $caught)
                         : null),
                 default => self::findCallInStmt($statements_analyzer, $stmt, $own_id, $context_self, $caught),
@@ -134,6 +138,61 @@ final class InfiniteRecursionAnalyzer
                 || self::mayStop($statements_analyzer, $stmt, $caught, null)
             ) {
                 return null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The call in the catch that a try whose body only throws a new object always runs
+     *
+     * @return array{Expr, non-empty-list<Stmt>}|null
+     */
+    private static function findCallInCatchOfThrow(
+        StatementsAnalyzer $statements_analyzer,
+        Stmt\TryCatch $stmt,
+        string $own_id,
+        ?string $context_self,
+        bool $caught,
+    ): ?array {
+        if (!ScopeAnalyzer::onlyThrows($stmt->stmts)) {
+            return null;
+        }
+
+        $throw = $stmt->stmts[0];
+
+        if (!$throw instanceof Stmt\Expression
+            || !$throw->expr instanceof Expr\Throw_
+            || !$throw->expr->expr instanceof Expr\New_
+        ) {
+            return null;
+        }
+
+        $thrown_type = $statements_analyzer->node_data->getType($throw->expr->expr);
+        $thrown_class = $thrown_type !== null && $thrown_type->isSingle()
+            ? $thrown_type->getSingleAtomic()
+            : null;
+
+        if (!$thrown_class instanceof TNamedObject) {
+            return null;
+        }
+
+        $codebase = $statements_analyzer->codebase;
+
+        foreach ($stmt->catches as $catch) {
+            foreach ($catch->types as $catch_type) {
+                $catch_class = $codebase->classlikes->getUnAliasedName(ClassLikeAnalyzer::getFQCLNFromNameObject(
+                    $catch_type,
+                    $statements_analyzer->getAliases(),
+                ));
+
+                if (strtolower($catch_class) === strtolower($thrown_class->value)
+                    || ($codebase->classOrInterfaceExists($thrown_class->value)
+                        && $codebase->classExtendsOrImplements($thrown_class->value, $catch_class))
+                ) {
+                    return self::findCall($statements_analyzer, $catch->stmts, $own_id, $context_self, $caught);
+                }
             }
         }
 
