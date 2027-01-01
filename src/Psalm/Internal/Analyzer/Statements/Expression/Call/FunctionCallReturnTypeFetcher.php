@@ -3328,10 +3328,13 @@ final class FunctionCallReturnTypeFetcher
             // the value only loses what it loses in each of its positions
             $removed_by_context = TaintKind::ALL;
             $position_removed_by_context = TaintKind::ALL;
+            // see ConcatAnalyzer::isEncodedQuery()
+            $is_url_encoded = !$values_in_array && ConcatAnalyzer::isUrlEncoded($statements_analyzer, $arg->value);
 
             foreach ($contexts as $arg_context) {
                 $removed_by_context &= $arg_context->getRemovedTaints();
-                $position_removed_by_context &= $arg_context->getPositionRemovedTaints();
+                $position_removed_by_context &= $arg_context->getPositionRemovedTaints()
+                    | ($is_url_encoded && $arg_context->isAfterQuery() ? TaintKind::INPUT_SSRF : 0);
             }
 
             $removed_by_format = $arg_removed_taints[$i] ?? 0;

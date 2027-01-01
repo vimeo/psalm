@@ -817,7 +817,7 @@ final class BinaryOpAnalyzer
             $right_position_removed_taints = ConcatAnalyzer::getTaintsRemovedAfterUrlOrigins($literal_prefixes)
                 | $left_context->getPositionRemovedTaints()
                 | (ConcatAnalyzer::isEncodedQuery($statements_analyzer, $stmt->left, $stmt->right)
-                    ? TaintKind::INPUT_SSRF | TaintKind::INPUT_FILE
+                    ? TaintKind::INPUT_SSRF
                     : 0);
             $right_restored_taints = TaintShadows::restoredBy(
                 ConcatAnalyzer::getLiteralPrefixes($statements_analyzer, $stmt->left),
