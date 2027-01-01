@@ -913,7 +913,10 @@ final class ReturnAnalyzer
         return match (true) {
             $expr instanceof PhpParser\Node\Expr\Ternary => [$expr->if ?? $expr->cond, $expr->else],
             $expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce => [$expr->left, $expr->right],
-            $expr instanceof PhpParser\Node\Expr\Match_ => array_map(static fn($arm) => $arm->body, $expr->arms),
+            $expr instanceof PhpParser\Node\Expr\Match_ => array_map(
+                static fn(PhpParser\Node\MatchArm $arm): PhpParser\Node\Expr => $arm->body,
+                $expr->arms,
+            ),
             default => null,
         };
     }
