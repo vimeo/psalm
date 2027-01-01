@@ -198,7 +198,7 @@ final class TypeChecker extends TypeVisitor
             return null;
         }
 
-        if ($type->checked
+        if (($type instanceof Atomic ? $type->checked : $type->hasFlag(Union::CHECKED))
             && (!array_key_exists($id = spl_object_id($type), $this->checked_types)
                 || $this->checked_types[$id] === [$type, $this->position, $this->bound_position])
         ) {
@@ -406,7 +406,11 @@ final class TypeChecker extends TypeVisitor
 
         foreach ($this->checked_types as [$checked_type]) {
             /** @psalm-suppress InaccessibleProperty, ImpurePropertyAssignment `checked` only memoises the check */
-            $checked_type->checked = false;
+            if ($checked_type instanceof Atomic) {
+                $checked_type->checked = false;
+            } else {
+                $checked_type->flags &= ~Union::CHECKED;
+            }
         }
 
         return !$this->has_errors;
@@ -421,7 +425,11 @@ final class TypeChecker extends TypeVisitor
         }
 
         /** @psalm-suppress InaccessibleProperty Doesn't affect anything else */
-        $type->checked = true;
+        if ($type instanceof Atomic) {
+            $type->checked = true;
+        } else {
+            $type->flags |= Union::CHECKED;
+        }
         $this->checked_types[spl_object_id($type)] = [$type, $this->position, $this->bound_position];
     }
 

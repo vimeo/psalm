@@ -68,7 +68,10 @@ final class FromDocblockSetter extends MutableTypeVisitor
         if ($this->only_atomic_class !== null && !$type instanceof $this->only_atomic_class) {
             return null;
         }
-        if ($type->from_docblock === $this->from_docblock) {
+        $from_docblock = $type instanceof Union
+            ? $type->hasFlag(Union::FROM_DOCBLOCK)
+            : $type->from_docblock;
+        if ($from_docblock === $this->from_docblock) {
             return null;
         }
         if ($type instanceof Union) {

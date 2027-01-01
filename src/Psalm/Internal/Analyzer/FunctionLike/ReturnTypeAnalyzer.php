@@ -439,7 +439,7 @@ final class ReturnTypeAnalyzer
             $did_explicitly_return = true;
         }
 
-        if (!$has_yield && (!$return_type || $return_type->from_docblock)) {
+        if (!$has_yield && (!$return_type || $return_type->hasFlag(Union::FROM_DOCBLOCK))) {
             $inferred_return_type_parts = self::addImplicitNullReturn(
                 $inferred_return_type_parts,
                 $did_explicitly_return,
@@ -482,7 +482,7 @@ final class ReturnTypeAnalyzer
         // void + never = null, so we need to check this separately
         $may_not_return = $function_always_exits || array_any(
             $inferred_return_type_parts,
-            static fn(Union $union_type): bool => $union_type->explicit_never,
+            static fn(Union $union_type): bool => $union_type->hasFlag(Union::EXPLICIT_NEVER),
         );
 
         // we filter TNever that have no bearing on the return type
@@ -661,7 +661,7 @@ final class ReturnTypeAnalyzer
             && !$inferred_return_type->isNever()
             && !$has_yield
         ) {
-            if (($declared_return_type->isVoid() && !$declared_return_type->explicit_never)
+            if (($declared_return_type->isVoid() && !$declared_return_type->hasFlag(Union::EXPLICIT_NEVER))
                 || $declared_return_type->isNever()
             ) {
                 return;
@@ -682,7 +682,7 @@ final class ReturnTypeAnalyzer
 
             // without a return the function gives null, which a docblock type that is nullable or mixed allows
             if (!$declared_return_type->isVoid()
-                && (!$declared_return_type->from_docblock
+                && (!$declared_return_type->hasFlag(Union::FROM_DOCBLOCK)
                     || (!$declared_return_type->isNullable() && !$declared_return_type->isVanillaMixed()))
             ) {
                 IssueBuffer::maybeAdd(
@@ -694,7 +694,7 @@ final class ReturnTypeAnalyzer
                     $suppressed_issues,
                     true,
                 );
-            } elseif ($declared_return_type->explicit_never
+            } elseif ($declared_return_type->hasFlag(Union::EXPLICIT_NEVER)
                 && !in_array(ScopeAnalyzer::ACTION_END, $control_actions, true)
             ) {
                 IssueBuffer::maybeAdd(
@@ -714,7 +714,7 @@ final class ReturnTypeAnalyzer
         if (!$declared_return_type->hasMixed()) {
             if ($inferred_return_type->isVoid()
                 && $declared_return_type->isVoid()
-                && !$declared_return_type->explicit_never
+                && !$declared_return_type->hasFlag(Union::EXPLICIT_NEVER)
             ) {
                 return;
             }
@@ -725,7 +725,7 @@ final class ReturnTypeAnalyzer
 
             $union_comparison_results = new TypeComparisonResult();
 
-            if ($declared_return_type->explicit_never && !$may_not_return) {
+            if ($declared_return_type->hasFlag(Union::EXPLICIT_NEVER) && !$may_not_return) {
                 if (IssueBuffer::accepts(
                     new MoreSpecificReturnType(
                         'The declared return type \'' . $declared_return_type->getId() . '|never\' for '
@@ -746,7 +746,7 @@ final class ReturnTypeAnalyzer
                 // a generator function returns its Generator even if its body never ends
                 && !$has_yield
                 // never return type only available from PHP 8.1 in non-docblock
-                && ($declared_return_type->from_docblock || $codebase->analysis_php_version_id >= 8_01_00)
+                && ($declared_return_type->hasFlag(Union::FROM_DOCBLOCK) || $codebase->analysis_php_version_id >= 8_01_00)
                 // no error for single throw, as extending a class might not work without errors
                 // https://3v4l.org/vCSF4#v8.1.12
                 && !ScopeAnalyzer::onlyThrows($function_stmts)
@@ -794,7 +794,7 @@ final class ReturnTypeAnalyzer
             );
 
             if ($union_comparison_results->to_string_cast
-                && !$declared_return_type->from_docblock
+                && !$declared_return_type->hasFlag(Union::FROM_DOCBLOCK)
                 && DeclareAnalyzer::declaresStrictTypes($codebase, $source->getFilePath())
             ) {
                 // under strict_types, an object fits a native type neither through __toString nor through a coercion
@@ -836,7 +836,7 @@ final class ReturnTypeAnalyzer
                             return;
                         }
                     }
-                } elseif (($declared_return_type->explicit_never === false || !$declared_return_type->isNull())
+                } elseif ((!$declared_return_type->hasFlag(Union::EXPLICIT_NEVER) || !$declared_return_type->isNull())
                     && (
                         !$declared_return_type->isNullable()
                         // a `return;` in a trait or a child class, whose nullable type may be inherited
@@ -931,7 +931,7 @@ final class ReturnTypeAnalyzer
                 );
             }
 
-            if (!$inferred_return_type->ignore_nullable_issues
+            if (!$inferred_return_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)
                 && $inferred_return_type->isNullable()
                 // the body of a trait method may return the null its type names, whatever the class gives the templates
                 && !isset($declared_return_type->getAtomicTypes()['null'])
@@ -971,7 +971,7 @@ final class ReturnTypeAnalyzer
                 }
             }
 
-            if (!$inferred_return_type->ignore_falsable_issues
+            if (!$inferred_return_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES)
                 && $inferred_return_type->isFalsable()
                 && !$declared_return_type->isFalsable()
                 // true does not accept false
@@ -1023,7 +1023,7 @@ final class ReturnTypeAnalyzer
             && !$has_yield
             && !$return_type->isVoid()
             && !$return_type->isNever()
-            && (!$return_type->from_docblock
+            && (!$return_type->hasFlag(Union::FROM_DOCBLOCK)
                 || ($return_type->isNullable()
                     && !$return_type->hasTemplate()
                     && !$return_type->getAtomicTypes()['null']->from_docblock
@@ -1071,8 +1071,8 @@ final class ReturnTypeAnalyzer
                 $codebase,
                 $inferred_return_type,
                 Type::getString(),
-                $inferred_return_type->ignore_nullable_issues,
-                $inferred_return_type->ignore_falsable_issues,
+                $inferred_return_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES),
+                $inferred_return_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES),
                 $union_comparison_results,
             )
         ) {
@@ -1422,7 +1422,7 @@ final class ReturnTypeAnalyzer
         Union $inferred_return_type,
     ): bool {
         return ($project_analyzer->only_replace_php_types_with_non_docblock_types || $unsafe_return_type)
-            && $inferred_return_type->from_docblock;
+            && $inferred_return_type->hasFlag(Union::FROM_DOCBLOCK);
     }
 
     /**
@@ -1694,7 +1694,7 @@ final class ReturnTypeAnalyzer
         bool $inherited,
         ?Context $context,
     ): bool {
-        if ($type->checked) {
+        if ($type->hasFlag(Union::CHECKED)) {
             return true;
         }
 

@@ -857,7 +857,7 @@ final class Context
                             ->getBuilder()
                             ->substitute($old_type, $new_type);
 
-                    if ($new_type && $new_type->from_docblock) {
+                    if ($new_type && $new_type->hasFlag(Union::FROM_DOCBLOCK)) {
                         $existing_type = $existing_type->setFromDocblock();
                     }
 
@@ -1459,7 +1459,7 @@ final class Context
             if ($this_type !== $new_type && !$this_type->equals(
                 $new_type,
                 true,
-                !($this_type->propagate_parent_nodes || $new_type->propagate_parent_nodes),
+                !($this_type->hasFlag(Union::PROPAGATE_PARENT_NODES) || $new_type->hasFlag(Union::PROPAGATE_PARENT_NODES)),
             )
             ) {
                 $redefined_vars[$var_id] = $this_type;
@@ -1804,8 +1804,8 @@ final class Context
                 $new_type &&
                 !$new_type->hasMixed()
                 // the types don't say whether the variable is set
-                && !$new_type->possibly_undefined
-                && !$new_type->possibly_undefined_from_try
+                && !$new_type->hasFlag(Union::POSSIBLY_UNDEFINED)
+                && !$new_type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)
             ) {
                 // if the clause contains any possibilities that would be altered
                 // by the new type
@@ -1981,7 +1981,7 @@ final class Context
     {
         $check = $this->vars_in_scope[$check_id] ?? null;
 
-        if ($check === null || $check->possibly_undefined || $check->possibly_undefined_from_try) {
+        if ($check === null || $check->hasFlag(Union::POSSIBLY_UNDEFINED) || $check->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)) {
             return null;
         }
 
@@ -2053,7 +2053,7 @@ final class Context
             return false;
         }
 
-        if (isset($this->vars_in_scope[$item_var_id]) && !$this->vars_in_scope[$item_var_id]->possibly_undefined) {
+        if (isset($this->vars_in_scope[$item_var_id]) && !$this->vars_in_scope[$item_var_id]->hasFlag(Union::POSSIBLY_UNDEFINED)) {
             return true;
         }
 
@@ -2760,7 +2760,7 @@ final class Context
         $this->removeVarFromConflictingClauses(
             $remove_var_id,
             $existing_type->hasMixed()
-                || ($new_type && $existing_type->from_docblock !== $new_type->from_docblock)
+                || ($new_type && $existing_type->hasFlag(Union::FROM_DOCBLOCK) !== $new_type->hasFlag(Union::FROM_DOCBLOCK))
                 ? null
                 : $new_type,
             $statements_analyzer,
@@ -3119,7 +3119,7 @@ final class Context
 
         foreach ($this->vars_in_scope as $var_id => $type) {
             if ((!$methods_only || ExpressionIdentifier::hasMethodCallResult($var_id))
-                && $type->has_mutations
+                && $type->hasFlag(Union::HAS_MUTATIONS)
                 && $may_change($var_id)
             ) {
                 $vars_to_remove[] = $var_id;

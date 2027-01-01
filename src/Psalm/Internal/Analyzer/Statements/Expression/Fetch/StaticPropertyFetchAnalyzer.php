@@ -436,7 +436,7 @@ final class StaticPropertyFetchAnalyzer
         // only `@var` starts as `null`; the property itself keeps its mark in scope
         $statements_analyzer->node_data->setType(
             $stmt,
-            $stmt_type->initialized ? $stmt_type : $stmt_type->setProperties(['initialized' => true]),
+            $stmt_type->hasFlag(Union::INITIALIZED) ? $stmt_type : $stmt_type->setProperties(['initialized' => true]),
         );
 
         if ($var_id !== null) {
@@ -771,7 +771,7 @@ final class StaticPropertyFetchAnalyzer
             );
 
             $context->vars_in_scope['$' . $fake_var_name] = new Union($other_atomic_types, [
-                'kind_from_docblock' => $stmt_class_type->kind_from_docblock,
+                'kind_from_docblock' => $stmt_class_type->hasFlag(Union::KIND_FROM_DOCBLOCK),
             ]);
 
             $fake_instance_property = new VirtualPropertyFetch(
@@ -830,7 +830,7 @@ final class StaticPropertyFetchAnalyzer
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
-        } elseif ($stmt_class_type->isNullable() && !$stmt_class_type->ignore_nullable_issues) {
+        } elseif ($stmt_class_type->isNullable() && !$stmt_class_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)) {
             IssueBuffer::maybeAdd(
                 new PossiblyNullPropertyFetch(
                     'Cannot get property on possibly null variable ' . $class_name_for_message

@@ -98,6 +98,22 @@ use function substr;
  */
 abstract class Type
 {
+    /** The flags a combined type has when either of the types has them */
+    private const FLAGS_OF_EITHER = Union::FROM_CALCULATION
+        | Union::FROM_ARRAY_KEY
+        | Union::EXPLICIT_NEVER
+        | Union::FROM_GLOBAL_STATE
+        | Union::POSSIBLY_FILLED_BY_INCLUDE
+        | Union::POSSIBLY_MISSING_OFFSET
+        | Union::POSSIBLY_UNDEFINED_FROM_TRY
+        | Union::BY_REF;
+
+    /** The flags a combined type has when both types have them */
+    private const FLAGS_OF_BOTH = Union::OFFSET_ASSERTED_SET
+        | Union::HAD_TEMPLATE
+        | Union::CLOSURE_STATE
+        | Union::FAILED_RECONCILIATION;
+
     /**
      * The recursive types being intersected (false), or intersected during the outermost intersection
      *
@@ -769,8 +785,8 @@ abstract class Type
             $combined_type = $type_1->isMixedNumber() && $type_2->isMixedNumber()
                 ? new Union([TMixed::number()])
                 : self::getMixed();
-        } elseif ($type_1->failed_reconciliation !== $type_2->failed_reconciliation) {
-            [$type, $failed_type] = $type_1->failed_reconciliation ? [$type_2, $type_1] : [$type_1, $type_2];
+        } elseif ($type_1->hasFlag(Union::FAILED_RECONCILIATION) !== $type_2->hasFlag(Union::FAILED_RECONCILIATION)) {
+            [$type, $failed_type] = $type_1->hasFlag(Union::FAILED_RECONCILIATION) ? [$type_2, $type_1] : [$type_1, $type_2];
 
             if ($failed_type->isFromTypeVariable()) {
                 $type = $type->setFromTypeVariable(true);
@@ -778,7 +794,7 @@ abstract class Type
 
             return $type->setProperties([
                 'parent_nodes' => [...$type->parent_nodes, ...$failed_type->parent_nodes],
-                'possibly_undefined' => $possibly_undefined ?? $type->possibly_undefined,
+                'possibly_undefined' => $possibly_undefined ?? $type->hasFlag(Union::POSSIBLY_UNDEFINED),
             ]);
         } elseif (($type_1 instanceof RecursiveUnion || $type_2 instanceof RecursiveUnion)
             && !($overwrite_empty_array && $overwrite_array_values)
@@ -805,100 +821,55 @@ abstract class Type
             );
         }
 
-        if (!$type_1->initialized || !$type_2->initialized) {
-            $combined_type->initialized = false;
-        }
+        // `$this` of a mutation-free method stays immutable in every branch
+        $combined_type->flags = $combined_type->flags
+            & ($type_1->flags & $type_2->flags | ~(Union::INITIALIZED | Union::ALLOW_MUTATIONS))
+            | ($type_1->flags | $type_2->flags) & self::FLAGS_OF_EITHER
+            | $type_1->flags & $type_2->flags & self::FLAGS_OF_BOTH;
 
         // mixed says nothing that could contradict its docblock
-        if (!$both_mixed && ($type_1->from_docblock || $type_2->from_docblock)) {
-            $combined_type->from_docblock = true;
+        if (!$both_mixed && ($type_1->hasFlag(Union::FROM_DOCBLOCK) || $type_2->hasFlag(Union::FROM_DOCBLOCK))) {
+            $combined_type->flags |= Union::FROM_DOCBLOCK;
         }
 
         // that a docblock leaves no value to one type says nothing of the values of the other one
-        if (($type_1->kind_from_docblock && (!$type_1->isNever() || $type_2->isNever()))
-            || ($type_2->kind_from_docblock && (!$type_2->isNever() || $type_1->isNever()))
+        if (($type_1->hasFlag(Union::KIND_FROM_DOCBLOCK) && (!$type_1->isNever() || $type_2->isNever()))
+            || ($type_2->hasFlag(Union::KIND_FROM_DOCBLOCK) && (!$type_2->isNever() || $type_1->isNever()))
         ) {
-            $combined_type->kind_from_docblock = true;
-        }
-
-        if ($type_1->from_calculation || $type_2->from_calculation) {
-            $combined_type->from_calculation = true;
-        }
-
-        if ($type_1->from_array_key || $type_2->from_array_key) {
-            $combined_type->from_array_key = true;
+            $combined_type->flags |= Union::KIND_FROM_DOCBLOCK;
         }
 
         // a null or false that only one of the types ignores is still reported
-        if ($type_1->ignore_nullable_issues
-            ? $type_2->ignore_nullable_issues || !$type_2->isNullable()
-            : $type_2->ignore_nullable_issues && !$type_1->isNullable()
+        if ($type_1->hasFlag(Union::IGNORE_NULLABLE_ISSUES)
+            ? $type_2->hasFlag(Union::IGNORE_NULLABLE_ISSUES) || !$type_2->isNullable()
+            : $type_2->hasFlag(Union::IGNORE_NULLABLE_ISSUES) && !$type_1->isNullable()
         ) {
-            $combined_type->ignore_nullable_issues = true;
+            $combined_type->flags |= Union::IGNORE_NULLABLE_ISSUES;
         }
 
-        if ($type_1->ignore_falsable_issues
-            ? $type_2->ignore_falsable_issues || !$type_2->isFalsable()
-            : $type_2->ignore_falsable_issues && !$type_1->isFalsable()
+        if ($type_1->hasFlag(Union::IGNORE_FALSABLE_ISSUES)
+            ? $type_2->hasFlag(Union::IGNORE_FALSABLE_ISSUES) || !$type_2->isFalsable()
+            : $type_2->hasFlag(Union::IGNORE_FALSABLE_ISSUES) && !$type_1->isFalsable()
         ) {
-            $combined_type->ignore_falsable_issues = true;
-        }
-
-        if ($type_1->explicit_never || $type_2->explicit_never) {
-            $combined_type->explicit_never = true;
-        }
-
-        if ($type_1->from_global_state || $type_2->from_global_state) {
-            $combined_type->from_global_state = true;
-        }
-
-        if ($type_1->possibly_filled_by_include || $type_2->possibly_filled_by_include) {
-            $combined_type->possibly_filled_by_include = true;
-        }
-
-        if ($type_1->possibly_missing_offset || $type_2->possibly_missing_offset) {
-            $combined_type->possibly_missing_offset = true;
-        }
-
-        if ($type_1->offset_asserted_set && $type_2->offset_asserted_set) {
-            $combined_type->offset_asserted_set = true;
-        }
-
-        if ($type_1->had_template && $type_2->had_template) {
-            $combined_type->had_template = true;
+            $combined_type->flags |= Union::IGNORE_FALSABLE_ISSUES;
         }
 
         // a value holding no object, like the `null` of `$c ? new A() : null`, leaves the other one fresh
-        if ($type_1->reference_free
-            ? $type_2->reference_free || $type_2->holdsNoObject()
-            : $type_2->reference_free && $type_1->holdsNoObject()
+        if ($type_1->hasFlag(Union::REFERENCE_FREE)
+            ? $type_2->hasFlag(Union::REFERENCE_FREE) || $type_2->holdsNoObject()
+            : $type_2->hasFlag(Union::REFERENCE_FREE) && $type_1->holdsNoObject()
         ) {
-            $combined_type->reference_free = true;
-        }
-
-        if ($type_1->closure_state && $type_2->closure_state) {
-            $combined_type->closure_state = true;
-        }
-
-        // `$this` of a mutation-free method stays immutable in every branch
-        if (!$type_1->allow_mutations || !$type_2->allow_mutations) {
-            $combined_type->allow_mutations = false;
+            $combined_type->flags |= Union::REFERENCE_FREE;
         }
 
         $combined_type->int_mask_bits = IntMask::combineBits($type_1, $type_2);
 
-        if ($type_1->failed_reconciliation && $type_2->failed_reconciliation) {
-            $combined_type->failed_reconciliation = true;
-        }
-
         if ($possibly_undefined !== null) {
-            $combined_type->possibly_undefined = $possibly_undefined;
-        } elseif ($type_1->possibly_undefined || $type_2->possibly_undefined) {
-            $combined_type->possibly_undefined = true;
-        }
-
-        if ($type_1->possibly_undefined_from_try || $type_2->possibly_undefined_from_try) {
-            $combined_type->possibly_undefined_from_try = true;
+            $combined_type->flags = $possibly_undefined
+                ? $combined_type->flags | Union::POSSIBLY_UNDEFINED
+                : $combined_type->flags & ~Union::POSSIBLY_UNDEFINED;
+        } elseif ($type_1->hasFlag(Union::POSSIBLY_UNDEFINED) || $type_2->hasFlag(Union::POSSIBLY_UNDEFINED)) {
+            $combined_type->flags |= Union::POSSIBLY_UNDEFINED;
         }
 
         if ($type_1->parent_nodes || $type_2->parent_nodes) {
@@ -906,10 +877,6 @@ abstract class Type
                 $type_1->parent_nodes,
                 $type_2->parent_nodes,
             );
-        }
-
-        if ($type_1->by_ref || $type_2->by_ref) {
-            $combined_type->by_ref = true;
         }
 
         return $combined_type;
@@ -1060,7 +1027,7 @@ abstract class Type
         $type_1_mixed = $type_1->isMixed();
         $type_2_mixed = $type_2->isMixed();
 
-        $possibly_undefined = $type_1->possibly_undefined && $type_2->possibly_undefined;
+        $possibly_undefined = $type_1->hasFlag(Union::POSSIBLY_UNDEFINED) && $type_2->hasFlag(Union::POSSIBLY_UNDEFINED);
 
         if ($type_1_mixed && $type_2_mixed) {
             $mixed_1 = $type_1->getSingleAtomic();
@@ -1078,8 +1045,8 @@ abstract class Type
             return new Union([$narrowest_mixed], ['possibly_undefined' => $possibly_undefined]);
         }
 
-        if ($type_1->failed_reconciliation !== $type_2->failed_reconciliation) {
-            return $type_1->failed_reconciliation ? $type_2 : $type_1;
+        if ($type_1->hasFlag(Union::FAILED_RECONCILIATION) !== $type_2->hasFlag(Union::FAILED_RECONCILIATION)) {
+            return $type_1->hasFlag(Union::FAILED_RECONCILIATION) ? $type_2 : $type_1;
         }
 
         if ($type_1_mixed || $type_2_mixed) {
@@ -1177,39 +1144,41 @@ abstract class Type
             return null;
         }
 
-        if (!$type_1->initialized && !$type_2->initialized) {
-            $combined_type->initialized = false;
+        if (!$type_1->hasFlag(Union::INITIALIZED) && !$type_2->hasFlag(Union::INITIALIZED)) {
+            $combined_type->flags &= ~Union::INITIALIZED;
         }
 
-        if ($type_1->possibly_undefined_from_try && $type_2->possibly_undefined_from_try) {
-            $combined_type->possibly_undefined_from_try = true;
+        if ($type_1->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY) && $type_2->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)) {
+            $combined_type->flags |= Union::POSSIBLY_UNDEFINED_FROM_TRY;
         }
 
-        if ($type_1->from_docblock && $type_2->from_docblock) {
-            $combined_type->from_docblock = true;
+        if ($type_1->hasFlag(Union::FROM_DOCBLOCK) && $type_2->hasFlag(Union::FROM_DOCBLOCK)) {
+            $combined_type->flags |= Union::FROM_DOCBLOCK;
         }
 
-        if ($type_1->from_calculation && $type_2->from_calculation) {
-            $combined_type->from_calculation = true;
+        if ($type_1->hasFlag(Union::FROM_CALCULATION) && $type_2->hasFlag(Union::FROM_CALCULATION)) {
+            $combined_type->flags |= Union::FROM_CALCULATION;
         }
 
-        if ($type_1->from_array_key && $type_2->from_array_key) {
-            $combined_type->from_array_key = true;
+        if ($type_1->hasFlag(Union::FROM_ARRAY_KEY) && $type_2->hasFlag(Union::FROM_ARRAY_KEY)) {
+            $combined_type->flags |= Union::FROM_ARRAY_KEY;
         }
 
-        if ($type_1->ignore_nullable_issues && $type_2->ignore_nullable_issues) {
-            $combined_type->ignore_nullable_issues = true;
+        if ($type_1->hasFlag(Union::IGNORE_NULLABLE_ISSUES) && $type_2->hasFlag(Union::IGNORE_NULLABLE_ISSUES)) {
+            $combined_type->flags |= Union::IGNORE_NULLABLE_ISSUES;
         }
 
-        if ($type_1->ignore_falsable_issues && $type_2->ignore_falsable_issues) {
-            $combined_type->ignore_falsable_issues = true;
+        if ($type_1->hasFlag(Union::IGNORE_FALSABLE_ISSUES) && $type_2->hasFlag(Union::IGNORE_FALSABLE_ISSUES)) {
+            $combined_type->flags |= Union::IGNORE_FALSABLE_ISSUES;
         }
 
-        if ($type_1->failed_reconciliation && $type_2->failed_reconciliation) {
-            $combined_type->failed_reconciliation = true;
+        if ($type_1->hasFlag(Union::FAILED_RECONCILIATION) && $type_2->hasFlag(Union::FAILED_RECONCILIATION)) {
+            $combined_type->flags |= Union::FAILED_RECONCILIATION;
         }
 
-        $combined_type->possibly_undefined = $possibly_undefined;
+        $combined_type->flags = $possibly_undefined
+            ? $combined_type->flags | Union::POSSIBLY_UNDEFINED
+            : $combined_type->flags & ~Union::POSSIBLY_UNDEFINED;
 
         return $combined_type->freeze();
     }

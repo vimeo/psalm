@@ -182,7 +182,7 @@ final class LooseEqualityAnalyzer
             default => null,
         };
 
-        return $kinds !== $cast_kind && $type !== null && ($type->from_docblock || $type->kind_from_docblock);
+        return $kinds !== $cast_kind && $type !== null && ($type->hasFlag(Union::FROM_DOCBLOCK) || $type->hasFlag(Union::KIND_FROM_DOCBLOCK));
     }
 
     /**
@@ -215,8 +215,8 @@ final class LooseEqualityAnalyzer
 
         $kinds = self::getKinds($statements_analyzer->codebase, $type);
 
-        if ($type->possibly_undefined
-            || $type->possibly_undefined_from_try
+        if ($type->hasFlag(Union::POSSIBLY_UNDEFINED)
+            || $type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)
             || self::mayReadMissingOffset($statements_analyzer, $operand)
         ) {
             $kinds |= self::NULL;
@@ -334,7 +334,7 @@ final class LooseEqualityAnalyzer
         foreach ($array_type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TKeyedArray
                 || !isset($atomic_type->properties[$offset])
-                || $atomic_type->properties[$offset]->possibly_undefined
+                || $atomic_type->properties[$offset]->hasFlag(Union::POSSIBLY_UNDEFINED)
             ) {
                 return true;
             }

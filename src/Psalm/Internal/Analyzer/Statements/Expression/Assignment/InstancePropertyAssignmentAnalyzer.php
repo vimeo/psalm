@@ -1118,8 +1118,8 @@ final class InstancePropertyAssignmentAnalyzer
         $var_type = $statements_analyzer->node_data->getType($stmt->var);
 
         $property_var_pure_compatible = $var_type
-            && $var_type->reference_free
-            && $var_type->allow_mutations;
+            && $var_type->hasFlag(Union::REFERENCE_FREE)
+            && $var_type->hasFlag(Union::ALLOW_MUTATIONS);
 
         $can_set_readonly_property = self::checkReadonlyPropertyWrite(
             $statements_analyzer,
@@ -1133,7 +1133,7 @@ final class InstancePropertyAssignmentAnalyzer
         );
 
         // writing the property of an object reached from global state writes global state
-        $on_global_state = $var_type !== null && $var_type->from_global_state;
+        $on_global_state = $var_type !== null && $var_type->hasFlag(Union::FROM_GLOBAL_STATE);
 
         if ($lhs_var_id !== null
             && isset($context->vars_in_scope[$lhs_var_id])
@@ -1147,7 +1147,7 @@ final class InstancePropertyAssignmentAnalyzer
             $real = match (true) {
                 $writes_fresh_object => Capabilities::NONE,
                 $lhs_var_id === '$this',
-                $var_type !== null && $var_type->closure_state => Capabilities::WRITE_THIS_PROPS,
+                $var_type !== null && $var_type->hasFlag(Union::CLOSURE_STATE) => Capabilities::WRITE_THIS_PROPS,
                 default => Capabilities::WRITE_PROPS,
             };
             // PHP lets a class set the readonly properties of any of its instances, but only `$this`
@@ -1366,7 +1366,7 @@ final class InstancePropertyAssignmentAnalyzer
         // a property with no value where the write happens (never) isn't initialised there, and `??=` writes one
         // that isn't null only if it is uninitialised
         if ($type === null
-            || !$type->initialized
+            || !$type->hasFlag(Union::INITIALIZED)
             || $type->isNever()
             || ($stmt->getAttribute('coalesceAssignmentTarget') === true && !$type->isNullable())
         ) {
@@ -1924,7 +1924,7 @@ final class InstancePropertyAssignmentAnalyzer
             return [];
         }
 
-        if ($lhs_type->isNullable() && !$lhs_type->ignore_nullable_issues) {
+        if ($lhs_type->isNullable() && !$lhs_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)) {
             IssueBuffer::maybeAdd(
                 new PossiblyNullPropertyAssignment(
                     ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var)
@@ -1978,7 +1978,7 @@ final class InstancePropertyAssignmentAnalyzer
 
             if ($lhs_type_part instanceof TNull
                 || ($lhs_type_part instanceof TFalse
-                    && $lhs_type->ignore_falsable_issues
+                    && $lhs_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES)
                     && count($lhs_type->getAtomicTypes()) > 1)
             ) {
                 continue;
@@ -2215,7 +2215,7 @@ final class InstancePropertyAssignmentAnalyzer
                     )
                     && ((isset($context->vars_in_scope[$var_id])
                             && !$context->vars_in_scope[$var_id]->isNull()
-                            && !$context->vars_in_scope[$var_id]->possibly_undefined)
+                            && !$context->vars_in_scope[$var_id]->hasFlag(Union::POSSIBLY_UNDEFINED))
                         || $context->hasFoundProperty($var_id))
                 ) {
                     $context->vars_in_scope[$var_id] = $assignment_value_type;

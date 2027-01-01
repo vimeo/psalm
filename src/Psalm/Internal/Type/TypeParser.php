@@ -2499,7 +2499,7 @@ final class TypeParser
             }
 
             if (!UnionTypeComparator::isContainedBy($codebase, new Union([$key_atomic]), $key_type)) {
-                if ($property_type->possibly_undefined) {
+                if ($property_type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                     continue;
                 }
 
@@ -2508,9 +2508,9 @@ final class TypeParser
             }
 
             $intersected_type = self::intersectUnions($property_type, $value_type, $codebase, $from_docblock)
-                ->setPossiblyUndefined($property_type->possibly_undefined);
+                ->setPossiblyUndefined($property_type->hasFlag(Union::POSSIBLY_UNDEFINED));
 
-            if ($intersected_type->isNever() && !$property_type->possibly_undefined) {
+            if ($intersected_type->isNever() && !$property_type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                 return [];
             }
 
@@ -3282,7 +3282,7 @@ final class TypeParser
             }
 
             if ($property_maybe_undefined) {
-                $property_type->possibly_undefined = true;
+                $property_type->flags |= Union::POSSIBLY_UNDEFINED;
                 $had_optional = true;
             }
 
@@ -3442,9 +3442,10 @@ final class TypeParser
             $declared = self::mergeProperties($first_declared, $second_declared, $codebase);
 
             foreach ($narrowed_from as $name => $_) {
-                $from_docblock = ($first_declared[$name] ?? null)?->from_docblock
-                    || ($second_declared[$name] ?? null)?->from_docblock;
-                $narrowed_from[$name] = $declared[$name]->setFromDocblock($from_docblock);
+                $declared_flags = (($first_declared[$name] ?? null)?->flags ?? 0)
+                    | (($second_declared[$name] ?? null)?->flags ?? 0);
+                $narrowed_from[$name] = $declared[$name]
+                    ->setFromDocblock(($declared_flags & Union::FROM_DOCBLOCK) !== 0);
             }
         }
 

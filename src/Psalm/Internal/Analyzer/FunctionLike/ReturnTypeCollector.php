@@ -91,7 +91,7 @@ final class ReturnTypeCollector
 
                 // a call that may not return (`void|never`) makes the caller one too
                 if ($never_returns
-                    || ($expr_type?->explicit_never && $stmt->expr instanceof PhpParser\Node\Expr\CallLike)
+                    || ($expr_type?->hasFlag(Union::EXPLICIT_NEVER) === true && $stmt->expr instanceof PhpParser\Node\Expr\CallLike)
                 ) {
                     $return_types[] = Type::getNever();
                 }

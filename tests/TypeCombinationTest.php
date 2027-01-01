@@ -248,7 +248,7 @@ final class TypeCombinationTest extends TestCase
             new TLiteralString('a'),
         ]);
 
-        $this->assertTrue($union->from_docblock);
+        $this->assertTrue($union->hasFlag(Union::FROM_DOCBLOCK));
         $this->assertSame(['string(a)', 'int(1)', 'float(1.5)', 'null'], array_keys($union->getAtomicTypes()));
         $this->assertFalse($union->getAtomicTypes()['string(a)']->from_docblock);
         $this->assertTrue($union->getAtomicTypes()['null']->from_docblock);
@@ -308,7 +308,7 @@ final class TypeCombinationTest extends TestCase
 
         $combined = Type::combineUnionTypes($literals, $held);
         $this->assertSame("'a'|'b'|1", $combined->getId());
-        $this->assertTrue($combined->possibly_undefined);
+        $this->assertTrue($combined->hasFlag(Union::POSSIBLY_UNDEFINED));
 
         $this->assertSame('1|non-falsy-string', Type::combineUnionTypes($literals, $held, null, false, true, 2)->getId());
 
@@ -343,7 +343,7 @@ final class TypeCombinationTest extends TestCase
         $combined = Type::combineUnionTypes($type_1, $type_2);
 
         $this->assertSame($type_1->getId(), $combined->getId());
-        $this->assertTrue($combined->possibly_undefined);
+        $this->assertTrue($combined->hasFlag(Union::POSSIBLY_UNDEFINED));
         $this->assertSame($type_2->getArray(), $combined->getArray());
     }
 
@@ -397,7 +397,7 @@ final class TypeCombinationTest extends TestCase
 
         $this->assertInstanceOf(TKeyedArray::class, $combined);
         $this->assertSame([$node_1->id, $node_2->id], array_keys($combined->properties['k']->parent_nodes));
-        $this->assertTrue($combined->properties['k']->ignore_nullable_issues);
+        $this->assertTrue($combined->properties['k']->hasFlag(Union::IGNORE_NULLABLE_ISSUES));
     }
 
     public function testMixedItemsAreANumberOnlyWhenBothArraysHoldNumbers(): void
@@ -423,8 +423,8 @@ final class TypeCombinationTest extends TestCase
         foreach ([[$flags, Type::getMixed()], [Type::getMixed(), $flags]] as [$type_1, $type_2]) {
             $combined = Type::combineUnionTypes($type_1, $type_2);
             $this->assertSame('mixed', $combined->getId());
-            $this->assertTrue($combined->from_global_state);
-            $this->assertFalse($combined->allow_mutations);
+            $this->assertTrue($combined->hasFlag(Union::FROM_GLOBAL_STATE));
+            $this->assertFalse($combined->hasFlag(Union::ALLOW_MUTATIONS));
         }
     }
 
@@ -585,7 +585,7 @@ final class TypeCombinationTest extends TestCase
         $this->assertInstanceOf(TKeyedArray::class, $combined);
         $object = $combined->properties['a']->getSingleAtomic();
         $this->assertInstanceOf(TGenericObject::class, $object);
-        $this->assertFalse($object->type_params[0]->from_docblock);
+        $this->assertFalse($object->type_params[0]->hasFlag(Union::FROM_DOCBLOCK));
     }
 
     public function testEntriesOfManyKeyedArraysCombineTheirLiteralsOneArrayAtATime(): void
@@ -649,12 +649,12 @@ final class TypeCombinationTest extends TestCase
             array_map(static fn(int $i): string => 'string(k' . $i . ')', range(0, 510)),
             array_keys($entries['kept']->getAtomicTypes()),
         );
-        $this->assertFalse($entries['kept']->possibly_undefined);
+        $this->assertFalse($entries['kept']->hasFlag(Union::POSSIBLY_UNDEFINED));
         $this->assertCount(512, $entries[1000]->getAtomicTypes());
         $this->assertTrue($entries[1000]->allStringLiterals());
-        $this->assertTrue($entries[1000]->possibly_undefined);
+        $this->assertTrue($entries[1000]->hasFlag(Union::POSSIBLY_UNDEFINED));
         $this->assertSame('non-falsy-string', $entries['widened']->getId());
-        $this->assertTrue($entries['widened']->possibly_undefined);
+        $this->assertTrue($entries['widened']->hasFlag(Union::POSSIBLY_UNDEFINED));
         $this->assertSame(
             [
                 ...array_map(static fn(int $i): string => 'string(m' . $i . ')', range(0, 24)),
@@ -668,7 +668,7 @@ final class TypeCombinationTest extends TestCase
             ['string(k1)', ...array_map(static fn(int $i): string => 'int(' . $i . ')', range(0, 57, 3))],
             array_keys($entries['optional']->getAtomicTypes()),
         );
-        $this->assertTrue($entries['optional']->possibly_undefined);
+        $this->assertTrue($entries['optional']->hasFlag(Union::POSSIBLY_UNDEFINED));
         $this->assertSame(
             [
                 ...array_map(static fn(int $i): string => 'string(g' . $i . ')', range(0, 19)),
@@ -677,7 +677,7 @@ final class TypeCombinationTest extends TestCase
             ],
             array_keys($entries['flags']->getAtomicTypes()),
         );
-        $this->assertTrue($entries['flags']->from_docblock);
+        $this->assertTrue($entries['flags']->hasFlag(Union::FROM_DOCBLOCK));
         $this->assertSame([$node_1->id, $node_2->id], array_keys($entries['flags']->parent_nodes));
     }
 
@@ -717,8 +717,8 @@ final class TypeCombinationTest extends TestCase
             $this->assertGreaterThan(16, count($expected->parent_nodes));
             $this->assertSame(array_keys($expected->parent_nodes), array_keys($array->properties['k']->parent_nodes));
             $this->assertSame($expected->getId(), $array->properties['k']->getId());
-            $this->assertSame($expected->from_calculation, $array->properties['k']->from_calculation);
-            $this->assertSame($expected->failed_reconciliation, $array->properties['k']->failed_reconciliation);
+            $this->assertSame($expected->hasFlag(Union::FROM_CALCULATION), $array->properties['k']->hasFlag(Union::FROM_CALCULATION));
+            $this->assertSame($expected->hasFlag(Union::FAILED_RECONCILIATION), $array->properties['k']->hasFlag(Union::FAILED_RECONCILIATION));
         }
     }
 
@@ -777,7 +777,7 @@ final class TypeCombinationTest extends TestCase
         $this->assertInstanceOf(TKeyedArray::class, $entry);
         $this->assertCount(528, $entry->properties['a']->getAtomicTypes());
         $this->assertTrue($entry->properties['a']->allLiterals());
-        $this->assertTrue($entry->properties['a']->possibly_undefined);
+        $this->assertTrue($entry->properties['a']->hasFlag(Union::POSSIBLY_UNDEFINED));
         $this->assertNotNull($result);
         $this->assertSame([], $result['caps']);
     }
@@ -829,7 +829,7 @@ final class TypeCombinationTest extends TestCase
         $combined = TypeCombiner::combine([$class, $null, $string], $codebase);
 
         $this->assertSame(['null', 'string', 'Exception'], array_keys($combined->getAtomicTypes()));
-        $this->assertTrue($combined->from_docblock);
+        $this->assertTrue($combined->hasFlag(Union::FROM_DOCBLOCK));
         $this->assertEquals($null->setFromDocblock(true), $combined->getAtomicTypes()['null']);
         $this->assertSame($string, $combined->getAtomicTypes()['string']);
         $this->assertEquals($class->setFromDocblock(true), $combined->getAtomicTypes()['Exception']);
@@ -882,7 +882,7 @@ final class TypeCombinationTest extends TestCase
                 $combiner_codebase,
             );
 
-            $this->assertTrue($combined->from_docblock);
+            $this->assertTrue($combined->hasFlag(Union::FROM_DOCBLOCK));
 
             foreach ($combined->getAtomicTypes() as $atomic) {
                 $this->assertTrue($atomic->from_docblock);
@@ -896,7 +896,7 @@ final class TypeCombinationTest extends TestCase
         $combined = TypeCombiner::combine([new TFalse(true), $false]);
 
         $this->assertSame('false', $combined->getId());
-        $this->assertTrue($combined->from_docblock);
+        $this->assertTrue($combined->hasFlag(Union::FROM_DOCBLOCK));
         $this->assertNotSame($false, $combined->getSingleAtomic());
     }
 
@@ -910,7 +910,7 @@ final class TypeCombinationTest extends TestCase
 
         $members = $combined->getAtomicTypes();
         $this->assertSame(['int', 'false', 'Record'], array_keys($members));
-        $this->assertTrue($combined->from_docblock);
+        $this->assertTrue($combined->hasFlag(Union::FROM_DOCBLOCK));
         $this->assertTrue($members['int']->from_docblock);
         $this->assertEquals($class->setFromDocblock(true), $members['Record']);
     }
@@ -921,7 +921,7 @@ final class TypeCombinationTest extends TestCase
         $combined = TypeCombiner::combine([$never, new TNull()]);
 
         $this->assertInstanceOf(TNamedObject::class, $combined->getAtomicTypes()['never']);
-        $this->assertTrue($combined->explicit_never);
+        $this->assertTrue($combined->hasFlag(Union::EXPLICIT_NEVER));
     }
 
     public function testFloatsThatPrintAlikeAreKeptApart(): void

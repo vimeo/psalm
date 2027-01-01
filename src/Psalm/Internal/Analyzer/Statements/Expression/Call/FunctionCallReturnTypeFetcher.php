@@ -3601,7 +3601,7 @@ final class FunctionCallReturnTypeFetcher
             || !$list->is_list
             || $list->fallback_params !== null
             || count($list->properties) > self::MAX_IMPLODED_ELEMENTS
-            || array_any($list->properties, static fn(Union $property): bool => $property->possibly_undefined)
+            || array_any($list->properties, static fn(Union $property): bool => $property->hasFlag(Union::POSSIBLY_UNDEFINED))
         ) {
             return [];
         }

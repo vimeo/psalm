@@ -979,8 +979,8 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $codebase,
             $value_type,
             $pseudo_type,
-            $value_type->ignore_nullable_issues,
-            $value_type->ignore_falsable_issues,
+            $value_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES),
+            $value_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES),
             $comparison_result,
         );
 
@@ -994,8 +994,8 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $codebase,
             $value_type,
             $pseudo_type,
-            $value_type->ignore_nullable_issues,
-            $value_type->ignore_falsable_issues,
+            $value_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES),
+            $value_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES),
         );
 
         if ($comparison_result->type_coerced) {

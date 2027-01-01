@@ -66,7 +66,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
             $call_arg_type = $statements_source->node_data->getType($call_arg->value);
             if (CastAnalyzer::cantExist($call_arg_type)) {
                 $never_type = CastAnalyzer::getNeverFrom($call_arg_type);
-                if (!$never_type->kind_from_docblock) {
+                if (!$never_type->hasFlag(Union::KIND_FROM_DOCBLOCK)) {
                     return $never_type;
                 }
             }
@@ -188,7 +188,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
 
         foreach ($values as $i => $value) {
             // merging what a recursive alias names may merge the same types again
-            if ($value->possibly_undefined || $value->getRecursiveParts() !== null) {
+            if ($value->hasFlag(Union::POSSIBLY_UNDEFINED) || $value->getRecursiveParts() !== null) {
                 return null;
             }
 
@@ -211,7 +211,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                             continue;
                         }
 
-                        if ($key !== $next_int_key || $item->possibly_undefined) {
+                        if ($key !== $next_int_key || $item->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                             return null;
                         }
 
@@ -346,8 +346,8 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                             new TArray([Type::getArrayKey(), Type::getMixed(true)]),
                             $possibly_none,
                         );
-                    } elseif (!($merged_type instanceof TFalse && $call_arg_type->ignore_falsable_issues)
-                        && !($merged_type instanceof TNull && $call_arg_type->ignore_nullable_issues)
+                    } elseif (!($merged_type instanceof TFalse && $call_arg_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES))
+                        && !($merged_type instanceof TNull && $call_arg_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES))
                     ) {
                         return Type::getArray();
                     }

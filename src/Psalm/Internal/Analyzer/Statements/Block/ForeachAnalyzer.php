@@ -541,7 +541,7 @@ final class ForeachAnalyzer
                 $existing_var_type = $foreach_context->vars_in_scope[$var_comment->var_id];
                 $comment_type = $comment_type->setProperties([
                     'parent_nodes' => $existing_var_type->parent_nodes,
-                    'by_ref' => $existing_var_type->by_ref,
+                    'by_ref' => $existing_var_type->hasFlag(Union::BY_REF),
                 ]);
             }
 
@@ -758,7 +758,7 @@ final class ForeachAnalyzer
 
         if (!$array instanceof TKeyedArray
             || $array->fallback_params !== null
-            || array_any($array->properties, static fn(Union $property): bool => $property->possibly_undefined)
+            || array_any($array->properties, static fn(Union $property): bool => $property->hasFlag(Union::POSSIBLY_UNDEFINED))
         ) {
             return;
         }
@@ -1072,7 +1072,7 @@ final class ForeachAnalyzer
 
                 foreach ($atomic_type->properties as $key => $property) {
                     $properties[$key] = $item_after_loop($property)
-                        ->setPossiblyUndefined($property->possibly_undefined);
+                        ->setPossiblyUndefined($property->hasFlag(Union::POSSIBLY_UNDEFINED));
                 }
 
                 $is_non_empty = $atomic_type->isNonEmpty();
@@ -1156,7 +1156,7 @@ final class ForeachAnalyzer
                     $written_atomic_type->properties,
                     static fn(Union $property, int|string $key): bool => isset($item_keys[$key])
                         || isset($written_keys[$key])
-                        || !$property->possibly_undefined,
+                        || !$property->hasFlag(Union::POSSIBLY_UNDEFINED),
                     ARRAY_FILTER_USE_BOTH,
                 );
 
@@ -1730,7 +1730,7 @@ final class ForeachAnalyzer
             return null;
         }
 
-        if ($iterator_type->isNullable() && !$iterator_type->ignore_nullable_issues) {
+        if ($iterator_type->isNullable() && !$iterator_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)) {
             $always_non_empty_array = false;
 
             IssueBuffer::maybeAdd(
@@ -1740,7 +1740,7 @@ final class ForeachAnalyzer
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
-        } elseif ($iterator_type->isFalsable() && !$iterator_type->ignore_falsable_issues) {
+        } elseif ($iterator_type->isFalsable() && !$iterator_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES)) {
             $always_non_empty_array = false;
 
             IssueBuffer::maybeAdd(

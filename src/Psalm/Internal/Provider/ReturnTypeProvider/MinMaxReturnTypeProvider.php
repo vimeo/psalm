@@ -83,7 +83,7 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
 
         return self::getIntType($compared_types, $event->getFunctionId() === 'min')->setProperties([
             // the call returns one of the values it compares, whatever its type is
-            'kind_from_docblock' => $combined_type->from_docblock || $combined_type->kind_from_docblock,
+            'kind_from_docblock' => $combined_type->hasFlag(Union::FROM_DOCBLOCK) || $combined_type->hasFlag(Union::KIND_FROM_DOCBLOCK),
         ]);
     }
 
@@ -137,7 +137,7 @@ final class MinMaxReturnTypeProvider implements FunctionReturnTypeProviderInterf
                 foreach ($array_type->properties as $property_type) {
                     $compared_types[] = [
                         $property_type->setPossiblyUndefined(false),
-                        $property_type->possibly_undefined,
+                        $property_type->hasFlag(Union::POSSIBLY_UNDEFINED),
                     ];
                 }
                 if ($array_type->fallback_params !== null) {

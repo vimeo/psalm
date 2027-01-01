@@ -168,7 +168,7 @@ final class ArrayTypeComparator
     private static function canHaveTheRequiredKeysOf(Codebase $codebase, TArray $input, TKeyedArray $shape): bool
     {
         foreach ($shape->properties as $key => $property) {
-            if (!$property->possibly_undefined
+            if (!$property->hasFlag(Union::POSSIBLY_UNDEFINED)
                 && !KeyedArrayComparator::canFallbackHaveKey($codebase, $shape, $key, $input->type_params[0])
             ) {
                 return false;
@@ -309,7 +309,7 @@ final class ArrayTypeComparator
         }
 
         // the array isn't known to have the keys the shape requires
-        if (array_any($container->properties, static fn(Union $property): bool => !$property->possibly_undefined)) {
+        if (array_any($container->properties, static fn(Union $property): bool => !$property->hasFlag(Union::POSSIBLY_UNDEFINED))) {
             if ($atomic_comparison_result) {
                 $atomic_comparison_result->type_coerced = true;
             }
@@ -433,8 +433,8 @@ final class ArrayTypeComparator
                     $codebase,
                     $input_part,
                     $container_param,
-                    $input_part->ignore_nullable_issues,
-                    $input_part->ignore_falsable_issues,
+                    $input_part->hasFlag(Union::IGNORE_NULLABLE_ISSUES),
+                    $input_part->hasFlag(Union::IGNORE_FALSABLE_ISSUES),
                     $param_comparison_result,
                     $allow_interface_equality,
                     $allow_float_int_equality,

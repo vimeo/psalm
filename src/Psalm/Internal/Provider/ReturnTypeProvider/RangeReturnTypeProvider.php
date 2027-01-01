@@ -40,7 +40,7 @@ final class RangeReturnTypeProvider implements FunctionReturnTypeProviderInterfa
 
         foreach ([$start_type, $end_type] as $bound_type) {
             if ($bound_type?->isFloat() === true) {
-                return self::getListOf(new TFloat($bound_type->from_docblock));
+                return self::getListOf(new TFloat($bound_type->hasFlag(Union::FROM_DOCBLOCK)));
             }
         }
 
@@ -67,12 +67,12 @@ final class RangeReturnTypeProvider implements FunctionReturnTypeProviderInterfa
         }
 
         if (!$has_whole_step) {
-            return self::getListOf(new TFloat($step_type->from_docblock));
+            return self::getListOf(new TFloat($step_type->hasFlag(Union::FROM_DOCBLOCK)));
         }
 
         return !$has_fractional_step && $start_type->isInt() && $end_type->isInt()
             ? self::getListOf(new TInt(
-                $start_type->from_docblock || $end_type->from_docblock || $step_type->from_docblock,
+                $start_type->hasFlag(Union::FROM_DOCBLOCK) || $end_type->hasFlag(Union::FROM_DOCBLOCK) || $step_type->hasFlag(Union::FROM_DOCBLOCK),
             ))
             : null;
     }

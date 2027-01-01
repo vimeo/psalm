@@ -563,7 +563,7 @@ final class RekeyedArrayTaints
                         static fn(PhpParser\Node\ArrayItem $item): bool => $item->unpack,
                     )))
             || $array->fallback_params !== null
-            || array_any($array->properties, static fn(Union $property): bool => $property->possibly_undefined)
+            || array_any($array->properties, static fn(Union $property): bool => $property->hasFlag(Union::POSSIBLY_UNDEFINED))
         ) {
             return null;
         }

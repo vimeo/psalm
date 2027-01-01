@@ -95,7 +95,7 @@ final class UrlHosts
         if ($url_var_id === null
             || !preg_match('/^\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/', $url_var_id)
             || $url_type === null
-            || $url_type->by_ref
+            || $url_type->hasFlag(Union::BY_REF)
             || isset($context->references_in_scope[$url_var_id])
             || isset($context->references_to_external_scope[$url_var_id])
             || ($context->referenced_counts[$url_var_id] ?? 0) > 0

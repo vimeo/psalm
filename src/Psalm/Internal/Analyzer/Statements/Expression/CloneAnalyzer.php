@@ -394,13 +394,13 @@ final class CloneAnalyzer
                 $atomic_types = array_merge($atomic_types, AtomicParts::splitCallable($clone_type_part));
             } else {
                 if ($clone_type_part instanceof TFalse
-                    && $clone_type->ignore_falsable_issues
+                    && $clone_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES)
                 ) {
                     continue;
                 }
 
                 if ($clone_type_part instanceof TNull
-                    && $clone_type->ignore_nullable_issues
+                    && $clone_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)
                 ) {
                     continue;
                 }

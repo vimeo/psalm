@@ -2474,7 +2474,7 @@ final class Populator
                         $bound_type = $storage->template_extended_params[$t_storage_class][$template_name] ?? null;
 
                         // what the class or another ancestor wrote wins
-                        if ($bound_type !== null && $bound_type->from_docblock) {
+                        if ($bound_type !== null && $bound_type->hasFlag(Union::FROM_DOCBLOCK)) {
                             continue;
                         }
 
@@ -2482,7 +2482,7 @@ final class Populator
                             ? $type
                             : self::extendType($type, $storage, $parent_extended_params)
                         )->setProperties([
-                            'from_docblock' => $type->from_docblock && $named_templates[$template_name] === [],
+                            'from_docblock' => $type->hasFlag(Union::FROM_DOCBLOCK) && $named_templates[$template_name] === [],
                         ]);
                     }
                 }
@@ -3523,7 +3523,7 @@ final class Populator
                 $type = TemplateInferredTypeReplacer::replace($type, $template_result, null);
 
                 // a template replaced by its bound, or by `mixed` when the bound is missing, is still a docblock type
-                if ($documenting_property_storage->type->from_docblock) {
+                if ($documenting_property_storage->type->hasFlag(Union::FROM_DOCBLOCK)) {
                     $type = $type->setFromDocblock();
                 }
             }

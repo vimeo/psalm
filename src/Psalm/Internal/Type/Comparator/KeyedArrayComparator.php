@@ -130,7 +130,7 @@ final class KeyedArrayComparator
         $input_properties = $input_type_part->properties;
         foreach ($container_type_part->properties as $key => $container_property_type) {
             if (!isset($input_properties[$key])) {
-                if (!$container_property_type->possibly_undefined) {
+                if (!$container_property_type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                     $all_types_contain = false;
 
                     if (!$atomic_comparison_result) {
@@ -181,7 +181,7 @@ final class KeyedArrayComparator
             $input_property_type = $input_properties[$key];
             unset($input_properties[$key]);
 
-            $may_be_missing = $input_property_type->possibly_undefined && !$container_property_type->possibly_undefined;
+            $may_be_missing = $input_property_type->hasFlag(Union::POSSIBLY_UNDEFINED) && !$container_property_type->hasFlag(Union::POSSIBLY_UNDEFINED);
 
             if ($may_be_missing) {
                 $all_types_contain = false;
@@ -226,7 +226,7 @@ final class KeyedArrayComparator
                 }
 
                 foreach ($input_properties as $key => $input_property_type) {
-                    if (!$input_property_type->possibly_undefined) {
+                    if (!$input_property_type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                         $atomic_comparison_result->has_undeclared_key = true;
                     }
 
@@ -676,14 +676,14 @@ final class KeyedArrayComparator
         }
 
         foreach ($input_shape->properties as $key => $property) {
-            if (!$property->possibly_undefined) {
+            if (!$property->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                 continue;
             }
 
             // a key every shape has as optional picks none of them
             $picks_a_shape = false;
             foreach ($container_shapes as $container_shape) {
-                if (!($container_shape->properties[$key]->possibly_undefined ?? false)) {
+                if ((($container_shape->properties[$key] ?? null)?->hasFlag(Union::POSSIBLY_UNDEFINED) !== true)) {
                     $picks_a_shape = true;
                     break;
                 }
@@ -866,8 +866,8 @@ final class KeyedArrayComparator
             $codebase,
             $input_part,
             $container_part,
-            $input_part->ignore_nullable_issues,
-            $input_part->ignore_falsable_issues,
+            $input_part->hasFlag(Union::IGNORE_NULLABLE_ISSUES),
+            $input_part->hasFlag(Union::IGNORE_FALSABLE_ISSUES),
             $part_comparison,
             $allow_interface_equality,
             $allow_float_int_equality,
@@ -1014,7 +1014,7 @@ final class KeyedArrayComparator
 
         foreach ($container_type_part->properties as $property_name => $container_property_type) {
             if (!isset($input_property_types[$property_name])) {
-                if (!$container_property_type->possibly_undefined) {
+                if (!$container_property_type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                     $all_types_contain = false;
                 }
 
@@ -1072,7 +1072,7 @@ final class KeyedArrayComparator
         $value_fits = false;
 
         foreach ($input_property_types as $input_property_type) {
-            $may_be_missing = $input_property_type->possibly_undefined && !$container_property_type->possibly_undefined;
+            $may_be_missing = $input_property_type->hasFlag(Union::POSSIBLY_UNDEFINED) && !$container_property_type->hasFlag(Union::POSSIBLY_UNDEFINED);
             $member_comparison = $atomic_comparison_result ? new TypeComparisonResult() : null;
 
             if (self::isPartContainedBy(

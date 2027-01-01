@@ -632,7 +632,7 @@ final class TryAnalyzer
                 $try_context->vars_in_scope[$var_id] = $type;
                 $is_check = ($var_id[0] ?? '') === '#';
 
-                if ($is_check && !$type->possibly_undefined) {
+                if ($is_check && !$type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                     $checks_of_try[$var_id] = true;
                 }
 
@@ -753,7 +753,7 @@ final class TryAnalyzer
     {
         foreach ($var_ids as $var_id => $_) {
             if (isset($context->vars_in_scope[$var_id])) {
-                if ($context->vars_in_scope[$var_id]->possibly_undefined_from_try) {
+                if ($context->vars_in_scope[$var_id]->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)) {
                     $context->vars_in_scope[$var_id] =
                         $context->vars_in_scope[$var_id]->setPossiblyUndefined(
                             false,
@@ -771,7 +771,7 @@ final class TryAnalyzer
     {
         $type = $context->vars_in_scope[$var_id] ?? null;
 
-        return $type !== null && !$type->possibly_undefined && !$type->possibly_undefined_from_try;
+        return $type !== null && !$type->hasFlag(Union::POSSIBLY_UNDEFINED) && !$type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY);
     }
 
     /**
@@ -803,7 +803,7 @@ final class TryAnalyzer
                 // fetched or checked is not known where it threw, what it assigned is
                 if (isset($newly_assigned_var_ids[$var_id])) {
                     $catch_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(
-                        $type->possibly_undefined,
+                        $type->hasFlag(Union::POSSIBLY_UNDEFINED),
                         false,
                     );
                 } else {
@@ -811,7 +811,7 @@ final class TryAnalyzer
                 }
             } elseif (!isset($old_context->vars_in_scope[$var_id])) {
                 $catch_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(
-                    $catch_context->vars_in_scope[$var_id]->possibly_undefined,
+                    $catch_context->vars_in_scope[$var_id]->hasFlag(Union::POSSIBLY_UNDEFINED),
                     true,
                 );
             } else {

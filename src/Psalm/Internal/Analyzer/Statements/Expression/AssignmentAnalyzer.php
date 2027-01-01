@@ -257,13 +257,13 @@ final class AssignmentAnalyzer
             return Capabilities::WRITE_THIS_PROPS | $context->captured_by_ref[$var_id];
         }
 
-        if (isset($context->vars_in_scope[$var_id]) && $context->vars_in_scope[$var_id]->by_ref) {
+        if (isset($context->vars_in_scope[$var_id]) && $context->vars_in_scope[$var_id]->hasFlag(Union::BY_REF)) {
             return Capabilities::WRITE_REFS;
         }
 
         if ($context->references_to_external_scope[$var_id] ?? false) {
             // `global $x`, or a reference into another scope
-            return isset($context->vars_in_scope[$var_id]) && $context->vars_in_scope[$var_id]->from_global_state
+            return isset($context->vars_in_scope[$var_id]) && $context->vars_in_scope[$var_id]->hasFlag(Union::FROM_GLOBAL_STATE)
                 ? Capabilities::WRITE_GLOBALS
                 : Capabilities::WRITE_REFS;
         }
@@ -503,7 +503,7 @@ final class AssignmentAnalyzer
         $root_type = $context->vars_in_scope[$root_var_name] ?? null;
         // assigning a by-reference parameter is charged by analyze()
         $is_external_reference = ($context->references_to_external_scope[$root_var_name] ?? false)
-            && !$root_type?->by_ref;
+            && $root_type?->hasFlag(Union::BY_REF) !== true;
 
         if (VariableFetchAnalyzer::isSuperGlobal($root_var_name)) {
             $statements_analyzer->signalMutation(
@@ -535,7 +535,7 @@ final class AssignmentAnalyzer
                 $closure->signalling_by_ref_capture = false;
             }
         } elseif (isset($context->referenced_globals[$root_var_name])
-            || ($is_external_reference && $root_type?->from_global_state)
+            || ($is_external_reference && $root_type?->hasFlag(Union::FROM_GLOBAL_STATE) === true)
         ) {
             $statements_analyzer->signalMutation(
                 Capabilities::WRITE_GLOBALS,
@@ -553,7 +553,7 @@ final class AssignmentAnalyzer
                 ImpureByReferenceAssignment::class,
                 $root_expr,
             );
-        } elseif ($is_element && $root_type?->by_ref) {
+        } elseif ($is_element && $root_type?->hasFlag(Union::BY_REF) === true) {
             // an element of a by-reference parameter
             $statements_analyzer->signalMutation(
                 Capabilities::WRITE_REFS,
@@ -1046,9 +1046,9 @@ final class AssignmentAnalyzer
             // whether the value is a fresh object, state of the closure or was reached from global
             // state is a property of the value, not of its declared type
             $assign_value_type = $comment_type->setParentNodes($parent_nodes)->setProperties([
-                'reference_free' => $temp_assign_value_type->reference_free ?? false,
-                'closure_state' => $temp_assign_value_type->closure_state ?? false,
-                'from_global_state' => $temp_assign_value_type->from_global_state ?? false,
+                'reference_free' => $temp_assign_value_type?->hasFlag(Union::REFERENCE_FREE) === true,
+                'closure_state' => $temp_assign_value_type?->hasFlag(Union::CLOSURE_STATE) === true,
+                'from_global_state' => $temp_assign_value_type?->hasFlag(Union::FROM_GLOBAL_STATE) === true,
             ]);
 
             if ($destructuring_adds_null) {
@@ -1080,7 +1080,7 @@ final class AssignmentAnalyzer
 
         // copying a reference into a variable gives a value, not a reference: only a variable that is a
         // reference itself stays one (below)
-        if ($assign_var instanceof PhpParser\Node\Expr\Variable && $assign_value_type->by_ref) {
+        if ($assign_var instanceof PhpParser\Node\Expr\Variable && $assign_value_type->hasFlag(Union::BY_REF)) {
             $assign_value_type = $assign_value_type->setByRef(false);
         }
 
@@ -1123,7 +1123,7 @@ final class AssignmentAnalyzer
         }
 
         if ($extended_var_id && isset($context->vars_in_scope[$extended_var_id])) {
-            if ($context->vars_in_scope[$extended_var_id]->by_ref
+            if ($context->vars_in_scope[$extended_var_id]->hasFlag(Union::BY_REF)
                 && !isset($context->captured_by_ref[$extended_var_id])
             ) {
                 $statements_analyzer->signalMutation(
@@ -1218,8 +1218,8 @@ final class AssignmentAnalyzer
                     $codebase,
                     $assign_value_type,
                     $outer_constraint_type,
-                    $assign_value_type->ignore_nullable_issues,
-                    $assign_value_type->ignore_falsable_issues,
+                    $assign_value_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES),
+                    $assign_value_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES),
                     $constraint_comparison_result,
                 )
                 ) {
@@ -1315,7 +1315,7 @@ final class AssignmentAnalyzer
             // in a pass a loop analyses again, the value stays never
             $stays_never = $context->vars_in_scope[$var_id]->isNever()
                 && (IssueBuffer::acceptsOrRecords(
-                    $context->vars_in_scope[$var_id]->kind_from_docblock
+                    $context->vars_in_scope[$var_id]->hasFlag(Union::KIND_FROM_DOCBLOCK)
                         ? new NoValueGivenDocblockType(
                             'The docblock types leave no possible value for this assignment',
                             new CodeLocation($statements_analyzer, $assign_var),
@@ -1330,7 +1330,7 @@ final class AssignmentAnalyzer
             if (!$stays_never && $context->vars_in_scope[$var_id]->isNever()) {
                 // if the error is suppressed, do not treat it as never anymore
                 // (where only a docblock rules the value out, the code is reachable while it is never)
-                if (!$context->vars_in_scope[$var_id]->kind_from_docblock) {
+                if (!$context->vars_in_scope[$var_id]->hasFlag(Union::KIND_FROM_DOCBLOCK)) {
                     $new_mutable = $context->vars_in_scope[$var_id]->getBuilder()->addType(new TMixed);
                     $new_mutable->removeType('never');
                     $context->vars_in_scope[$var_id] = $new_mutable->freeze();
@@ -1540,7 +1540,7 @@ final class AssignmentAnalyzer
                 $comment_type_location,
                 $not_ignored_docblock_var_ids,
                 $var_id === $var_comment->var_id
-                    && $assign_value_type && $comment_type && $assign_value_type->by_ref,
+                    && $assign_value_type && $comment_type && $assign_value_type->hasFlag(Union::BY_REF),
             );
         }
 
@@ -1733,8 +1733,8 @@ final class AssignmentAnalyzer
             && !$var_comment->from_phpstan
             && $existing_var_type !== null
             // a possibly undefined variable is defined by the annotation
-            && !$existing_var_type->possibly_undefined
-            && !$existing_var_type->possibly_undefined_from_try
+            && !$existing_var_type->hasFlag(Union::POSSIBLY_UNDEFINED)
+            && !$existing_var_type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)
             && $existing_var_type->getId() === $var_comment_type->getId()
             && !$var_comment_type->isMixed(true)
         ) {
@@ -2009,7 +2009,7 @@ final class AssignmentAnalyzer
             $type = $var_id === null ? null : $context->vars_in_scope[$var_id] ?? null;
 
             if ($type !== null) {
-                return $type->initialized
+                return $type->hasFlag(Union::INITIALIZED)
                     && $type->isArray()
                     && (!$is_item || !$type->canContainObjectType($statements_analyzer->getCodebase()));
             }
@@ -2347,8 +2347,8 @@ final class AssignmentAnalyzer
         $rhs_was_set = $pre_rhs_var_id !== null && isset($context->vars_in_scope[$pre_rhs_var_id]);
         // the fetch takes the item as set: what was known of it before is lost
         $rhs_was_possibly_undefined = $rhs_was_set
-            && ($context->vars_in_scope[$pre_rhs_var_id]->possibly_undefined
-                || $context->vars_in_scope[$pre_rhs_var_id]->possibly_undefined_from_try);
+            && ($context->vars_in_scope[$pre_rhs_var_id]->hasFlag(Union::POSSIBLY_UNDEFINED)
+                || $context->vars_in_scope[$pre_rhs_var_id]->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY));
 
         $was_inside_by_ref_offset = $context->inside_by_ref_offset;
         $context->inside_by_ref_offset = $stmt->expr instanceof ArrayDimFetch;
@@ -2376,7 +2376,7 @@ final class AssignmentAnalyzer
             // the binding creates the item: the array has it, whatever an assertion on a nested offset left of it
             if ($rhs_var_id !== null
                 && isset($context->vars_in_scope[$rhs_var_id])
-                && $context->vars_in_scope[$rhs_var_id]->possibly_missing_offset
+                && $context->vars_in_scope[$rhs_var_id]->hasFlag(Union::POSSIBLY_MISSING_OFFSET)
             ) {
                 $context->vars_in_scope[$rhs_var_id] = $context->vars_in_scope[$rhs_var_id]->setProperties([
                     'possibly_missing_offset' => false,
@@ -2429,7 +2429,7 @@ final class AssignmentAnalyzer
                 || $stmt->expr instanceof PhpParser\Node\Expr\StaticCall
             )
             && ($return_type = $statements_analyzer->node_data->getType($stmt->expr))
-            && $return_type->by_ref
+            && $return_type->hasFlag(Union::BY_REF)
         ) {
             // The call returns a reference whose target is outside the local variable map.
             // A normal assignment still handles its type, annotations, diagnostics and data flow.
@@ -2478,7 +2478,7 @@ final class AssignmentAnalyzer
             : null;
 
         $rhs_type = $context->vars_in_scope[$rhs_var_id];
-        $rhs_possibly_undefined = $rhs_type->possibly_undefined || $rhs_type->possibly_undefined_from_try
+        $rhs_possibly_undefined = $rhs_type->hasFlag(Union::POSSIBLY_UNDEFINED) || $rhs_type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)
             || $rhs_was_possibly_undefined
             // an offset of unknown key is taken as set, as a read of it is, but not by a binding in a condition,
             // like `null === $x = &$cache[$k]`, which checks whether the binding created it
@@ -2572,7 +2572,7 @@ final class AssignmentAnalyzer
             // still a reference to the variable it was bound to, which keeps the new type
             $context->vars_in_scope[$lhs_var_id] = $old_type->setParentNodes(
                 $old_parent_nodes,
-                $old_type->propagate_parent_nodes,
+                $old_type->hasFlag(Union::PROPAGATE_PARENT_NODES),
             );
         }
         // When assigning an existing reference as a reference it removes the
@@ -2979,7 +2979,7 @@ final class AssignmentAnalyzer
                     }
 
                     $is_set = false;
-                } elseif ($atomic_type->properties[$key]->possibly_undefined) {
+                } elseif ($atomic_type->properties[$key]->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                     // a list keeps its shape, its optional items are those of its type
                     if ($atomic_type->fallback_params !== null && $atomic_type->is_list) {
                         return null;
@@ -3022,7 +3022,7 @@ final class AssignmentAnalyzer
 
             // the binding creates the array where the variable is not defined, unless extract() may have defined it
             if ($context->check_variables
-                && ($root_type?->possibly_undefined || $root_type?->possibly_undefined_from_try)
+                && ($root_type?->hasFlag(Union::POSSIBLY_UNDEFINED) === true || $root_type?->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY) === true)
             ) {
                 $root_type = $root_type->setPossiblyUndefined(false, false);
 
@@ -3722,7 +3722,7 @@ final class AssignmentAnalyzer
         if ($offset_value !== null && isset($array->properties[$offset_value])) {
             $item_type = $array->properties[$offset_value];
 
-            if (!$item_type->possibly_undefined) {
+            if (!$item_type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                 $can_be_empty = false;
 
                 return $item_type;
@@ -3833,7 +3833,7 @@ final class AssignmentAnalyzer
 
             if ($is_possibly_array
                 && $assign_value_atomic_type instanceof TFalse
-                && $assign_value_type->ignore_falsable_issues
+                && $assign_value_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES)
             ) {
                 return false;
             }
@@ -4259,11 +4259,11 @@ final class AssignmentAnalyzer
                     && $offset_value !== null
                     && ($shape_item_type = $assign_value_atomic_type->properties[$offset_value] ?? null)
                 ) {
-                    $may_miss_key = $may_miss_key || $shape_item_type->possibly_undefined;
+                    $may_miss_key = $may_miss_key || $shape_item_type->hasFlag(Union::POSSIBLY_UNDEFINED);
                     // a null value is no issue when a shape has the position, or has the key for sure
                     $has_shape_with_key = $has_shape_with_key
                         || !$assign_var_item->key
-                        || !$shape_item_type->possibly_undefined;
+                        || !$shape_item_type->hasFlag(Union::POSSIBLY_UNDEFINED);
                 }
 
                 if (self::checkDestructuredArrayAccess(
@@ -4473,12 +4473,12 @@ final class AssignmentAnalyzer
         $var_type = $statements_analyzer->node_data->getType($assign_var->var);
 
         // an object a closure captured from the scope that created it is the closure's own state
-        $mutations = $isThis || ($var_type !== null && $var_type->closure_state)
+        $mutations = $isThis || ($var_type !== null && $var_type->hasFlag(Union::CLOSURE_STATE))
             ? Capabilities::WRITE_THIS_PROPS
             : Capabilities::WRITE_PROPS;
 
         // a fresh object, that nothing else holds, is not state of the function-like either
-        $isFresh = !$isThis && $var_type !== null && $var_type->reference_free && $var_type->allow_mutations;
+        $isFresh = !$isThis && $var_type !== null && $var_type->hasFlag(Union::REFERENCE_FREE) && $var_type->hasFlag(Union::ALLOW_MUTATIONS);
 
         // prevents writing to any properties in a mutation-free context
         $statements_analyzer->signalMutation(
@@ -4736,8 +4736,8 @@ final class AssignmentAnalyzer
 
             foreach ($context->vars_in_scope as $context_var_id => $context_type) {
                 if ($context_type->isMixed()) {
-                    $mixed_vars[$context_var_id] = $context_type->possibly_undefined
-                        || $context_type->possibly_undefined_from_try;
+                    $mixed_vars[$context_var_id] = $context_type->hasFlag(Union::POSSIBLY_UNDEFINED)
+                        || $context_type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY);
                 }
             }
 

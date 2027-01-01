@@ -103,7 +103,7 @@ abstract class TypeMismatchReporter
                 return true;
             }
 
-            if (!$this->value_type->ignore_nullable_issues) {
+            if (!$this->value_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)) {
                 $this->add($this->possiblyNullIssue());
             }
         }
@@ -115,7 +115,7 @@ abstract class TypeMismatchReporter
                 return true;
             }
 
-            if (!$this->value_type->ignore_falsable_issues) {
+            if (!$this->value_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES)) {
                 $this->add($this->possiblyFalseIssue());
             }
         }

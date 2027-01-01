@@ -758,7 +758,7 @@ final class IfConditionalAnalyzer
 
         foreach ($if_context->vars_in_scope as $var_id => $type) {
             if ($type->isMixed() && isset($context->vars_in_scope[$var_id])) {
-                $mixed_vars[$var_id] = $type->possibly_undefined || $type->possibly_undefined_from_try;
+                $mixed_vars[$var_id] = $type->hasFlag(Union::POSSIBLY_UNDEFINED) || $type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY);
             }
         }
 
@@ -1136,7 +1136,7 @@ final class IfConditionalAnalyzer
                 $statements_analyzer,
             )) !== null
         ) {
-            $message = ($type->from_docblock ? 'Docblock-defined type ' : 'Type ') . $operand_type->getId()
+            $message = ($type->hasFlag(Union::FROM_DOCBLOCK) ? 'Docblock-defined type ' : 'Type ') . $operand_type->getId()
                 . ' for '
                 . CoalesceAnalyzer::getDisplayName(
                     $operand_id,
@@ -1153,7 +1153,7 @@ final class IfConditionalAnalyzer
         $location = new CodeLocation($statements_analyzer, $reported_stmt);
 
         IssueBuffer::maybeAdd(
-            ConditionIssueFactory::create(!$is_always_falsy, $type->from_docblock, $message, $location, $dupe_key),
+            ConditionIssueFactory::create(!$is_always_falsy, $type->hasFlag(Union::FROM_DOCBLOCK), $message, $location, $dupe_key),
             $statements_analyzer->getSuppressedIssues(),
         );
     }

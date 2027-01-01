@@ -251,11 +251,11 @@ final class BinaryOpAnalyzer
             }
 
             if ($config->strict_nullable_comparison) {
-                if ($left_type && !$left_type->ignore_nullable_issues) {
+                if ($left_type && !$left_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)) {
                     ArithmeticOpAnalyzer::reportNullOperand($statements_analyzer, $stmt->left, $left_type, 'Left');
                 }
 
-                if ($right_type && !$right_type->ignore_nullable_issues) {
+                if ($right_type && !$right_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)) {
                     ArithmeticOpAnalyzer::reportNullOperand($statements_analyzer, $stmt->right, $right_type, 'Right');
                 }
             }
@@ -334,7 +334,7 @@ final class BinaryOpAnalyzer
             }
         }
 
-        $from_docblock = $left_type->from_docblock || $right_type->from_docblock;
+        $from_docblock = $left_type->hasFlag(Union::FROM_DOCBLOCK) || $right_type->hasFlag(Union::FROM_DOCBLOCK);
 
         if (is_int($result)) {
             return new Union([new TLiteralInt($result, $from_docblock)]);
@@ -352,7 +352,7 @@ final class BinaryOpAnalyzer
     public static function getKnownValues(?Union $type): array
     {
         if ($type === null
-            || $type->possibly_undefined_from_try
+            || $type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)
             || $type->isFromTypeVariable()
         ) {
             return [];

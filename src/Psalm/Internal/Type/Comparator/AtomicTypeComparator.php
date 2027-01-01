@@ -932,8 +932,8 @@ final class AtomicTypeComparator
                             $codebase,
                             $input_part,
                             $container_param,
-                            $input_part->ignore_nullable_issues,
-                            $input_part->ignore_falsable_issues,
+                            $input_part->hasFlag(Union::IGNORE_NULLABLE_ISSUES),
+                            $input_part->hasFlag(Union::IGNORE_FALSABLE_ISSUES),
                             $array_comparison_result,
                             $allow_interface_equality,
                             $allow_float_int_equality,
@@ -1297,7 +1297,7 @@ final class AtomicTypeComparator
     {
         return $array instanceof TKeyedArray
             && $array->isGenericList()
-            && $array->properties[0]->possibly_undefined;
+            && $array->properties[0]->hasFlag(Union::POSSIBLY_UNDEFINED);
     }
 
     /**
@@ -1310,7 +1310,7 @@ final class AtomicTypeComparator
             && $array->is_list
             && $array->fallback_params
             && count($array->properties) === 1
-            && !$array->properties[0]->possibly_undefined
+            && !$array->properties[0]->hasFlag(Union::POSSIBLY_UNDEFINED)
             && $array->properties[0]->equals($array->fallback_params[1])
         ;
     }
@@ -1486,7 +1486,7 @@ final class AtomicTypeComparator
             foreach ($type1_part->properties as $key => $property_1) {
                 $property_2 = $type2_part->properties[$key];
 
-                if ($property_1->possibly_undefined || $property_2->possibly_undefined) {
+                if ($property_1->hasFlag(Union::POSSIBLY_UNDEFINED) || $property_2->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                     $only_defined_items = false;
                     break;
                 }
@@ -1998,7 +1998,7 @@ final class AtomicTypeComparator
         $highest_required_key = null;
 
         foreach ($other->properties as $key => $property) {
-            if (!$property->possibly_undefined && is_int($key) && ($highest_required_key ?? $key) <= $key) {
+            if (!$property->hasFlag(Union::POSSIBLY_UNDEFINED) && is_int($key) && ($highest_required_key ?? $key) <= $key) {
                 $highest_required_key = $key;
             }
         }
@@ -2098,7 +2098,7 @@ final class AtomicTypeComparator
         $has_required_key = false;
 
         foreach ($shape->properties as $key => $property) {
-            if ($property->possibly_undefined) {
+            if ($property->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                 continue;
             }
 
@@ -2169,7 +2169,7 @@ final class AtomicTypeComparator
         TKeyedArray $other,
     ): bool {
         foreach ($required->properties as $key => $property) {
-            if ($property->possibly_undefined) {
+            if ($property->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                 continue;
             }
 

@@ -699,14 +699,13 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function withoutSpeculativeSpecialization(DataFlowNode $node): DataFlowNode
     {
-        if ($node->unspecialized_id === null
-            || $node->specialization_key === null
-            || !isset($this->speculative_calls[$node->specialization_key])
-        ) {
+        $unspecialized_id = $node->unspecializedId();
+
+        if ($unspecialized_id === null || !isset($this->speculative_calls[$node->specializationKey()])) {
             return $node;
         }
 
-        return $node->withSpecialization($node->unspecialized_id, null, null);
+        return $node->withSpecialization($unspecialized_id, null, null);
     }
 
     /**
@@ -832,10 +831,11 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->nodes[$node->id] = $node;
         $this->added_nodes[$node->id] = true;
 
-        if ($node->unspecialized_id !== null) {
-            /** @var string $node->specialization_key */
-            $this->specialized_calls[$node->specialization_key] = true;
-            $this->specializations[$node->unspecialized_id][$node->specialization_key] = $node->id;
+        $specialization_key = $node->specializationKey();
+
+        if ($specialization_key !== null) {
+            $this->specialized_calls[$specialization_key] = true;
+            $this->specializations[$node->unspecializedId()][$specialization_key] = $node->id;
         }
     }
 
@@ -1277,7 +1277,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->stack_trace_arguments[$argument->id][$sink->id] = $argument->code_location
                 && $sink->code_location
                 && $argument->code_location->file_path === $sink->code_location->file_path
-                ? abs($sink->code_location->raw_line_number - $argument->code_location->raw_line_number)
+                ? abs($sink->code_location->getRawLineNumber() - $argument->code_location->getRawLineNumber())
                 : 0;
         }
     }
@@ -1571,7 +1571,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 $copy = DataFlowNode::getForObjectArguments($this->table->decode($param_id, $this->nodes[$param_id]));
                 $this->addNode($copy);
                 $copies[$param_id] = $copy->id;
-                $copies[$base_id] = $copy->unspecialized_id ?? $copy->id;
+                $copies[$base_id] = $copy->unspecializedId() ?? $copy->id;
             }
         }
 
@@ -3329,7 +3329,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
         foreach ($sinks as $sink_id => $sink) {
             $sink_key = self::getReportedId($sink_id, $codebase);
-            $option = HardcodedSecretSearch::OPTION_SINKS[$sink->unspecialized_id ?? $sink_id] ?? null;
+            $option = HardcodedSecretSearch::OPTION_SINKS[$sink->unspecializedId() ?? $sink_id] ?? null;
             $found = $this->getSecretSearch($codebase)->find($sink_id, $option === null ? [] : ["'" . $option . "'"]);
 
             foreach ($found as [$label, $location, $trail]) {
@@ -4624,7 +4624,7 @@ final class TaintFlowGraph extends DataFlowGraph
         // sink on the argument itself: where the argument comes from, when its parameter is declared where
         // issues aren't reported (a stub)
         $argument_location = $predecessor->taintSource?->code_location;
-        $argument_id = $predecessor->unspecialized_id ?? $predecessor->id;
+        $argument_id = $predecessor->unspecializedId() ?? $predecessor->id;
         if ($argument_location !== null
             && ($sink->id === $argument_id . '[*]' || str_starts_with($sink->id, $argument_id . "['"))
             && !$config->reportIssueInFile('TaintedInput', $predecessor->code_location->file_path)

@@ -147,13 +147,8 @@ final class NodeTable
 
         $flags = 0;
 
-        if ($node->unspecialized_id !== null || $node->specialization_key !== null) {
-            if ($node->unspecialized_id === null
-                || $node->specialization_key === null
-                || $node->id !== $node->unspecialized_id . TaintFlowGraph::SPECIALIZATION_SEPARATOR
-                    . $node->specialization_key
-                || strpos($node->id, TaintFlowGraph::SPECIALIZATION_SEPARATOR) !== strlen($node->unspecialized_id)
-            ) {
+        if ($node->unspecialized_length !== 0) {
+            if (strpos($node->id, TaintFlowGraph::SPECIALIZATION_SEPARATOR) !== $node->unspecialized_length) {
                 return $node;
             }
 
@@ -176,7 +171,7 @@ final class NodeTable
                 $this->internFile($code_location->file_path, $code_location->file_name),
                 $code_location->raw_file_start,
                 $code_location->raw_file_end,
-                $code_location->raw_line_number,
+                $code_location->getRawLineNumber(),
             );
 
             if ($state !== []) {
@@ -206,12 +201,11 @@ final class NodeTable
             return $row;
         }
 
-        [$unspecialized_id, $specialization_key] = self::splitIfSpecialized($id, $row);
-
         return DataFlowNode::fromRow(
             $id,
-            $unspecialized_id,
-            $specialization_key,
+            (self::flags($row) & self::SPECIALIZED) === 0
+                ? 0
+                : (int) strpos($id, TaintFlowGraph::SPECIALIZATION_SEPARATOR),
             $this->getLabel($row),
             $this->getLocation($row),
             $this->getTaints($row),
@@ -442,7 +436,7 @@ final class NodeTable
     public function getUnspecializedId(string $id, string|DataFlowNode $row): ?string
     {
         if ($row instanceof DataFlowNode) {
-            return $row->unspecialized_id;
+            return $row->unspecializedId();
         }
 
         return self::splitIfSpecialized($id, $row)[0];
@@ -454,7 +448,7 @@ final class NodeTable
     public function getSpecializationKey(string $id, string|DataFlowNode $row): ?string
     {
         if ($row instanceof DataFlowNode) {
-            return $row->specialization_key;
+            return $row->specializationKey();
         }
 
         return self::splitIfSpecialized($id, $row)[1];

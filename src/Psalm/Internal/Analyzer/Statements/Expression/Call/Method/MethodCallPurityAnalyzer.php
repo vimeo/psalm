@@ -444,7 +444,7 @@ final class MethodCallPurityAnalyzer
         return self::getCapabilitiesForReceiver(
             $capabilities,
             ReturnsThisAnalyzer::isReceiverThis($var)
-                || $statements_analyzer->node_data->getType($var)?->closure_state === true,
+                || ($statements_analyzer->node_data->getType($var)?->hasFlag(Union::CLOSURE_STATE) === true),
             self::isFromGlobalState($statements_analyzer, $var),
         );
     }
@@ -522,7 +522,7 @@ final class MethodCallPurityAnalyzer
     {
         $receiver_type = $statements_analyzer->node_data->getType($var);
 
-        return $receiver_type !== null && $receiver_type->from_global_state;
+        return $receiver_type !== null && $receiver_type->hasFlag(Union::FROM_GLOBAL_STATE);
     }
 
     /**
@@ -1702,7 +1702,7 @@ final class MethodCallPurityAnalyzer
 
         foreach ($context->vars_in_scope as $var_id => $type) {
             // the result of a call without arguments on a receiver that is not itself the result of a call
-            if (!$type->has_mutations || preg_match('/^([^(]+)->(\w+)\(\)$/D', $var_id, $parts) !== 1) {
+            if (!$type->hasFlag(Union::HAS_MUTATIONS) || preg_match('/^([^(]+)->(\w+)\(\)$/D', $var_id, $parts) !== 1) {
                 continue;
             }
 

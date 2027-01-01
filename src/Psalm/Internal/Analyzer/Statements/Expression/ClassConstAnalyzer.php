@@ -228,7 +228,7 @@ final class ClassConstAnalyzer
     public static function hasDeclaredType(?ClassConstantStorage $constant): bool
     {
         return $constant !== null
-            && ($constant->signature_type !== null || $constant->type?->from_docblock === true);
+            && ($constant->signature_type !== null || ($constant->type?->hasFlag(Union::FROM_DOCBLOCK) === true));
     }
 
     /**
@@ -588,7 +588,7 @@ final class ClassConstAnalyzer
                         $context,
                         $statements_analyzer->getSuppressedIssues(),
                         new ClassLikeNameOptions(
-                            from_docblock: $lhs_type->from_docblock,
+                            from_docblock: $lhs_type->hasFlag(Union::FROM_DOCBLOCK),
                             context: $context,
                         ),
                         $context->check_classes,
@@ -976,7 +976,7 @@ final class ClassConstAnalyzer
             ? strtolower($stmt->class->toString())
             : null;
 
-        $is_declared = $class_constant_type->from_docblock || self::hasDeclaredType($const_storage);
+        $is_declared = $class_constant_type->hasFlag(Union::FROM_DOCBLOCK) || self::hasDeclaredType($const_storage);
         $may_be_overridden = $late_static_binding;
         $using_classes_type = null;
 
@@ -1205,7 +1205,7 @@ final class ClassConstAnalyzer
                     // There is an issue with constants over a certain length where additional values
                     // are added to fallback_params in the assigned_type but not in const_storage_type
                     // which causes a false flag for this error to appear. Usually happens with arrays
-                    && ($const_storage_type->from_docblock || $const_storage_type->from_property)
+                    && ($const_storage_type->hasFlag(Union::FROM_DOCBLOCK) || $const_storage_type->hasFlag(Union::FROM_PROPERTY))
                     && !UnionTypeComparator::isContainedBy(
                         $statements_analyzer->codebase,
                         // a value of unknown type may have the declared type
@@ -1336,7 +1336,7 @@ final class ClassConstAnalyzer
                 $const_name,
             );
 
-            if ($const_storage->unresolved_node !== null && !$const_storage->type->from_docblock) {
+            if ($const_storage->unresolved_node !== null && !$const_storage->type->hasFlag(Union::FROM_DOCBLOCK)) {
                 // a value of unknown type may have the type of the parent
                 $expanded_type = MixedToTypeVariableReplacer::replace($expanded_type);
             }
@@ -1816,7 +1816,7 @@ final class ClassConstAnalyzer
             }
         }
 
-        if ($lhs_type->isNullable() && !$lhs_type->ignore_nullable_issues) {
+        if ($lhs_type->isNullable() && !$lhs_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)) {
             IssueBuffer::maybeAdd(
                 new UndefinedClass(
                     'Type null cannot be used as a class',

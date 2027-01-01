@@ -72,7 +72,7 @@ final class ArrayFindReturnTypeProvider implements FunctionReturnTypeProviderInt
             $found_type = Type::combineUnionTypes($found_type, $is_key ? $array->key : $array->value);
         }
 
-        $from_docblock = $found_type->from_docblock;
+        $from_docblock = $found_type->hasFlag(Union::FROM_DOCBLOCK);
 
         if ($callback_arg) {
             // the callback takes the value, then the key
@@ -88,7 +88,7 @@ final class ArrayFindReturnTypeProvider implements FunctionReturnTypeProviderInt
 
         // the null of an element is still reported
         $ignore_null = $statements_source->getCodebase()->config->ignore_internal_nullable_issues
-            && ($found_type->ignore_nullable_issues || !$found_type->isNullable());
+            && ($found_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES) || !$found_type->isNullable());
 
         // no element may satisfy the callback
         $found_type = $found_type->isNever()

@@ -365,7 +365,7 @@ final class LoopScope
 
             if (str_ends_with($var_id, ']')
                 && ($is_missing_at_earlier_breaks
-                    || ($previous_type && $previous_type->possibly_undefined !== $type->possibly_undefined))
+                    || ($previous_type && $previous_type->hasFlag(Union::POSSIBLY_UNDEFINED) !== $type->hasFlag(Union::POSSIBLY_UNDEFINED)))
             ) {
                 $this->unknown_offsets[$var_id] = true;
             }
@@ -402,7 +402,7 @@ final class LoopScope
     {
         $type = $this->loop_parent_context->vars_in_scope[$var_id] ?? null;
 
-        return $type === null || $type->possibly_undefined;
+        return $type === null || $type->hasFlag(Union::POSSIBLY_UNDEFINED);
     }
 
     /**
@@ -415,7 +415,7 @@ final class LoopScope
     {
         $type = $this->vars_at_breaks[$var_id] ?? null;
 
-        return $type === null || $this->breaks_through_finally || $type->isNever() || $type->possibly_undefined
+        return $type === null || $this->breaks_through_finally || $type->isNever() || $type->hasFlag(Union::POSSIBLY_UNDEFINED)
             ? null
             : $type;
     }

@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\ForbiddenCode;
 use Psalm\Issue\InvalidArgument;
 use Psalm\IssueBuffer;
+use Psalm\Type\Union;
 
 /**
  * @internal
@@ -43,10 +44,10 @@ final class EmptyAnalyzer
         if ($expr_type) {
             if ($expr_type->hasBool()
                 && $expr_type->isSingleAtomic()
-                && !$expr_type->from_docblock
+                && !$expr_type->hasFlag(Union::FROM_DOCBLOCK)
                 // empty() is how a possibly undefined variable or offset is tested
-                && !$expr_type->possibly_undefined
-                && !$expr_type->possibly_undefined_from_try
+                && !$expr_type->hasFlag(Union::POSSIBLY_UNDEFINED)
+                && !$expr_type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)
             ) {
                 IssueBuffer::maybeAdd(
                     new InvalidArgument(

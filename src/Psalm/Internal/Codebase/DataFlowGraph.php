@@ -186,8 +186,8 @@ abstract class DataFlowGraph
             && $to->code_location
             && $from->code_location->file_path === $to->code_location->file_path
         ) {
-            $to_line = $to->code_location->raw_line_number;
-            $from_line = $from->code_location->raw_line_number;
+            $to_line = $to->code_location->getRawLineNumber();
+            $from_line = $from->code_location->getRawLineNumber();
             $length = abs($to_line - $from_line);
         }
 

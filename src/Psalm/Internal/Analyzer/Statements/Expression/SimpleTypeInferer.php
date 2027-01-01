@@ -571,7 +571,7 @@ final class SimpleTypeInferer
             // as in UnaryPlusMinusAnalyzer, an operand that may be a float from an overflow stays one
             return new Union(
                 $new_types,
-                ['from_calculation' => $type_to_invert->from_calculation || $may_overflow],
+                ['from_calculation' => $type_to_invert->hasFlag(Union::FROM_CALCULATION) || $may_overflow],
             );
         }
 

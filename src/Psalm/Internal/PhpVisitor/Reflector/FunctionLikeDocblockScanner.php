@@ -1159,7 +1159,7 @@ final class FunctionLikeDocblockScanner
                     // a check of the param against its docblock type is still one against the docblock
                     $param_storage->type = new Union([
                         new TTemplateParam($template_name, $template_as_type, $template_function_id),
-                    ], ['from_docblock' => $template_as_type->from_docblock]);
+                    ], ['from_docblock' => $template_as_type->hasFlag(Union::FROM_DOCBLOCK)]);
                 }
 
                 // spaces are allowed before $foo in get(string $foo) magic method
@@ -1521,7 +1521,7 @@ final class FunctionLikeDocblockScanner
                 && $docblock_array->type_params[0]->hasArrayKey()
             ) {
                 /** @psalm-suppress InaccessibleProperty We just created this type */
-                $docblock_array->type_params[0]->from_docblock = false;
+                $docblock_array->type_params[0]->flags &= ~Union::FROM_DOCBLOCK;
             }
 
             $new_param_type = TypeHintResolver::markNativeParts($storage_param->type, $new_param_type);
@@ -1716,7 +1716,7 @@ final class FunctionLikeDocblockScanner
 
         if ($stmt->returnsByRef() && $storage->return_type) {
             /** @psalm-suppress InaccessibleProperty We just created this type */
-            $storage->return_type->by_ref = true;
+            $storage->return_type->flags |= Union::BY_REF;
         }
 
         $storage->return_type_description = $docblock_info->return_type_description;
@@ -2713,7 +2713,7 @@ final class FunctionLikeDocblockScanner
 
         $return_bound = $docblock_info->return_type !== null
             && $signature_return_type !== null
-            && !$signature_return_type->by_ref
+            && !$signature_return_type->hasFlag(Union::BY_REF)
             && !$signature_return_type->isVoid()
             && !$signature_return_type->isNever()
             && !$signature_return_type->isMixed()

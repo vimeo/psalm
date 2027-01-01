@@ -326,7 +326,7 @@ final class IfAnalyzer
                         && !$if_type->hasMixed()
                         && !$else_type->hasMixed()
                         && !$else_type->isNever()
-                        && !$else_type->failed_reconciliation
+                        && !$else_type->hasFlag(Union::FAILED_RECONCILIATION)
                         && UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $if_type, $else_type);
                 },
             );
@@ -751,7 +751,7 @@ final class IfAnalyzer
                     // the type from before is kept, without the freshness
                     if ($outer_type !== null
                         && $if_scope->redefined_vars[$redefined_var]
-                            ->setProperties(['reference_free' => $outer_type->reference_free])
+                            ->setProperties(['reference_free' => $outer_type->hasFlag(Union::REFERENCE_FREE)])
                             ->equals($outer_type)
                     ) {
                         unset($if_scope->redefined_vars[$redefined_var]);
@@ -849,7 +849,7 @@ final class IfAnalyzer
                 if (!isset($if_context->vars_in_scope[$new_var])) {
                     unset($if_scope->new_vars[$new_var]);
                 } elseif (str_ends_with($new_var, ']')
-                    && $type->possibly_undefined !== $if_context->vars_in_scope[$new_var]->possibly_undefined
+                    && $type->hasFlag(Union::POSSIBLY_UNDEFINED) !== $if_context->vars_in_scope[$new_var]->hasFlag(Union::POSSIBLY_UNDEFINED)
                 ) {
                     unset($if_scope->new_vars[$new_var]);
                     $if_scope->unknown_offsets[$new_var] = true;
@@ -872,7 +872,7 @@ final class IfAnalyzer
     public static function isNarrowedMixed(Codebase $codebase, Union $branch_type, Union $outer_type): bool
     {
         return $outer_type->hasMixed()
-            && (!$branch_type->possibly_undefined || $outer_type->possibly_undefined)
+            && (!$branch_type->hasFlag(Union::POSSIBLY_UNDEFINED) || $outer_type->hasFlag(Union::POSSIBLY_UNDEFINED))
             && UnionTypeComparator::isContainedBy($codebase, $branch_type, $outer_type);
     }
 

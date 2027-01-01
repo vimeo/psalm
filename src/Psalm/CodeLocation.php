@@ -13,6 +13,7 @@ use Psalm\CodeLocation\Raw;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\LocatedCode;
+use Psalm\Internal\LocationDetails;
 use Psalm\Storage\ImmutableNonCloneableTrait;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use ReflectionClass;
@@ -50,34 +51,34 @@ class CodeLocation
 
     public string $file_name;
 
-    public int $raw_line_number;
-
     public int $raw_file_start;
 
     public int $raw_file_end;
 
-    protected int $file_start;
-
-    protected int $file_end;
-
-    protected bool $single_line;
-
-    protected int $preview_start;
-
-    private ?string $text = null;
-
     public ?int $docblock_start = null;
 
-    protected ?int $docblock_line_number = null;
-
-    private ?int $regex_type = null;
-
-    public ?CodeLocation $previous_location = null;
+    /**
+     * The small values of the location, packed in one property as there are millions of locations: from the lowest
+     * bit, SINGLE_LINE, END_EXCLUDED, the regex type + 1 (0: none), the line in the doc comment + 1 (0: none) and
+     * the raw line number + 1
+     */
+    protected int $position = 0;
 
     /**
-     * Null until something of it is asked for, which few locations are
+     * What few locations have
      */
-    private ?LocatedCode $located_code = null;
+    private ?LocationDetails $details = null;
+
+    protected const SINGLE_LINE = 1;
+
+    /** Whether the raw end is the offset after the last character, instead of the one of that character */
+    protected const END_EXCLUDED = 2;
+
+    private const REGEX_TYPE_SHIFT = 2;
+    private const REGEX_TYPE_MASK = 0b1111;
+    private const COMMENT_LINE_SHIFT = 6;
+    private const COMMENT_LINE_MASK = 0x1FF_FFFF;
+    protected const RAW_LINE_SHIFT = 31;
 
     public const VAR_TYPE = 0;
     public const FUNCTION_RETURN_TYPE = 1;
@@ -110,16 +111,18 @@ class CodeLocation
         // read once: the node's getters each look the attributes up again, for every location made
         $attributes = $stmt->getAttributes();
 
-        $this->file_start = $attributes['startFilePos'] ?? 0;
-        $this->file_end = $attributes['endFilePos'] ?? 0;
-        $this->raw_file_start = $this->file_start;
-        $this->raw_file_end = $this->file_end;
+        $this->raw_file_start = $attributes['startFilePos'] ?? 0;
+        $this->raw_file_end = $attributes['endFilePos'] ?? 0;
         $this->file_path = $file_source->getFilePath();
         $this->file_name = $file_source->getFileName();
-        $this->single_line = $single_line;
-        $this->regex_type = $regex_type;
-        $this->previous_location = $previous_location;
-        $this->text = $selected_text;
+        $this->position = (($attributes['startLine'] ?? -1) + 1) << self::RAW_LINE_SHIFT
+            | ($comment_line === null ? 0 : ($comment_line + 1) << self::COMMENT_LINE_SHIFT)
+            | ($regex_type === null ? 0 : ($regex_type + 1) << self::REGEX_TYPE_SHIFT)
+            | ($single_line ? self::SINGLE_LINE : 0);
+
+        if ($previous_location !== null || $selected_text !== null) {
+            $this->details = new LocationDetails($selected_text, $previous_location);
+        }
 
         // the last doc comment, as PhpParser\Node::getDocComment() finds it
         $comments = $attributes['comments'] ?? [];
@@ -129,12 +132,52 @@ class CodeLocation
                 break;
             }
         }
+    }
 
-        $this->preview_start = $this->docblock_start ?: $this->file_start;
+    /**
+     * @psalm-mutation-free
+     */
+    final public function getRawLineNumber(): int
+    {
+        return ($this->position >> self::RAW_LINE_SHIFT) - 1;
+    }
 
-        $this->raw_line_number = $attributes['startLine'] ?? -1;
+    /**
+     * @psalm-mutation-free
+     */
+    final public function getPreviousLocation(): ?self
+    {
+        return $this->details?->previous_location;
+    }
 
-        $this->docblock_line_number = $comment_line;
+    /**
+     * @psalm-mutation-free
+     */
+    private function getRegexType(): ?int
+    {
+        $regex_type = $this->position >> self::REGEX_TYPE_SHIFT & self::REGEX_TYPE_MASK;
+
+        return $regex_type === 0 ? null : $regex_type - 1;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private function getCommentLine(): ?int
+    {
+        $comment_line = $this->position >> self::COMMENT_LINE_SHIFT & self::COMMENT_LINE_MASK;
+
+        return $comment_line === 0 ? null : $comment_line - 1;
+    }
+
+    /**
+     * The offset of the last character
+     *
+     * @psalm-mutation-free
+     */
+    private function getFileEnd(): int
+    {
+        return ($this->position & self::END_EXCLUDED) !== 0 ? $this->raw_file_end - 1 : $this->raw_file_end;
     }
 
     /**
@@ -149,38 +192,30 @@ class CodeLocation
      */
     public function getCompactState(): ?array
     {
-        if ($this->previous_location !== null || !isset(self::COMPACT_CLASSES[static::class])) {
+        if ($this->details?->previous_location !== null || !isset(self::COMPACT_CLASSES[static::class])) {
             return null;
         }
 
         $state = static::class === self::class ? [] : ['class' => static::class];
 
-        // In the order of the declarations, leaving out the file, the raw offsets and line number, the previous
-        // location and the located code. Reading the properties one by one leaves this location no property table
-        // (php/php-src#10126).
-        if ($this->file_start !== $this->raw_file_start) {
-            $state['file_start'] = $this->file_start;
+        // Reading the properties one by one leaves this location no property table (php/php-src#10126)
+        if (($this->position & self::END_EXCLUDED) !== 0) {
+            $state['end_excluded'] = true;
         }
-        if ($this->file_end !== $this->raw_file_end) {
-            $state['file_end'] = $this->file_end;
-        }
-        if ($this->single_line) {
+        if (($this->position & self::SINGLE_LINE) !== 0) {
             $state['single_line'] = true;
         }
-        if ($this->preview_start !== $this->raw_file_start) {
-            $state['preview_start'] = $this->preview_start;
-        }
-        if ($this->text !== null) {
-            $state['text'] = $this->text;
+        if (($text = $this->details?->text) !== null) {
+            $state['text'] = $text;
         }
         if ($this->docblock_start !== null) {
             $state['docblock_start'] = $this->docblock_start;
         }
-        if ($this->docblock_line_number !== null) {
-            $state['docblock_line_number'] = $this->docblock_line_number;
+        if (($comment_line = $this->getCommentLine()) !== null) {
+            $state['docblock_line_number'] = $comment_line;
         }
-        if ($this->regex_type !== null) {
-            $state['regex_type'] = $this->regex_type;
+        if (($regex_type = $this->getRegexType()) !== null) {
+            $state['regex_type'] = $regex_type;
         }
 
         return $state;
@@ -207,10 +242,8 @@ class CodeLocation
         /**
          * @var array{
          *     class?: class-string<CodeLocation>,
-         *     file_start?: int,
-         *     file_end?: int,
+         *     end_excluded?: bool,
          *     single_line?: bool,
-         *     preview_start?: int,
          *     text?: string,
          *     docblock_start?: int,
          *     docblock_line_number?: int,
@@ -218,21 +251,23 @@ class CodeLocation
          * } $state
          */
         $class = $state['class'] ?? self::class;
-        unset($state['class']);
 
         $location = (new ReflectionClass($class))->newInstanceWithoutConstructor();
         $location->file_path = $file_path;
         $location->file_name = $file_name;
-        $location->raw_line_number = $raw_line_number;
         $location->raw_file_start = $raw_file_start;
         $location->raw_file_end = $raw_file_end;
-        $location->file_start = $raw_file_start;
-        $location->file_end = $raw_file_end;
-        $location->single_line = false;
-        $location->preview_start = $raw_file_start;
+        $location->docblock_start = $state['docblock_start'] ?? null;
+        $location->position = ($raw_line_number + 1) << self::RAW_LINE_SHIFT
+            | (isset($state['docblock_line_number'])
+                ? ($state['docblock_line_number'] + 1) << self::COMMENT_LINE_SHIFT
+                : 0)
+            | (isset($state['regex_type']) ? ($state['regex_type'] + 1) << self::REGEX_TYPE_SHIFT : 0)
+            | (isset($state['end_excluded']) ? self::END_EXCLUDED : 0)
+            | (isset($state['single_line']) ? self::SINGLE_LINE : 0);
 
-        foreach ($state as $name => $value) {
-            $location->{$name} = $value;
+        if (isset($state['text'])) {
+            $location->details = new LocationDetails($state['text']);
         }
 
         return $location;
@@ -243,12 +278,16 @@ class CodeLocation
      */
     public function setCommentLine(?int $line): self
     {
-        if ($line === $this->docblock_line_number) {
+        if ($line === $this->getCommentLine()) {
             return $this;
         }
         $cloned = clone $this;
-        $cloned->docblock_line_number = $line;
-        $cloned->located_code = null;
+        $cloned->position = $this->position & ~(self::COMMENT_LINE_MASK << self::COMMENT_LINE_SHIFT)
+            | ($line === null ? 0 : ($line + 1) << self::COMMENT_LINE_SHIFT);
+        $cloned->details = $this->details === null
+            || ($this->details->text === null && $this->details->previous_location === null)
+            ? null
+            : new LocationDetails($this->details->text, $this->details->previous_location);
         return $cloned;
     }
 
@@ -258,7 +297,15 @@ class CodeLocation
      */
     private function getLocatedCode(): LocatedCode
     {
-        return $this->located_code ??= $this->locateCode();
+        $located_code = $this->details?->located_code;
+
+        if ($located_code === null) {
+            $located_code = $this->locateCode();
+            $this->details ??= new LocationDetails();
+            $this->details->located_code = $located_code;
+        }
+
+        return $located_code;
     }
 
     /**
@@ -270,27 +317,29 @@ class CodeLocation
         $file_contents = ProjectAnalyzer::getInstance()->getCodebase()->getFileContents($this->file_path);
         $file_length = strlen($file_contents);
 
-        $selection_start = $this->file_start;
-        $selection_end = $this->file_end + 1;
+        $selection_start = $this->raw_file_start;
+        $selection_end = $this->getFileEnd() + 1;
 
-        $search_start = $this->single_line ? $selection_start : $selection_end;
+        $search_start = ($this->position & self::SINGLE_LINE) !== 0 ? $selection_start : $selection_end;
         $newline_pos = $search_start <= $file_length ? strpos($file_contents, "\n", $search_start) : false;
         $snippet_end = $newline_pos === false ? $selection_end : $newline_pos;
 
-        if ($this->docblock_line_number) {
-            [$selection_start, $selection_end] = $this->selectCommentLine($file_contents, $this->docblock_line_number);
+        if ($comment_line = $this->getCommentLine()) {
+            [$selection_start, $selection_end] = $this->selectCommentLine($file_contents, $comment_line);
         }
 
-        if ($this->regex_type !== null) {
+        $regex_type = $this->getRegexType();
+
+        if ($regex_type !== null) {
             [$selection_start, $selection_end] = $this->selectMatch(
                 $file_contents,
                 $selection_start,
                 $selection_end,
-                $this->regex_type,
+                $regex_type,
             );
         }
 
-        $snippet_start = self::getLineStart($file_contents, min($this->preview_start, $selection_start));
+        $snippet_start = self::getLineStart($file_contents, min($this->docblock_start ?: $this->raw_file_start, $selection_start));
 
         $selection_start = max($snippet_start, $selection_start);
         $selection_end = min($snippet_end, $selection_end);
@@ -340,9 +389,9 @@ class CodeLocation
     {
         // Counted back from the node's line: the doc comment need not be the node's (a closure's is on its
         // statement, and a class location is its name)
-        $line_start = self::getLineStart($file_contents, $this->file_start - 1);
+        $line_start = self::getLineStart($file_contents, $this->raw_file_start - 1);
 
-        for ($line = $this->raw_line_number; $line > $comment_line && $line_start > 0; --$line) {
+        for ($line = $this->getRawLineNumber(); $line > $comment_line && $line_start > 0; --$line) {
             $line_start = self::getLineStart($file_contents, $line_start - 2);
         }
 
@@ -350,7 +399,7 @@ class CodeLocation
         $key_line = substr(
             $file_contents,
             $line_start,
-            min($line_end === false ? strlen($file_contents) : $line_end, $this->file_start) - $line_start,
+            min($line_end === false ? strlen($file_contents) : $line_end, $this->raw_file_start) - $line_start,
         );
 
         // On a line holding code too, the tag is in the last doc comment before the node, up to its end
@@ -390,8 +439,9 @@ class CodeLocation
      */
     private function selectMatch(string $file_contents, int $start, int $end, int $regex_type): array
     {
-        $regex = $this->text
-            ? '/(' . str_replace(',', ',[ ]*', preg_quote($this->text, '/')) . ')/'
+        $text = $this->details?->text;
+        $regex = $text
+            ? '/(' . str_replace(',', ',[ ]*', preg_quote($text, '/')) . ')/'
             : match ($regex_type) {
                 self::VAR_TYPE => '/@(?:psalm-)?var[ \t]+' . CommentAnalyzer::TYPE_REGEX . '/',
                 self::FUNCTION_RETURN_TYPE => '/\\:\s+(\\??\s*[A-Za-z0-9_\\\\\[\]]+)/',
@@ -469,7 +519,7 @@ class CodeLocation
      */
     public function getLineNumber(): int
     {
-        return $this->docblock_line_number ?: $this->raw_line_number;
+        return $this->getCommentLine() ?: $this->getRawLineNumber();
     }
 
     /**

@@ -139,7 +139,7 @@ final class CastAnalyzer
                 $stmt,
                 $maybe_type,
                 $maybe_type !== null
-                    && ($is_int ? $maybe_type->isInt() && !$maybe_type->from_calculation : $maybe_type->isFloat()),
+                    && ($is_int ? $maybe_type->isInt() && !$maybe_type->hasFlag(Union::FROM_CALCULATION) : $maybe_type->isFloat()),
             );
 
             if ($maybe_type) {
@@ -201,7 +201,7 @@ final class CastAnalyzer
                 $statements_analyzer,
                 $stmt,
                 $stmt_expr_type,
-                $stmt_expr_type !== null && $stmt_expr_type->isString() && !$stmt_expr_type->from_array_key,
+                $stmt_expr_type !== null && $stmt_expr_type->isString() && !$stmt_expr_type->hasFlag(Union::FROM_ARRAY_KEY),
             );
 
             if ($stmt_expr_type) {
@@ -351,7 +351,7 @@ final class CastAnalyzer
      */
     public static function getNeverFrom(Union $operand_type): Union
     {
-        return $operand_type->kind_from_docblock
+        return $operand_type->hasFlag(Union::KIND_FROM_DOCBLOCK)
             ? Type::getNever()->setProperties(['kind_from_docblock' => true])
             : Type::getNever();
     }
@@ -548,8 +548,8 @@ final class CastAnalyzer
         };
 
         return new Union([match ($value) {
-            true => new TTrue($operand_type->from_docblock ?? false),
-            false => new TFalse($operand_type->from_docblock ?? false),
+            true => new TTrue($operand_type?->hasFlag(Union::FROM_DOCBLOCK) === true),
+            false => new TFalse($operand_type?->hasFlag(Union::FROM_DOCBLOCK) === true),
             null => new TBool(),
         }]);
     }
@@ -1726,7 +1726,7 @@ final class CastAnalyzer
         };
         $message = 'Redundant cast (' . $cast . ') applied to ' . $maybe_type->getId();
 
-        if ($maybe_type->from_docblock || $maybe_type->kind_from_docblock) {
+        if ($maybe_type->hasFlag(Union::FROM_DOCBLOCK) || $maybe_type->hasFlag(Union::KIND_FROM_DOCBLOCK)) {
             $issue = new RedundantCastGivenDocblockType(
                 $message . ' given docblock-provided type',
                 new CodeLocation($statements_analyzer, $stmt),

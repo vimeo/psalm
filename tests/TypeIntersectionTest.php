@@ -129,13 +129,13 @@ final class TypeIntersectionTest extends TestCase
         );
         $this->assertInstanceOf(Union::class, $intersection);
         $this->assertSame("'a'|'c'|3", $intersection->getId());
-        $this->assertTrue($intersection->possibly_undefined);
-        $this->assertFalse($intersection->from_docblock);
+        $this->assertTrue($intersection->hasFlag(Union::POSSIBLY_UNDEFINED));
+        $this->assertFalse($intersection->hasFlag(Union::FROM_DOCBLOCK));
 
         $intersection = Type::intersectUnionTypes($docblock, Type::parseString("1|'c'|int"), $codebase);
         $this->assertInstanceOf(Union::class, $intersection);
         $this->assertSame("'c'|1|3", $intersection->getId());
-        $this->assertFalse($intersection->possibly_undefined);
+        $this->assertFalse($intersection->hasFlag(Union::POSSIBLY_UNDEFINED));
     }
 
     public function testLiteralStringAndRefinedStringIntersectIntoTheLiteralString(): void
@@ -244,11 +244,11 @@ final class TypeIntersectionTest extends TestCase
             $intersection = Type::intersectUnionTypes($left, $right, $codebase);
             $this->assertInstanceOf(Union::class, $intersection);
             $this->assertSame('int|string', $intersection->getId());
-            $this->assertTrue($intersection->from_docblock);
-            $this->assertFalse($intersection->possibly_undefined);
+            $this->assertTrue($intersection->hasFlag(Union::FROM_DOCBLOCK));
+            $this->assertFalse($intersection->hasFlag(Union::POSSIBLY_UNDEFINED));
         }
 
-        $this->assertTrue($type->possibly_undefined);
+        $this->assertTrue($type->hasFlag(Union::POSSIBLY_UNDEFINED));
     }
 
     public function testArrayIntersectionPreservesNestedGenericElements(): void

@@ -70,7 +70,7 @@ final class ConditionalSubjectReplacer extends MutableTypeVisitor
             $this->codebase,
         )->getAtomicTypes());
 
-        if ($this->replacement_type->kind_from_docblock && $type->isNever()) {
+        if ($this->replacement_type->hasFlag(Union::KIND_FROM_DOCBLOCK) && $type->isNever()) {
             $type = $type->setProperties(['kind_from_docblock' => true]);
         }
 

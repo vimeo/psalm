@@ -505,7 +505,7 @@ final class ArrayAnalyzer
      */
     public static function getReadKeyType(Union $key_type): Union
     {
-        return !$key_type->from_array_key && self::mayHideIntKey($key_type)
+        return !$key_type->hasFlag(Union::FROM_ARRAY_KEY) && self::mayHideIntKey($key_type)
             ? $key_type->setProperties(['from_array_key' => true])
             : $key_type;
     }
@@ -517,7 +517,7 @@ final class ArrayAnalyzer
      */
     public static function addHiddenIntKey(Union $type): Union
     {
-        return $type->from_array_key && !$type->hasInt()
+        return $type->hasFlag(Union::FROM_ARRAY_KEY) && !$type->hasInt()
             ? $type->getBuilder()->addType(new TInt())->freeze()->setProperties(['from_array_key' => false])
             : $type;
     }
@@ -691,7 +691,7 @@ final class ArrayAnalyzer
             $context->vars_in_scope[$var_id] = isset($context->vars_possibly_in_scope[$var_id])
                 ? Type::getMixed()
                 : Type::getNull();
-        } elseif ($type->possibly_undefined || $type->possibly_undefined_from_try) {
+        } elseif ($type->hasFlag(Union::POSSIBLY_UNDEFINED) || $type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)) {
             $context->vars_in_scope[$var_id] = $context->check_variables
                 ? Type::combineUnionTypes($type->setPossiblyUndefined(false, false), Type::getNull())
                 // extract() or the including scope may have defined it
@@ -937,14 +937,14 @@ final class ArrayAnalyzer
                 }
 
                 // null is what a nullable type that is asked to be ignored (e.g. a return type) doesn't have
-                if ($key_type->ignore_nullable_issues && $key_type->isNullable() && !$key_type->isNull()) {
+                if ($key_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES) && $key_type->isNullable() && !$key_type->isNull()) {
                     $key_type_without_null = $key_type->getBuilder();
                     $key_type_without_null->removeType('null');
                     $key_type = $key_type_without_null->freeze();
                 }
 
                 // likewise for the false of file_get_contents()
-                if ($key_type->ignore_falsable_issues && $key_type->isFalsable() && !$key_type->isFalse()) {
+                if ($key_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES) && $key_type->isFalsable() && !$key_type->isFalse()) {
                     $key_type_without_false = $key_type->getBuilder();
                     $key_type_without_false->removeType('false');
                     $key_type = $key_type_without_false->freeze();
@@ -1366,7 +1366,7 @@ final class ArrayAnalyzer
                             $array_creation_info->class_strings[$key] = true;
                         }
 
-                        if ($property_value->possibly_undefined) {
+                        if ($property_value->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                             // a string key keeps its place: it is either what the unpacked array holds under it, or
                             // what the array had before (a list renumbers its keys, so their places are unknown);
                             // not in array_keys, as a later item setting the key is no duplicate of a maybe missing one
@@ -1391,7 +1391,7 @@ final class ArrayAnalyzer
                                     $previous_value,
                                     $property_value->setPossiblyUndefined(false),
                                     $codebase,
-                                )->setPossiblyUndefined($previous_value->possibly_undefined);
+                                )->setPossiblyUndefined($previous_value->hasFlag(Union::POSSIBLY_UNDEFINED));
 
                             continue;
                         }
@@ -1410,7 +1410,7 @@ final class ArrayAnalyzer
                         }
                         if (!$array_creation_info->int_offset_known
                             || $shape_int_offsets_unknown
-                            || $property_value->possibly_undefined
+                            || $property_value->hasFlag(Union::POSSIBLY_UNDEFINED)
                         ) {
                             // renumbered after an unpacked array of unknown length, from a non-list shape whose
                             // int keys have an unknown order and count, or from an optional int key, so at an
@@ -1633,7 +1633,7 @@ final class ArrayAnalyzer
                 continue;
             }
 
-            if ($property_value->possibly_undefined) {
+            if ($property_value->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                 return [true, null];
             }
 

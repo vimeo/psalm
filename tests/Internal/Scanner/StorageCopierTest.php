@@ -102,7 +102,7 @@ final class StorageCopierTest extends TestCase
         self::assertSame('array<array-key, mixed>', $type->getId());
         self::assertSame('array<array-key, mixed>', $type->getId(false));
         /** @psalm-suppress InaccessibleProperty as TypeChecker::markChecked() does */
-        $type->checked = true;
+        $type->flags |= Union::CHECKED;
         foreach ($type->getAtomicTypes() as $atomic_type) {
             /** @psalm-suppress InaccessibleProperty */
             $atomic_type->checked = true;

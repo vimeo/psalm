@@ -454,7 +454,7 @@ final class ExistingAtomicStaticCallAnalyzer
         $stmt_type = $stmt_type->setByRef(
             $method_storage !== null
                 && $method_storage->returns_by_ref
-                && ($previous_stmt_type === null || $previous_stmt_type->by_ref),
+                && ($previous_stmt_type === null || $previous_stmt_type->hasFlag(Union::BY_REF)),
         );
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 

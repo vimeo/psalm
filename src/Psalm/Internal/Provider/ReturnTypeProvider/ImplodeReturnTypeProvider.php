@@ -94,7 +94,7 @@ final class ImplodeReturnTypeProvider implements FunctionReturnTypeProviderInter
             $has_non_falsy_piece = false;
             $piece_count = 0;
             foreach ($atomic_type->properties as $property) {
-                if (!$property->possibly_undefined) {
+                if (!$property->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                     $piece_count++;
                     $has_non_empty_piece = $has_non_empty_piece
                         || CastAnalyzer::isNeverCastToEmptyString($property);
@@ -161,7 +161,7 @@ final class ImplodeReturnTypeProvider implements FunctionReturnTypeProviderInter
         $pieces = [];
 
         foreach ($array_atomic_type->properties as $property) {
-            if ($property->possibly_undefined || !$property->isSingleAtomic()) {
+            if ($property->hasFlag(Union::POSSIBLY_UNDEFINED) || !$property->isSingleAtomic()) {
                 return null;
             }
 

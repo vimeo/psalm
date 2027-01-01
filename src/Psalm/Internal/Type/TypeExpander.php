@@ -105,6 +105,34 @@ use const PHP_INT_MAX;
  */
 final class TypeExpander
 {
+    /** The flags of a type that the type expanded from it has too */
+    private const KEPT_FLAGS = Union::FROM_DOCBLOCK
+        | Union::IGNORE_NULLABLE_ISSUES
+        | Union::IGNORE_FALSABLE_ISSUES
+        | Union::POSSIBLY_UNDEFINED
+        | Union::POSSIBLY_UNDEFINED_FROM_TRY
+        | Union::BY_REF
+        | Union::INITIALIZED
+        | Union::FROM_PROPERTY
+        | Union::FROM_STATIC_PROPERTY
+        | Union::FROM_GLOBAL_STATE
+        | Union::EXPLICIT_NEVER
+        | Union::HAD_TEMPLATE;
+
+    /**
+     * The flags that rebuilding a type resets to their defaults, of which only the last two are set
+     */
+    private const RESET_FLAGS = Union::FROM_CALCULATION
+        | Union::FAILED_RECONCILIATION
+        | Union::IGNORE_ISSET
+        | Union::FROM_TEMPLATE_DEFAULT
+        | Union::REFERENCE_FREE
+        | Union::CLOSURE_STATE
+        | Union::PROPAGATE_PARENT_NODES
+        | Union::DIFFERENT
+        | Union::ALLOW_MUTATIONS
+        | Union::HAS_MUTATIONS;
+
     /**
      * The combination of each union whose types expand to themselves, true if it is the union itself
      *
@@ -239,7 +267,7 @@ final class TypeExpander
             );
         }
 
-        if ($union->from_docblock) {
+        if ($union->hasFlag(Union::FROM_DOCBLOCK)) {
             return $unfolded;
         }
 
@@ -394,7 +422,7 @@ final class TypeExpander
             return null;
         }
 
-        $properties = ['from_docblock' => $type->from_docblock, 'possibly_undefined' => $type->possibly_undefined];
+        $properties = ['from_docblock' => $type->hasFlag(Union::FROM_DOCBLOCK), 'possibly_undefined' => $type->hasFlag(Union::POSSIBLY_UNDEFINED)];
         $is_never = true;
 
         // so a recursive union is neither mixed nor never, which is told without unfolding it
@@ -504,8 +532,8 @@ final class TypeExpander
             }
 
             return $expanded_parts === $recursive_parts ? $return_type : Union::makeRecursive($expanded_parts, [
-                'from_docblock' => $return_type->from_docblock,
-                'possibly_undefined' => $return_type->possibly_undefined,
+                'from_docblock' => $return_type->hasFlag(Union::FROM_DOCBLOCK),
+                'possibly_undefined' => $return_type->hasFlag(Union::POSSIBLY_UNDEFINED),
                 'parent_nodes' => $return_type->parent_nodes,
             ]);
         }
@@ -583,17 +611,8 @@ final class TypeExpander
         if (!$changed) {
             // the usual case, where the type already has the values set below, without the dynamic reads of
             // setProperties(): keep both lists in sync
-            if (!$return_type->from_calculation
-                && $return_type->initialized_class === null
-                && !$return_type->failed_reconciliation
-                && !$return_type->ignore_isset
-                && !$return_type->from_template_default
-                && !$return_type->reference_free
-                && !$return_type->closure_state
-                && $return_type->allow_mutations
-                && $return_type->has_mutations
-                && !$return_type->propagate_parent_nodes
-                && !$return_type->different
+            if ($return_type->initialized_class === null
+                && ($return_type->flags & self::RESET_FLAGS) === (Union::ALLOW_MUTATIONS | Union::HAS_MUTATIONS)
             ) {
                 return $return_type;
             }
@@ -618,22 +637,12 @@ final class TypeExpander
             $this->codebase,
         );
 
-        $fleshed_out_type->from_docblock = $return_type->from_docblock;
-        $fleshed_out_type->ignore_nullable_issues = $return_type->ignore_nullable_issues;
-        $fleshed_out_type->ignore_falsable_issues = $return_type->ignore_falsable_issues;
-        $fleshed_out_type->possibly_undefined = $return_type->possibly_undefined;
-        $fleshed_out_type->possibly_undefined_from_try = $return_type->possibly_undefined_from_try;
-        $fleshed_out_type->by_ref = $return_type->by_ref;
-        $fleshed_out_type->initialized = $return_type->initialized;
-        $fleshed_out_type->from_property = $return_type->from_property;
-        $fleshed_out_type->from_static_property = $return_type->from_static_property;
-        $fleshed_out_type->from_global_state = $return_type->from_global_state;
-        $fleshed_out_type->explicit_never = $return_type->explicit_never;
+        $flags = $fleshed_out_type->flags & ~self::KEPT_FLAGS | $return_type->flags & self::KEPT_FLAGS;
         // the union of the branches of a conditional is not a type argument to match exactly: the type is one of them
-        $fleshed_out_type->had_template = $return_type->had_template
-            || ($this->evaluate_conditional_types
-                && $return_type->hasConditional()
-                && $fleshed_out_type->hasTemplate());
+        if ($this->evaluate_conditional_types && $return_type->hasConditional() && $fleshed_out_type->hasTemplate()) {
+            $flags |= Union::HAD_TEMPLATE;
+        }
+        $fleshed_out_type->flags = $flags;
         $fleshed_out_type->parent_nodes = $return_type->parent_nodes;
         $fleshed_out_type->int_mask_bits = $int_mask_bits !== null && IntMask::fits($fleshed_out_type, $int_mask_bits)
             ? $int_mask_bits
@@ -2366,9 +2375,9 @@ final class TypeExpander
         }
 
         // a constant that may be a float from an overflow stays one where it is fetched
-        return $expanded->from_calculation === $type->from_calculation
+        return $expanded->hasFlag(Union::FROM_CALCULATION) === $type->hasFlag(Union::FROM_CALCULATION)
             ? $expanded
-            : $expanded->setProperties(['from_calculation' => $type->from_calculation]);
+            : $expanded->setProperties(['from_calculation' => $type->hasFlag(Union::FROM_CALCULATION)]);
     }
 
     /**

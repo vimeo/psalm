@@ -112,7 +112,7 @@ final class StrReplaceReturnTypeProvider implements FunctionReturnTypeProviderIn
         }
 
         foreach ($array->properties as $property) {
-            if ($property->possibly_undefined) {
+            if ($property->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                 return null;
             }
         }

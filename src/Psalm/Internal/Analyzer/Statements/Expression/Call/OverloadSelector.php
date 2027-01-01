@@ -204,7 +204,7 @@ final class OverloadSelector
                     : null;
 
                 if ($values === null
-                    || array_any($values, static fn(Union $value): bool => $value->possibly_undefined)
+                    || array_any($values, static fn(Union $value): bool => $value->hasFlag(Union::POSSIBLY_UNDEFINED))
                 ) {
                     $has_unpack = true;
                     break;

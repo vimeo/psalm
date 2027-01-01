@@ -441,7 +441,7 @@ final class ArrayAssignmentAnalyzer
             || $root_array_expr instanceof PhpParser\Node\Expr\FuncCall
         ) {
             // a function returning by reference returns the array itself, and one of an unknown type may do so
-            if (!$root_is_mixed && $root_type->hasArray() && !$root_type->by_ref) {
+            if (!$root_is_mixed && $root_type->hasArray() && !$root_type->hasFlag(Union::BY_REF)) {
                 IssueBuffer::maybeAdd(
                     new InvalidArrayAssignment(
                         'Assigning to the output of a function has no effect',
@@ -619,7 +619,7 @@ final class ArrayAssignmentAnalyzer
                 || count($key_values) !== 1
                 || !isset($array->properties[$key_values[0]->value])
                 // the append may create the array
-                || $array->properties[$key_values[0]->value]->possibly_undefined
+                || $array->properties[$key_values[0]->value]->hasFlag(Union::POSSIBLY_UNDEFINED)
             ) {
                 return null;
             }
@@ -668,11 +668,11 @@ final class ArrayAssignmentAnalyzer
             return $array_type;
         }
 
-        $may_be_missing = $array_type->possibly_undefined;
+        $may_be_missing = $array_type->hasFlag(Union::POSSIBLY_UNDEFINED);
 
         for ($expr = $append_stmt->var; !$may_be_missing && $expr instanceof PhpParser\Node\Expr\ArrayDimFetch;) {
             $expr = $expr->var;
-            $may_be_missing = $statements_analyzer->node_data->getType($expr)->possibly_undefined ?? false;
+            $may_be_missing = $statements_analyzer->node_data->getType($expr)?->hasFlag(Union::POSSIBLY_UNDEFINED) === true;
         }
 
         return $may_be_missing
@@ -721,7 +721,7 @@ final class ArrayAssignmentAnalyzer
             $item_cannot_be = $item_cannot_be
                 || ($i > 0
                     && $item_type?->isNever()
-                    && !$item_type->possibly_undefined
+                    && !$item_type->hasFlag(Union::POSSIBLY_UNDEFINED)
                     && ($array_var_id = ExpressionIdentifier::getExtendedVarId(
                         $child_stmt->var,
                         $statements_analyzer->getFQCLN(),
@@ -1042,7 +1042,7 @@ final class ArrayAssignmentAnalyzer
     {
         return !$type->hasObjectType()
             || $type->hasArray()
-            || ($type->isNullable() && !$type->ignore_nullable_issues);
+            || ($type->isNullable() && !$type->hasFlag(Union::IGNORE_NULLABLE_ISSUES));
     }
 
     /**
@@ -1351,7 +1351,7 @@ final class ArrayAssignmentAnalyzer
             $new_item_type = $replaces ? $type : Type::combineUnionTypes($item_type, $type, $codebase);
         }
 
-        return $new_item_type?->setPossiblyUndefined($item_type->possibly_undefined);
+        return $new_item_type?->setPossiblyUndefined($item_type->hasFlag(Union::POSSIBLY_UNDEFINED));
     }
 
     /**
@@ -1526,7 +1526,7 @@ final class ArrayAssignmentAnalyzer
         $object_type = $statements_analyzer->node_data->getType($property_fetch->var);
 
         if (($object_var_id !== null && isset($context->vars_in_scope[$object_var_id]))
-            || ($object_type !== null && $object_type->from_global_state)
+            || ($object_type !== null && $object_type->hasFlag(Union::FROM_GLOBAL_STATE))
         ) {
             return;
         }
@@ -1589,7 +1589,7 @@ final class ArrayAssignmentAnalyzer
             return $written_type->setPossiblyUndefined(false);
         }
 
-        if ($item_type->possibly_undefined && !$item_type->isNever()) {
+        if ($item_type->hasFlag(Union::POSSIBLY_UNDEFINED) && !$item_type->isNever()) {
             // a loop over the keys writes each of them, a list is one only with the items before
             return $in_loop && !$is_list
                 ? $written_type
@@ -1843,7 +1843,7 @@ final class ArrayAssignmentAnalyzer
             if ($type instanceof TNull) {
                 // null becomes an array holding only the assigned offset, unless it is one to ignore
                 $had_null = $had_null
-                    || !$child_stmt_type->ignore_nullable_issues
+                    || !$child_stmt_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)
                     || $child_stmt_type->isSingleAtomic();
                 $changed = true;
                 continue;
@@ -1920,7 +1920,7 @@ final class ArrayAssignmentAnalyzer
                         );
                         $leaves_a_gap = $leaves_a_gap || (is_int($key_value->value)
                             && $key_value->value > 0
-                            && ($properties[$key_value->value - 1]->possibly_undefined ?? true));
+                            && (($properties[$key_value->value - 1] ?? null)?->hasFlag(Union::POSSIBLY_UNDEFINED) !== false));
                     }
                 }
 
@@ -2013,7 +2013,7 @@ final class ArrayAssignmentAnalyzer
         $properties = [];
         $classStrings = [];
         $offset_type = $current_type->setPossiblyUndefined(
-            $current_type->possibly_undefined || count($key_values) > 1,
+            $current_type->hasFlag(Union::POSSIBLY_UNDEFINED) || count($key_values) > 1,
         );
         foreach ($key_values as $key_value) {
             $properties[$key_value->value] = $offset_type;
@@ -2418,7 +2418,7 @@ final class ArrayAssignmentAnalyzer
             // the start of the items, for the keys of a keyed store a list of keys names: $assign_value is the
             // value assigned only with $assignment_context, not an operand of it
             $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
-            if ($assign_value !== null && $assignment_context !== null && $taint_flow_graph && !$stmt_type->by_ref) {
+            if ($assign_value !== null && $assignment_context !== null && $taint_flow_graph && !$stmt_type->hasFlag(Union::BY_REF)) {
                 TaintStore::recordItemAssignment(
                     $statements_analyzer,
                     $taint_flow_graph,
@@ -2450,7 +2450,7 @@ final class ArrayAssignmentAnalyzer
                     $restored_taints,
                 );
 
-                if ($stmt_type->by_ref) {
+                if ($stmt_type->hasFlag(Union::BY_REF)) {
                     $graph->addPath(
                         $parent_node,
                         $old_parent_node,
@@ -2801,7 +2801,7 @@ final class ArrayAssignmentAnalyzer
      */
     public static function getCopyPathType(Union $array_type, array $key_values): string
     {
-        return count($key_values) === 1 && !$array_type->by_ref
+        return count($key_values) === 1 && !$array_type->hasFlag(Union::BY_REF)
             ? self::getOverwritePathType($array_type, $key_values[0])
             : '=';
     }
@@ -3157,7 +3157,7 @@ final class ArrayAssignmentAnalyzer
             if ($atomic_root_type_array instanceof TKeyedArray && $atomic_root_type_array->is_list) {
                 $properties = [];
                 foreach ($atomic_root_type_array->properties as $key => $property) {
-                    $properties[$key] = $property->possibly_undefined
+                    $properties[$key] = $property->hasFlag(Union::POSSIBLY_UNDEFINED)
                         ? Type::combineUnionTypes($property, $value_type, $codebase)
                         : $property;
                 }
@@ -3318,8 +3318,8 @@ final class ArrayAssignmentAnalyzer
             $extended_var_id = $root_var_id . implode('', $var_id_additions);
 
             $existing_offsets[spl_object_id($child_stmt)] = isset($context->vars_in_scope[$extended_var_id])
-                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined
-                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined_from_try;
+                && !$context->vars_in_scope[$extended_var_id]->hasFlag(Union::POSSIBLY_UNDEFINED)
+                && !$context->vars_in_scope[$extended_var_id]->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY);
 
             if ($parent_var_id && !$previous_dim_is_append && isset($context->vars_in_scope[$parent_var_id])) {
                 $array_type = $context->vars_in_scope[$parent_var_id];
@@ -3450,8 +3450,8 @@ final class ArrayAssignmentAnalyzer
             && !$child_stmt_var_type->hasObjectType()
         ) {
             if (isset($context->vars_in_scope[$extended_var_id])
-                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined
-                && !$context->vars_in_scope[$extended_var_id]->possibly_undefined_from_try
+                && !$context->vars_in_scope[$extended_var_id]->hasFlag(Union::POSSIBLY_UNDEFINED)
+                && !$context->vars_in_scope[$extended_var_id]->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)
             ) {
                 $offset_already_existed = true;
             }
@@ -3492,8 +3492,8 @@ final class ArrayAssignmentAnalyzer
         array $child_stmts,
     ): void {
         // PHP creates the array an item is assigned to: it's defined from now on
-        $context->vars_in_scope[$root_var_id] = $root_type->possibly_undefined
-            && !$root_type->possibly_undefined_from_try
+        $context->vars_in_scope[$root_var_id] = $root_type->hasFlag(Union::POSSIBLY_UNDEFINED)
+            && !$root_type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)
                 ? $root_type->setPossiblyUndefined(false)
                 : $root_type;
         $context->forgetFunctionCallsDependingOn($root_var_id);
@@ -3715,14 +3715,14 @@ final class ArrayAssignmentAnalyzer
                 $can_write_character = $parent instanceof TKeyedArray && $key_values !== [] && array_all(
                     $key_values,
                     static fn(TLiteralInt|TLiteralString $key): bool => isset($parent->properties[$key->value])
-                        && !$parent->properties[$key->value]->possibly_undefined,
+                        && !$parent->properties[$key->value]->hasFlag(Union::POSSIBLY_UNDEFINED),
                 );
             }
 
             $item_above_may_be_missing = self::isKeyWrittenInTheCode($child_stmts[$i]->dim)
                 && count($key_values) === 1
                 && ($item_above_may_be_missing
-                    || ($statements_analyzer->node_data->getType($child_stmts[$i])->possibly_undefined ?? false));
+                    || ($statements_analyzer->node_data->getType($child_stmts[$i])?->hasFlag(Union::POSSIBLY_UNDEFINED) === true));
             $items_may_be_missing[$i] = $item_above_may_be_missing;
         }
 
@@ -3799,26 +3799,26 @@ final class ArrayAssignmentAnalyzer
                     can_write_character: $write_character,
                 );
 
-                if (!$written_item_type->hasNull() && !$written_item_type->possibly_undefined) {
+                if (!$written_item_type->hasNull() && !$written_item_type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                     return $written_item_type;
                 }
 
                 $written_item_type = $written_item_type->getBuilder();
                 $written_item_type->removeType('null');
-                $written_item_type->possibly_undefined = false;
+                $written_item_type->flags &= ~Union::POSSIBLY_UNDEFINED;
 
                 return $written_item_type->isUnionEmpty() ? null : $written_item_type->freeze();
             };
             if ($new_child_type->hasNull()
-                || $new_child_type->possibly_undefined
-                || $new_child_type->possibly_undefined_from_try
-                || $new_child_type->possibly_missing_offset
+                || $new_child_type->hasFlag(Union::POSSIBLY_UNDEFINED)
+                || $new_child_type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)
+                || $new_child_type->hasFlag(Union::POSSIBLY_MISSING_OFFSET)
             ) {
                 $new_child_type = $new_child_type->getBuilder();
                 $new_child_type->removeType('null');
-                $new_child_type->possibly_undefined = false;
-                $new_child_type->possibly_undefined_from_try = false;
-                $new_child_type->possibly_missing_offset = false;
+                $new_child_type->flags &= ~Union::POSSIBLY_UNDEFINED;
+                $new_child_type->flags &= ~Union::POSSIBLY_UNDEFINED_FROM_TRY;
+                $new_child_type->flags &= ~Union::POSSIBLY_MISSING_OFFSET;
                 $new_child_type = $new_child_type->freeze();
             }
             // an object that may be missing is replaced by an array where it is, as one that may be null, unless the
@@ -4032,7 +4032,7 @@ final class ArrayAssignmentAnalyzer
             );
         }
 
-        if ($item_may_be_missing || ($array_type->isNullable() && !$array_type->ignore_nullable_issues)) {
+        if ($item_may_be_missing || ($array_type->isNullable() && !$array_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES))) {
             $new_child_type = self::withAnArrayOfTheWrittenOffsetOnly($new_child_type, $array_assignment_type);
         }
 
@@ -4175,7 +4175,7 @@ final class ArrayAssignmentAnalyzer
                 $root_type->getAtomicTypes(),
                 static fn(Atomic $root_atomic_type): bool => $root_atomic_type instanceof TKeyedArray
                     && isset($root_atomic_type->properties[$key])
-                    && !$root_atomic_type->properties[$key]->possibly_undefined,
+                    && !$root_atomic_type->properties[$key]->hasFlag(Union::POSSIBLY_UNDEFINED),
             );
     }
 
@@ -4298,7 +4298,7 @@ final class ArrayAssignmentAnalyzer
                         // the appended int key may be an offset that !isset() left possibly undefined: its null is
                         // not a value
                         if ($offset_type?->isNull() === true
-                            && $offset_type->possibly_undefined
+                            && $offset_type->hasFlag(Union::POSSIBLY_UNDEFINED)
                             && $key_types[$key]->hasInt()
                         ) {
                             $is_written_path = false;

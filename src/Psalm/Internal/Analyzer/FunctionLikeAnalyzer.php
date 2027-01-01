@@ -657,7 +657,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             // an arrow function reads the variables of the enclosing scope, possibly undefined ones included
             foreach ($context->vars_in_scope as $var_id => $type) {
                 if (!isset($param_var_ids[$var_id])
-                    && ($type->possibly_undefined || $type->possibly_undefined_from_try)
+                    && ($type->hasFlag(Union::POSSIBLY_UNDEFINED) || $type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY))
                     && ($first_appearance = $this->source->getFirstAppearance($var_id))
                 ) {
                     $statements_analyzer->registerEnclosingVariable($var_id, $first_appearance);
@@ -1547,7 +1547,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $inferred_return = Type::combineUnionTypeArray($inferred_return_types, $this->codebase);
 
         // a call that may not return (`void|never`) leaves it as void as a throw does
-        return $inferred_return->isVoid() && !$inferred_return->explicit_never;
+        return $inferred_return->isVoid() && !$inferred_return->hasFlag(Union::EXPLICIT_NEVER);
     }
 
     /**
@@ -3605,7 +3605,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     // a type the parameter takes from the overridden method is checked there, for its templates and
                     // deprecated classes
                     if ($checked_type
-                        && !$checked_type->checked
+                        && !$checked_type->hasFlag(Union::CHECKED)
                         && !(new TypeChecker(
                             $this,
                             $function_param->type_location,
@@ -4196,8 +4196,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $codebase,
                         $actual_type,
                         $param_out_type,
-                        $actual_type->ignore_nullable_issues,
-                        $actual_type->ignore_falsable_issues,
+                        $actual_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES),
+                        $actual_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES),
                     )
                         && !$this->isMixedParamOnlyNarrowed($statements_analyzer, $storage, $i, $stmt)
                     ) {

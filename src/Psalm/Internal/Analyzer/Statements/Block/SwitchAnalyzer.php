@@ -527,7 +527,7 @@ final class SwitchAnalyzer
 
                 // a case that only narrows the variable adds nothing to its type; one that writes a part of that type
                 // only adds data flow
-                if ($new_type->possibly_undefined !== $previous_type->possibly_undefined
+                if ($new_type->hasFlag(Union::POSSIBLY_UNDEFINED) !== $previous_type->hasFlag(Union::POSSIBLY_UNDEFINED)
                     || $new_type->getId() !== $previous_type->getId()
                     || (!$new_type->equals($previous_type) && $case_writes->mayAssignAsAWhole($var_id, true))
                 ) {
@@ -647,8 +647,8 @@ final class SwitchAnalyzer
         // leaves it mixed, but `$a['n'] = 5` changes an `array{n: float}`
         if ((IfAnalyzer::isNarrowedMixed($statements_analyzer->codebase, $case_type, $type)
                 && !$case_writes->mayAssignAsAWhole($var_id))
-            || (!$case_type->possibly_undefined
-                && !$type->possibly_undefined
+            || (!$case_type->hasFlag(Union::POSSIBLY_UNDEFINED)
+                && !$type->hasFlag(Union::POSSIBLY_UNDEFINED)
                 && UnionTypeComparator::isContainedBy($statements_analyzer->codebase, $case_type, $type)
                 && !$case_writes->mayAssignAsAWhole($var_id, true))
         ) {

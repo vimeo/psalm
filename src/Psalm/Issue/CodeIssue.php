@@ -63,8 +63,8 @@ abstract class CodeIssue
     {
         $previous_text = '';
 
-        if ($this->code_location->previous_location) {
-            $previous_location = $this->code_location->previous_location;
+        if ($this->code_location->getPreviousLocation()) {
+            $previous_location = $this->code_location->getPreviousLocation();
             $previous_text = ' from ' . $previous_location->file_name . ':' . $previous_location->getLineNumber();
         }
 

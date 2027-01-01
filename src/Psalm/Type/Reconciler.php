@@ -473,14 +473,14 @@ class Reconciler
             }
 
             // empty() is true for an item the array doesn't have
-            if ($has_empty && $result_type?->possibly_missing_offset) {
+            if ($has_empty && $result_type?->hasFlag(Union::POSSIBLY_MISSING_OFFSET) === true) {
                 $result_type = $result_type->setPossiblyUndefined(true);
             }
 
             // a variable that is not set reads as null: only isset() and empty() tell it from one set to null
             $undefined_reads_as_null = $result_type
-                && $result_type->possibly_undefined
-                && !$result_type->possibly_undefined_from_try
+                && $result_type->hasFlag(Union::POSSIBLY_UNDEFINED)
+                && !$result_type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)
                 && !$has_isset
                 && !$has_inverted_isset
                 && !$has_empty
@@ -514,7 +514,7 @@ class Reconciler
 
             $before_adjustment = $result_type;
 
-            $unset_property_null_check = $result_type?->initialized === false
+            $unset_property_null_check = $result_type?->hasFlag(Union::INITIALIZED) === false
                 && self::startsAsNull($key, $existing_types['$this'] ?? null, $statements_analyzer)
                 ? self::getNullCheck($new_type_parts)
                 : null;
@@ -527,7 +527,7 @@ class Reconciler
             // a magic property that is not set is still read through __get() (one that can return null is taken to)
             $not_set_reads_through_magic_getter = $has_inverted_isset
                 && $result_type
-                && $result_type->ignore_isset
+                && $result_type->hasFlag(Union::IGNORE_ISSET)
                 && !$result_type->isNullable()
                 && self::isReadThroughMagicGetter($codebase, $key, $existing_types);
 
@@ -634,7 +634,7 @@ class Reconciler
                         && $result_type
                         && !$is_equality
                         && !$inside_loop
-                        && !$result_type->possibly_undefined
+                        && !$result_type->hasFlag(Union::POSSIBLY_UNDEFINED)
                         && !self::mayHoldNull($result_type)
                     ) {
                         self::triggerIssueForImpossible(
@@ -740,7 +740,7 @@ class Reconciler
                                 'kind_from_docblock' => self::isGivenByDocblock($result_type, $new_type_part_part)
                                     || self::isCheckOfDocblockList($result_type, $new_type_part_part),
                             ]);
-                        } elseif (!$result_type_candidate->kind_from_docblock
+                        } elseif (!$result_type_candidate->hasFlag(Union::KIND_FROM_DOCBLOCK)
                             && self::narrowsOnlyValue($new_type_part_part)
                             && self::isKindFromDocblock($result_type)
                         ) {
@@ -754,7 +754,7 @@ class Reconciler
                     // other alternatives don't make it set
                     if ($new_type_part_part instanceof IsNotIsset
                         && count($new_type_part_parts) > 1
-                        && $result_type?->possibly_undefined
+                        && $result_type?->hasFlag(Union::POSSIBLY_UNDEFINED) === true
                         && $result_type_candidate->isNever()
                         && str_contains($key, '->')
                     ) {
@@ -825,21 +825,21 @@ class Reconciler
 
             // narrowing a value does not make its false or null (that the config ignores) matter again
             if ($before_adjustment
-                && (($before_adjustment->ignore_falsable_issues && !$result_type->ignore_falsable_issues)
-                    || ($before_adjustment->ignore_nullable_issues && !$result_type->ignore_nullable_issues))
+                && (($before_adjustment->hasFlag(Union::IGNORE_FALSABLE_ISSUES) && !$result_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES))
+                    || ($before_adjustment->hasFlag(Union::IGNORE_NULLABLE_ISSUES) && !$result_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)))
             ) {
                 $result_type = $result_type->setProperties([
-                    'ignore_falsable_issues' => $result_type->ignore_falsable_issues
-                        || $before_adjustment->ignore_falsable_issues,
-                    'ignore_nullable_issues' => $result_type->ignore_nullable_issues
-                        || $before_adjustment->ignore_nullable_issues,
+                    'ignore_falsable_issues' => $result_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES)
+                        || $before_adjustment->hasFlag(Union::IGNORE_FALSABLE_ISSUES),
+                    'ignore_nullable_issues' => $result_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)
+                        || $before_adjustment->hasFlag(Union::IGNORE_NULLABLE_ISSUES),
                 ]);
             }
 
             // isset() tells where the property is null, unlike the null check of a method before it
             if (($has_isset || $has_inverted_isset)
-                && $before_adjustment?->initialized === false
-                && $result_type->ignore_nullable_issues
+                && $before_adjustment?->hasFlag(Union::INITIALIZED) === false
+                && $result_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)
             ) {
                 $result_type = $result_type->setProperties(['ignore_nullable_issues' => false]);
             }
@@ -849,7 +849,7 @@ class Reconciler
                 $result_type = $result_type->setProperties([
                     'initialized' => $is_set,
                     // only the callers of the method know whether the property may still be null after the check
-                    'ignore_nullable_issues' => $result_type->ignore_nullable_issues || ($adds_null && !$is_set),
+                    'ignore_nullable_issues' => $result_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES) || ($adds_null && !$is_set),
                 ]);
             }
 
@@ -903,7 +903,7 @@ class Reconciler
                 // to be set: the branch is not reachable
                 if (isset($existing_types[$key])
                     && $existing_types[$key]->isNever()
-                    && $existing_types[$key]->possibly_undefined
+                    && $existing_types[$key]->hasFlag(Union::POSSIBLY_UNDEFINED)
                     && self::isAssertedSet($key, $old_new_types)
                 ) {
                     $existing_types[$key] = $existing_types[$key]->setPossiblyUndefined(false);
@@ -1017,21 +1017,21 @@ class Reconciler
             if ($before_adjustment) {
                 $kept_properties = [];
 
-                if ($before_adjustment->by_ref) {
+                if ($before_adjustment->hasFlag(Union::BY_REF)) {
                     $kept_properties['by_ref'] = true;
                 }
 
-                if ($before_adjustment->from_global_state) {
+                if ($before_adjustment->hasFlag(Union::FROM_GLOBAL_STATE)) {
                     $kept_properties['from_global_state'] = true;
                 }
 
-                if ($before_adjustment->possibly_filled_by_include) {
+                if ($before_adjustment->hasFlag(Union::POSSIBLY_FILLED_BY_INCLUDE)) {
                     $kept_properties['possibly_filled_by_include'] = true;
                 }
 
                 // the array has the item where a missing one, which reads as null, would fail the assertions. A
                 // literal offset of a generic array may be missing too: the array gets it as an optional key
-                if ($before_adjustment->possibly_missing_offset
+                if ($before_adjustment->hasFlag(Union::POSSIBLY_MISSING_OFFSET)
                     || (self::isLiteralOffset($key) && self::isOffsetOfGenericArray($key, $existing_types))
                 ) {
                     $kept_properties['possibly_missing_offset'] = !$asserts_offset_exists
@@ -1047,21 +1047,21 @@ class Reconciler
 
                 // narrowing doesn't change the value: an object nothing else references stays so, as do one that may
                 // not be mutated (`$this` of a mutation-free method) and a closure's own state
-                if ($before_adjustment->reference_free) {
+                if ($before_adjustment->hasFlag(Union::REFERENCE_FREE)) {
                     $kept_properties['reference_free'] = true;
                 }
 
-                if (!$before_adjustment->allow_mutations) {
+                if (!$before_adjustment->hasFlag(Union::ALLOW_MUTATIONS)) {
                     $kept_properties['allow_mutations'] = false;
                 }
 
-                if ($before_adjustment->closure_state) {
+                if ($before_adjustment->hasFlag(Union::CLOSURE_STATE)) {
                     $kept_properties['closure_state'] = true;
                 }
 
                 // nor what can change it: a readonly property stays unchanged by calls, unless it may be
                 // uninitialized (a type narrowed by empty() is built from the old one and would inherit the flag)
-                if (!$before_adjustment->has_mutations) {
+                if (!$before_adjustment->hasFlag(Union::HAS_MUTATIONS)) {
                     $kept_properties['has_mutations'] = $has_inverted_isset || $has_empty;
                 }
 
@@ -1074,12 +1074,12 @@ class Reconciler
 
             $type_changed = !$before_adjustment
                 || !$result_type->equals($before_adjustment)
-                || $result_type->different
-                || $before_adjustment->different
+                || $result_type->hasFlag(Union::DIFFERENT)
+                || $before_adjustment->hasFlag(Union::DIFFERENT)
                 // isset() decided what the type could not (a magic property), like it removes null from a nullable one
-                || $result_type->ignore_isset !== $before_adjustment->ignore_isset
+                || $result_type->hasFlag(Union::IGNORE_ISSET) !== $before_adjustment->hasFlag(Union::IGNORE_ISSET)
                 // the array has the item now
-                || $result_type->possibly_missing_offset !== $before_adjustment->possibly_missing_offset
+                || $result_type->hasFlag(Union::POSSIBLY_MISSING_OFFSET) !== $before_adjustment->hasFlag(Union::POSSIBLY_MISSING_OFFSET)
                 // a truthy offset the array was not known to have exists
                 || ($has_truthy
                     && str_ends_with($key, ']')
@@ -1127,7 +1127,7 @@ class Reconciler
                     )
                     : $result_type;
 
-                $offset_possibly_unset = $has_inverted_isset && $array_value_type?->possibly_undefined;
+                $offset_possibly_unset = $has_inverted_isset && $array_value_type?->hasFlag(Union::POSSIBLY_UNDEFINED) === true;
 
                 // An isset() result may describe only the array part of a union.
                 if (str_ends_with($key, ']')
@@ -1255,12 +1255,12 @@ class Reconciler
                 // an offset the array may not have is read from the array, which reports it
                 || $offset_possibly_unset
                 // an item derived from its array for an assertion on a nested offset may not be in the array either
-                || ($is_surely_not_set && $before_adjustment?->possibly_missing_offset === true)
+                || ($is_surely_not_set && ($before_adjustment?->hasFlag(Union::POSSIBLY_MISSING_OFFSET) === true))
                 // an offset the array doesn't have is not set, as after a negated isset()
                 || ($is_surely_absent && $result_type->isNever())
             ) {
                 $result_type = $result_type->setPossiblyUndefined(true);
-            } elseif ($result_type->possibly_undefined
+            } elseif ($result_type->hasFlag(Union::POSSIBLY_UNDEFINED)
                 && !self::missingOffsetPassesAssertions(
                     $new_type_parts,
                     $key,
@@ -1311,7 +1311,7 @@ class Reconciler
                     && !$has_inverted_key_exists
                     && !$has_empty
                     && $object_offset_type !== null
-                    && !$result_type->possibly_undefined
+                    && !$result_type->hasFlag(Union::POSSIBLY_UNDEFINED)
                     && !$result_type->hasMixed()
                     // a template of offsetGet() itself takes its type from the offset of each read
                     && !array_any(
@@ -1823,8 +1823,8 @@ class Reconciler
 
                     if (!isset($existing_types[$base_key])
                         || $existing_types[$base_key]->isNullable()
-                        || $existing_types[$base_key]->possibly_undefined
-                        || $existing_types[$base_key]->possibly_undefined_from_try
+                        || $existing_types[$base_key]->hasFlag(Union::POSSIBLY_UNDEFINED)
+                        || $existing_types[$base_key]->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)
                     ) {
                         $new_types[$base_key][] = [new IsEqualIsset()];
                     }
@@ -2065,7 +2065,7 @@ class Reconciler
             || $known_type === null
             || $array_type === null
             || $index_type === null
-            || $known_type->possibly_undefined
+            || $known_type->hasFlag(Union::POSSIBLY_UNDEFINED)
         ) {
             return null;
         }
@@ -2086,7 +2086,7 @@ class Reconciler
 
                 // an optional key is there if the array was asserted to have the item under the index: the type of
                 // the array says nothing of which key that was (`array_key_exists($k, $a)` for a union of keys)
-                if ($value_type === null || ($value_type->possibly_undefined && !$known_type->offset_asserted_set)) {
+                if ($value_type === null || ($value_type->hasFlag(Union::POSSIBLY_UNDEFINED) && !$known_type->hasFlag(Union::OFFSET_ASSERTED_SET))) {
                     return null;
                 }
 
@@ -2095,7 +2095,7 @@ class Reconciler
         }
 
         return Type::intersectUnionTypes($known_type, Type::combineUnionTypeArray($value_types, $codebase), $codebase)
-            ?->setProperties(['offset_asserted_set' => $known_type->offset_asserted_set]);
+            ?->setProperties(['offset_asserted_set' => $known_type->hasFlag(Union::OFFSET_ASSERTED_SET)]);
     }
 
     /**
@@ -2626,7 +2626,7 @@ class Reconciler
         $late_static_binding = $is_static
             && !$class_storage->final
             && !$constant_storage?->final
-            && ($constant_storage?->type?->from_docblock === true
+            && (($constant_storage?->type?->hasFlag(Union::FROM_DOCBLOCK) === true)
                 || ClassConstAnalyzer::hasDeclaredType($constant_storage));
 
         return $codebase->classlikes->getClassConstantType(
@@ -2861,9 +2861,9 @@ class Reconciler
 
                     $lookup_key = $lookup_keys[0];
 
-                    $array_may_be_unset = $existing_keys[$base_key]->possibly_undefined
-                        || $existing_keys[$base_key]->possibly_undefined_from_try
-                        || $existing_keys[$base_key]->possibly_missing_offset;
+                    $array_may_be_unset = $existing_keys[$base_key]->hasFlag(Union::POSSIBLY_UNDEFINED)
+                        || $existing_keys[$base_key]->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)
+                        || $existing_keys[$base_key]->hasFlag(Union::POSSIBLY_MISSING_OFFSET);
 
                     $atomic_types = AtomicParts::splitIterablesAndCallables(
                         $existing_keys[$base_key]->getAtomicTypes(),
@@ -2893,7 +2893,7 @@ class Reconciler
                         if ($existing_key_type_part instanceof TArray) {
                             // an included file Psalm doesn't analyze may have filled the empty array
                             $new_base_type_candidate = $existing_key_type_part->isEmptyArray()
-                                && $existing_keys[$base_key]->possibly_filled_by_include
+                                && $existing_keys[$base_key]->hasFlag(Union::POSSIBLY_FILLED_BY_INCLUDE)
                                 ? Type::getMixed()
                                 : $existing_key_type_part->type_params[1];
 
@@ -2923,9 +2923,9 @@ class Reconciler
                         ) {
                             $new_base_type_candidate = Type::getNull();
 
-                            if ($existing_keys[$base_key]->ignore_nullable_issues) {
+                            if ($existing_keys[$base_key]->hasFlag(Union::IGNORE_NULLABLE_ISSUES)) {
                                 /** @psalm-suppress InaccessibleProperty We just created this type */
-                                $new_base_type_candidate->ignore_nullable_issues = true;
+                                $new_base_type_candidate->flags |= Union::IGNORE_NULLABLE_ISSUES;
                             }
                         } elseif ($existing_key_type_part instanceof TClassStringMap) {
                             return Type::getMixed();
@@ -3075,7 +3075,7 @@ class Reconciler
 
                                 $part_has_offset = $part_has_offset
                                     && isset($array_properties[$key_parts_key])
-                                    && !$array_properties[$key_parts_key]->possibly_undefined;
+                                    && !$array_properties[$key_parts_key]->hasFlag(Union::POSSIBLY_UNDEFINED);
 
                                 if (isset($array_properties[$key_parts_key])
                                     && !($reads_first_list_offset_as_fallback && $key_parts_key === '0')
@@ -3102,7 +3102,7 @@ class Reconciler
                                     'different' => true,
                                     // the shape may have none of the keys, and empty() is true for a key it
                                     // doesn't list, as for an offset of a generic array
-                                    'possibly_undefined' => $new_base_type_candidate->possibly_undefined
+                                    'possibly_undefined' => $new_base_type_candidate->hasFlag(Union::POSSIBLY_UNDEFINED)
                                         || (count($lookup_keys) > 1 && isset($new_assertions[$new_base_key]))
                                         || $has_empty,
                                 ]);
@@ -3209,7 +3209,7 @@ class Reconciler
 
                     // a readonly property of an object that can't be replaced keeps its value after a call
                     $keeps_value = $divider === '->'
-                        && (!$existing_keys[$base_key]->has_mutations || strpbrk($base_key, '[-:') === false);
+                        && (!$existing_keys[$base_key]->hasFlag(Union::HAS_MUTATIONS) || strpbrk($base_key, '[-:') === false);
 
                     $atomic_types = $existing_keys[$base_key]->getAtomicTypes();
 
@@ -3479,12 +3479,12 @@ class Reconciler
     private static function hasOffsetThatIsAlwaysSet(Union $type, string $array_key): bool
     {
         // an array that may not be defined has no offset to be set
-        if ($type->possibly_undefined
-            || $type->possibly_undefined_from_try
+        if ($type->hasFlag(Union::POSSIBLY_UNDEFINED)
+            || $type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)
             || $type->isNullable()
             || $type->isFalsable()
-            || $type->ignore_nullable_issues
-            || $type->ignore_falsable_issues
+            || $type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)
+            || $type->hasFlag(Union::IGNORE_FALSABLE_ISSUES)
         ) {
             return false;
         }
@@ -3507,7 +3507,7 @@ class Reconciler
 
             if (!$atomic_type instanceof TKeyedArray
                 || !isset($atomic_type->properties[$offset])
-                || $atomic_type->properties[$offset]->possibly_undefined
+                || $atomic_type->properties[$offset]->hasFlag(Union::POSSIBLY_UNDEFINED)
             ) {
                 return false;
             }
@@ -3542,9 +3542,9 @@ class Reconciler
         $array_type = $existing_types[$base_key] ?? null;
 
         if ($array_type === null
-            || $array_type->possibly_undefined
-            || $array_type->possibly_undefined_from_try
-            || $array_type->possibly_filled_by_include
+            || $array_type->hasFlag(Union::POSSIBLY_UNDEFINED)
+            || $array_type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)
+            || $array_type->hasFlag(Union::POSSIBLY_FILLED_BY_INCLUDE)
         ) {
             return null;
         }
@@ -3574,14 +3574,14 @@ class Reconciler
         array $suppressed_issues,
     ): void {
         $offset = substr($key, strlen($array_key) + 1, -1);
-        $message = ($array_type->from_docblock ? 'Docblock-defined type ' : 'Type ')
+        $message = ($array_type->hasFlag(Union::FROM_DOCBLOCK) ? 'Docblock-defined type ' : 'Type ')
             . $array_type->getId() . ' for ' . $array_key . ' has no key ' . $offset;
         $dupe_key = $array_type->getId() . ' ' . $offset;
 
         IssueBuffer::maybeAdd(
             ConditionIssueFactory::create(
                 $redundant !== $negated,
-                $array_type->from_docblock,
+                $array_type->hasFlag(Union::FROM_DOCBLOCK),
                 $message,
                 $code_location,
                 $dupe_key,
@@ -3893,7 +3893,7 @@ class Reconciler
      */
     private static function isKindFromDocblock(Union $type): bool
     {
-        return $type->kind_from_docblock
+        return $type->hasFlag(Union::KIND_FROM_DOCBLOCK)
             || array_any(
                 $type->getAtomicTypes(),
                 static fn(Atomic $atomic_type): bool => $atomic_type->from_docblock
@@ -3909,8 +3909,8 @@ class Reconciler
      */
     protected static function isGivenByDocblock(Union|MutableUnion $type, Assertion $assertion): bool
     {
-        return $type->from_docblock
-            || ($type->kind_from_docblock && ($type->isNever() || self::isCheckOfKind($assertion)));
+        return $type->hasFlag(Union::FROM_DOCBLOCK)
+            || ($type->hasFlag(Union::KIND_FROM_DOCBLOCK) && ($type->isNever() || self::isCheckOfKind($assertion)));
     }
 
     /**
@@ -4009,10 +4009,10 @@ class Reconciler
                 && $existing_var_atomic_types[$assertion_string]->from_docblock);
 
         if ($redundant
-            && $existing_var_type->from_property
+            && $existing_var_type->hasFlag(Union::FROM_PROPERTY)
             && ($assertion instanceof IsIsset || $assertion instanceof IsNotIsset)
         ) {
-            if ($existing_var_type->from_static_property) {
+            if ($existing_var_type->hasFlag(Union::FROM_STATIC_PROPERTY)) {
                 IssueBuffer::maybeAdd(
                     new RedundantPropertyInitializationCheck(
                         'Static property ' . $key . ' with type '
@@ -4177,7 +4177,7 @@ class Reconciler
             }
 
             // a shape that always has the offset can't be the array
-            if (!$property->possibly_undefined) {
+            if (!$property->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                 $shape_changed = true;
 
                 continue;
@@ -4541,7 +4541,7 @@ class Reconciler
 
                 if (isset($atomic_type->properties[$offset])) {
                     $value_type = $atomic_type->properties[$offset];
-                    $possibly_undefined = $possibly_undefined || $value_type->possibly_undefined;
+                    $possibly_undefined = $possibly_undefined || $value_type->hasFlag(Union::POSSIBLY_UNDEFINED);
                 } elseif ($atomic_type->fallback_params) {
                     $value_type = $atomic_type->fallback_params[1];
                     $possibly_undefined = true;
@@ -4658,7 +4658,7 @@ class Reconciler
         foreach ($base_atomic_type->getDisjointMembers() as $shape) {
             if (!$shape instanceof TKeyedArray || !isset($shape->properties[$offset])) {
                 if ($may_be_unset
-                    || $result_type->possibly_undefined
+                    || $result_type->hasFlag(Union::POSSIBLY_UNDEFINED)
                     || ($missing_passes ??= $missing_offset_passes())
                 ) {
                     $shapes[] = $shape;
@@ -4670,7 +4670,7 @@ class Reconciler
 
             // the offset may be unset or null here, and so is not narrowed by the other alternatives
             if ($may_be_unset && !$not_set && !$key_does_not_exist
-                && ($property->possibly_undefined || self::mayHoldNull($property))
+                && ($property->hasFlag(Union::POSSIBLY_UNDEFINED) || self::mayHoldNull($property))
             ) {
                 $shapes[] = $shape;
                 continue;
@@ -4679,9 +4679,9 @@ class Reconciler
             if ($not_set || $key_does_not_exist) {
                 if ($not_set && self::mayHoldNull($property)) {
                     $properties = $shape->properties;
-                    $properties[$offset] = Type::getNull()->setPossiblyUndefined($property->possibly_undefined);
+                    $properties[$offset] = Type::getNull()->setPossiblyUndefined($property->hasFlag(Union::POSSIBLY_UNDEFINED));
                     $shapes[] = $shape->setProperties($properties);
-                } elseif ($property->possibly_undefined) {
+                } elseif ($property->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                     $properties = $shape->properties;
                     unset($properties[$offset]);
                     $shapes[] = $properties !== [] ? $shape->setProperties($properties) : Type::getEmptyArrayAtomic();
@@ -4690,7 +4690,7 @@ class Reconciler
             }
 
             // where the shape lacks an optional offset, it is kept without it
-            $passes_without_offset = $property->possibly_undefined
+            $passes_without_offset = $property->hasFlag(Union::POSSIBLY_UNDEFINED)
                 && ($missing_passes ??= $missing_offset_passes());
 
             $properties = $shape->properties;
@@ -4716,7 +4716,7 @@ class Reconciler
             }
 
             $properties[$offset] = $common_type->setPossiblyUndefined(
-                ($property->possibly_undefined && $result_type->possibly_undefined) || $passes_without_offset,
+                ($property->hasFlag(Union::POSSIBLY_UNDEFINED) && $result_type->hasFlag(Union::POSSIBLY_UNDEFINED)) || $passes_without_offset,
             );
             $shapes[] = $shape->setProperties($properties);
         }
@@ -4796,7 +4796,7 @@ class Reconciler
 
         if ($offset_is_set && $last_list_offset_set !== null) {
             for ($x = 0; $x <= $last_list_offset_set; $x++) {
-                if (isset($properties[$x]) && $properties[$x]->possibly_undefined) {
+                if (isset($properties[$x]) && $properties[$x]->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                     $properties[$x] = $properties[$x]->isNever()
                         && $shape->fallback_params
                         ? $shape->fallback_params[1]
@@ -4897,14 +4897,14 @@ class Reconciler
             $array_key_offsets []= $literal_offset;
         }
 
-        $key_is_set = !$result_type->possibly_undefined && !$result_type->isNever();
+        $key_is_set = !$result_type->hasFlag(Union::POSSIBLY_UNDEFINED) && !$result_type->isNever();
         $last_list_offset_set = $value_may_stand_for_a_missing_offset
             || (count($array_key_offsets) === 1 ? $result_type->isNever() : !$key_is_set)
             ? null
             : self::getLastListOffsetSet($array_key_offsets);
 
         $result_type = $result_type->setPossiblyUndefined(
-            $result_type->possibly_undefined || count($array_key_offsets) > 1,
+            $result_type->hasFlag(Union::POSSIBLY_UNDEFINED) || count($array_key_offsets) > 1,
         );
 
         foreach ($array_key_offsets as $array_key_offset) {
@@ -4971,7 +4971,7 @@ class Reconciler
 
                         $offset_is_set = $offset_type === $result_type
                             ? $key_is_set
-                            : !$offset_type->possibly_undefined && !$offset_type->isNever();
+                            : !$offset_type->hasFlag(Union::POSSIBLY_UNDEFINED) && !$offset_type->isNever();
 
                         // the offset was read from the other types of the union too: the array only gets what its own
                         // items can be
@@ -4987,7 +4987,7 @@ class Reconciler
                                 : self::getItemTypeAmong($codebase, $item_type, $offset_type, $narrow_item);
 
                             if ($common_type === null) {
-                                $may_be_missing = $offset_type->possibly_missing_offset
+                                $may_be_missing = $offset_type->hasFlag(Union::POSSIBLY_MISSING_OFFSET)
                                     || !self::isSetAndNotNull($offset_type);
 
                                 // an array that lacks the offset passes the assertions, its other items say nothing
@@ -5013,14 +5013,14 @@ class Reconciler
                                 && count($array_key_offsets) === 1
                                 && $offset_type->isNever()
                                 && isset($base_atomic_type->properties[$array_key_offset])
-                                && !$base_atomic_type->properties[$array_key_offset]->possibly_undefined);
+                                && !$base_atomic_type->properties[$array_key_offset]->hasFlag(Union::POSSIBLY_UNDEFINED));
 
                         if ($shape_is_impossible) {
                             // the array is left out below
                         } elseif ($base_atomic_type instanceof TArray) {
                             // where a missing offset passes the assertions (a falsy one), the array may lack it: it
                             // stays what it was, unless the offset is optional already (`!isset()`)
-                            if (!$result_type->possibly_missing_offset || $result_type->possibly_undefined) {
+                            if (!$result_type->hasFlag(Union::POSSIBLY_MISSING_OFFSET) || $result_type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                                 $fallback_key_type = $base_atomic_type->type_params[0];
                                 $fallback_value_type = $base_atomic_type->type_params[1];
 
@@ -5318,7 +5318,7 @@ class Reconciler
      */
     private static function isSetAndNotNull(Union $type): bool
     {
-        return !$type->possibly_undefined && !$type->isNever() && !self::mayHoldNull($type);
+        return !$type->hasFlag(Union::POSSIBLY_UNDEFINED) && !$type->isNever() && !self::mayHoldNull($type);
     }
 
     /**
@@ -5405,18 +5405,18 @@ class Reconciler
 
         if (self::mayHoldNull($offset_type)) {
             return $result_type->setPossiblyUndefined(
-                $result_type->possibly_undefined || $offset_type->possibly_undefined,
+                $result_type->hasFlag(Union::POSSIBLY_UNDEFINED) || $offset_type->hasFlag(Union::POSSIBLY_UNDEFINED),
             );
         }
 
         $non_null_types = self::withoutNull($result_type);
 
         if ($non_null_types !== []) {
-            return $result_type->setTypes($non_null_types)->setPossiblyUndefined($offset_type->possibly_undefined);
+            return $result_type->setTypes($non_null_types)->setPossiblyUndefined($offset_type->hasFlag(Union::POSSIBLY_UNDEFINED));
         }
 
         // the offset is not set, which tells nothing of its value
-        return $offset_type->possibly_undefined ? $offset_type : Type::getNever();
+        return $offset_type->hasFlag(Union::POSSIBLY_UNDEFINED) ? $offset_type : Type::getNever();
     }
 
     /**
@@ -5558,7 +5558,7 @@ class Reconciler
 
                 if ($common_type === null) {
                     // an object without the property may pass the assertions
-                    if ($base_may_be_null && $base_atomic_type->properties[$property_name]->possibly_undefined) {
+                    if ($base_may_be_null && $base_atomic_type->properties[$property_name]->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                         $new_atomic_types[] = $base_atomic_type;
                     } else {
                         $changed = true;

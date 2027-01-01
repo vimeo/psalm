@@ -424,10 +424,10 @@ final class ArrayCreationInfo
                 }
 
                 // where an optional item is missing, the array keeps the one it has at that key
-                if ($value_type->possibly_undefined && isset($this->property_types[$key])) {
+                if ($value_type->hasFlag(Union::POSSIBLY_UNDEFINED) && isset($this->property_types[$key])) {
                     $previous_type = $this->property_types[$key];
                     $value_type = Type::combineUnionTypes($previous_type, $value_type->setPossiblyUndefined(false))
-                        ->setPossiblyUndefined($previous_type->possibly_undefined);
+                        ->setPossiblyUndefined($previous_type->hasFlag(Union::POSSIBLY_UNDEFINED));
                 }
 
                 $this->property_types[$key] = $value_type;
@@ -443,7 +443,7 @@ final class ArrayCreationInfo
 
             // an optional item may be missing, or a non-list shape's int keys may have unknown order and count, so
             // the length is unknown
-            if ($value_type->possibly_undefined || $int_offsets_unknown) {
+            if ($value_type->hasFlag(Union::POSSIBLY_UNDEFINED) || $int_offsets_unknown) {
                 $this->int_offset_known = false;
             }
 

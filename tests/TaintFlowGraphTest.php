@@ -18,10 +18,7 @@ use Psalm\Internal\Perf;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Type\TaintKind;
-use ReflectionClass;
-use ReflectionClassConstant;
 use ReflectionMethod;
-use ReflectionNamedType;
 use ReflectionProperty;
 
 use function array_column;
@@ -33,7 +30,6 @@ use function array_reverse;
 use function explode;
 use function hrtime;
 use function implode;
-use function in_array;
 use function is_array;
 use function is_object;
 use function json_decode;
@@ -1944,15 +1940,15 @@ final class TaintFlowGraphTest extends TestCase
         $bytes_per_location = (memory_get_usage() - $before) / 10_000;
 
         $this->assertCount(10_000, $locations);
-        // with the array holding them: ~365, ~429 with 18 properties
-        $this->assertLessThan(400, $bytes_per_location);
+        // with the array holding them: ~205, ~237 with 9 properties
+        $this->assertLessThan(220, $bytes_per_location);
     }
 
     public function testCompactStateReturnsTheStateItWasMadeFrom(): void
     {
         // Private, protected and public properties: their keys in (array) $this differ
         $state = [
-            'file_end' => 119,
+            'end_excluded' => true,
             'text' => 'foo',
             'docblock_start' => 90,
             'docblock_line_number' => 8,
@@ -1966,68 +1962,29 @@ final class TaintFlowGraphTest extends TestCase
         $this->assertSame($state, $location->getCompactState());
     }
 
-    /**
-     * Every property but the file, raw offsets, raw line number, previous location and located code goes in the
-     * compact state, in the order of the declarations, once it differs from its value in a location made of those alone.
-     */
-    public function testCompactStateHoldsEveryOtherProperty(): void
+    public function testCompactStateHoldsEveryPackedValue(): void
     {
-        $kept = [
-            'file_path',
-            'file_name',
-            'raw_line_number',
-            'raw_file_start',
-            'raw_file_end',
-            'previous_location',
-            'located_code',
+        $values = [
+            'end_excluded' => true,
+            'single_line' => true,
+            'text' => 'foo',
+            'docblock_start' => 90,
+            'docblock_line_number' => 0,
+            'regex_type' => CodeLocation::FUNCTION_PHPDOC_METHOD,
         ];
+        $states = [[], $values, ['docblock_line_number' => 9_999] + $values];
+        foreach ($values as $name => $value) {
+            $states[] = [$name => $value];
+        }
 
-        /** @var array<class-string<CodeLocation>, true> $classes */
-        $classes = (new ReflectionClassConstant(CodeLocation::class, 'COMPACT_CLASSES'))->getValue();
-
-        foreach ($classes as $class => $_) {
-            $location = CodeLocation::fromCompactState(
-                '/a/b.php',
-                'b.php',
-                10,
-                100,
-                120,
-                $class === CodeLocation::class ? [] : ['class' => $class],
-            );
-            $expected = $class === CodeLocation::class ? [] : ['class' => $class];
-            $this->assertSame($expected, $location->getCompactState());
-
-            // The private properties of CodeLocation, then those a subclass declares
-            $properties = (new ReflectionClass(CodeLocation::class))->getProperties();
-            foreach ((new ReflectionClass($class))->getProperties() as $property) {
-                if ($property->getDeclaringClass()->getName() !== CodeLocation::class) {
-                    $properties[] = $property;
-                }
-            }
-
-            foreach ($properties as $index => $property) {
-                $name = $property->getName();
-                if ($property->isStatic() || in_array($name, $kept, true)) {
-                    continue;
-                }
-
-                $type = $property->getType();
-                $this->assertInstanceOf(ReflectionNamedType::class, $type);
-                $value = match ($type->getName()) {
-                    'int' => 1_000 + $index,
-                    'bool' => true,
-                    'string' => 'value of ' . $name,
-                };
-                $property->setValue($location, $value);
-                $expected[$name] = $value;
-
-                $state = $location->getCompactState();
-                $this->assertSame($expected, $state);
-                $this->assertSame(
-                    (array) $location,
-                    (array) CodeLocation::fromCompactState('/a/b.php', 'b.php', 10, 100, 120, $state),
-                );
-            }
+        foreach ($states as $state) {
+            $location = CodeLocation::fromCompactState('/a/b.php', 'b.php', 1_000_000, 100, 120, $state);
+            $compact_state = $location->getCompactState();
+            $this->assertIsArray($compact_state);
+            ksort($state);
+            ksort($compact_state);
+            $this->assertSame($state, $compact_state);
+            $this->assertSame(1_000_000, $location->getRawLineNumber());
         }
     }
 

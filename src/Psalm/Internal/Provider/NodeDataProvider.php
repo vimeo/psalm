@@ -575,7 +575,7 @@ final class NodeDataProvider implements NodeTypeProvider
     {
         $node_type = $this->getType($node);
 
-        return $node_type !== null && $node_type->reference_free;
+        return $node_type !== null && $node_type->hasFlag(Union::REFERENCE_FREE);
     }
 
     public function clearNodeOfTypeAndAssertions(Expr $node): void

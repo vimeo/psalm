@@ -2045,7 +2045,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     || (!$property_type->isMixed()
                         && !($property_storage->signature_type === null
                             && $property_type->isNullable()
-                            && $property_type->from_docblock)))
+                            && $property_type->hasFlag(Union::FROM_DOCBLOCK))))
             ) {
                 $property_type = $property_type->setProperties([
                     'initialized' => false,
@@ -2163,10 +2163,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $declared_type = $class_context->vars_in_scope['$this->' . $property_name];
                     $fleshed_out_type = $fleshed_out_type->setProperties([
                         // a property without a native type is null until it is assigned
-                        'initialized' => $declared_type->initialized
+                        'initialized' => $declared_type->hasFlag(Union::INITIALIZED)
                             || ($property_storage->signature_type === null && $property_type->isNullable()),
-                        'from_property' => $declared_type->from_property,
-                        'has_mutations' => $declared_type->has_mutations,
+                        'from_property' => $declared_type->hasFlag(Union::FROM_PROPERTY),
+                        'has_mutations' => $declared_type->hasFlag(Union::HAS_MUTATIONS),
                     ]);
                 }
 
@@ -2339,7 +2339,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             // an untyped property is null until it is assigned
             if ($property->signature_type === null
                 && $property->type
-                && $property->type->from_docblock
+                && $property->type->hasFlag(Union::FROM_DOCBLOCK)
                 && $property->type->isNullable()
             ) {
                 continue;
@@ -2384,7 +2384,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             // Complain about all natively typed properties and all non-mixed docblock typed properties
             if ($property->type
                 && !$property->hook_get
-                && (!$property->type->from_docblock || !$property->type->isMixed())
+                && (!$property->type->hasFlag(Union::FROM_DOCBLOCK) || !$property->type->isMixed())
             ) {
                 $uninitialized_typed_properties[$property_class_name . '::$' . $property_name] = $property;
             }
@@ -2543,7 +2543,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     foreach ($exit_types as $exit_type) {
                         $end_type = $exit_type;
 
-                        if (!$exit_type->initialized) {
+                        if (!$exit_type->hasFlag(Union::INITIALIZED)) {
                             break;
                         }
                     }
@@ -2576,7 +2576,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
                 if ($property_storage->location
                     && $error_location
-                    && (!$end_type->initialized || $property_storage !== $constructor_class_property_storage)
+                    && (!$end_type->hasFlag(Union::INITIALIZED) || $property_storage !== $constructor_class_property_storage)
                 ) {
                     if ($property_storage->type) {
                         $expected_visibility = $uninitialized_private_properties
@@ -2735,7 +2735,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 ? [
                     'startFilePos' => $inherited_param->location->raw_file_start,
                     'endFilePos' => $inherited_param->location->raw_file_end,
-                    'startLine' => $inherited_param->location->raw_line_number,
+                    'startLine' => $inherited_param->location->getRawLineNumber(),
                 ]
                 : [];
 
@@ -3316,7 +3316,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $stmt,
                 $suggested_type,
                 $this,
-                $suggested_type->from_docblock,
+                $suggested_type->hasFlag(Union::FROM_DOCBLOCK),
                 // PHP only accepts the type of a property along with the same one in all its declarations
                 self::overridesAParentProperty($this->storage, $property_name, $codebase)
                     || self::isDeclaredByADescendant($this->storage, $property_name, $codebase)
@@ -3363,7 +3363,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         return $has_big_array
             ? TypeCombiner::combine($atomic_types, $codebase)
-                ->setProperties(['from_docblock' => $type->from_docblock])
+                ->setProperties(['from_docblock' => $type->hasFlag(Union::FROM_DOCBLOCK)])
             : $type;
     }
 
@@ -3765,7 +3765,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         if (!$starts_uninitialized) {
             foreach ($method_context->vars_in_scope as $context_var_id => $context_type) {
-                if ($context_type->from_property) {
+                if ($context_type->hasFlag(Union::FROM_PROPERTY)) {
                     $method_context->vars_in_scope[$context_var_id]
                         = $context_type->setProperties(['initialized' => true]);
                 }

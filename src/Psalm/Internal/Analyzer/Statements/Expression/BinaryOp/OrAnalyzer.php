@@ -728,9 +728,9 @@ final class OrAnalyzer
 
                 if ($type_before === null
                     || $type === null
-                    || $type_before->possibly_undefined
+                    || $type_before->hasFlag(Union::POSSIBLY_UNDEFINED)
                     || $type_before->isFromTypeVariable()
-                    || $type->failed_reconciliation
+                    || $type->hasFlag(Union::FAILED_RECONCILIATION)
                     || $type->isNever()
                 ) {
                     continue;

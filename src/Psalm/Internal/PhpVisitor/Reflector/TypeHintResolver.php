@@ -296,7 +296,7 @@ final class TypeHintResolver
 
         if ($all_typehint_types_match) {
             /** @psalm-suppress InaccessibleProperty We just created this type */
-            $docblock_type->from_docblock = false;
+            $docblock_type->flags &= ~Union::FROM_DOCBLOCK;
         }
 
         // what a shape or list adds to a native `array` is the docblock's (see Reconciler)

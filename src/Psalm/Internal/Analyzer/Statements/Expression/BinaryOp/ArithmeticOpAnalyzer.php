@@ -127,7 +127,7 @@ final class ArithmeticOpAnalyzer
         }
 
         $never_operand = CastAnalyzer::cantExist($left_type) ? $left_type : null;
-        if (CastAnalyzer::cantExist($right_type) && ($never_operand === null || $never_operand->kind_from_docblock)) {
+        if (CastAnalyzer::cantExist($right_type) && ($never_operand === null || $never_operand->hasFlag(Union::KIND_FROM_DOCBLOCK))) {
             $never_operand = $right_type;
         }
 
@@ -255,7 +255,7 @@ final class ArithmeticOpAnalyzer
 
             // an operand that may already be a float from an overflow stays one after another int operation
             if ($int_operation === null
-                && ($left_type->from_calculation || $right_type->from_calculation)
+                && ($left_type->hasFlag(Union::FROM_CALCULATION) || $right_type->hasFlag(Union::FROM_CALCULATION))
                 && $result_type !== null
                 && $result_type->isInt()
             ) {
@@ -1215,12 +1215,12 @@ final class ArithmeticOpAnalyzer
                         )
                         ? Type::combineUnionTypes($left->fallback_params[1], $type)
                         : $type;
-                } elseif ($properties[$key]->possibly_undefined) {
+                } elseif ($properties[$key]->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                     $properties[$key] = self::combineValues(
                         $codebase,
                         $properties[$key],
                         $type,
-                        $type->possibly_undefined,
+                        $type->hasFlag(Union::POSSIBLY_UNDEFINED),
                     );
                 }
             }
@@ -1246,7 +1246,7 @@ final class ArithmeticOpAnalyzer
             foreach ($right->properties as $key => $type) {
                 $is_class_string = isset($right->class_strings[$key]);
                 $properties[$key] = self::mayHaveKey($codebase, $left->type_params[0], $key, $is_class_string)
-                    ? self::combineValues($codebase, $left->type_params[1], $type, $type->possibly_undefined)
+                    ? self::combineValues($codebase, $left->type_params[1], $type, $type->hasFlag(Union::POSSIBLY_UNDEFINED))
                     : $type;
             }
 
@@ -1267,7 +1267,7 @@ final class ArithmeticOpAnalyzer
 
             foreach ($left->properties as $key => $type) {
                 $is_class_string = isset($left->class_strings[$key]);
-                $properties[$key] = $type->possibly_undefined
+                $properties[$key] = $type->hasFlag(Union::POSSIBLY_UNDEFINED)
                     && self::mayHaveKey($codebase, $right->type_params[0], $key, $is_class_string)
                     ? self::combineValues($codebase, $type, $right->type_params[1], true)
                     : $type;
@@ -1557,10 +1557,10 @@ final class ArithmeticOpAnalyzer
     public static function isKindFromDocblock(PhpParser\Node\Expr $operand, Union $type): bool
     {
         if ($type->isNever()) {
-            return $type->kind_from_docblock;
+            return $type->hasFlag(Union::KIND_FROM_DOCBLOCK);
         }
 
-        return !$operand instanceof PhpParser\Node\Expr\Cast && ($type->from_docblock || $type->kind_from_docblock);
+        return !$operand instanceof PhpParser\Node\Expr\Cast && ($type->hasFlag(Union::FROM_DOCBLOCK) || $type->hasFlag(Union::KIND_FROM_DOCBLOCK));
     }
 
     /**
@@ -1707,7 +1707,7 @@ final class ArithmeticOpAnalyzer
             return true;
         }
 
-        if ($statements_source && $operand_type->isNullable() && !$operand_type->ignore_nullable_issues) {
+        if ($statements_source && $operand_type->isNullable() && !$operand_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)) {
             IssueBuffer::maybeAdd(
                 new PossiblyNullOperand(
                     $side . ' operand cannot be nullable, got ' . (string) $operand_type,
@@ -1743,7 +1743,7 @@ final class ArithmeticOpAnalyzer
             return true;
         }
 
-        if ($statements_source && $operand_type->isFalsable() && !$operand_type->ignore_falsable_issues) {
+        if ($statements_source && $operand_type->isFalsable() && !$operand_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES)) {
             IssueBuffer::maybeAdd(
                 new PossiblyFalseOperand(
                     $side . ' operand cannot be falsable, got ' . (string) $operand_type,

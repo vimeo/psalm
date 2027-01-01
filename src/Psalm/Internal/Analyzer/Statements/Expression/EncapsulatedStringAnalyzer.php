@@ -121,7 +121,7 @@ final class EncapsulatedStringAnalyzer
 
                     // a part PHP guarantees to have no value outweighs one only a docblock says has none
                     if ($casted_part_type->isNever()
-                        && ($never_part_type === null || !$casted_part_type->kind_from_docblock)
+                        && ($never_part_type === null || !$casted_part_type->hasFlag(Union::KIND_FROM_DOCBLOCK))
                     ) {
                         $never_part_type = $casted_part_type;
                     }

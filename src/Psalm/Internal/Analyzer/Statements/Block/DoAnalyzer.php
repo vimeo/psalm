@@ -21,6 +21,7 @@ use Psalm\Issue\UndefinedGlobalVariable;
 use Psalm\Issue\UndefinedVariable;
 use Psalm\IssueBuffer;
 use Psalm\Type\Reconciler;
+use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_diff_key;
@@ -163,7 +164,7 @@ final class DoAnalyzer
 
         foreach ($inner_loop_context->vars_in_scope as $var_id => $type) {
             if ($type->hasMixed()) {
-                $mixed_vars[$var_id] = $type->possibly_undefined || $type->possibly_undefined_from_try;
+                $mixed_vars[$var_id] = $type->hasFlag(Union::POSSIBLY_UNDEFINED) || $type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY);
             }
         }
 

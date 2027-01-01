@@ -258,8 +258,8 @@ final class CallableTypeComparator
                     $codebase,
                     $input_return,
                     $container_type_part->return_type,
-                    $input_return->ignore_nullable_issues,
-                    $input_return->ignore_falsable_issues,
+                    $input_return->hasFlag(Union::IGNORE_NULLABLE_ISSUES),
+                    $input_return->hasFlag(Union::IGNORE_FALSABLE_ISSUES),
                     $atomic_comparison_result,
                 )
             ) {
@@ -441,7 +441,7 @@ final class CallableTypeComparator
             }
 
             foreach ($member->properties as $offset => $property) {
-                if ($offset !== 0 && $offset !== 1 && !$property->possibly_undefined) {
+                if ($offset !== 0 && $offset !== 1 && !$property->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                     continue 2;
                 }
             }

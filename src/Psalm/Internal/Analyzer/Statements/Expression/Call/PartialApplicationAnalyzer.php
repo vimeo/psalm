@@ -703,7 +703,7 @@ final class PartialApplicationAnalyzer
                         $declaring_class_storage->properties[$prop_name],
                         $declaring_class_storage,
                         $context,
-                        $object_type->reference_free && $object_type->allow_mutations,
+                        $object_type->hasFlag(Union::REFERENCE_FREE) && $object_type->hasFlag(Union::ALLOW_MUTATIONS),
                         true,
                     );
                 }

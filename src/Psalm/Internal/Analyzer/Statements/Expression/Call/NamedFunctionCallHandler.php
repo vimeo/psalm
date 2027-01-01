@@ -808,7 +808,7 @@ final class NamedFunctionCallHandler
         $location = new CodeLocation($statements_analyzer, $function_name);
 
         IssueBuffer::maybeAdd(
-            $first_arg_type->from_docblock || $first_arg_type->kind_from_docblock
+            $first_arg_type->hasFlag(Union::FROM_DOCBLOCK) || $first_arg_type->hasFlag(Union::KIND_FROM_DOCBLOCK)
                 ? new RedundantFunctionCallGivenDocblockType($docblock_message, $location)
                 : new RedundantFunctionCall($message, $location),
             $statements_analyzer->getSuppressedIssues(),
@@ -913,11 +913,11 @@ final class NamedFunctionCallHandler
                 $existing_type = $context->vars_in_scope[$var_id] ?? null;
 
                 if ($existing_type === null) {
-                    if ($type->possibly_undefined) {
+                    if ($type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                         $context->possibly_assigned_var_ids[$var_id] = true;
                     }
                 } elseif ($flag_value === EXTR_SKIP) {
-                    if (!$existing_type->possibly_undefined && !$existing_type->possibly_undefined_from_try) {
+                    if (!$existing_type->hasFlag(Union::POSSIBLY_UNDEFINED) && !$existing_type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)) {
                         continue;
                     }
 
@@ -927,7 +927,7 @@ final class NamedFunctionCallHandler
                         $type,
                         $codebase,
                     );
-                } elseif ($type->possibly_undefined) {
+                } elseif ($type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                     $type = Type::combineUnionTypes(
                         $existing_type,
                         $type,

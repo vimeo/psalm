@@ -162,7 +162,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
         return $arrays->isNever() ? null : $arrays->setProperties([
             'parent_nodes' => $type->parent_nodes,
-            'possibly_filled_by_include' => $type->possibly_filled_by_include,
+            'possibly_filled_by_include' => $type->hasFlag(Union::POSSIBLY_FILLED_BY_INCLUDE),
         ]);
     }
 
@@ -434,7 +434,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
                 if ($column === null) {
                     $columns []= $null;
-                } elseif ($column->possibly_undefined) {
+                } elseif ($column->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                     $columns []= Type::combineUnionTypes($column->setPossiblyUndefined(false), $null);
                 } else {
                     $columns []= $column;
@@ -974,7 +974,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                     $mapped = TKeyedArray::make(
                         array_map(
                             static fn(Union $in): Union => $mapping_return_type->setPossiblyUndefined(
-                                $in->possibly_undefined,
+                                $in->hasFlag(Union::POSSIBLY_UNDEFINED),
                             ),
                             $shape->properties,
                         ),
@@ -1208,7 +1208,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
      */
     private static function isKnownEmptyArray(?Union $array_type): bool
     {
-        return $array_type !== null && $array_type->isEmptyArray() && !$array_type->possibly_filled_by_include;
+        return $array_type !== null && $array_type->isEmptyArray() && !$array_type->hasFlag(Union::POSSIBLY_FILLED_BY_INCLUDE);
     }
 
     /**
@@ -1357,7 +1357,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             $elements_type = new Union([TKeyedArray::make(
                 array_map(
                     static fn(Union $array_type): Union => self::getElementType($array_type, $codebase)
-                        ->setPossiblyUndefined($array_type->possibly_undefined),
+                        ->setPossiblyUndefined($array_type->hasFlag(Union::POSSIBLY_UNDEFINED)),
                     $array_types,
                 ),
                 null,
