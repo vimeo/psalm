@@ -90,6 +90,36 @@ final class ValueOfTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'typeCheckOfATemplateBoundedByValueOfNarrowsTheArrayOfTheBound' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {
+                        echo $i;
+                    }
+
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    /**
+                     * @template T of array{a: int, b: string}
+                     * @template V of value-of<T>
+                     * @param T $t
+                     * @param V $v
+                     * @return value-of<T>
+                     */
+                    function viaIsInt(array $t, int|string $v): int|string {
+                        if (is_int($v)) {
+                            takesInt($v);
+                            return $v;
+                        }
+                        echo count($t);
+                        takesString($v);
+                        return $v;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'valueOfTheCaseOfATemplateOfASpecificEnumIsValueOfTheTemplate' => [
                 'code' => '<?php
                     enum EnumA: string {

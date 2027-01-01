@@ -139,6 +139,12 @@ use const PHP_INT_MIN;
 
 /**
  * @internal
+ * @psalm-type TemplateParamKeyOrValueOfBound = array{
+ *     TTemplateParam,
+ *     Union,
+ *     array<string, array{TTemplateKeyOf|TTemplateValueOf|TTemplateIndexedAccess|TKeyOf|TValueOf, Union}>,
+ *     Union,
+ * }
  */
 final class AssertionReconciler extends Reconciler
 {
@@ -429,6 +435,31 @@ final class AssertionReconciler extends Reconciler
                 $suppressed_issues,
                 $failed_reconciliation,
                 $negated,
+            );
+        }
+
+        // a template bounded by key-of<T> or value-of<T> is reconciled with the bound they stand for
+        if ($existing_var_type !== null
+            && ($template_param_bounds = self::getTemplateParamKeyOrValueOfBounds(
+                $statements_analyzer->codebase,
+                $existing_var_type,
+            )) !== []
+        ) {
+            return self::restoreTemplateParamKeyOrValueOf(
+                $statements_analyzer->codebase,
+                self::reconcile(
+                    $assertion,
+                    self::expandTemplateParams($existing_var_type, $template_param_bounds),
+                    $key,
+                    $statements_analyzer,
+                    $inside_loop,
+                    $template_type_map,
+                    $code_location,
+                    $suppressed_issues,
+                    $failed_reconciliation,
+                    $negated,
+                ),
+                $template_param_bounds,
             );
         }
 
@@ -1070,6 +1101,121 @@ final class AssertionReconciler extends Reconciler
         $failed_reconciliation = Reconciler::RECONCILIATION_EMPTY;
 
         return Type::getNever();
+    }
+
+    /**
+     * The templates of a type bounded by key-of<T>, value-of<T>, T[K], key-of or value-of properties-of<T> or another
+     * such template, with their bound where those stand for what they are bounded by
+     *
+     * @return array<string, TemplateParamKeyOrValueOfBound>
+     */
+    private static function getTemplateParamKeyOrValueOfBounds(Codebase $codebase, Union $existing_var_type): array
+    {
+        $template_param_bounds = [];
+
+        foreach ($existing_var_type->getAtomicTypes() as $atomic_key => $existing_atomic) {
+            if (!$existing_atomic instanceof TTemplateParam) {
+                continue;
+            }
+
+            $nested_bounds = self::getTemplateParamKeyOrValueOfBounds($codebase, $existing_atomic->as);
+            $as = self::expandTemplateParams($existing_atomic->as, $nested_bounds);
+            $bounds = self::getTemplateKeyOrValueOfBounds($codebase, $as);
+
+            if ($nested_bounds === [] && $bounds === []) {
+                continue;
+            }
+
+            $expanded_as = $as->getBuilder();
+
+            foreach ($bounds as $bound_key => [, $bound]) {
+                $expanded_as->removeType($bound_key);
+
+                foreach ($bound->getAtomicTypes() as $bound_atomic) {
+                    $expanded_as->addType($bound_atomic);
+                }
+            }
+
+            $template_param_bounds[$atomic_key] = [$existing_atomic, $as, $bounds, $expanded_as->freeze()];
+        }
+
+        return $template_param_bounds;
+    }
+
+    /**
+     * @param array<string, TemplateParamKeyOrValueOfBound> $template_param_bounds
+     * @psalm-capabilities read-props
+     */
+    private static function expandTemplateParams(Union $type, array $template_param_bounds): Union
+    {
+        if ($template_param_bounds === []) {
+            return $type;
+        }
+
+        $expanded_type = $type->getBuilder();
+
+        foreach ($template_param_bounds as $atomic_key => [$template, , , $expanded_as]) {
+            $expanded_type->removeType($atomic_key);
+            $expanded_type->addType($template->replaceAs($expanded_as));
+        }
+
+        return $expanded_type->freeze();
+    }
+
+    /**
+     * A template reconciled with its key-of<T> or value-of<T> bound expanded gets back the part of that bound within
+     * what is left of the expanded one
+     *
+     * @param non-empty-array<string, TemplateParamKeyOrValueOfBound> $template_param_bounds
+     */
+    private static function restoreTemplateParamKeyOrValueOf(
+        Codebase $codebase,
+        Union $reconciled_type,
+        array $template_param_bounds,
+    ): Union {
+        if ($reconciled_type->isNever() || $reconciled_type->failed_reconciliation) {
+            return $reconciled_type;
+        }
+
+        $new_type = $reconciled_type->getBuilder();
+
+        foreach ($reconciled_type->getAtomicTypes() as $reconciled_key => $reconciled_atomic) {
+            if (!$reconciled_atomic instanceof TTemplateParam) {
+                continue;
+            }
+
+            foreach ($template_param_bounds as [$template, $as, $bounds, $expanded_as]) {
+                if ($reconciled_atomic->param_name !== $template->param_name
+                    || $reconciled_atomic->defining_class !== $template->defining_class
+                ) {
+                    continue;
+                }
+
+                $narrowed_as = $bounds === []
+                    ? $reconciled_atomic->as
+                    : self::restoreTemplateKeyOrValueOf(
+                        $codebase,
+                        $as,
+                        $expanded_as,
+                        $reconciled_atomic->as,
+                        $bounds,
+                    );
+
+                // a template bounded by another one gets that one's bound back too
+                $nested_bounds = self::getTemplateParamKeyOrValueOfBounds($codebase, $template->as);
+
+                if ($nested_bounds !== []) {
+                    $narrowed_as = self::restoreTemplateParamKeyOrValueOf($codebase, $narrowed_as, $nested_bounds);
+                }
+
+                $new_type->removeType($reconciled_key);
+                $new_type->addType($template->replaceAs($narrowed_as));
+
+                break;
+            }
+        }
+
+        return $new_type->freeze();
     }
 
     /**

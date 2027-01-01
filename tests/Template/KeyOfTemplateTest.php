@@ -492,6 +492,76 @@ final class KeyOfTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'typeCheckOfATemplateBoundedByKeyOfNarrowsTheArrayOfTheBound' => [
+                'code' => '<?php
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function takesInt(int $i): void {
+                        echo $i;
+                    }
+
+                    /**
+                     * @template T of array<array-key, int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     * @return key-of<T>
+                     */
+                    function viaIsString(array $t, int|string $k): int|string {
+                        if (is_string($k)) {
+                            takesString($k);
+                            return $k;
+                        }
+                        echo count($t);
+                        takesInt($k);
+                        return $k;
+                    }
+
+                    /**
+                     * @template T of array<array-key, int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K|null $k
+                     */
+                    function nullable(array $t, int|string|null $k): void {
+                        if (is_string($k)) {
+                            takesString($k);
+                        }
+                        echo count($t);
+                    }
+
+                    /**
+                     * @template T of array<array-key, int>
+                     * @template K of key-of<T>
+                     * @template L of K
+                     * @param T $t
+                     * @param L $l
+                     */
+                    function boundedByAnotherTemplate(array $t, int|string $l): void {
+                        if (is_string($l)) {
+                            takesString($l);
+                        }
+                        echo count($t);
+                    }
+
+                    /**
+                     * @template T of array<array-key, int>
+                     * @template K of key-of<T>
+                     */
+                    final class Entry {
+                        /** @param K $k */
+                        public function __construct(public int|string $k) {}
+
+                        public function int(): int {
+                            return is_int($this->k) ? $this->k : 0;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'acceptsArrayKeysFn' => [
                 'code' => '<?php
                     /**
@@ -1691,6 +1761,36 @@ final class KeyOfTemplateTest extends TestCase
                      */
                     function f(array $array, $k): void {
                         if (is_int($k)) {}
+                    }
+                ',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'typeCheckOfATemplateBoundedByKeyOfAnArrayWithStringKeysIsRedundant' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function f(array $t, string $k): void {
+                        if (is_string($k)) {}
+                        echo count($t);
+                    }
+                ',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
+            'typeCheckOfATemplateBoundedByKeyOfAnArrayWithIntKeysIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int, int>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     */
+                    function f(array $t, int $k): void {
+                        if (is_string($k)) {}
+                        echo count($t);
                     }
                 ',
                 'error_message' => 'DocblockTypeContradiction',
