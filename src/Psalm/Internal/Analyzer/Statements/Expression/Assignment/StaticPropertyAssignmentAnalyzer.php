@@ -172,8 +172,9 @@ final class StaticPropertyAssignmentAnalyzer
         $codebase = $statements_analyzer->codebase;
         $property_id = $fq_class_name . '::$' . $prop_name;
 
+        // a plugin may only know the property with the source of the write
         $class_storage = $codebase->classlike_storage_provider->get(
-            (string) $codebase->properties->getDeclaringClassForProperty($property_id, false),
+            $codebase->properties->getDeclaringClassForProperty($property_id, false) ?? $fq_class_name,
         );
 
         if ($graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {

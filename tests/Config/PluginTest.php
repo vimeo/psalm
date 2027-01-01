@@ -90,6 +90,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
@@ -1324,6 +1325,301 @@ final class PluginTest extends DeferredAnalyzerTestCase
         self::assertSame('int', $context->vars_in_scope['$declared']->getId());
         self::assertSame('string', $context->vars_in_scope['$untyped']->getId());
         self::assertSame("'x'", $context->vars_in_scope['$widened']->getId());
+    }
+
+    /**
+     * @return array<string, array{0: string, 1?: array<string, string>, 2?: string}>
+     * @psalm-pure
+     */
+    public static function providerPropertiesOnlyAPluginKnows(): array
+    {
+        $documented = '/** @property int $typed */
+                class C {
+                    public function __get(string $name): mixed { return $name; }
+                    public function __set(string $name, mixed $value): void {}
+                }
+
+                ';
+
+        return [
+            'read of an unknown type' => [
+                'function f(Foo $foo): mixed { return $foo->untyped; }',
+            ],
+            'write of an unknown type' => [
+                '$a->untyped = 1; $untyped = $a->untyped;',
+                ['$untyped' => '1'],
+            ],
+            'write of an unknown type through $this' => [
+                'class Bar extends Foo { public function set(): void { $this->untyped = 1; } }',
+            ],
+            'static write of an unknown type' => [
+                'Foo::$untyped = 1; $untyped = Foo::$untyped;',
+                ['$untyped' => '1'],
+            ],
+            'write that may be to the same object' => [
+                '$a->typed = "a"; $b->typed = "b"; $typed = $a->typed;',
+                ['$typed' => "'a'|'b'"],
+            ],
+            'write only known with the source' => [
+                '$a->sourced = "a"; $sourced = $a->sourced;',
+                ['$sourced' => "'a'"],
+            ],
+            'write only known with its location' => [
+                '$a->located = 1;',
+            ],
+            'read after a call that writes it' => [
+                'class Bar extends Foo { public function set(): void { $this->typed = "a"; } }
+
+                $bar = new Bar();
+                $bar->set();
+                $typed = $bar->typed;',
+                ['$typed' => 'string'],
+            ],
+            'read after a call that writes it for one of the types of the object' => [
+                'class Bar extends Foo { public function set(): void { $this->typed = "a"; } }
+                class Declared {
+                    /** @var "x"|"y" */
+                    public string $typed = "x";
+                    public function set(): void { $this->typed = "y"; }
+                }
+
+                $c = rand(0, 1) === 1 ? new Bar() : new Declared();
+                $c->typed = "x";
+                $c->set();
+                $typed = $c->typed;',
+                ['$typed' => 'string'],
+            ],
+            'read after a call that writes it, only known for reads' => [
+                'class Bar extends Foo { public function set(): void { $this->readable = "a"; } }
+
+                $bar = new Bar();
+                $bar->set();
+                $readable = $bar->readable;',
+                [],
+                'somefile.php:11:17 - Unable to determine the type that $readable is being assigned to',
+            ],
+            'write only known for reads' => [
+                'class Bar extends Foo { public function set(): void { $this->readable = "a"; } }',
+                [],
+                'somefile.php:7:71 - Instance property Bar::$readable is not defined',
+            ],
+            'invalid write' => [
+                '$a->typed = 5;',
+                [],
+                'InvalidPropertyAssignmentValue',
+            ],
+            'invalid write only known with the source' => [
+                '$a->sourced = 5;',
+                [],
+                'InvalidPropertyAssignmentValue',
+            ],
+            'invalid static write only known with the source' => [
+                'Foo::$sourced = 5;',
+                [],
+                'InvalidPropertyAssignmentValue',
+            ],
+            'trace' => [
+                '/** @psalm-trace Foo::$typed */
+                $c = 1;',
+                [],
+                'UndefinedTrace',
+            ],
+            'read of an interface' => [
+                'function f(I $i): string { return $i->typed; }',
+            ],
+            'write of an interface' => [
+                'function f(I $i): void { $i->typed = "a"; $i->untyped = 1; }',
+            ],
+            'read of an intersection of interfaces' => [
+                'function f(J&I $i): string { return $i->sourced; }',
+            ],
+            'write of an intersection of interfaces' => [
+                'function f(J&I $i): void { $i->sourced = "a"; }',
+            ],
+            'invalid write of an interface' => [
+                'function f(I $i): void { $i->typed = 5; }',
+                [],
+                'InvalidPropertyAssignmentValue',
+            ],
+            'invalid write of an interface after another write' => [
+                'function f(I $i): void { $i->typed = "a"; $i->typed = 5; }',
+                [],
+                'InvalidPropertyAssignmentValue',
+            ],
+            'read of an interface intersected with a class that documents the property' => [
+                $documented . 'function f(I&C $i): int { return $i->typed; }',
+            ],
+            'read of a class that documents the property intersected with an interface' => [
+                $documented . 'function f(C&I $i): int { return $i->typed; }',
+            ],
+            'invalid write of an interface intersected with a class that documents the property' => [
+                $documented . 'function f(I&C $i): void { $i->typed = "a"; }',
+                [],
+                'InvalidPropertyAssignmentValue',
+            ],
+            'invalid write of a class that documents the property intersected with an interface' => [
+                $documented . 'function f(C&I $i): void { $i->typed = "a"; }',
+                [],
+                'InvalidPropertyAssignmentValue',
+            ],
+            'read of an interface property declared with a set hook only' => [
+                'interface H { public string $typed { set; } }
+                function f(H $h): string { return $h->typed; }',
+                [],
+                'NoInterfaceProperties',
+            ],
+            'write of an interface property declared with a get hook only' => [
+                'interface H { public string $typed { get; } }
+                function f(H $h): void { $h->typed = "a"; }',
+                [],
+                'NoInterfaceProperties',
+            ],
+            'unset of an interface' => [
+                'function f(I $i): void { unset($i->typed); }',
+            ],
+            'unset of an interface only known for reads' => [
+                'function f(I $i): void { unset($i->readable); }',
+                [],
+                'NoInterfaceProperties',
+            ],
+            'unset of an item of an interface property' => [
+                'function f(I $i): void { unset($i->items["a"]); }',
+            ],
+            'unset of an item of an interface property only known for reads' => [
+                'function f(I $i): void { unset($i->readable_items["a"]); }',
+                [],
+                'NoInterfaceProperties',
+            ],
+            'unset of a property of the object an interface property only known for reads holds' => [
+                'function f(I $i): void { unset($i->readable_object->typed); }',
+            ],
+            'argument of a call in an unset, only known for reads' => [
+                'function find(string $s): stdClass { return (object) ["entry" => $s]; }
+                function f(I $i): void { unset(find($i->readable)->entry); }',
+            ],
+            'write of an interface only known with its location' => [
+                'function f(I $i): void { $i->located = 1; }',
+            ],
+            'write of an interface with a magic setter only known with its location' => [
+                'interface H { public function __set(string $name, mixed $value): void; }
+                function f(H $h): void { $h->located = 1; }',
+            ],
+            'write of an interface only known for reads' => [
+                'function f(I $i): void { echo $i->readable; $i->readable = "a"; }',
+                [],
+                'somefile.php:7:61 - Interfaces cannot have properties',
+            ],
+            'write of an item of an interface property only known for reads' => [
+                'function f(I $i): void { $i->readable["a"] = "b"; }',
+                [],
+                'NoInterfaceProperties',
+            ],
+            'read of an interface the plugin does not know' => [
+                'function f(I $i): void { echo $i->unknown; }',
+                [],
+                'NoInterfaceProperties',
+            ],
+            'write of an interface the plugin does not know' => [
+                'function f(I $i): void { $i->unknown = 1; }',
+                [],
+                'NoInterfaceProperties',
+            ],
+        ];
+    }
+
+    /**
+     * @param array<string, string> $assertions
+     */
+    #[DataProvider('providerPropertiesOnlyAPluginKnows')]
+    public function testPropertiesOnlyAPluginKnows(string $code, array $assertions = [], ?string $issue = null): void
+    {
+        if ($issue !== null) {
+            $this->expectException(CodeException::class);
+            $this->expectExceptionMessage($issue);
+        }
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
+        // says nothing of the visibility
+        $plugin = new class implements PropertyExistenceProviderInterface, PropertyTypeProviderInterface {
+            /**
+             * @psalm-pure
+             */
+            #[Override]
+            public static function getClassLikeNames(): array
+            {
+                return ['Foo', 'Bar', 'I', 'H'];
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function doesPropertyExist(PropertyExistenceProviderEvent $event): ?bool
+            {
+                return match ($event->getPropertyName()) {
+                    'typed', 'untyped', 'items' => true,
+                    'sourced' => $event->getSource() !== null ? true : null,
+                    'readable', 'readable_items', 'readable_object' => $event->isReadMode() ? true : null,
+                    'located' => $event->getCodeLocation() !== null ? true : null,
+                    default => null,
+                };
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function getPropertyType(PropertyTypeProviderEvent $event): ?Union
+            {
+                return match ($event->getPropertyName()) {
+                    'untyped', 'located' => null,
+                    'items', 'readable_items' => Type::getArray(),
+                    'readable_object' => new Union([new TNamedObject('Foo')]),
+                    default => new Union([new TString()]),
+                };
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class Foo {}
+
+                $a = new Foo();
+                $b = new Foo();
+
+                ' . $code . '
+
+                interface I { public function __get(string $name): mixed; }
+                interface J {}',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        foreach ($assertions as $var_id => $type) {
+            self::assertSame($type, $context->vars_in_scope[$var_id]->getId());
+        }
     }
 
     public function testMethodProvidersCanReadTheTypesOfTheCall(): void

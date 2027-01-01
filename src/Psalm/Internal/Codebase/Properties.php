@@ -135,6 +135,29 @@ final class Properties
         return false;
     }
 
+    /**
+     * Whether a plugin says that the class or interface has the property, which nothing has to declare then
+     */
+    public function isKnownToPlugin(
+        string $property_id,
+        bool $read_mode,
+        ?StatementsSource $source,
+        ?Context $context,
+        ?CodeLocation $code_location = null,
+    ): bool {
+        [$fq_class_name, $property_name] = self::splitPropertyId($property_id);
+
+        return $this->property_existence_provider->has($fq_class_name)
+            && $this->property_existence_provider->doesPropertyExist(
+                $fq_class_name,
+                $property_name,
+                $read_mode,
+                $source,
+                $context,
+                $code_location,
+            ) === true;
+    }
+
     public function getDeclaringClassForProperty(
         string $property_id,
         bool $read_mode,
@@ -243,6 +266,7 @@ final class Properties
         bool $property_set,
         ?StatementsSource $source = null,
         ?Context $context = null,
+        ?CodeLocation $code_location = null,
     ): ?Union {
         // remove leading backslash if it exists
         $property_id = ltrim($property_id, '\\');
@@ -274,6 +298,9 @@ final class Properties
             } else {
                 throw new UnexpectedValueException('Property ' . $property_id . ' should exist');
             }
+        } elseif ($this->isKnownToPlugin($property_id, !$property_set, $source, $context, $code_location)) {
+            // the plugin gave no type for it above
+            return null;
         } else {
             throw new UnexpectedValueException('Property ' . $property_id . ' should exist');
         }

@@ -212,6 +212,7 @@ final class AtomicPropertyFetchAnalyzer
                     $prop_name,
                     $intersection_types,
                     $context,
+                    $in_assignment,
                     $intersected_with_class,
                     $has_missing_class,
                 );
@@ -1725,6 +1726,7 @@ final class AtomicPropertyFetchAnalyzer
         string $prop_name,
         array $intersection_types,
         Context $context,
+        bool $in_assignment,
         bool $intersected_with_class,
         bool &$has_missing_class,
     ): ?TNamedObject {
@@ -1834,10 +1836,36 @@ final class AtomicPropertyFetchAnalyzer
 
         // a property that property_exists() found is there
         if ($property_var_id === null || !$context->hasFoundProperty($property_var_id)) {
+            $code_location = $codebase->collect_locations ? new CodeLocation($statements_analyzer, $stmt) : null;
+            $find_plugin_part = static fn(bool $is_write): ?TNamedObject
+                => PropertyAccessAnalyzer::findInterfaceWithPluginProperty(
+                    $statements_analyzer,
+                    [$lhs_type_part, ...$intersection_types],
+                    $prop_name,
+                    $context,
+                    $is_write,
+                    $code_location,
+                );
+            $plugin_part = $find_plugin_part($in_assignment);
+
+            // unsetting the property, or an item of the array it holds, is a write
+            if (UnsetAnalyzer::isOnTargetChain($context, $stmt)) {
+                $held_type = $plugin_part === null ? null : $codebase->properties->property_type_provider
+                    ->getPropertyType($plugin_part->value, $prop_name, true, $statements_analyzer, $context);
+
+                if (UnsetAnalyzer::writesFetchedProperty($context, $stmt, $held_type)) {
+                    $plugin_part = $find_plugin_part(true);
+                }
+            }
+
+            if ($plugin_part !== null) {
+                return $plugin_part;
+            }
+
             IssueBuffer::maybeAdd(
                 new NoInterfaceProperties(
                     'Interfaces cannot have properties',
-                    new CodeLocation($statements_analyzer, $stmt),
+                    $code_location ?? new CodeLocation($statements_analyzer, $stmt),
                     $lhs_type_part->value,
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -2257,7 +2285,9 @@ final class AtomicPropertyFetchAnalyzer
         );
 
         if (!$class_property_type) {
-            if ($declaring_class_storage->location
+            // a property only a plugin knows has no declaration to add a type to
+            if ($codebase->properties->findStorage($property_id) !== null
+                && $declaring_class_storage->location
                 && $config->isInProjectDirs(
                     $declaring_class_storage->location->file_path,
                 )

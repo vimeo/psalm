@@ -2131,6 +2131,7 @@ final class InstancePropertyAssignmentAnalyzer
 
         $class_exists = false;
         $declaring_part = null;
+        $code_location = null;
 
         $is_recovered_by_self = static fn(string $class_name): bool => PropertyAccessAnalyzer::isPropertyOfSelfOnChild(
             $statements_analyzer,
@@ -2230,10 +2231,20 @@ final class InstancePropertyAssignmentAnalyzer
                     return null;
                 }
 
-                if (IssueBuffer::accepts(
+                $code_location = new CodeLocation($statements_analyzer, $stmt);
+                $declaring_part = PropertyAccessAnalyzer::findInterfaceWithPluginProperty(
+                    $statements_analyzer,
+                    [$lhs_type_part, ...$intersection_types],
+                    $prop_name,
+                    $context,
+                    true,
+                    $code_location,
+                );
+
+                if ($declaring_part === null && IssueBuffer::accepts(
                     new NoInterfaceProperties(
                         'Interfaces cannot have properties',
-                        new CodeLocation($statements_analyzer, $stmt),
+                        $code_location,
                         $lhs_type_part->value,
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -2241,7 +2252,7 @@ final class InstancePropertyAssignmentAnalyzer
                     return null;
                 }
 
-                if (!$codebase->methodExists(
+                if ($declaring_part === null && !$codebase->methodExists(
                     new MethodIdentifier(
                         $fq_class_name,
                         '__set',
@@ -2295,7 +2306,13 @@ final class InstancePropertyAssignmentAnalyzer
 
         $set_method_id = new MethodIdentifier($fq_class_name, '__set');
 
-        $property_exists = $codebase->propertyExists($property_id, false, $statements_analyzer, $context);
+        $property_exists = $codebase->propertyExists(
+            $property_id,
+            false,
+            $statements_analyzer,
+            $context,
+            $code_location,
+        );
 
         // a property that exists but isn't visible has no `__set` to fall back to
         $has_pseudo_property_without_magic_setter = !$property_exists
@@ -2506,12 +2523,14 @@ final class InstancePropertyAssignmentAnalyzer
             );
         }
 
+        $code_location ??= new CodeLocation($statements_analyzer, $stmt);
+
         if (!$codebase->propertyExists(
             $property_id,
             false,
             $statements_analyzer,
             $context,
-            new CodeLocation($statements_analyzer, $stmt),
+            $code_location,
         )
         // when property existence is asserted by a plugin it doesn't necessarily has storage
         || $codebase->properties->findStorage($property_id)?->is_static === true
@@ -2551,7 +2570,7 @@ final class InstancePropertyAssignmentAnalyzer
                 $property_id,
                 $context,
                 $statements_analyzer,
-                new CodeLocation($statements_analyzer, $stmt),
+                $code_location,
                 $statements_analyzer->getSuppressedIssues(),
                 true,
                 true,
@@ -2560,10 +2579,9 @@ final class InstancePropertyAssignmentAnalyzer
             }
         }
 
-        $declaring_property_class = (string)$codebase->properties->getDeclaringClassForProperty(
-            $property_id,
-            false,
-        );
+        // a plugin may only know the property with the source of the write
+        $declaring_property_class = $codebase->properties->getDeclaringClassForProperty($property_id, false)
+            ?? Properties::splitPropertyId($property_id)[0];
 
         if ($possible_name_arg === null) {
             PropertyAccessAnalyzer::handleRename($statements_analyzer, $stmt, $declaring_property_class, $prop_name);
@@ -2624,6 +2642,7 @@ final class InstancePropertyAssignmentAnalyzer
             true,
             $statements_analyzer,
             $context,
+            $code_location,
         );
 
         if (!$class_property_type || ($property_storage !== null && !$property_storage->type_location)) {
@@ -3025,13 +3044,12 @@ final class InstancePropertyAssignmentAnalyzer
 
         $property_class_storage = $codebase->classlike_storage_provider->get($property_class_name);
 
-        $property_storage = $property_class_storage->properties[$property_name];
+        // null for a property without a type, and for one only a plugin knows
+        $property_type = $property_class_storage->properties[$property_name]->type ?? null;
 
-        if (!$property_storage->type) {
+        if ($property_type === null) {
             return null;
         }
-
-        $property_type = $property_storage->type;
 
         $fleshed_out_type = !$property_type->isMixed()
             ? AtomicPropertyFetchAnalyzer::expandSelfAndStatic(

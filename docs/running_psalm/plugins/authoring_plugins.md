@@ -121,9 +121,9 @@ class SomePlugin implements \Psalm\Plugin\EventHandler\AfterStatementAnalysisInt
 - `MethodParamsProviderInterface` - can be used to override Psalm's builtin method parameter lookup for one or more classes.
 - `MethodReturnTypeProviderInterface` - can be used to override Psalm's builtin method return type lookup for one or more classes.
 - `MethodVisibilityProviderInterface` - can be used to override Psalm's builtin method visibility checks for one or more classes.
-- `PropertyExistenceProviderInterface` - can be used to override Psalm's builtin property existence checks for one or more classes.
-- `PropertyTypeProviderInterface` - can be used to override Psalm's builtin property type lookup for one or more classes.
-- `PropertyVisibilityProviderInterface` - can be used to override Psalm's builtin property visibility checks for one or more classes.
+- `PropertyExistenceProviderInterface` - can be used to override Psalm's builtin property existence checks for one or more classes or interfaces.
+- `PropertyTypeProviderInterface` - can be used to override Psalm's builtin property type lookup for one or more classes or interfaces.
+- `PropertyVisibilityProviderInterface` - can be used to override Psalm's builtin property visibility checks for one or more classes or interfaces.
 - `AddCallTaintsInterface` and `RemoveCallTaintsInterface` - can be used to add or remove the taints of an argument going into a call, or of what a call returns, from the function-like called and the argument's offset and type (see [Wiring calls into the taint graph](#wiring-calls-into-the-taint-graph)).
 - `DynamicFunctionStorageProviderInterface` - can be used to override signature for one or more functions. It means you can define variadic param list. Infer return type by input args. Define function templates. Also check out `Psalm\Plugin\DynamicFunctionStorage` to find out what api it brings for you to change function's definition.
 

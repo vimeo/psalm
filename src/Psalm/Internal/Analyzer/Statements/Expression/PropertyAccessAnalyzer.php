@@ -224,6 +224,41 @@ final class PropertyAccessAnalyzer
     }
 
     /**
+     * The first interface of an intersection that a plugin says has the property, of those that don't declare it: the
+     * hooks of a declared one tell the accesses it allows
+     *
+     * @param array<Atomic> $parts
+     */
+    public static function findInterfaceWithPluginProperty(
+        StatementsAnalyzer $statements_analyzer,
+        array $parts,
+        string $prop_name,
+        Context $context,
+        bool $is_write,
+        ?CodeLocation $code_location,
+    ): ?TNamedObject {
+        $codebase = $statements_analyzer->codebase;
+
+        foreach ($parts as $part) {
+            if ($part instanceof TNamedObject
+                && $codebase->interfaceExists($part->value)
+                && !isset($codebase->classlike_storage_provider->get($part->value)->declaring_property_ids[$prop_name])
+                && $codebase->properties->isKnownToPlugin(
+                    $part->value . '::$' . $prop_name,
+                    !$is_write,
+                    $statements_analyzer,
+                    $context,
+                    $code_location,
+                )
+            ) {
+                return $part;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * The mixin of the class that has the property, real or `@property`. A `@property` is accessed through the
      * `__get()` or `__set()` of the class, or of the mixin for an interface. The first mixin with the property is the
      * one accessed, also for a write it doesn't allow.
