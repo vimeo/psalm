@@ -26,6 +26,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Testing\Witness;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -390,10 +391,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $fq_class_name,
             $storage,
         ) === false) {
+            Witness::skip($this, $class->stmts[0] ?? null, $class_context);
+
             return;
         }
 
         if ($storage->invalid_dependencies) {
+            Witness::skip($this, $class->stmts[0] ?? null, $class_context);
+
             return;
         }
 
@@ -418,6 +423,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         ),
                         $storage->suppressed_issues + $this->getSuppressedIssues(),
                     )) {
+                        Witness::skip($this, $class->stmts[0] ?? null, $class_context);
+
                         return;
                     }
                 }
@@ -468,6 +475,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $global_context,
                     $constructor_analyzer,
                 ) === false) {
+                    Witness::skip($this, $stmt, $class_context);
+
                     return;
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {

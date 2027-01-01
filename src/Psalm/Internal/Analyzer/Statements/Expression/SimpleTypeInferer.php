@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
@@ -788,6 +789,10 @@ final class SimpleTypeInferer
             ) {
                 $array_creation_info->property_types[$item_key_value] = $single_item_value_type;
             } else {
+                if ($item_key_value !== null && $array_creation_info->can_create_objectlike) {
+                    Perf\Collector::cap('shaped_array.size');
+                }
+
                 $array_creation_info->can_create_objectlike = false;
             }
         } else {
@@ -801,6 +806,12 @@ final class SimpleTypeInferer
                 || $dim_type->hasMixed()
                 || count($array_creation_info->property_types) > $config->max_shaped_array_size
             ) {
+                if ($array_creation_info->can_create_objectlike
+                    && count($array_creation_info->property_types) > $config->max_shaped_array_size
+                ) {
+                    Perf\Collector::cap('shaped_array.size');
+                }
+
                 $array_creation_info->can_create_objectlike = false;
             } else {
                 $atomic_type = $dim_type->getSingleAtomic();

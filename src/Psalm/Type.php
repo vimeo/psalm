@@ -7,6 +7,7 @@ namespace Psalm;
 use InvalidArgumentException;
 use LogicException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
@@ -296,6 +297,7 @@ abstract class Type
             } elseif ($value === '0') {
                 $type = new TNonEmptyString($from_docblock);
             } else {
+                Perf\Collector::cap('literal_string.length');
                 $type = new TNonFalsyString($from_docblock);
             }
         }
@@ -965,6 +967,27 @@ abstract class Type
                     && !self::hasIntersection($type_1_atomic)
                     && !self::hasIntersection($type_2_atomic)
                 ) {
+                    if ($intersection_atomic instanceof TArray && $wider_type instanceof TArray) {
+                        // Containment can leave wider generic parameters; intersect keys and values too.
+                        $key_type = self::intersectUnionTypes(
+                            $intersection_atomic->type_params[0],
+                            $wider_type->type_params[0],
+                            $codebase,
+                            $allow_interface_equality,
+                            $allow_float_int_equality,
+                        );
+                        $value_type = self::intersectUnionTypes(
+                            $intersection_atomic->type_params[1],
+                            $wider_type->type_params[1],
+                            $codebase,
+                            $allow_interface_equality,
+                            $allow_float_int_equality,
+                        );
+                        if ($key_type === null || $value_type === null) {
+                            return null;
+                        }
+                        return $intersection_atomic->setTypeParams([$key_type, $value_type]);
+                    }
                     return $intersection_atomic;
                 }
             } catch (InvalidArgumentException) {

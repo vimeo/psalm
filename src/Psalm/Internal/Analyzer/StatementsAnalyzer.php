@@ -45,9 +45,11 @@ use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scanner\ParsedDocblock;
+use Psalm\Internal\Testing\Witness;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
@@ -82,6 +84,7 @@ use function count;
 use function explode;
 use function fwrite;
 use function in_array;
+use function is_array;
 use function is_string;
 use function preg_split;
 use function reset;
@@ -101,6 +104,17 @@ use const STDERR;
  */
 final class StatementsAnalyzer extends SourceAnalyzer
 {
+    /**
+     * Parts of a statement, which have statements of their own
+     */
+    private const BLOCKS = [
+        PhpParser\Node\Stmt\Case_::class => true,
+        PhpParser\Node\Stmt\Catch_::class => true,
+        PhpParser\Node\Stmt\ElseIf_::class => true,
+        PhpParser\Node\Stmt\Else_::class => true,
+        PhpParser\Node\Stmt\Finally_::class => true,
+    ];
+
     private readonly FileAnalyzer $file_analyzer;
 
     private readonly Codebase $codebase;
@@ -167,6 +181,11 @@ final class StatementsAnalyzer extends SourceAnalyzer
      */
     public readonly bool $owns_type_variable_tracker;
 
+    /**
+     * Where the last statement that was analyzed starts
+     */
+    private int $last_stmt_start = -1;
+
     public function __construct(protected SourceAnalyzer $source, public NodeDataProvider $node_data)
     {
         $this->file_analyzer = $source->getFileAnalyzer();
@@ -218,7 +237,23 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
 
         foreach ($stmts as $stmt) {
-            if (self::analyzeStatement($this, $stmt, $context, $global_context) === false) {
+            $this->last_stmt_start = $stmt->getStartFilePos();
+
+            if (Perf\Collector::$enabled) {
+                $perf_outer_child_ns = Perf\Collector::$child_ns;
+                Perf\Collector::$child_ns = 0;
+                $perf_start_ns = Perf\Collector::nowNs();
+                $analysis_result = self::analyzeStatement($this, $stmt, $context, $global_context);
+                Perf\Collector::statementEnd($this, $stmt, $perf_start_ns, $perf_outer_child_ns);
+
+                if ($analysis_result === false) {
+                    $this->witnessStop($stmt, $stmts, $context);
+
+                    return false;
+                }
+            } elseif (self::analyzeStatement($this, $stmt, $context, $global_context) === false) {
+                $this->witnessStop($stmt, $stmts, $context);
+
                 return false;
             }
         }
@@ -250,6 +285,78 @@ final class StatementsAnalyzer extends SourceAnalyzer
             && $codebase->config->trackTaintsInPath($this->getFilePath())
         ) {
             $this->codebase->taint_flow_graph->addGraph($this->data_flow_graph);
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $stmts the ones $stopping_stmt is in
+     */
+    public function witnessStop(PhpParser\Node\Stmt $stopping_stmt, array $stmts, Context $context): void
+    {
+        if ($this->getProjectAnalyzer()->test_run === null || $context->has_returned) {
+            return;
+        }
+
+        $skipped = $this->findSkippedCode($stopping_stmt);
+        $is_after = false;
+
+        foreach ($stmts as $stmt) {
+            if ($is_after && !$stmt instanceof PhpParser\Node\Stmt\Nop) {
+                $skipped ??= $stmt;
+            }
+
+            $is_after = $is_after || $stmt === $stopping_stmt;
+        }
+
+        Witness::skip($this->source, $skipped, $context);
+    }
+
+    /**
+     * The first statement, closure or anonymous class in a node that starts after the last analyzed statement does, and
+     * wasn't analyzed
+     */
+    private function findSkippedCode(PhpParser\Node $node): ?PhpParser\Node
+    {
+        foreach ($node->getSubNodeNames() as $name) {
+            /** @var array<PhpParser\Node|scalar|null>|PhpParser\Node|scalar|null $sub_nodes */
+            $sub_nodes = $node->$name;
+
+            foreach (is_array($sub_nodes) ? $sub_nodes : [$sub_nodes] as $sub_node) {
+                if (!$sub_node instanceof PhpParser\Node) {
+                    continue;
+                }
+
+                if ($sub_node instanceof PhpParser\Node\Expr) {
+                    $may_be_skipped = ($sub_node instanceof PhpParser\Node\FunctionLike
+                            || ($sub_node instanceof PhpParser\Node\Expr\New_
+                                && $sub_node->class instanceof PhpParser\Node\Stmt\Class_))
+                        && $this->node_data->getType($sub_node) === null;
+                } else {
+                    $may_be_skipped = $sub_node instanceof PhpParser\Node\Stmt
+                        && !$sub_node instanceof PhpParser\Node\Stmt\Nop
+                        && !isset(self::BLOCKS[$sub_node::class])
+                        && !($sub_node instanceof PhpParser\Node\Stmt\Class_ && $sub_node->isAnonymous());
+                }
+
+                if ($may_be_skipped && $sub_node->getStartFilePos() > $this->last_stmt_start) {
+                    return $sub_node;
+                }
+
+                // their statements are analyzed on their own
+                if ($sub_node instanceof PhpParser\Node\FunctionLike
+                    || $sub_node instanceof PhpParser\Node\Stmt\ClassLike
+                ) {
+                    continue;
+                }
+
+                $skipped = $this->findSkippedCode($sub_node);
+
+                if ($skipped !== null) {
+                    return $skipped;
+                }
+            }
         }
 
         return null;

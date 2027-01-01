@@ -11,7 +11,10 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\ExecutionEnvironment\BuildInfoCollector;
 use Psalm\Internal\ExecutionEnvironment\GitInfoCollector;
+use Psalm\Internal\Perf;
+use Psalm\Internal\Perf\DumpWriter;
 use Psalm\Internal\Provider\FileProvider;
+use Psalm\Internal\Testing\Witness;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\ConfigIssue;
 use Psalm\Issue\MixedIssue;
@@ -49,7 +52,6 @@ use function array_search;
 use function array_splice;
 use function array_sum;
 use function array_values;
-use function arsort;
 use function count;
 use function debug_print_backtrace;
 use function dirname;
@@ -68,7 +70,6 @@ use function number_format;
 use function ob_get_clean;
 use function ob_start;
 use function preg_match;
-use function round;
 use function sha1;
 use function sprintf;
 use function str_repeat;
@@ -89,6 +90,13 @@ final class IssueBuffer
      * @var array<string, list<IssueData>>
      */
     private static array $issues_data = [];
+
+    /**
+     * What a `--test` run records about the analysis: never reported
+     *
+     * @var array<string, list<IssueData>>
+     */
+    private static array $witnesses = [];
 
     /**
      * @var array<string, int>
@@ -158,6 +166,13 @@ final class IssueBuffer
     public static function addUnusedSuppression(string $file_path, int $offset, string $issue_type): void
     {
         if (str_starts_with($issue_type, 'Tainted')) {
+            return;
+        }
+
+        // these need the graph of variable uses, which the taint graph replaces
+        if (in_array($issue_type, ['ComplexFunction', 'ComplexMethod', 'UnusedForeachValue', 'UnusedVariable'], true)
+            && ProjectAnalyzer::getInstance()->getCodebase()->taint_flow_graph !== null
+        ) {
             return;
         }
 
@@ -267,9 +282,22 @@ final class IssueBuffer
             return false;
         }
 
+        // neither the taint analysis nor a setting is about a witness
+        if ($e instanceof Witness) {
+            self::addIssues([$e->getFilePath() => [$e->toIssueData(IssueData::SEVERITY_INFO)]]);
+
+            return false;
+        }
+
         $is_tainted = str_starts_with($issue_type, 'Tainted');
 
-        if ($codebase->taint_flow_graph && !$is_tainted) {
+        if ($codebase->taint_flow_graph
+            && !$is_tainted
+            // every issue counts in a test run, except those that need the graph of variable uses:
+            // the taint graph replaces it, so each parameter looks unused
+            && ($project_analyzer->test_run === null
+                || in_array($issue_type, ['PossiblyUnusedParam', 'UnusedClosureParam', 'UnusedParam'], true))
+        ) {
             return false;
         }
 
@@ -335,7 +363,8 @@ final class IssueBuffer
             }
         }
 
-        return true;
+        // the caller may stop at the issue, and lose the taints of the function
+        return $codebase->taint_flow_graph === null || $is_tainted;
     }
 
     private static function removeRecordedIssue(string $issue_type, int $file_offset): void
@@ -397,6 +426,23 @@ final class IssueBuffer
     public static function getIssuesData(): array
     {
         return self::$issues_data;
+    }
+
+    /**
+     * The issues and the witnesses of a `--test` run
+     *
+     * @internal
+     * @return array<string, list<IssueData>>
+     */
+    public static function getAllIssuesData(): array
+    {
+        $issues_data = self::$issues_data;
+
+        foreach (self::$witnesses as $file_path => $witnesses) {
+            $issues_data[$file_path] = [...($issues_data[$file_path] ?? []), ...$witnesses];
+        }
+
+        return $issues_data;
     }
 
     /**
@@ -521,7 +567,13 @@ final class IssueBuffer
                     . ':' . $issue->column_from
                     . ' ' . ($issue->dupe_key ?? $issue->message);
 
-                if (!self::alreadyEmitted($emitted_key)) {
+                if (self::alreadyEmitted($emitted_key)) {
+                    continue;
+                }
+
+                if ($issue->type === Witness::class) {
+                    self::$witnesses[$file_path][] = $issue;
+                } else {
                     self::$issues_data[$file_path][] = $issue;
                 }
             }
@@ -551,6 +603,11 @@ final class IssueBuffer
         $error_count = 0;
         $info_count = 0;
 
+        $is_test_run = $project_analyzer->test_run !== null;
+
+        if ($is_test_run) {
+            self::$issues_data = self::getAllIssuesData();
+        }
 
         $issues_data = [];
 
@@ -569,7 +626,9 @@ final class IssueBuffer
                     $file_issues,
                     static fn(IssueData $d1, IssueData $d2): int => [$d1->file_path, $d1->line_from, $d1->column_from]
                         <=>
-                        [$d2->file_path, $d2->line_from, $d2->column_from],
+                        [$d2->file_path, $d2->line_from, $d2->column_from]
+                        // a receipt doesn't depend on the order in which the workers sent the issues
+                        ?: ($is_test_run ? [$d1->type, $d1->message] <=> [$d2->type, $d2->message] : 0),
                 );
                 self::$issues_data[$file_path] = $file_issues;
             }
@@ -684,6 +743,12 @@ final class IssueBuffer
             }
         }
 
+        if ($project_analyzer->test_run !== null) {
+            $issues_data = self::$issues_data = $project_analyzer->test_run->check($issues_data);
+        }
+
+        Perf\Collector::step('output');
+
         echo self::getOutput(
             $issues_data,
             $project_analyzer->stdout_report_options,
@@ -700,6 +765,7 @@ final class IssueBuffer
             }
         }
 
+        Perf\Collector::step('plugins.after_analysis');
 
         if ($codebase->config->eventDispatcher->after_analysis) {
             $source_control_info = null;
@@ -722,6 +788,8 @@ final class IssueBuffer
             $codebase->config->eventDispatcher->dispatchAfterAnalysis($event);
         }
 
+        Perf\Collector::step('report_files');
+
         foreach ($project_analyzer->generated_report_options as $report_options) {
             if (!$report_options->output_path) {
                 throw new UnexpectedValueException('Output path should not be null here');
@@ -740,6 +808,12 @@ final class IssueBuffer
                 ),
             );
         }
+
+        Perf\Collector::step('summary');
+
+        $prints_performance_summary = false;
+        $performance_summary_to_stderr = false;
+        $printed_peak_bytes = null;
 
         if (in_array(
             $project_analyzer->stdout_report_options->format,
@@ -791,8 +865,9 @@ final class IssueBuffer
             echo str_repeat('-', 30) . "\n" . "\n";
 
             if ($start_time) {
-                echo 'Checks took ' . number_format(microtime(true) - $start_time, 2) . ' seconds';
-                echo ' and used ' . number_format(memory_get_peak_usage() / (1_024 * 1_024), 3) . 'MB of memory' . "\n";
+                $printed_peak_bytes = memory_get_peak_usage();
+
+                echo self::timingLine($start_time, $printed_peak_bytes);
 
                 $analysis_summary = $codebase->analyzer->getTypeInferenceSummary($codebase);
                 echo $analysis_summary . "\n";
@@ -803,27 +878,7 @@ final class IssueBuffer
                     echo "\n";
                 }
 
-                if ($project_analyzer->debug_performance) {
-                    echo '-----------------' . "\n";
-                    echo 'Slow-to-analyze functions' . "\n";
-                    echo '-----------------' . "\n\n";
-
-                    $function_timings = $codebase->analyzer->getFunctionTimings();
-
-                    arsort($function_timings);
-
-                    $i = 0;
-
-                    foreach ($function_timings as $function_id => $time) {
-                        if (++$i > 10) {
-                            break;
-                        }
-
-                        echo $function_id . ': ' . round(1_000 * $time, 2) . 'ms per node' . "\n";
-                    }
-
-                    echo "\n";
-                }
+                $prints_performance_summary = Perf\Collector::$enabled;
             }
 
             if ($codebase->config->find_unused_issue_handler_suppression && (!$is_full || $codebase->diff_run)) {
@@ -834,11 +889,40 @@ final class IssueBuffer
                     . PHP_EOL . 'project with diff mode off to enable unused issue handler detection.' . PHP_EOL,
                 );
             }
+        } elseif ($start_time) {
+            // the report is the output of the other formats: the statistics go to stderr, as plain text
+            $printed_peak_bytes = memory_get_peak_usage();
+
+            $statistics = self::timingLine($start_time, $printed_peak_bytes)
+                . $codebase->analyzer->getTypeInferenceSummary($codebase) . "\n";
+
+            if ($add_stats) {
+                $statistics .= '-----------------' . "\n" . $codebase->analyzer->getNonMixedStats() . "\n";
+            }
+
+            $project_analyzer->progress->write($statistics);
+            $prints_performance_summary = Perf\Collector::$enabled;
+            $performance_summary_to_stderr = true;
         }
+
+        Perf\Collector::step('cache.write');
 
         if ($is_full && $start_time) {
             $project_analyzer->finish($start_time, PSALM_VERSION);
         }
+
+        // after everything that takes time, so that the report stage and the totals cover the whole run
+        $performance = Perf\Collector::finish($error_count, $info_count, $printed_peak_bytes);
+        if ($performance !== null) {
+            DumpWriter::emit(
+                $performance,
+                $project_analyzer,
+                $prints_performance_summary,
+                $performance_summary_to_stderr,
+            );
+        }
+
+        $project_analyzer->test_run?->finish($error_count);
 
         if ($error_count
             && !($codebase->taint_flow_graph
@@ -847,6 +931,12 @@ final class IssueBuffer
         ) {
             exit(2);
         }
+    }
+
+    private static function timingLine(float $start_time, int $peak_bytes): string
+    {
+        return 'Checks took ' . number_format(microtime(true) - $start_time, 2) . ' seconds'
+            . ' and used ' . number_format($peak_bytes / (1_024 * 1_024), 3) . 'MB of memory' . "\n";
     }
 
     public static function printSuccessMessage(ProjectAnalyzer $project_analyzer): void
@@ -1015,6 +1105,7 @@ final class IssueBuffer
     public static function clearCache(): void
     {
         self::$issues_data = [];
+        self::$witnesses = [];
         self::$emitted = [];
         self::$error_count = 0;
         self::$recording_level = 0;
@@ -1030,6 +1121,7 @@ final class IssueBuffer
     {
         $current_data = self::$issues_data;
         self::$issues_data = [];
+        self::$witnesses = [];
         self::$emitted = [];
 
         return $current_data;

@@ -20,6 +20,7 @@ use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\DataFlow\TaintSource;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Issue\DocblockTypeContradiction;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InvalidOperand;
@@ -52,6 +53,7 @@ final class BinaryOpAnalyzer
         bool $from_stmt = false,
     ): bool {
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat && $nesting > 100) {
+            Perf\Collector::cap('concat.nesting');
             $statements_analyzer->node_data->setType($stmt, Type::getString());
 
             // ignore deeply-nested string concatenation

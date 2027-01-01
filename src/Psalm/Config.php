@@ -25,6 +25,7 @@ use Psalm\Exception\ConfigNotFoundException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Cli\TestExitGuard;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Composer;
 use Psalm\Internal\EventDispatcher;
@@ -32,6 +33,7 @@ use Psalm\Internal\Fork\IgbinarySerializer;
 use Psalm\Internal\GzipSerializer;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Lz4Serializer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Issue\ArgumentIssue;
@@ -49,6 +51,7 @@ use Psalm\Plugin\PluginFileExtensionsInterface;
 use Psalm\Plugin\PluginInterface;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
+use ReflectionClass;
 use RuntimeException;
 use SimpleXMLElement;
 use Symfony\Component\Filesystem\Path;
@@ -58,10 +61,12 @@ use XdgBaseDir\Xdg;
 use stdClass;
 
 use function array_key_exists;
+use function array_map;
 use function array_merge;
 use function array_pad;
 use function array_pop;
 use function array_shift;
+use function array_values;
 use function assert;
 use function basename;
 use function chdir;
@@ -610,6 +615,14 @@ final class Config
      * @var array<class-string, PluginInterface>
      */
     private array $plugins = [];
+
+    /**
+     * The class each loaded plugin file registers, by the path the file was given as
+     *
+     * @internal
+     * @var array<string, class-string>
+     */
+    public array $file_plugin_classes = [];
 
     /** @var list<string> */
     public array $config_warnings = [];
@@ -1236,7 +1249,10 @@ final class Config
 
         // Hack for Symfonys own argv resolution.
         // @see https://github.com/vimeo/psalm/issues/10465
-        if (!isset($argv[0]) || basename($argv[0]) !== 'psalm-plugin') {
+        // A test run checks files as the config has them, and refuses those outside <projectFiles>.
+        if ((!isset($argv[0]) || basename($argv[0]) !== 'psalm-plugin')
+            && (!class_exists(TestExitGuard::class, false) || !TestExitGuard::isArmed())
+        ) {
             $paths_to_check = CliUtils::getPathsToCheck(null);
         }
 
@@ -1571,6 +1587,49 @@ final class Config
         return $this->plugin_classes;
     }
 
+    /**
+     * The real path of the file that defines each loaded plugin class, by its name in the config
+     *
+     * @internal
+     * @return array<string, string>
+     */
+    public function getPluginFiles(): array
+    {
+        return array_map(self::getFileOfPlugin(...), $this->plugins);
+    }
+
+    /**
+     * The real path of the file that defines the class of each loaded plugin file, by the path the file was given as
+     *
+     * @internal
+     * @return array<string, string>
+     */
+    public function getFilePlugins(): array
+    {
+        return array_map(self::getFileOfPlugin(...), $this->file_plugin_classes);
+    }
+
+    /**
+     * What PHP loaded, not what a new lookup finds: the autoloaders, the include_path and the working directory may
+     * have changed, and require_once searches the include_path for a relative path
+     *
+     * @param PluginInterface|class-string $plugin
+     */
+    private static function getFileOfPlugin(PluginInterface|string $plugin): string
+    {
+        $file = (new ReflectionClass($plugin))->getFileName();
+        assert($file !== false, 'No PHP extension defines a plugin');
+
+        return self::resolvePath($file);
+    }
+
+    private static function resolvePath(string $path): string
+    {
+        $real_path = realpath($path);
+
+        return $real_path === false ? Path::canonicalize($path) : $real_path;
+    }
+
     public function processPluginFileExtensions(ProjectAnalyzer $projectAnalyzer): void
     {
         $projectAnalyzer->progress->debug('Process plugin adjustments...' . PHP_EOL);
@@ -1626,7 +1685,12 @@ final class Config
             }
 
             try {
+                $perf_start = Perf\Collector::$enabled ? Perf\Collector::nowNs() : 0;
                 $plugin($socket, $plugin_config);
+
+                if ($perf_start !== 0) {
+                    Perf\Collector::pluginInit($plugin_class_name, $perf_start);
+                }
             } catch (Throwable $t) {
                 throw new ConfigException(
                     'Failed to invoke plugin ' . $plugin_class_name,
@@ -1664,8 +1728,17 @@ final class Config
 
         foreach ($this->plugin_paths as $path) {
             try {
+                $perf_start = Perf\Collector::$enabled ? Perf\Collector::nowNs() : 0;
                 $plugin = new FileBasedPluginAdapter($path, $this, $codebase);
                 $plugin($socket);
+
+                if ($perf_start !== 0) {
+                    $declared = array_values(ClassLikeAnalyzer::getClassesForFile(
+                        $codebase,
+                        str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $path),
+                    ));
+                    Perf\Collector::pluginInit($declared[0] ?? $path, $perf_start);
+                }
             } catch (Throwable $e) {
                 throw new ConfigException('Failed to load plugin ' . $path, 0, $e);
             }
@@ -2336,7 +2409,7 @@ final class Config
 
         $codebase->register_stub_files = true;
 
-        $codebase->scanFiles();
+        $codebase->scanFiles(1, 'scan.stubs');
 
         $codebase->register_stub_files = false;
 
@@ -2390,6 +2463,10 @@ final class Config
             $this->php_extensions['random'] = true; // random is a part of the PHP core starting from PHP 8.2
         }
 
+        if ($codebase->analysis_php_version_id >= 8_03_00) {
+            $this->internal_stubs[] = $stubsDir . 'Php83.phpstub';
+        }
+
         if ($codebase->analysis_php_version_id >= 8_04_00) {
             $this->internal_stubs[] = $stubsDir . 'Php84.phpstub';
         }
@@ -2437,7 +2514,7 @@ final class Config
 
         $progress->debug('Registering stub files' . "\n");
 
-        $codebase->scanFiles();
+        $codebase->scanFiles(1, 'scan.stubs');
 
         $progress->debug('Finished registering stub files' . "\n");
 

@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeVariableTracker;
@@ -558,13 +559,16 @@ final class CastAnalyzer
             if ($atomic_type instanceof TIntRange
                 && $atomic_type->min_bound !== null
                 && $atomic_type->max_bound !== null
-                && ($atomic_type->max_bound - $atomic_type->min_bound) < 500
             ) {
-                foreach (range($atomic_type->min_bound, $atomic_type->max_bound) as $literal_int_value) {
-                    $valid_floats[] = new TLiteralFloat((float) $literal_int_value);
+                if (($atomic_type->max_bound - $atomic_type->min_bound) < 500) {
+                    foreach (range($atomic_type->min_bound, $atomic_type->max_bound) as $literal_int_value) {
+                        $valid_floats[] = new TLiteralFloat((float) $literal_int_value);
+                    }
+
+                    continue;
                 }
 
-                continue;
+                Perf\Collector::cap('literals.cast_int_range');
             }
 
             if ($atomic_type instanceof TInt) {
@@ -763,6 +767,13 @@ final class CastAnalyzer
                         $valid_strings[] = Type::getAtomicStringFromLiteral((string) $literal_int_value);
                     }
                 } else {
+                    if ($atomic_type instanceof TIntRange
+                        && $atomic_type->min_bound !== null
+                        && $atomic_type->max_bound !== null
+                    ) {
+                        Perf\Collector::cap('literals.cast_int_range');
+                    }
+
                     $castable_types[] = new TNumericString();
                 }
 

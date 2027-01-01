@@ -59,21 +59,37 @@ final class TTypeVariable extends Atomic
     #[Override]
     public function getId(bool $exact = true, bool $nested = false): string
     {
-        $bound = null;
+        // Bounds are rendered through the types they hold, which may (directly
+        // or through another variable) mention this variable again. A variable
+        // that is already being rendered further up the stack falls back to its
+        // name, so a cycle in the bounds cannot recurse forever.
+        /**
+         * @var array<string, true> $rendering
+         * @psalm-suppress ImpureStaticVariable only tracks the variables being
+         *      rendered on the current call stack
+         */
+        static $rendering = [];
 
-        if ($this->bounds) {
+        if (!$this->bounds
+            || isset($rendering[$this->name])
+            || (!$this->bounds->lower_bounds && !$this->bounds->upper_bounds)
+        ) {
+            return $this->name;
+        }
+
+        $rendering[$this->name] = true;
+
+        try {
             if ($this->bounds->lower_bounds) {
                 $bound = TemplateStandinTypeReplacer::getMostSpecificTypeFromBounds(
                     $this->bounds->lower_bounds,
                     null,
                 )->getId($exact);
-            } elseif ($this->bounds->upper_bounds) {
+            } else {
                 $bound = $this->bounds->upper_bounds[0]->type->getId($exact);
             }
-        }
-
-        if ($bound === null) {
-            return $this->name;
+        } finally {
+            unset($rendering[$this->name]);
         }
 
         return $exact ? $this->name . ':' . $bound : $bound;

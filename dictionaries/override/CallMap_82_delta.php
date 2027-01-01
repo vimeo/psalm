@@ -109,7 +109,7 @@ return array (
       0 => 'false|resource',
       'session' => 'resource',
       'command' => 'string',
-      'pty=' => 'bool',
+      'pty=' => 'null|string',
       'env=' => 'array<array-key, mixed>|null',
       'width=' => 'int',
       'height=' => 'int',
@@ -539,6 +539,83 @@ return array (
         'length' => 'int<0, max>',
       ),
     ),
+    'swoole\\coroutine\\http\\client::setdata' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'data' => 'array<array-key, mixed>|string',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'data' => 'array<array-key, mixed>|string',
+        'length=' => 'int|null',
+      ),
+    ),
+    'swoole\\http\\response::sendfile' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'filename' => 'string',
+        'offset=' => 'int',
+        'length=' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'filename' => 'string',
+        'offset=' => 'int',
+        'length=' => 'int',
+        'delete_file=' => 'bool',
+      ),
+    ),
+    'swoole\\server::sendfile' => 
+    array (
+      'old' => 
+      array (
+        0 => 'bool',
+        'conn_fd' => 'int',
+        'filename' => 'string',
+        'offset=' => 'int',
+        'length=' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'conn_fd' => 'int',
+        'filename' => 'string',
+        'offset=' => 'int',
+        'length=' => 'int',
+        'delete_file=' => 'bool',
+      ),
+    ),
+    'swoole\\server\\port::set' => 
+    array (
+      'old' => 
+      array (
+        0 => 'void',
+        'settings' => 'array<array-key, mixed>',
+      ),
+      'new' => 
+      array (
+        0 => 'bool',
+        'settings' => 'array<array-key, mixed>',
+      ),
+    ),
+    'swoole\\table::count' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'int',
+        'mode=' => 'int',
+      ),
+    ),
     'swoole_get_local_ip' => 
     array (
       'old' => 
@@ -551,9 +628,173 @@ return array (
         'family=' => 'int',
       ),
     ),
+    'swoole_timer_after' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int',
+        'ms' => 'int',
+        'callback' => 'callable',
+      ),
+      'new' => 
+      array (
+        0 => 'int',
+        'ms' => 'int',
+        'callback' => 'callable',
+        '...params=' => 'mixed',
+      ),
+    ),
+    'swoole_timer_tick' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int',
+        'ms' => 'int',
+        'callback' => 'callable',
+      ),
+      'new' => 
+      array (
+        0 => 'int',
+        'ms' => 'int',
+        'callback' => 'callable',
+        '...params=' => 'mixed',
+      ),
+    ),
   ),
   'removed' => 
   array (
+    'couchbase\\booleanfieldsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\booleansearchquery::boost' => 
+    array (
+      0 => 'Couchbase\\BooleanSearchQuery',
+      'boost' => 'float',
+    ),
+    'couchbase\\booleansearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\bucket::ping' => 
+    array (
+      0 => 'array<array-key, mixed>',
+      'services' => 'int',
+      'reportId' => 'string',
+    ),
+    'couchbase\\conjunctionsearchquery::boost' => 
+    array (
+      0 => 'Couchbase\\ConjunctionSearchQuery',
+      'boost' => 'float',
+    ),
+    'couchbase\\conjunctionsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\daterangesearchfacet::addrange' => 
+    array (
+      0 => 'Couchbase\\DateRangeSearchFacet',
+      'name' => 'string',
+      'start=' => 'int|string',
+      'end=' => 'int|string',
+    ),
+    'couchbase\\daterangesearchfacet::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\daterangesearchquery::end' => 
+    array (
+      0 => 'Couchbase\\DateRangeSearchQuery',
+      'end' => 'int|string',
+      'inclusive=' => 'bool',
+    ),
+    'couchbase\\daterangesearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\daterangesearchquery::start' => 
+    array (
+      0 => 'Couchbase\\DateRangeSearchQuery',
+      'start' => 'int|string',
+      'inclusive=' => 'bool',
+    ),
+    'couchbase\\disjunctionsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\docidsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\geoboundingboxsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\geodistancesearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\matchallsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\matchnonesearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\matchphrasesearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\matchsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\numericrangesearchfacet::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\numericrangesearchquery::field' => 
+    array (
+      0 => 'Couchbase\\NumericRangeSearchQuery',
+      'field' => 'string',
+    ),
+    'couchbase\\numericrangesearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\phrasesearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\prefixsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\querystringsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\regexpsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\termrangesearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\termsearchfacet::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\termsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
+    'couchbase\\wildcardsearchquery::jsonserialize' => 
+    array (
+      0 => 'array<array-key, mixed>',
+    ),
     'ds\\deque::allocate' => 
     array (
       0 => 'void',

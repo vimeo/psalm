@@ -326,6 +326,8 @@ These issues are treated as errors at level 7 and below.
 
 ## Feature-specific errors
 
+ - [AssertTypeMismatch](issues/AssertTypeMismatch.md)
+ - [ErrorCommentMismatch](issues/ErrorCommentMismatch.md)
  - [LiteralKeyUnshapedArray](issues/LiteralKeyUnshapedArray.md)
  - [MissingOverrideAttribute](issues/MissingOverrideAttribute.md)
  - [PossiblyUndefinedIntArrayOffset](issues/PossiblyUndefinedIntArrayOffset.md)
@@ -355,6 +357,7 @@ These issues are treated as errors at level 7 and below.
  - [TaintedUserSecret](issues/TaintedUserSecret.md)
  - [TaintedXpath](issues/TaintedXpath.md)
  - [UncaughtThrowInGlobalScope](issues/UncaughtThrowInGlobalScope.md)
+ - [UncheckedTest](issues/UncheckedTest.md)
  - [UnevaluatedCode](issues/UnevaluatedCode.md)
  - [UnnecessaryVarAnnotation](issues/UnnecessaryVarAnnotation.md)
  - [UnusedClass](issues/UnusedClass.md)
