@@ -3362,6 +3362,157 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'newObjectOfEachPassOverALoopIsNotWidenedWithTheLastOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /** @var Box<T> */
+                        private readonly Box $box;
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->box = new Box($value);
+                        }
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->box->value;
+                        }
+                    }
+
+                    /** @param Box<string> $box */
+                    function clearBox(Box $box): void {
+                        $box->value = "";
+                    }
+
+                    /** @param non-empty-string $name */
+                    function display(string $name): void {
+                        echo $name;
+                    }
+
+                    /** @param list<non-empty-string> $names */
+                    function displayAll(array $names): void {
+                        foreach ($names as $name) {
+                            $holder = new Holder($name);
+                            $box = $holder->box();
+                            display($holder->value());
+                            display($box->value);
+                            clearBox($box);
+                        }
+
+                        while ($names) {
+                            $holder = new Holder(array_shift($names));
+                            $box = $holder->box();
+                            display($holder->value());
+                            clearBox($box);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectThatACallReturnsInEachPassOverALoopIsNotWidenedWithTheLastOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template R
+                     * @param R $value
+                     * @return Box<R>
+                     */
+                    function box(mixed $value): Box {
+                        return new Box($value);
+                    }
+
+                    /** @param Box<string> $box */
+                    function clearBox(Box $box): void {
+                        $box->value = "";
+                    }
+
+                    /** @param non-empty-string $name */
+                    function display(string $name): void {
+                        echo $name;
+                    }
+
+                    /** @param list<non-empty-string> $names */
+                    function displayAll(array $names): void {
+                        foreach ($names as $name) {
+                            $box = box($name);
+                            display($box->value);
+                            clearBox($box);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectWidenedInNestedLoopsKeepsOneTypeVariable' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /** @var Box<T> */
+                        private readonly Box $box;
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->box = new Box($value);
+                        }
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->box->value;
+                        }
+                    }
+
+                    /** @param Box<string> $box */
+                    function clearBox(Box $box): void {
+                        $box->value = "";
+                    }
+
+                    /** @param non-empty-string $name */
+                    function display(string $name): void {
+                        echo $name;
+                    }
+
+                    $holder = new Holder("a");
+
+                    while (rand(0, 1)) {
+                        while (rand(0, 1)) {
+                            clearBox($holder->box());
+                        }
+                    }',
+                'assertions' => [
+                    '$holder===' => "Holder<'a'>|Holder<`_0:string>",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'newObjectIsWidenedWithTheObjectItsMethodReturns' => [
                 'code' => '<?php
                     /** @template T */
@@ -9623,6 +9774,59 @@ final class TypeVariableTest extends TestCase
                         $suits = new Deck(["spade", "heart"]);
                         display($suits->convert(static fn (string $suit): string => $suit . "!"));
                         displayPair($suits);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectIsWidenedInTheNextPassOverALoop' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /** @var Box<T> */
+                        private readonly Box $box;
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->box = new Box($value);
+                        }
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->box->value;
+                        }
+                    }
+
+                    /** @param Box<string> $box */
+                    function clearBox(Box $box): void {
+                        $box->value = "";
+                    }
+
+                    /** @param non-empty-string $name */
+                    function display(string $name): void {
+                        echo $name;
+                    }
+
+                    /** @param non-empty-string $name */
+                    function displayOften(string $name, int $times): void {
+                        $holder = new Holder($name);
+
+                        for ($i = 0; $i < $times; $i++) {
+                            $box = $holder->box();
+                            display($holder->value());
+                            clearBox($box);
+                        }
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
                 'error_levels' => [],
