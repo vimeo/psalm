@@ -1549,13 +1549,21 @@ final class ReturnTypeAnalyzer
                 $php_type = '';
             }
 
+            [$php_type, $native_type] = self::checkMagicMethodReturnType(
+                $function,
+                $codebase,
+                $source,
+                $inferred_return_type,
+                $php_type,
+            );
+
             if ($function_like_storage instanceof MethodStorage
                 && $php_type !== null
                 && ($php_type !== '' || $signature_return_type !== null)
                 && !self::canDeclareNativeType(
                     $codebase,
                     $function_like_storage,
-                    $php_type === '' ? null : self::getNativeType($codebase, $inferred_return_type, $fqcln),
+                    $native_type,
                 )
             ) {
                 return false;
@@ -1592,6 +1600,49 @@ final class ReturnTypeAnalyzer
         );
 
         return true;
+    }
+
+    /**
+     * @return array{?string, ?Union} the declaration to write and the type to check against other methods
+     */
+    private static function checkMagicMethodReturnType(
+        FunctionLike $function,
+        Codebase $codebase,
+        StatementsSource $source,
+        Union $inferred_return_type,
+        ?string $php_type,
+    ): array {
+        if (!$function instanceof ClassMethod || $php_type === null || $php_type === '') {
+            return [$php_type, null];
+        }
+
+        $name = $function->name->toLowerString();
+        $php_version = $codebase->analysis_php_version_id;
+        if ($name === '__destruct' || ($name === '__clone' && $php_version < 8_00_00)) {
+            return [null, null];
+        }
+
+        // PHP 8.0 added the checks of the other magic methods
+        $required_type = $php_version < 8_00_00 ? null : match ($name) {
+            '__isset' => Type::getBool(),
+            '__unset', '__set', '__unserialize', '__wakeup', '__clone' => Type::getVoid(),
+            '__tostring' => Type::getString(),
+            '__serialize', '__sleep' => Type::getArray(),
+            '__debuginfo' => new Union([Type::getArrayAtomic(), new TNull()]),
+            '__set_state' => Type::getObject(),
+            default => null,
+        };
+
+        $native_type = self::getNativeType($codebase, $inferred_return_type, $source->getFQCLN());
+        if ($required_type === null || self::isAcceptedAsIs($codebase, $native_type, $required_type, $source)) {
+            return [$php_type, $native_type];
+        }
+
+        if (self::isAcceptedAsIs($codebase, $inferred_return_type, $required_type, $source)) {
+            return [$required_type->toPhpString(null, [], null, $php_version), $required_type];
+        }
+
+        return [null, null];
     }
 
     /**
