@@ -184,15 +184,24 @@ final class ExpressionAnalyzer
             GlobalStateAnalyzer::resetCall($stmt);
         }
 
-        $handled = self::handleExpression(
-            $statements_analyzer,
-            $stmt,
-            $context,
-            $array_assignment,
-            $from_stmt,
-            $template_result,
-            $assigned_to_reference,
-        );
+        // `$this instanceof Invoice ? $this->addLine(...) : ...` in a trait used by `Order` and by `Invoice`
+        $discards_issues = $statements_analyzer->startDiscardingIssuesOfAnotherUserOfTheTrait($context);
+
+        try {
+            $handled = self::handleExpression(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $array_assignment,
+                $from_stmt,
+                $template_result,
+                $assigned_to_reference,
+            );
+        } finally {
+            if ($discards_issues) {
+                $statements_analyzer->stopDiscardingIssuesOfAnotherUserOfTheTrait();
+            }
+        }
 
         if ($leaves_isset_mode) {
             $context->inside_isset = true;
