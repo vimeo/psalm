@@ -4408,6 +4408,80 @@ final class ClassTemplateExtendsTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'propertyOfAParentReadOrWrittenOnAChildWithoutTypeArgumentsTakesTheTemplatesOfTheChild' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    abstract class Items {
+                        /** @var array<TKey, TValue> */
+                        public array $data = [];
+                    }
+
+                    /**
+                     * @template TItem
+                     * @extends Items<string, TItem>
+                     */
+                    abstract class Collection extends Items {}
+
+                    /** @extends Items<string, DateTime> */
+                    abstract class Dates extends Items {}
+
+                    function readAndWrite(Collection $collection, Dates $dates): void {
+                        $data = $collection->data;
+                        /** @psalm-check-type-exact $data = array<string, mixed> */;
+
+                        $collection->data = ["a" => new DateTime()];
+
+                        $dateData = $dates->data;
+                        /** @psalm-check-type-exact $dateData = array<string, DateTime> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyTheClassDeclaresWrittenOnAnObjectWithoutTypeArgumentsTakesTheBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        public array $items = [];
+                    }
+
+                    function write(Box $box): void {
+                        $box->items = [1, "a"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTypeArguments'],
+                'php_version' => '8.0',
+            ],
+            'propertyReadBackAfterAWriteThroughASetHookOnAnObjectWithoutTypeArgumentsTakesTheBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Hooked {
+                        /** @var list<T> */
+                        public array $data = [] {
+                            set(array $value) {
+                                /** @var list<T> $value */
+                                $this->data = $value;
+                            }
+                        }
+                    }
+
+                    function make(): Hooked {
+                        return new Hooked();
+                    }
+
+                    $p = make();
+                    $p->data = [1];
+                    $y = $p->data;',
+                'assertions' => [
+                    '$y===' => 'list<mixed>',
+                ],
+                'ignored_issues' => ['MissingTypeArguments'],
+                'php_version' => '8.4',
+            ],
             'composedParentArgumentBindsInheritedProperty' => [
                 'code' => '<?php
                     /** @template T */
@@ -10427,6 +10501,49 @@ final class ClassTemplateExtendsTest extends TestCase
                     }',
                 'error_message' => 'InvalidTemplateParam',
             ],
+            'propertyOfAParentWrittenOnAChildWithoutTypeArgumentsIsCheckedAgainstTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    abstract class Items {
+                        /** @var array<TKey, TValue> */
+                        public array $data = [];
+                    }
+
+                    /**
+                     * @template TItem of DateTimeInterface
+                     * @extends Items<string, TItem>
+                     */
+                    abstract class Collection extends Items {}
+
+                    function write(Collection $collection): void {
+                        $collection->data = ["a" => 1];
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:45',
+                'error_levels' => [],
+            ],
+            'templateOfTheClassWrittenOnThisInAPropertyHookIsStillChecked' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var T */
+                        public mixed $value {
+                            set(mixed $value) {
+                                $this->value = 1;
+                            }
+                        }
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->value = $value;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:48',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
             'templateOfTheClassWrittenInsideAnArgumentOfATemplateBoundedByAnotherTemplateIsStillChecked' => [
                 'code' => '<?php
                     /** @template E */
@@ -10822,7 +10939,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     function f(Closure $callback): void {
                         (new ListHandler($callback))->handle(["not an int"]);
                     }',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'IncompatibleTypeParameters',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

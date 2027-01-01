@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
@@ -18,6 +19,7 @@ use Psalm\Internal\Codebase\InterpreterArguments;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -342,6 +344,7 @@ final class ArrayAnalyzer
     private static function isArrayKey(Atomic $atomic_key_type, Codebase $codebase): bool
     {
         return !$atomic_key_type instanceof TNumeric
+            && !ArrayFetchAnalyzer::isScalarOffsetType($atomic_key_type, $codebase)
             && ArrayFetchAnalyzer::canBeAnArrayKey([$atomic_key_type], $codebase);
     }
 
@@ -734,6 +737,10 @@ final class ArrayAnalyzer
 
         [$item_key_value, $key_type, $item_is_list_item] = $item_key;
 
+        if ($item->byRef && $item->value instanceof PhpParser\Node\Expr\PropertyFetch) {
+            $item->value->setAttribute(InstancePropertyFetchAnalyzer::REFERENCE_TO_NULL_ATTRIBUTE, true);
+        }
+
         if (ExpressionAnalyzer::analyze($statements_analyzer, $item->value, $context) === false) {
             return;
         }
@@ -790,6 +797,7 @@ final class ArrayAnalyzer
         if ($item->byRef) {
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $item->value);
             AssignmentAnalyzer::checkGlobalsWrite($statements_analyzer, $item->value);
+            PropertyWrites::record($statements_analyzer, $context, $item->value);
 
             if ($item->value instanceof PhpParser\Node\Expr\PropertyFetch) {
                 ArgumentsAnalyzer::handleByRefPropertyFetch($statements_analyzer, $context, $item->value);
@@ -933,6 +941,13 @@ final class ArrayAnalyzer
                     $key_type_without_null = $key_type->getBuilder();
                     $key_type_without_null->removeType('null');
                     $key_type = $key_type_without_null->freeze();
+                }
+
+                // likewise for the false of file_get_contents()
+                if ($key_type->ignore_falsable_issues && $key_type->isFalsable() && !$key_type->isFalse()) {
+                    $key_type_without_false = $key_type->getBuilder();
+                    $key_type_without_false->removeType('false');
+                    $key_type = $key_type_without_false->freeze();
                 }
 
                 if ($key_type->isNull()) {

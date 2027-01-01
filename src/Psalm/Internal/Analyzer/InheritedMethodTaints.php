@@ -32,6 +32,9 @@ final class InheritedMethodTaints
     /** The class of the object a call of an inherited method (parent::, self::, A::) runs on, set on its arguments */
     public const BODY_CLASS_ATTRIBUTE = 'inheritedMethodBodyClass';
 
+    /** Stands for all the classes only running from the command line, which share the nodes of the body of a trait */
+    public const CLI_ONLY_CLASSES = '@psalm-cli-only';
+
     /** @var array<string, string|null> class (lowercase) and declaring method id => suffix of its nodes, if any */
     private static array $bodies = [];
 
@@ -154,10 +157,13 @@ final class InheritedMethodTaints
         DataFlowNode::$location_suffix = $suffix;
         DataFlowNode::$method_suffixes[$method_id_lc] = $suffix;
         $edits_before = IssueBuffer::startDiscardedRecording();
+        $code_use_graph = $file_analyzer->getCodebase()->code_use_graph;
+        $code_use_graph->enterReplayedCode();
 
         try {
             $class_analyzer->analyzeMethodForInheritingClass($declaring_method_id->method_name, $context);
         } finally {
+            $code_use_graph->leaveReplayedCode();
             IssueBuffer::stopDiscardedRecording($edits_before);
             DataFlowNode::$body_suffix = $old_body_suffix;
             DataFlowNode::$location_suffix = $old_location_suffix;
@@ -174,6 +180,7 @@ final class InheritedMethodTaints
      * Runs the analysis of a body of a trait for $class, which uses it: its nodes are those of that class, as the
      * other classes using the trait may give its code other types
      *
+     * @param string $class a class name or CLI_ONLY_CLASSES
      * @template T
      * @param callable(): T $analyze
      * @return T

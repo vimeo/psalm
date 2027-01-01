@@ -105,7 +105,7 @@ final class TernaryAnalyzer
                 $context,
                 $codebase,
                 $if_scope,
-                $context->branch_point ?: (int) $stmt->getAttribute('startFilePos'),
+                $context->branch_point ?? $statements_analyzer->statement_start,
             );
 
             // this is the context for stuff that happens within the first operand of the ternary
@@ -271,6 +271,19 @@ final class TernaryAnalyzer
 
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->else, $t_else_context) === false) {
             return false;
+        }
+
+        // an operand that throws doesn't reach the end of the ternary, but its exception leaves the expression, unless
+        // it is the default of a match that no value of the subject gets to
+        $context->mergeExceptions($if_context);
+
+        /** @var string|null $match_subject_id */
+        $match_subject_id = $stmt->else->getAttribute(MatchAnalyzer::DEFAULT_OF_SUBJECT);
+
+        if ($match_subject_id === null
+            || ($pre_else_vars_in_scope[$match_subject_id] ?? null)?->isNever() !== true
+        ) {
+            $context->mergeExceptions($t_else_context);
         }
 
         AndAnalyzer::recordPropertiesForgottenBy(

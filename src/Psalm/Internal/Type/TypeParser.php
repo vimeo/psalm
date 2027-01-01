@@ -211,7 +211,7 @@ final class TypeParser
     /**
      * Parses a string type representation
      *
-     * @param  list<array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @param  list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $type_tokens
      * @param  array<string, array<string, Union>> $template_type_map
      * @param  array<string, TypeAlias> $type_aliases
      * @param  bool $allow_purity_wildcard whether the type may contain the `_` purity: only a
@@ -248,6 +248,11 @@ final class TypeParser
                     $atomic->imported_constant = $only_token[3];
                 }
 
+                if (isset($only_token[4]) && $atomic instanceof TNamedObject) {
+                    /** @psalm-suppress InaccessibleProperty We just created this type */
+                    $atomic->scalar = $only_token[4];
+                }
+
                 return new Union([$atomic], ['from_docblock' => $from_docblock]);
             }
         }
@@ -275,7 +280,7 @@ final class TypeParser
      * Whether `$this` is one member of the top-level union of the type, as in `?$this` or `$this|null`, not a type
      * argument or a callable's return type, and no other member is `static`, which would accept what `$this` does
      *
-     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $type_tokens
      * @throws TypeParseTreeException
      */
     public static function hasThisUnionMember(array $type_tokens): bool
@@ -571,9 +576,13 @@ final class TypeParser
         }
 
         if ($parse_tree instanceof TemplateAsTree) {
+            $bound_type = $parse_tree->as === 'object'
+                ? new TObject($this->from_docblock)
+                : new TNamedObject($parse_tree->as);
+
             return new TTemplateParam(
                 $parse_tree->param_name,
-                new Union([new TNamedObject($parse_tree->as)]),
+                new Union([$bound_type]),
                 'class-string-map',
                 [],
                 $this->from_docblock,
@@ -668,6 +677,11 @@ final class TypeParser
         if ($parse_tree->imported_constant !== null && $atomic instanceof TNamedObject) {
             /** @psalm-suppress InaccessibleProperty We just created this type */
             $atomic->imported_constant = $parse_tree->imported_constant;
+        }
+
+        if ($parse_tree->scalar !== null && $atomic instanceof TNamedObject) {
+            /** @psalm-suppress InaccessibleProperty We just created this type */
+            $atomic->scalar = $parse_tree->scalar;
         }
 
         return $atomic;
@@ -1127,8 +1141,13 @@ final class TypeParser
                     continue;
                 }
 
-                // PHP casts a decimal int string key to an int
-                if ($atomic_type instanceof TDecimalIntString) {
+                // PHP casts a decimal int string key to an int, and no class can be a key, so `Integer` is the int
+                // unless the file imports a constant of the name
+                if ($atomic_type instanceof TDecimalIntString
+                    || ($atomic_type instanceof TNamedObject
+                        && $atomic_type->scalar === 'int'
+                        && $atomic_type->imported_constant === null)
+                ) {
                     $builder = $generic_params[0]->getBuilder();
                     $builder->removeType($key);
                     $generic_params[0] = $builder->addType(new TInt($this->from_docblock))->freeze();
@@ -1300,7 +1319,9 @@ final class TypeParser
                 $template_param_name = $template_marker->param_name;
                 $template_as_type = $template_marker->as->getSingleAtomic();
 
-                if (!$template_as_type instanceof TNamedObject) {
+                if ($template_as_type instanceof TObject) {
+                    $template_as_type = null;
+                } elseif (!$template_as_type instanceof TNamedObject) {
                     throw new TypeParseTreeException(
                         'Unrecognised as type',
                     );

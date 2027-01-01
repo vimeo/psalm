@@ -6,12 +6,14 @@ namespace Psalm\Internal;
 
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Internal\Codebase\Reflection;
 use Psalm\Internal\FileManipulation\ClassDocblockManipulator;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
@@ -40,8 +42,10 @@ abstract class RuntimeCaches
         ClassDocblockManipulator::clearCache();
         FunctionDocblockManipulator::clearCache();
         PropertyDocblockManipulator::clearCache();
+        PropertyWrites::clearCache();
         FileAnalyzer::clearCache();
         FunctionLikeAnalyzer::clearCache();
+        TraitAnalyzer::clearCache();
         ClassLikeStorageProvider::deleteAll();
         FileStorageProvider::deleteAll();
         StatementsProvider::clearParser();

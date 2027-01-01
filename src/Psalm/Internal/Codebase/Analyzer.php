@@ -28,6 +28,7 @@ use Psalm\Internal\FileManipulation\ClassDocblockManipulator;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\FunctionDocblockManipulator;
 use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
+use Psalm\Internal\FileManipulation\PropertyWrites;
 use Psalm\Internal\FileManipulation\UnifiedDiffRenderer;
 use Psalm\Internal\Fork\AnalyzerTask;
 use Psalm\Internal\Fork\InitAnalyzerTask;
@@ -41,6 +42,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
+use Psalm\Internal\Provider\ReturnTypeProvider\ArrayMapReturnTypeProvider;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\IssueBuffer;
@@ -113,6 +115,7 @@ use const PHP_INT_MAX;
  *      used_suppressions: array<string, array<int, bool>>,
  *      function_docblock_manipulators: array<string, array<int, FunctionDocblockManipulator>>,
  *      property_docblock_manipulators: array<string, array<int, PropertyDocblockManipulator>>,
+ *      property_writes: array<array-key, array<string, array<string, true>>>,
  *      mutable_classes: array<string, CapabilitySet>,
  *      used_traits: array<lowercase-string, true>,
  *      issue_handlers: array{type: string, index: int, count: int}[],
@@ -686,6 +689,7 @@ final class Analyzer
 
         FunctionDocblockManipulator::addManipulators($pool_data['function_docblock_manipulators']);
         PropertyDocblockManipulator::addManipulators($pool_data['property_docblock_manipulators']);
+        PropertyWrites::add($pool_data['property_writes']);
 
         foreach ($pool_data['analyzed_methods'] as $file_path => $method_ids) {
             $this->analyzed_methods[$file_path] = $method_ids + ($this->analyzed_methods[$file_path] ?? []);
@@ -2000,17 +2004,22 @@ final class Analyzer
         // packed after the scan: the analysis of the file reads them again and again
         $codebase->statements_provider->unpackStatements($file_path);
 
+        IssueBuffer::setAnalyzedFile($file_path);
+
         try {
             $file_analyzer->analyze();
         } catch (Throwable $e) {
             CrashContext::recordFile($e, 'analysing', $file_path);
             throw $e;
+        } finally {
+            IssueBuffer::setAnalyzedFile(null);
         }
         $file_analyzer->context = null;
         $file_analyzer->clearSourceBeforeDestruction();
         unset($file_analyzer);
         CoalesceAnalyzer::clearOperands();
         NullsafeAnalyzer::clearReceivers();
+        ArrayMapReturnTypeProvider::clearArrays();
         ExpressionIdentifier::clearMethodNames();
 
         // the statements and contents of the file are only needed again by the few analyses of other files that look

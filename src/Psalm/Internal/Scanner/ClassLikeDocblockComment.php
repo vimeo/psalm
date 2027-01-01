@@ -111,7 +111,13 @@ final class ClassLikeDocblockComment
 
     public ?bool $sealed_properties = null;
 
+    /** Whether $sealed_properties comes from `@seal-properties` or `@psalm-seal-properties` */
+    public bool $explicitly_sealed_properties = false;
+
     public ?bool $sealed_methods = null;
+
+    /** Whether $sealed_methods comes from `@seal-methods` or `@psalm-seal-methods` */
+    public bool $explicitly_sealed_methods = false;
 
     public bool $override_property_visibility = false;
 

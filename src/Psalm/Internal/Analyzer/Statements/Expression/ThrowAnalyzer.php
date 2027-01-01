@@ -24,6 +24,7 @@ use Psalm\Type\Union;
 
 use function array_any;
 use function array_pop;
+use function is_string;
 use function strtolower;
 
 /**
@@ -37,6 +38,13 @@ final class ThrowAnalyzer
         Context $context,
     ): bool {
         $context->inside_throw = true;
+        // the null of a variable that may be undefined is reported where the variable is read
+        $variable_type = $stmt->expr instanceof PhpParser\Node\Expr\Variable && is_string($stmt->expr->name)
+            ? $context->vars_in_scope['$' . $stmt->expr->name] ?? null
+            : null;
+        $is_null_undefined = $variable_type !== null
+            && $variable_type->possibly_undefined
+            && !$variable_type->isNullable();
         // another part of the expression the throw is in may have stopped it
         $analysis_was_stopped = $statements_analyzer->analysis_stopped;
         $outer_stopping_exprs = $statements_analyzer->stopping_exprs;
@@ -65,6 +73,12 @@ final class ThrowAnalyzer
             && ($throw_type = $statements_analyzer->node_data->getType($stmt->expr))
             && !$throw_type->hasMixed()
         ) {
+            if ($is_null_undefined) {
+                $builder = $throw_type->getBuilder();
+                $builder->removeType('null');
+                $throw_type = $builder->freeze();
+            }
+
             $exception_type = new Union([new TNamedObject('Exception'), new TNamedObject('Throwable')]);
 
             $file_analyzer = $statements_analyzer->getFileAnalyzer();
@@ -95,6 +109,11 @@ final class ThrowAnalyzer
                 $throw_type_candidate = new Union([$throw_type_part]);
 
                 if (!UnionTypeComparator::isContainedBy($codebase, $throw_type_candidate, $exception_type)) {
+                    // a parent that does not exist is reported where the class is named, and may well be a Throwable
+                    if ($codebase->classlikes->mayBeUnknownThrowable($throw_type_part)) {
+                        continue;
+                    }
+
                     IssueBuffer::maybeAdd(
                         new InvalidThrow(
                             'Cannot throw ' . $throw_type_part
@@ -246,6 +265,7 @@ final class ThrowAnalyzer
                 || TypeExpander::isOrExtends($codebase, $atomic_type->value, $catch_class)
                 // a thrown supertype may be an instance of the caught class
                 || TypeExpander::isOrExtends($codebase, $catch_class, $atomic_type->value)
+                || $codebase->classlikes->mayBeRelatedThroughUnknownParent($atomic_type->value, $catch_class)
             ) {
                 return true;
             }

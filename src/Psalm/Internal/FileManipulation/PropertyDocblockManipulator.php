@@ -27,9 +27,14 @@ final class PropertyDocblockManipulator extends DocblockManipulator
 
     private readonly int $typehint_area_start;
 
+    private readonly int $name_end;
+
     private ?string $new_php_type = null;
 
     private bool $type_is_php_compatible = false;
+
+    /** Whether the property needs the default value null that PHP only gives to those without a native type */
+    private bool $starts_as_null = false;
 
     private ?string $new_phpdoc_type = null;
 
@@ -39,19 +44,24 @@ final class PropertyDocblockManipulator extends DocblockManipulator
 
     private ?string $type_description = null;
 
+    /** @var array{string, string} the types for Psalm and for phpDocumentor once the native type is dropped */
+    private array $general_types = ['', ''];
+
     public static function getForProperty(
         ProjectAnalyzer $project_analyzer,
         string $file_path,
+        string $class_name,
         Property $stmt,
     ): self {
         return self::$manipulators[$file_path][(int) $stmt->getAttribute('startFilePos')]
-            ??= new self($project_analyzer, $stmt, $file_path);
+            ??= new self($project_analyzer, $stmt, $file_path, $class_name);
     }
 
     private function __construct(
         ProjectAnalyzer $project_analyzer,
         private readonly Property $stmt,
         private readonly string $file_path,
+        private readonly string $class_name,
     ) {
         $file_contents = $project_analyzer->getCodebase()->getFileContents($file_path);
 
@@ -60,6 +70,7 @@ final class PropertyDocblockManipulator extends DocblockManipulator
         $prop = $stmt->props[0];
 
         $this->typehint_area_start = (int)$prop->getAttribute('startFilePos') - 1;
+        $this->name_end = $prop->name->getEndFilePos() + 1;
 
         $stmt_start = (int)$stmt->getAttribute('startFilePos');
         $preceding_newline_pos = strrpos($file_contents, "\n", $stmt_start - strlen($file_contents));
@@ -86,6 +97,7 @@ final class PropertyDocblockManipulator extends DocblockManipulator
     }
 
     /**
+     * @param array{string, string} $general_types
      * @psalm-external-mutation-free
      */
     public function setType(
@@ -93,6 +105,8 @@ final class PropertyDocblockManipulator extends DocblockManipulator
         string $new_type,
         string $phpdoc_type,
         bool $is_php_compatible,
+        array $general_types,
+        bool $starts_as_null,
         ?string $description = null,
     ): void {
         $new_type = str_replace(['<mixed, mixed>', '<array-key, mixed>', '<never, never>'], '', $new_type);
@@ -101,6 +115,8 @@ final class PropertyDocblockManipulator extends DocblockManipulator
         $this->new_phpdoc_type = $phpdoc_type;
         $this->new_psalm_type = $new_type;
         $this->type_is_php_compatible = $is_php_compatible;
+        $this->general_types = $general_types;
+        $this->starts_as_null = $starts_as_null;
         $this->type_description = $description;
     }
 
@@ -163,15 +179,36 @@ final class PropertyDocblockManipulator extends DocblockManipulator
             return [];
         }
 
+        $codebase = ProjectAnalyzer::getInstance()->getCodebase();
         $file_manipulations = [];
 
         foreach (self::$manipulators[$file_path] as $manipulator) {
+            if (($manipulator->new_php_type ?? '') !== ''
+                && PropertyWrites::mayBeOf(
+                    $codebase,
+                    $manipulator->class_name,
+                    $manipulator->stmt->props[0]->name->name,
+                    $manipulator->stmt->isPrivate(),
+                )
+            ) {
+                $manipulator->new_php_type = null;
+                [$manipulator->new_psalm_type, $manipulator->new_phpdoc_type] = $manipulator->general_types;
+            }
+
             if ($manipulator->new_php_type) {
                 $file_manipulations[$manipulator->typehint_area_start] = new FileManipulation(
                     $manipulator->typehint_area_start,
                     $manipulator->typehint_area_start,
                     ' ' . $manipulator->new_php_type,
                 );
+
+                if ($manipulator->starts_as_null) {
+                    $file_manipulations[$manipulator->name_end] = new FileManipulation(
+                        $manipulator->name_end,
+                        $manipulator->name_end,
+                        ' = null',
+                    );
+                }
             }
 
             if (!$manipulator->new_php_type

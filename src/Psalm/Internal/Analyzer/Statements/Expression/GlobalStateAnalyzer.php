@@ -8,10 +8,12 @@ use PhpParser;
 use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\CodeIssue;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FunctionLikeParameter;
 
 use function is_string;
 
@@ -41,6 +43,16 @@ final class GlobalStateAnalyzer
         // a call that never had the attribute is not written: it may be in memory shared by the forked workers
         if ($stmt->getAttribute(self::ATTRIBUTE) === true) {
             $stmt->setAttribute(self::ATTRIBUTE, false);
+        }
+    }
+
+    /**
+     * A call analysed as another one returns a value reached from global state if that call does
+     */
+    public static function forwardCall(Expr\CallLike $analyzed_call, Expr\CallLike $stmt): void
+    {
+        if ($analyzed_call->getAttribute(self::ATTRIBUTE) === true) {
+            $stmt->setAttribute(self::ATTRIBUTE, true);
         }
     }
 
@@ -86,7 +98,7 @@ final class GlobalStateAnalyzer
             }
         }
 
-        if ($stmt->getAttribute(self::ATTRIBUTE) === true) {
+        if ($stmt instanceof Expr\CallLike && $stmt->getAttribute(self::ATTRIBUTE) === true) {
             self::mark($statements_analyzer, $stmt, $context);
         }
     }
@@ -117,9 +129,11 @@ final class GlobalStateAnalyzer
 
     /**
      * A callee that may write properties may mutate the objects it is given: passing it one
-     * reached from global state lets it mutate global state.
+     * reached from global state lets it mutate global state. A value without objects is copied,
+     * unless it is passed by reference.
      *
-     * @param array<Arg|PhpParser\Node\VariadicPlaceholder> $args
+     * @param array<int, Arg|PhpParser\Node\VariadicPlaceholder> $args
+     * @param array<int, FunctionLikeParameter>|null $params the callee's parameters, null when unknown
      * @param CapabilitySet $callee_capabilities
      * @param class-string<CodeIssue> $issue_class
      */
@@ -127,6 +141,7 @@ final class GlobalStateAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         array $args,
+        ?array $params,
         int $callee_capabilities,
         string $issue_class,
         string $callee,
@@ -138,7 +153,7 @@ final class GlobalStateAnalyzer
             return;
         }
 
-        foreach ($args as $arg) {
+        foreach ($args as $offset => $arg) {
             if (!$arg instanceof Arg) {
                 continue;
             }
@@ -146,12 +161,18 @@ final class GlobalStateAnalyzer
             $arg_type = $statements_analyzer->node_data->getType($arg->value);
 
             if ($arg_type !== null && $arg_type->from_global_state) {
+                $may_be_mutated = $params === null
+                    || !$arg_type->holdsNoObject()
+                    || ArgumentsAnalyzer::passesByReference($params, [$offset => $arg]);
+
                 $statements_analyzer->signalMutation(
-                    Capabilities::WRITE_GLOBALS,
+                    $may_be_mutated ? Capabilities::WRITE_GLOBALS : Capabilities::NONE,
                     $context,
                     'passing a value reached from global state to ' . $callee . ', which may mutate it,',
                     $issue_class,
                     $arg->value,
+                    // a function inferred to do less has more of its calls specialized by the taint analysis
+                    Capabilities::WRITE_GLOBALS,
                 );
             }
         }

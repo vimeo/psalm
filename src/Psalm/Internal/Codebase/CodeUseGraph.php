@@ -8,6 +8,7 @@ use Closure;
 use LogicException;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -91,6 +92,18 @@ final class CodeUseGraph
      * once its class is.
      */
     public const EDGE_IMPLICIT_CALL = 'implicit-call';
+
+    /**
+     * A use met while the body of a method is analyzed once more for a class inheriting it, for its taints. Its regular
+     * analysis records what it uses, except the members only an object of that class has: running the body on such an
+     * object doesn't use the class, so these edges are only followed once the class of the target is used.
+     */
+    public const EDGE_REPLAY = 'replay';
+
+    /**
+     * A replayed use (see EDGE_REPLAY) from a closure or a first-class callable (see EDGE_ESCAPE)
+     */
+    public const EDGE_REPLAY_ESCAPE = 'replay-escape';
 
     /**
      * Edge types derived from the class storages rather than from the analysed
@@ -229,6 +242,9 @@ final class CodeUseGraph
 
     /** How many closures or first-class callables the code being analyzed is in (see enterEscapingCode()) */
     private int $escaping_code_depth = 0;
+
+    /** How many bodies replayed for a class the code being analyzed is in (see enterReplayedCode()) */
+    private int $replay_depth = 0;
 
     /**
      * While edges aren't recorded, the nodes the edges to which still are: all CliOutput::getCliOnlyMethods() reads of
@@ -398,7 +414,7 @@ final class CodeUseGraph
             return null;
         }
 
-        return self::functionLikeNode(strtolower($storage->cased_name));
+        return self::functionLikeNode(DataFlowNode::getFunctionLikeId($storage->cased_name, $storage));
     }
 
     /**
@@ -563,12 +579,21 @@ final class CodeUseGraph
         if (isset($this->forward_edges[$source_node][$target_node])) {
             $existing_type = $this->forward_edges[$source_node][$target_node];
 
-            // a write never downgrades a read, nor a use from a closure one from anywhere else
+            // a write never downgrades a read, nor a replayed use another one, nor a use from a closure one from
+            // anywhere else
             if ($existing_type === $type
                 || $type === self::EDGE_WRITE
-                || ($type === self::EDGE_USE && $existing_type === self::EDGE_ESCAPE)
+                || ($type === self::EDGE_REPLAY && $existing_type !== self::EDGE_WRITE)
+                || (($type === self::EDGE_USE || $type === self::EDGE_REPLAY_ESCAPE)
+                    && $existing_type === self::EDGE_ESCAPE)
             ) {
                 return;
+            }
+
+            if (($type === self::EDGE_REPLAY_ESCAPE && $existing_type === self::EDGE_USE)
+                || ($type === self::EDGE_USE && $existing_type === self::EDGE_REPLAY_ESCAPE)
+            ) {
+                $type = self::EDGE_ESCAPE;
             }
         }
 
@@ -614,6 +639,23 @@ final class CodeUseGraph
     }
 
     /**
+     * Starts the analysis of a body for a class inheriting it: until the matching leaveReplayedCode(), the uses
+     * addReference() records are replayed ones (see EDGE_REPLAY)
+     *
+     * @psalm-external-mutation-free
+     */
+    public function enterReplayedCode(): void
+    {
+        $this->replay_depth++;
+    }
+
+    /** @psalm-external-mutation-free */
+    public function leaveReplayedCode(): void
+    {
+        $this->replay_depth--;
+    }
+
+    /**
      * Records a reference to $target_node from the code element described by
      * $context (the calling method or function, or the class for class-level
      * code), falling back to the top-level code of the file of $location
@@ -652,11 +694,16 @@ final class CodeUseGraph
             return;
         }
 
-        $this->addEdge(
-            $source_node,
-            $target_node,
-            $type === self::EDGE_USE && $this->escaping_code_depth > 0 ? self::EDGE_ESCAPE : $type,
-        );
+        if ($type === self::EDGE_USE) {
+            $type = match (true) {
+                $this->replay_depth > 0 && $this->escaping_code_depth > 0 => self::EDGE_REPLAY_ESCAPE,
+                $this->replay_depth > 0 => self::EDGE_REPLAY,
+                $this->escaping_code_depth > 0 => self::EDGE_ESCAPE,
+                default => $type,
+            };
+        }
+
+        $this->addEdge($source_node, $target_node, $type);
 
         if ($file_path !== null) {
             $this->noteNodeFile($source_node, $file_path);
@@ -777,10 +824,8 @@ final class CodeUseGraph
             : $info;
         $this->mutation_levels = null;
 
-        if (!$this->record_edges) {
-            // stale info is pruned by file, which addReference() notes only while edges are recorded
-            $this->noteNodeFile($node_id, $info['location']->file_path);
-        }
+        // stale info is pruned by file, which addReference() notes only for nodes with outgoing edges
+        $this->noteNodeFile($node_id, $info['location']->file_path);
     }
 
     /**
@@ -957,7 +1002,10 @@ final class CodeUseGraph
                     continue;
                 }
 
-                if ($type === self::EDGE_OVERRIDE) {
+                if ($type === self::EDGE_OVERRIDE
+                    || $type === self::EDGE_REPLAY
+                    || $type === self::EDGE_REPLAY_ESCAPE
+                ) {
                     $owner_class = self::getOwnerClass($target_node);
 
                     // An override edge is normally only followed once the
@@ -1054,6 +1102,71 @@ final class CodeUseGraph
         return false;
     }
 
+    /**
+     * The members of $candidates that the rest of the code, including the other candidates it needs, doesn't need: it
+     * needs those it uses, writes or overrides, and those that implement its abstract methods.
+     *
+     * @template T
+     * @param array<string, T> $candidates unused members, by their node id
+     * @param Closure[_](string): bool $is_abstract whether the method of a node has to be implemented
+     * @return array<string, T>
+     * @psalm-capabilities read-props
+     */
+    public function getMembersOnlyNeededByEachOther(array $candidates, Closure $is_abstract): array
+    {
+        $unneeded = [];
+
+        foreach ($candidates as $node_id => $_) {
+            $unneeded[$node_id] = true;
+            $function_id = self::getFunctionLikeId($node_id);
+
+            if ($function_id !== null) {
+                // a call whose result is used only refers to the return value
+                $unneeded[self::functionLikeReturnNode(strtolower($function_id))] = true;
+            }
+        }
+
+        $queue = array_keys($unneeded);
+
+        while (($node_id = array_pop($queue)) !== null) {
+            if (!isset($unneeded[$node_id]) || !$this->isNeededOutside($node_id, $unneeded, $is_abstract)) {
+                continue;
+            }
+
+            unset($unneeded[$node_id]);
+
+            // the candidates next to it may be needed by this member, which stays
+            $neighbours = ($this->forward_edges[$node_id] ?? []) + ($this->backward_edges[$node_id] ?? []);
+            foreach (array_intersect_key($neighbours, $unneeded) as $neighbour => $_) {
+                $queue[] = $neighbour;
+            }
+        }
+
+        return array_intersect_key($candidates, $unneeded);
+    }
+
+    /**
+     * @param array<string, true> $unneeded
+     * @param Closure[_](string): bool $is_abstract
+     * @psalm-capabilities read-props
+     */
+    private function isNeededOutside(string $node_id, array $unneeded, Closure $is_abstract): bool
+    {
+        foreach (array_diff_key($this->backward_edges[$node_id] ?? [], $unneeded) as $source_node => $type) {
+            if ($type !== self::EDGE_OVERRIDE || $is_abstract($source_node)) {
+                return true;
+            }
+        }
+
+        foreach (array_diff_key($this->forward_edges[$node_id] ?? [], $unneeded) as $type) {
+            if ($type === self::EDGE_OVERRIDE) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // Queries
 
     /**
@@ -1100,7 +1213,7 @@ final class CodeUseGraph
         // a closure may be called anywhere
         foreach ($this->forward_edges as $targets) {
             foreach ($targets as $target_node => $type) {
-                if ($type === self::EDGE_ESCAPE) {
+                if ($type === self::EDGE_ESCAPE || $type === self::EDGE_REPLAY_ESCAPE) {
                     $outside[$target_node] = true;
                 }
             }
@@ -1156,7 +1269,7 @@ final class CodeUseGraph
 
     /**
      * Returns the nodes referencing $node_id, optionally only through edges
-     * of the given type (an escape is a use too).
+     * of the given type (an escape and a replayed use are uses too).
      *
      * @return array<string, true>
      * @psalm-mutation-free
@@ -1168,7 +1281,10 @@ final class CodeUseGraph
         foreach ($this->backward_edges[$node_id] ?? [] as $source_node => $edge_type) {
             if ($type === null
                 || $edge_type === $type
-                || ($type === self::EDGE_USE && $edge_type === self::EDGE_ESCAPE)
+                || ($type === self::EDGE_USE
+                    && ($edge_type === self::EDGE_ESCAPE
+                        || $edge_type === self::EDGE_REPLAY
+                        || $edge_type === self::EDGE_REPLAY_ESCAPE))
             ) {
                 $references[$source_node] = true;
             }
@@ -1274,7 +1390,11 @@ final class CodeUseGraph
             }
 
             foreach ($sources as $source_node => $type) {
-                if (($type === self::EDGE_USE || $type === self::EDGE_ESCAPE || $type === self::EDGE_WRITE)
+                if (($type === self::EDGE_USE
+                        || $type === self::EDGE_ESCAPE
+                        || $type === self::EDGE_REPLAY
+                        || $type === self::EDGE_REPLAY_ESCAPE
+                        || $type === self::EDGE_WRITE)
                     && self::getKind($source_node) === self::KIND_FUNCTION_LIKE
                 ) {
                     $result[$member_id][substr($source_node, 5)] = true;

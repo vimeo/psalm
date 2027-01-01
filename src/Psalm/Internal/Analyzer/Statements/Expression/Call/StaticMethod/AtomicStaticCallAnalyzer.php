@@ -29,6 +29,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\MixinLookup;
@@ -118,15 +119,14 @@ final class AtomicStaticCallAnalyzer
                     $statements_analyzer,
                     $fq_class_name,
                     new CodeLocation($statements_analyzer, $stmt->class),
-                    !$context->collect_initializations
-                        ? $context
-                        : null,
+                    $context,
                     $statements_analyzer->getSuppressedIssues(),
                     new ClassLikeNameOptions(
                         $stmt->class instanceof PhpParser\Node\Name
                             && count($stmt->class->getParts()) === 1
                             && in_array(strtolower($stmt->class->toString()), ['self', 'static'], true),
                         context: $context,
+                        of_a_value: !$stmt->class instanceof PhpParser\Node\Name,
                     ),
                 )) !== true
             ) {
@@ -431,9 +431,7 @@ final class AtomicStaticCallAnalyzer
 
         $naive_method_exists = $codebase->methodExists(
             $method_id,
-            !$context->collect_initializations
-                ? $context->calling_method_id
-                : null,
+            $context->calling_method_id,
             $codebase->collect_locations
                 ? new CodeLocation($statements_analyzer, $stmt_name)
                 : null,
@@ -447,9 +445,7 @@ final class AtomicStaticCallAnalyzer
             // the call runs the method of the named class once that class declares it
             $codebase->methodExists(
                 new MethodIdentifier($fq_class_name, $method_name_lc),
-                !$context->collect_initializations
-                    ? $context->calling_method_id
-                    : null,
+                $context->calling_method_id,
                 null,
                 $statements_analyzer,
                 $statements_analyzer->getFilePath(),
@@ -675,6 +671,8 @@ final class AtomicStaticCallAnalyzer
                         $statements_analyzer->getSuppressedIssues(),
                     );
 
+                    self::checkPrivateMethodThroughStatic($statements_analyzer, $stmt, $context, $method_id);
+
                     ExistingAtomicStaticCallAnalyzer::checkAbstractCall(
                         $statements_analyzer,
                         $stmt,
@@ -869,6 +867,8 @@ final class AtomicStaticCallAnalyzer
             && $codebase->methods->getDeclaringMethodId($method_id, $with_pseudo)
             && self::checkStatic($statements_analyzer, $stmt, $context, $method_id, $fq_class_name)
         ) {
+            self::checkPrivateMethodThroughStatic($statements_analyzer, $stmt, $context, $method_id);
+
             ExistingAtomicStaticCallAnalyzer::checkAbstractCall(
                 $statements_analyzer,
                 $stmt,
@@ -1216,6 +1216,8 @@ final class AtomicStaticCallAnalyzer
             return false;
         }
 
+        self::checkPrivateMethodThroughStatic($statements_analyzer, $stmt, $context, $method_id);
+
         $has_existing_method = true;
         $args_analyzed = true;
 
@@ -1235,6 +1237,27 @@ final class AtomicStaticCallAnalyzer
         );
 
         return true;
+    }
+
+    private static function checkPrivateMethodThroughStatic(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticCall $stmt,
+        Context $context,
+        MethodIdentifier $method_id,
+    ): void {
+        $codebase = $statements_analyzer->codebase;
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+        $method_storage = $declaring_method_id !== null ? $codebase->methods->getStorage($declaring_method_id) : null;
+
+        if ($method_storage?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+            ClassLikeAnalyzer::checkPrivateMemberThroughStatic(
+                $statements_analyzer,
+                $context,
+                $stmt->class,
+                'method',
+                ($method_storage->cased_name ?? $method_id->method_name) . '()',
+            );
+        }
     }
 
     /**
@@ -1955,6 +1978,7 @@ final class AtomicStaticCallAnalyzer
         }
 
         ReturnsThisAnalyzer::forwardReturnsThis($fake_method_call_expr, $stmt);
+        GlobalStateAnalyzer::forwardCall($fake_method_call_expr, $stmt);
 
         $fake_method_call_type = $statements_analyzer->node_data->getType($fake_method_call_expr);
 

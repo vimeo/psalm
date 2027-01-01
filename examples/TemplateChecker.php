@@ -23,6 +23,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
+use function array_key_first;
 use function explode;
 use function preg_match;
 use function preg_replace;
@@ -51,8 +52,11 @@ final class TemplateAnalyzer extends Psalm\Internal\Analyzer\FileAnalyzer
         if (($first_stmt instanceof PhpParser\Node\Stmt\Nop) && ($doc_comment = $first_stmt->getDocComment())) {
             $comment_block = DocComment::parsePreservingLength($doc_comment);
 
-            if (isset($comment_block->tags['variablesfrom'])) {
-                $variables_from = trim($comment_block->tags['variablesfrom'][0]);
+            // the tags are indexed by their position in the docblock
+            $variables_from_tags = $comment_block->tags['variablesfrom'] ?? [];
+
+            if ($variables_from_tags !== []) {
+                $variables_from = trim($variables_from_tags[array_key_first($variables_from_tags)]);
 
                 $first_line_regex = '/([A-Za-z\\\0-9]+::[a-z_A-Z]+)(\s+weak)?/';
 

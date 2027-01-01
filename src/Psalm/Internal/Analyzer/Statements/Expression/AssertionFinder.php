@@ -38,7 +38,6 @@ use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Codebase\UrlHosts;
 use Psalm\Internal\MethodIdentifier;
-use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicKind;
@@ -215,7 +214,7 @@ final class AssertionFinder
     private const COUNT_FUNCTIONS = ['count', 'sizeof'];
     private const STRING_LENGTH_FUNCTIONS = ['strlen', 'mb_strlen'];
 
-    /** The functions whose result tells whether an extension or a native symbol is available */
+    /** The functions whose result tells whether an extension, a native symbol or a PHP version is available */
     private const GUARD_FUNCTIONS = [
         'function_exists',
         'class_exists',
@@ -224,6 +223,7 @@ final class AssertionFinder
         'method_exists',
         'defined',
         'extension_loaded',
+        'version_compare',
     ];
 
     /**
@@ -1474,8 +1474,8 @@ final class AssertionFinder
             if ($first_var_name) {
                 $if_types[$first_var_name] = [[new IsType(new TCallableString())]];
             }
-        } elseif ($function_id === 'extension_loaded') {
-            // see getCheckedExtensions()
+        } elseif (in_array($function_id, ['extension_loaded', 'version_compare'], true)) {
+            // see getGuardAssertions()
         } elseif ($function_id === 'method_exists'
             && isset($args[1])
             && $args[1]->value instanceof PhpParser\Node\Scalar\String_
@@ -1616,7 +1616,7 @@ final class AssertionFinder
     }
 
     /**
-     * The assertions on the pseudo-variables of a check that a native symbol or an extension is available
+     * The assertions on the pseudo-variables of a check of a native symbol, an extension or a PHP version
      *
      * @param array<int, PhpParser\Node\Arg> $args
      * @return array<string, non-empty-list<non-empty-list<Assertion>>>
@@ -1630,6 +1630,10 @@ final class AssertionFinder
     ): array {
         if (!in_array($function_id, self::GUARD_FUNCTIONS, true)) {
             return [];
+        }
+
+        if ($function_id === 'version_compare') {
+            return self::getPhpVersionAssertions($args, $source);
         }
 
         $if_types = [];
@@ -2320,7 +2324,7 @@ final class AssertionFinder
             $failedMessage = self::isPropertyImmutableOnArgument(
                 $property,
                 $source->getNodeTypeProvider()->getType($arg_value),
-                $source->getCodebase()->classlike_storage_provider,
+                $source->getCodebase(),
                 $arg_var_id,
             );
 
@@ -2355,6 +2359,12 @@ final class AssertionFinder
             }
 
             $expanded = TypeExpander::expandAtomic($codebase, $rule_type, null, null, null);
+
+            // see CallAnalyzer::getRulesAtCall()
+            if (TypeExpander::isOfUnknownAlias($codebase, [$rule_type], new Union($expanded))) {
+                $rules[] = new Any();
+                continue;
+            }
 
             if (count($expanded) === 1) {
                 $rules[] = $rule->setAtomicType($expanded[0]);
@@ -2679,6 +2689,67 @@ final class AssertionFinder
     }
 
     /**
+     * What a check of the running PHP version says of PHP_VERSION_ID: `version_compare(PHP_VERSION, '8.2.0', '>=')` is
+     * `PHP_VERSION_ID >= 80200`
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @return array<string, non-empty-list<non-empty-list<Assertion>>>
+     */
+    private static function getPhpVersionAssertions(array $args, FileSource $source): array
+    {
+        $version = ($args[0] ?? null)?->value;
+        $other_version = ($args[1] ?? null)?->value;
+        $operator = ($args[2] ?? null)?->value;
+
+        if (!$other_version instanceof PhpParser\Node\Scalar\String_
+            || !$operator instanceof PhpParser\Node\Scalar\String_
+            // a development version comes before the release, and has its PHP_VERSION_ID
+            || !preg_match('/^(\d)(?:\.(\d{1,2}))?(?:\.(\d{1,2}))?(-dev)?$/D', $other_version->value, $matches)
+        ) {
+            return [];
+        }
+
+        $is_running_version = $version instanceof PhpParser\Node\Expr\ConstFetch
+            ? self::isPhpVersionConstant($version, $source)
+            : $version instanceof PhpParser\Node\Expr\FuncCall
+                && $version->args === []
+                && self::getCalledFunctionId($version, $source) === 'phpversion';
+
+        if (!$is_running_version) {
+            return [];
+        }
+
+        $version_id = (int) $matches[1] * 1_00_00 + (int) ($matches[2] ?? 0) * 1_00 + (int) ($matches[3] ?? 0);
+        // `8.2.0` is greater than `8.2` and `8.2.0-dev`
+        $is_below_release = ($matches[3] ?? '') === '' || isset($matches[4]);
+
+        $assertion = match ($operator->value) {
+            '>=', 'ge' => new IsGreaterThanOrEqualTo($version_id),
+            '<', 'lt' => new IsLessThan($version_id),
+            '>', 'gt' => $is_below_release
+                ? new IsGreaterThanOrEqualTo($version_id)
+                : new IsGreaterThan($version_id),
+            '<=', 'le' => $is_below_release ? new IsLessThan($version_id) : new IsLessThanOrEqualTo($version_id),
+            default => null,
+        };
+
+        return $assertion !== null ? [Context::PHP_VERSION_ID_VAR_ID => [[$assertion]]] : [];
+    }
+
+    /**
+     * Whether the constant is PHP_VERSION of PHP, not one of that name the namespace declares or imports
+     */
+    private static function isPhpVersionConstant(PhpParser\Node\Expr\ConstFetch $expr, FileSource $source): bool
+    {
+        [$name, $global_name] = ConstFetchAnalyzer::resolveName($expr->name, $source->getAliases());
+
+        return $name === 'PHP_VERSION'
+            || ($global_name === 'PHP_VERSION'
+                && $source instanceof StatementsAnalyzer
+                && ConstFetchAnalyzer::getConstType($source, $name, null) === null);
+    }
+
+    /**
      * @return lowercase-string|null
      */
     private static function getCalledFunctionId(PhpParser\Node\Expr\FuncCall $expr, FileSource $source): ?string
@@ -2715,16 +2786,6 @@ final class AssertionFinder
         return $is_one_of
             && !$expr->isPartialFunctionApplication()
             && count($expr->getArgs()) >= $min_args;
-    }
-
-    /**
-     * The array a count() or sizeof() call counts the items of, if $expr is one
-     */
-    public static function getCountedArray(PhpParser\Node\Expr $expr, FileSource $source): ?PhpParser\Node\Expr
-    {
-        $args = self::getBuiltinCall($expr, $source, self::COUNT_FUNCTIONS)[1] ?? null;
-
-        return $args !== null && self::isTopLevelCount($args, $source) ? $args[0]->value : null;
     }
 
     /**
@@ -3278,6 +3339,7 @@ final class AssertionFinder
     }
 
     /**
+     * @param non-falsy-string|null $first_var_name
      * @return array<string, non-empty-list<non-empty-list<Assertion>>>
      */
     private static function handleIsTypeCheck(
@@ -6930,6 +6992,7 @@ final class AssertionFinder
                 ) {
                     // the check is only decided when none of the classes it may name is possible
                     $impossible_types = [];
+                    $trait_analyzer = $source->getSource()->getSource();
 
                     foreach ($instanceof_assertions as $instanceof_assertion) {
                         $instanceof_type = $instanceof_assertion->getAtomicType();
@@ -6938,6 +7001,11 @@ final class AssertionFinder
                         if (!$instanceof_type instanceof TNamedObject
                             || $codebase->interfaceExists($instanceof_type->value)
                             || !$codebase->classOrInterfaceOrEnumExists($instanceof_type->value)
+                            // `!$this instanceof Invoice` in a trait used by `Order` and by `Invoice` is false for
+                            // `Invoice`
+                            || ($var_name === '$this'
+                                && $trait_analyzer instanceof TraitAnalyzer
+                                && $trait_analyzer->isUsedByAClassRelatedTo($codebase, $instanceof_type->value))
                             // instanceof only checks the class: compared with the type arguments, the bare
                             // class would not fit an `Iterator<K, V>` whose K is a template
                             || UnionTypeComparator::canExpressionTypesBeIdentical(
@@ -7171,7 +7239,7 @@ final class AssertionFinder
     public static function isPropertyImmutableOnArgument(
         string                       $property,
         ?Union                       $type,
-        ClassLikeStorageProvider     $class_provider,
+        Codebase                     $codebase,
         string                       $arg_var_id,
     ): ?string {
         $name = ltrim($arg_var_id, '$');
@@ -7197,7 +7265,11 @@ final class AssertionFinder
                 return 'Variable ' . $name . ' is not an object so the assertion cannot be applied';
             }
 
-            $class_definition = $class_provider->get($type->value);
+            $class_definition = $codebase->classlikes->getStorageFor($type->value);
+            if ($class_definition === null) {
+                return "Cannot resolve class {$type->value} so the assertion cannot be applied";
+            }
+
             $property_definition = $class_definition->properties[$property] ?? null;
 
             if (!$property_definition instanceof PropertyStorage) {
@@ -7210,10 +7282,46 @@ final class AssertionFinder
                     );
                 }
 
-                $magic_getter = $class_definition->methods['__get'] ?? null;
-                if ($magic_getter === null || !$magic_getter->isMutationFree()) {
-                    return "{$class_definition->name}::__get needs more than read-props,"
-                        . " so the assertion cannot be applied";
+                // Another part can supply the getter when the main type has none.
+                $has_magic_getter = false;
+                foreach ([$type, ...array_values($type->extra_types)] as $part) {
+                    if ($part instanceof TTemplateParam) {
+                        return "Cannot resolve the getter for template {$part->param_name}"
+                            . " so the assertion cannot be applied";
+                    }
+
+                    if (!$part instanceof TNamedObject) {
+                        continue;
+                    }
+
+                    $part_class = $codebase->classlikes->getStorageFor($part->value);
+                    if ($part_class === null) {
+                        return "Cannot resolve class {$part->value} so the assertion cannot be applied";
+                    }
+
+                    $magic_getter_id = $codebase->methods->getDeclaringMethodId(
+                        new MethodIdentifier($part_class->name, '__get'),
+                    );
+                    if ($magic_getter_id === null) {
+                        continue;
+                    }
+
+                    if (!$codebase->methods->getStorage($magic_getter_id)->isMutationFree()) {
+                        return "{$part_class->name}::__get needs more than read-props,"
+                            . " so the assertion cannot be applied";
+                    }
+
+                    $has_magic_getter = true;
+                    if ($part === $type) {
+                        break;
+                    }
+                }
+
+                if (!$has_magic_getter
+                    && !PropertyAccessAnalyzer::hasPseudoPropertiesWithoutMagicMethod($codebase, $class_definition)
+                ) {
+                    return "{$class_definition->name} has no __get(), and the @property is only readable"
+                        . " with #[AllowDynamicProperties] or usePhpDocPropertiesWithoutMagicCall";
                 }
             }
         }

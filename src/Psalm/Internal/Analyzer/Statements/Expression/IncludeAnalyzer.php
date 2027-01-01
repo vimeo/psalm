@@ -118,6 +118,7 @@ final class IncludeAnalyzer
             $statements_analyzer->node_data,
             $statements_analyzer->getFilePath(),
             $config,
+            $statements_analyzer->getFileAnalyzer(),
         );
 
         $project_analyzer = $statements_analyzer->getFileAnalyzer()->project_analyzer;
@@ -292,6 +293,10 @@ final class IncludeAnalyzer
         $includer_strict_types = $context->strict_types;
         $context->strict_types = false;
 
+        // the offset of a branch of the includer means nothing in the included file
+        $includer_branch_point = $context->branch_point;
+        $context->branch_point = null;
+
         try {
             $include_file_analyzer->analyze($context, $statements_analyzer->global_context);
 
@@ -326,6 +331,7 @@ final class IncludeAnalyzer
         }
 
         $context->strict_types = $includer_strict_types;
+        $context->branch_point = $includer_branch_point;
 
         $included_return_type = $include_file_analyzer->getReturnType();
 
@@ -456,12 +462,14 @@ final class IncludeAnalyzer
      * The scan, the analysis of the include and the checks before it (`is_file()`) have to agree on it.
      *
      * @param ?NodeDataProvider $type_provider null during the scan, which knows no type
+     * @param ?FileAnalyzer $file_analyzer null during the scan, which doesn't know the entry script
      */
     public static function getIncludedFilePath(
         PhpParser\Node\Expr $path_expr,
         ?NodeDataProvider $type_provider,
         string $includer_path,
         Config $config,
+        ?FileAnalyzer $file_analyzer = null,
     ): ?string {
         $path_to_file = self::getPathTo($path_expr, $type_provider, $includer_path);
 
@@ -470,7 +478,21 @@ final class IncludeAnalyzer
         }
 
         if (Path::isRelative($path_to_file)) {
-            $path_to_file = self::resolveIncludePath($path_to_file, dirname($includer_path)) ?? $path_to_file;
+            $found_file = self::resolveIncludePath($path_to_file, dirname($includer_path));
+
+            if ($found_file === null
+                && $file_analyzer !== null
+                && !file_exists($config->base_dir . DIRECTORY_SEPARATOR . $path_to_file)
+            ) {
+                // a web server runs the entry script in its own directory
+                $found_file = self::resolveIncludePath($path_to_file, IncludedBodies::ask(
+                    'directory of the entry script',
+                    $file_analyzer,
+                    static fn(FileAnalyzer $includer): string => dirname($includer->getRootFilePath()),
+                ));
+            }
+
+            $path_to_file = $found_file ?? $path_to_file;
         }
 
         // the include_path may have relative directories

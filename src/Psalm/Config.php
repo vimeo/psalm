@@ -195,6 +195,7 @@ use const PHP_EOL;
 use const PHP_MAJOR_VERSION;
 use const PHP_MINOR_VERSION;
 use const PHP_VERSION_ID;
+use const PREG_OFFSET_CAPTURE;
 use const PSALM_VERSION;
 use const SCANDIR_SORT_NONE;
 
@@ -1082,6 +1083,7 @@ final class Config
     /**
      * Searches up a folder hierarchy for the most immediate config.
      *
+     * @return non-falsy-string|null
      * @throws ConfigException
      */
     public static function locateConfigFile(string $path): ?string
@@ -1383,12 +1385,15 @@ final class Config
         self $config,
         string $config_path,
     ): void {
-        $line = $deprecated_element_xml->getLineNo();
-        assert($line > 0);
-
-        $offset = self::lineNumberToByteOffset($file_contents, $line);
-        $element_start = strpos($file_contents, $deprecated_element_xml->localName, $offset) ?: 0;
-        $element_end = $element_start + strlen($deprecated_element_xml->localName) - 1;
+        // getLineNo() is the line where the start tag ends, so the tag is searched, outside of the comments
+        preg_match(
+            '/<!--.*?-->(*SKIP)(*FAIL)|<\K' . preg_quote($deprecated_element_xml->tagName, '/') . '\b/s',
+            $file_contents,
+            $matches,
+            PREG_OFFSET_CAPTURE,
+        );
+        $element_start = $matches[0][1] ?? 0;
+        $element_end = $element_start + strlen($deprecated_element_xml->tagName) - 1;
 
         $config->config_issues[] = new ConfigIssue(
             'Element "' . $deprecated_element_xml->localName . '" is deprecated '
@@ -2961,7 +2966,11 @@ final class Config
         }
     }
 
-    private function loadPlugin(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
+    /**
+     * @internal
+     * @throws ConfigException
+     */
+    public function loadPlugin(?ProjectAnalyzer $projectAnalyzer, string $pluginClassName): PluginInterface
     {
         if (isset($this->plugins[$pluginClassName])) {
             return $this->plugins[$pluginClassName];
@@ -3130,6 +3139,21 @@ final class Config
         }
 
         return true;
+    }
+
+    /**
+     * Whether finding the issues of the type is useless: the config suppresses them everywhere, and no plugin is told
+     * about them (BeforeAddIssueEvent)
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isIssueDisabled(string $issue_type): bool
+    {
+        return isset($this->issue_handlers[$issue_type])
+            && $this->issue_handlers[$issue_type]->suppressesEverywhere()
+            && $this->isSuppressible($issue_type)
+            && !$this->eventDispatcher->hasBeforeAddIssueHandlers();
     }
 
     /**
@@ -3718,27 +3742,21 @@ final class Config
         }
 
         // Genuinely-new classes from every version live in PhpVersionedClasses.phpstub (always
-        // loaded via internal_stubs). When the running PHP is older than the newest of them, its
-        // reflection cannot provide them, so preload the file too.
-        if (PHP_VERSION_ID < 8_06_00) {
-            $versioned_classes_path = dirname(__DIR__, 2) . '/stubs/PhpVersionedClasses.phpstub';
+        // loaded via internal_stubs). Reflection cannot provide those newer than the running PHP, nor
+        // the version of the others, which tells a polyfill from a duplicate, so preload the file too.
+        $versioned_classes_path = dirname(__DIR__, 2) . '/stubs/PhpVersionedClasses.phpstub';
 
-            if (!file_exists($versioned_classes_path)) {
-                throw new UnexpectedValueException('Cannot locate versioned PHP classes');
-            }
-
-            $core_generic_files[] = $versioned_classes_path;
+        if (!file_exists($versioned_classes_path)) {
+            throw new UnexpectedValueException('Cannot locate versioned PHP classes');
         }
+
+        $core_generic_files[] = $versioned_classes_path;
 
         if (PHP_VERSION_ID < 8_06_00 && $codebase->analysis_php_version_id >= 8_01_00) {
             $core_generic_files[] = dirname(__DIR__, 2) . '/stubs/PhpVersionedEnums.phpstub';
         }
 
         $stub_files = array_merge($core_generic_files, $this->preloaded_stub_files);
-
-        if ($stub_files === []) {
-            return;
-        }
 
         // what a preloaded stub overrides is scanned first, as it is before the other stubs: the original isn't scanned
         // once the stub declared it
@@ -3813,9 +3831,7 @@ final class Config
             )
             : [];
         foreach ($available_library_stubs as $library_stub => [$classlikes, $functions, $version_constraint]) {
-            if ($version_constraint !== null
-                && !$this->libraryStubMatchesInstalledVersion($library_stub, $version_constraint)
-            ) {
+            if (!$this->libraryStubMatchesInstalledVersion($library_stub, $version_constraint)) {
                 continue;
             }
             if (array_any(
@@ -4001,8 +4017,8 @@ final class Config
     }
 
     /**
-     * The library stubs of $dir, `<vendor>/<package>.phpstub`, with the class-likes, the functions and the optional
-     * `@psalm-package-version` constraint each of them declares
+     * The library stubs of $dir, `<vendor>/<package>.phpstub` or `<vendor>/<package>@<suffix>.phpstub`, with their
+     * class-likes, functions and `@psalm-package-version` constraints
      *
      * @return array<string, array{list<string>, list<lowercase-string>, ?string}>
      */
@@ -4077,33 +4093,34 @@ final class Config
     }
 
     /**
-     * Whether a library stub's `@psalm-package-version` constraint matches the version of `<vendor>/<package>`
-     * installed in the project; returns true when the package or its numeric version is unknown (fail-open).
+     * A suffixed stub can add methods that only exist in some versions. Load it only with a confirmed version match.
+     * Unsuffixed stubs also load when the package version is unknown.
      */
-    private function libraryStubMatchesInstalledVersion(string $stub_path, string $version_constraint): bool
+    private function libraryStubMatchesInstalledVersion(string $stub_path, ?string $version_constraint): bool
     {
-        $package = strtolower(basename(dirname($stub_path)) . '/' . basename($stub_path, '.phpstub'));
+        $name_parts = explode('@', basename($stub_path, '.phpstub'), 2);
+        $allow_unknown_version = !isset($name_parts[1]);
+        if ($version_constraint === null) {
+            return $allow_unknown_version;
+        }
+
+        $package = strtolower(basename(dirname($stub_path)) . '/' . $name_parts[0]);
         $installed_version = $this->installed_composer_packages[$package]['version'] ?? null;
         if ($installed_version === null) {
-            return true;
+            return $allow_unknown_version;
         }
 
         $version_parser = new VersionParser();
         try {
             $normalized = $version_parser->normalize($installed_version);
-        } catch (UnexpectedValueException) {
-            return true;
-        }
+            if (!preg_match('/^\d+\./', $normalized)) {
+                return $allow_unknown_version;
+            }
 
-        if (!preg_match('/^\d+\./', $normalized)) {
-            return true;
-        }
-
-        try {
             return $version_parser->parseConstraints($version_constraint)
                 ->matches(new Constraint('==', $normalized));
         } catch (UnexpectedValueException) {
-            return true;
+            return $allow_unknown_version;
         }
     }
 
@@ -4201,6 +4218,7 @@ final class Config
             $codebase->analysis_php_version_id,
             $codebase->diff_methods || $codebase->diff_run || $codebase->language_server,
             is_stub_file: true,
+            is_user_stub: true,
         );
         // as when the stub is scanned, an invalid import doesn't stop it
         $stmts = (new NodeTraverser(new NameResolver(new Collecting())))->traverse($stmts);
@@ -4301,14 +4319,26 @@ final class Config
     }
 
     /**
-     * Reports again the docblock issues of the stubs the config and the plugins add, which a scan of changed files
-     * doesn't visit
+     * Reports again the docblock issues and parse errors of the stubs the config and the plugins add, which a scan
+     * of changed files doesn't visit
      *
      * @internal
      */
-    public function reportUserStubDocblockIssues(Codebase $codebase): void
+    public function reportUserStubIssues(Codebase $codebase): void
     {
-        self::reportStubDocblockIssues($codebase, array_keys($this->user_stub_paths));
+        $file_paths = array_keys($this->user_stub_paths);
+
+        self::reportStubDocblockIssues($codebase, $file_paths);
+
+        foreach ($file_paths as $file_path) {
+            // a plugin may add a stub that doesn't exist, which the scan skips
+            if ($codebase->file_provider->fileExists($file_path)
+                && !$codebase->file_provider->isDirectory($file_path)
+            ) {
+                // docblock issues are stored, but parse errors are only reported while the statements are read
+                $codebase->getStatementsForFile($file_path);
+            }
+        }
     }
 
     /**
@@ -5241,6 +5271,7 @@ final class Config
      * `config.platform` installs the dependencies for
      *
      * @param array<array-key, mixed> $composer_json
+     * @return non-falsy-string|null
      * @psalm-suppress MixedAssignment
      * @psalm-suppress MixedArrayAccess
      */
@@ -5390,6 +5421,9 @@ final class Config
         ];
     }
 
+    /**
+     * @return non-falsy-string|null
+     */
     public function getPHPVersionFromComposerJson(): ?string
     {
         $composer_json = $this->readValidProjectComposerJson();

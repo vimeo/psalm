@@ -76,11 +76,57 @@ final class InsecureCallTest extends TestCase
                         return (string) hash($algorithm, $data);
                     }',
             ],
+            'hashAlgorithmOfAnyEnumCase' => [
+                'code' => '<?php
+                    enum Algorithm: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+
+                        public function digest(string $data): string {
+                            return hash($this->value, $data);
+                        }
+                    }
+
+                    function digest(string $data, Algorithm $algorithm): string {
+                        return hash($algorithm->value, $data);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'hashAlgorithmNamedLikeAnyEnumCase' => [
+                'code' => '<?php
+                    enum Algorithm {
+                        case md5;
+                        case sha256;
+                    }
+
+                    function digest(string $data, Algorithm $algorithm): string {
+                        return hash($algorithm->name, $data);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'authenticatedCipher' => [
                 'code' => '<?php
                     function encrypt(string $data, string $key, string $iv): string {
                         return (string) openssl_encrypt($data, "aes-256-gcm", $key, 0, $iv, $tag);
                     }',
+            ],
+            'cipherOfAnyEnumCase' => [
+                'code' => '<?php
+                    enum Cipher: string {
+                        case Des = "des-ede3-cbc";
+                        case Aes = "aes-256-cbc";
+                    }
+
+                    function encrypt(string $data, string $key, string $iv, Cipher $cipher): string {
+                        return (string) openssl_encrypt($data, $cipher->value, $key, 0, $iv);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'unseededRandomNumbers' => [
                 'code' => '<?php
@@ -156,6 +202,62 @@ final class InsecureCallTest extends TestCase
                 'code' => '<?php
                     function digest(string $data, bool $legacy): string {
                         return hash($legacy ? "md5" : "sha256", $data);
+                    }',
+                'error_message' => 'WeakHash',
+            ],
+            'weakAlgorithmOfOneEnumCase' => [
+                'code' => '<?php
+                    enum Algorithm: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                    }
+
+                    function digest(string $data): string {
+                        return hash(Algorithm::Md5->value, $data);
+                    }',
+                'error_message' => 'WeakHash',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'weakAlgorithmOfOneOfTwoEnumCases' => [
+                'code' => '<?php
+                    enum Algorithm: string {
+                        case Md5 = "md5";
+                        case Sha256 = "sha256";
+                        case Sha512 = "sha512";
+                    }
+
+                    function digest(string $data, bool $legacy): string {
+                        $algorithm = $legacy ? Algorithm::Md5 : Algorithm::Sha256;
+                        return hash($algorithm->value, $data);
+                    }',
+                'error_message' => 'WeakHash',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'weakAlgorithmOfEveryEnumCase' => [
+                'code' => '<?php
+                    enum Algorithm: string {
+                        case Md5 = "md5";
+                        case Sha1 = "sha1";
+                    }
+
+                    function digest(string $data, Algorithm $algorithm): string {
+                        return hash($algorithm->value, $data);
+                    }',
+                'error_message' => 'WeakHash',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'weakAlgorithmOfAPropertyNamedValue' => [
+                'code' => '<?php
+                    final class Algorithm {
+                        /** @var "md5"|"sha256" */
+                        public string $value = "sha256";
+                    }
+
+                    function digest(string $data, Algorithm $algorithm): string {
+                        return hash($algorithm->value, $data);
                     }',
                 'error_message' => 'WeakHash',
             ],

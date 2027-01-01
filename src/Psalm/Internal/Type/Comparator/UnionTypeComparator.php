@@ -38,6 +38,7 @@ use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyOf;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
@@ -1204,6 +1205,36 @@ final class UnionTypeComparator
     }
 
     /**
+     * The parts with each array type that holds a union of shapes replaced with its shapes, also in the bound of a
+     * template: a template bounded by a union of shapes is one template for each of them
+     *
+     * @param array<Atomic> $parts
+     * @return list<Atomic>
+     * @psalm-capabilities read-props
+     */
+    private static function withDisjointShapesSplit(array $parts): array
+    {
+        $split_parts = [];
+
+        foreach ($parts as $part) {
+            if ($part instanceof TKeyedArray && $part->hasDisjointMembers()) {
+                $split_parts = [...$split_parts, ...$part->getDisjointMembers()];
+            } elseif ($part instanceof TTemplateParam
+                && ($bound_parts = self::withDisjointShapesSplit($part->as->getAtomicTypes()))
+                    !== array_values($part->as->getAtomicTypes())
+            ) {
+                foreach ($bound_parts as $bound_part) {
+                    $split_parts[] = $part->replaceAs(new Union([$bound_part]));
+                }
+            } else {
+                $split_parts[] = $part;
+            }
+        }
+
+        return $split_parts;
+    }
+
+    /**
      * The name `get_class()` gives of a union of classes is the name of any one of them, so each has to fit
      *
      * @param list<Atomic> $parts
@@ -1625,6 +1656,11 @@ final class UnionTypeComparator
         $parts_to_compare = $input_is_expanded
             ? $input_type->getAtomicTypes()
             : self::withDependentGetClassesOfUnionsSplit(self::getTypeParts($codebase, $input_type));
+
+        // a union of shapes is held in one array type: like a member of a union, one of the shapes may fit
+        if ($coerced_parts_match) {
+            $parts_to_compare = self::withDisjointShapesSplit($parts_to_compare);
+        }
 
         foreach ($parts_to_compare as $input_type_part) {
             // a rigid template of a callable type fits no part of a union alone: it fits the union or not at all

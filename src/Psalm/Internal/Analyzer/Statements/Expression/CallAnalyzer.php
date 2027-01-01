@@ -161,6 +161,7 @@ abstract class CallAnalyzer
         FunctionLikeAnalyzer $source,
         string $method_name,
         Context $context,
+        bool $only_reads = false,
     ): void {
         if (!$context->collect_initializations
             || $context->self === null
@@ -260,12 +261,21 @@ abstract class CallAnalyzer
 
             // a call from trait code is followed into private and final methods only: following every public chain
             // of a trait (Eloquent's attribute methods) multiplies the analysis time
-            if ($class_analyzer instanceof ClassLikeAnalyzer
-                && !$method_storage->is_static
-                && (($context->collect_nonprivate_initializations && !$in_trait_of_self)
-                    || $visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
-                    || $is_final)
-            ) {
+            $collects_initializations = ($context->collect_nonprivate_initializations && !$in_trait_of_self)
+                || $visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                || $is_final;
+
+            if (!$collects_initializations || $only_reads) {
+                if ($context->reads_of_unset_properties?->mayGetNewOnesFrom($declaring_method_id, $context) !== true) {
+                    return;
+                }
+
+                // what the method sets doesn't count, as a child class may override it, but what it reads does
+                $context = clone $context;
+                $context->collect_nonprivate_initializations = true;
+            }
+
+            if ($class_analyzer instanceof ClassLikeAnalyzer && !$method_storage->is_static) {
                 $local_vars_in_scope = [];
 
                 foreach ($context->vars_in_scope as $var_id => $type) {
@@ -856,11 +866,6 @@ abstract class CallAnalyzer
         return $changed ? $object_type->setTypes($atomic_types) : $object_type;
     }
 
-    /**
-     * Whether a property of an object shape may be unset, which a write to it changes
-     *
-     * @psalm-pure
-     */
     /**
      * Whether a write sets the property: an unset one, or one that may be unset when the type written is known (a call
      * may not write `a?: int`)
@@ -2466,7 +2471,7 @@ abstract class CallAnalyzer
      * Applies the assertions of the called method to the context, and records its conditional ones on the call
      *
      * @param list<PhpParser\Node\Arg> $args
-     * @param ?string $this_var_id the variable `$this` of the called method is, if any
+     * @param non-falsy-string|null $this_var_id the variable `$this` of the called method is, if any
      * @param ?string $static_class the class `static` is in the called method, `static` when the call forwards the
      *                              caller's, null when unknown
      * @param TNamedObject|TTemplateParam|null $static_type what `static` is in the types of the assertions
@@ -2823,7 +2828,7 @@ abstract class CallAnalyzer
      * @param array<int, Possibilities> $if_true_assertions
      * @param array<int, Possibilities> $if_false_assertions
      * @param list<PhpParser\Node\Arg> $args
-     * @param ?string $this_var_id the object the method is called on, null when the call has none
+     * @param non-falsy-string|null $this_var_id the object the method is called on, null when the call has none
      * @param ?string $static_class the class `static` is in the called method, as for
      *                              resolveStaticPropertyAssertionClasses()
      */
@@ -3047,6 +3052,11 @@ abstract class CallAnalyzer
                 false,
                 $is_static_final,
             );
+
+            // what is not of an unknown type is not known either
+            if (TypeExpander::isOfUnknownAlias($codebase, [$written_type], $assertion_type)) {
+                return [];
+            }
 
             if ($rule instanceof IsType
                 && ($is_unknown_value || !$assertion_type->isSingleAtomic())

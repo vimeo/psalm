@@ -276,7 +276,7 @@ final class FunctionLikeDocblockScanner
      * The names of the classes and templates of a thrown type, one list per intersection type of its union, without
      * their type arguments, which are not tracked for thrown exceptions
      *
-     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $tokens
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}> $tokens
      * @return list<non-empty-list<string>>
      * @psalm-external-mutation-free
      */
@@ -1081,7 +1081,7 @@ final class FunctionLikeDocblockScanner
     /**
      * @param array<string, array<string, Union>> $template_types
      * @param array<string, TypeAlias> $type_aliases
-     * @return list<array{0: string, 1: int, 2?: string, 3?: string}>
+     * @return list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}>
      * @throws TypeParseTreeException
      * @psalm-external-mutation-free
      */
@@ -1118,7 +1118,7 @@ final class FunctionLikeDocblockScanner
      * @return array{
      *     Union,
      *     array<string, non-empty-array<string, Union>>,
-     *     list<array{0: string, 1: int, 2?: string, 3?: string}>
+     *     list<array{0: string, 1: int, 2?: string, 3?: string, 4?: string}>
      * } the type, the templates in scope with the generated ones, and the tokens of the type
      * @throws TypeParseTreeException
      */
@@ -1375,6 +1375,7 @@ final class FunctionLikeDocblockScanner
                 }
 
                 $storage_param = new FunctionLikeParameter($param_name, false, is_optional: false, is_variadic: true);
+                $storage_param->is_docblock_only = true;
 
                 $storage->addParam($storage_param);
             }
@@ -1427,7 +1428,20 @@ final class FunctionLikeDocblockScanner
             // a tag replaces the type of the previous one
             $storage_param->int_keyed_docblock_type = null;
 
-            if (!$docblock_param_variadic && $storage_param->is_variadic && $new_param_type->hasArray()) {
+            // `@param T[] $x` of `...$x` is the type of $x. `T|T[]` and `T[]|null` are the type of each argument,
+            // unless the native type refuses an array
+            $other_types = array_diff_key($new_param_type->getAtomicTypes(), ['array' => true]);
+            $native_type = $storage_param->signature_type;
+
+            if (!$docblock_param_variadic
+                && $storage_param->is_variadic
+                && $new_param_type->hasArray()
+                && ($other_types === []
+                    || ($native_type !== null
+                        && !$native_type->hasMixed()
+                        && !$native_type->hasArray()
+                        && !$native_type->hasIterable()))
+            ) {
                 /**
                  * @var TArray|TKeyedArray
                  */
@@ -1445,6 +1459,13 @@ final class FunctionLikeDocblockScanner
                     static fn(Atomic $atomic_key_type): bool => $atomic_key_type instanceof TInt,
                 )) {
                     $storage_param->int_keyed_docblock_type = $array_type->getId();
+                }
+
+                if ($other_types !== []) {
+                    $new_param_type = TypeCombiner::combineDeclared([
+                        ...array_values($new_param_type->getAtomicTypes()),
+                        ...array_values($other_types),
+                    ]);
                 }
             }
 

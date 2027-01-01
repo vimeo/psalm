@@ -370,6 +370,16 @@ final class StaticPropertyFetchAnalyzer
                     return false;
                 }
 
+                if ($property?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+                    ClassLikeAnalyzer::checkPrivateMemberThroughStatic(
+                        $statements_analyzer,
+                        $context,
+                        $class,
+                        'property',
+                        '$' . $prop_name,
+                    );
+                }
+
                 if ($codebase->alter_code) {
                     self::handleMigration(
                         $statements_analyzer,
@@ -423,7 +433,12 @@ final class StaticPropertyFetchAnalyzer
             $context,
         );
 
-        $statements_analyzer->node_data->setType($stmt, $stmt_type);
+        // the value read is set: a static property with a native type throws while it isn't initialised, one with
+        // only `@var` starts as `null`; the property itself keeps its mark in scope
+        $statements_analyzer->node_data->setType(
+            $stmt,
+            $stmt_type->initialized ? $stmt_type : $stmt_type->setProperties(['initialized' => true]),
+        );
 
         if ($var_id !== null) {
             $context->vars_in_scope[$var_id] = $stmt_type;

@@ -198,6 +198,11 @@ final class LoopAnalyzer
         $body_end_is_reached = $loop_scope->iterations_are_closure_calls
             || in_array(ScopeAnalyzer::ACTION_NONE, $final_actions, true);
 
+        // a `continue` runs the post-expressions before the condition
+        $continued_var_ids = in_array(ScopeAnalyzer::ACTION_CONTINUE, $final_actions, true)
+            ? self::getAssignedVarIds($post_expressions, $loop_context->self)
+            : [];
+
         if ($assignment_map) {
             $first_var_id = array_keys($assignment_map)[0];
 
@@ -253,7 +258,12 @@ final class LoopAnalyzer
                 $forgets_mixed_items,
             );
 
-            $loop_parent_context->vars_possibly_in_scope += $continue_context->vars_possibly_in_scope;
+            $loop_parent_context->vars_possibly_in_scope += self::getVarsPossiblyInScopeWhenConditionFails(
+                $continue_context,
+                $body_end_is_reached,
+                $condition_written_var_ids,
+                $continued_var_ids,
+            );
 
             self::keepNullArrayOffsetsReadOnEveryPath($loop_parent_context, $continue_context, $loop_scope);
 
@@ -618,7 +628,12 @@ final class LoopAnalyzer
                 $body_has_returned = $continue_context->has_returned;
                 $continue_context->has_returned = false;
 
-                $loop_parent_context->vars_possibly_in_scope += $continue_context->vars_possibly_in_scope;
+                $loop_parent_context->vars_possibly_in_scope += self::getVarsPossiblyInScopeWhenConditionFails(
+                    $continue_context,
+                    $body_end_is_reached,
+                    $condition_written_var_ids,
+                    $continued_var_ids,
+                );
 
                 self::keepNullArrayOffsetsReadOnEveryPath($loop_parent_context, $continue_context, $loop_scope);
 
@@ -920,7 +935,12 @@ final class LoopAnalyzer
             }
 
             // the check before a pass adds what the previous one possibly defined: the last pass has none after it
-            $loop_parent_context->vars_possibly_in_scope += $continue_context->vars_possibly_in_scope;
+            $loop_parent_context->vars_possibly_in_scope += self::getVarsPossiblyInScopeWhenConditionFails(
+                $continue_context,
+                $body_end_is_reached,
+                $condition_written_var_ids,
+                $continued_var_ids,
+            );
 
             if ($loop_scope->final_actions !== [ScopeAnalyzer::ACTION_BREAK]) {
                 if (!$settled) {
@@ -1041,13 +1061,11 @@ final class LoopAnalyzer
         }
 
         foreach ($loop_parent_context->vars_in_scope as $var_id => $type) {
-            if (!isset($loop_context->vars_in_scope[$var_id])) {
+            if (!isset($loop_context->vars_in_scope[$var_id]) || isset($left_by_breaks_or_an_iteration[$var_id])) {
                 continue;
             }
 
-            if (!isset($left_by_breaks_or_an_iteration[$var_id])
-                && self::differ($loop_context->vars_in_scope[$var_id], $type)
-            ) {
+            if (self::differ($loop_context->vars_in_scope[$var_id], $type)) {
                 $loop_parent_context->vars_in_scope[$var_id] = Type::combineUnionTypes(
                     $loop_parent_context->vars_in_scope[$var_id],
                     $loop_context->vars_in_scope[$var_id],
@@ -1064,9 +1082,10 @@ final class LoopAnalyzer
         }
 
         // an iteration that always returns or throws doesn't go on to leave the loop
-        if (!$does_always_break
-            && ($body_end_is_reached || in_array(ScopeAnalyzer::ACTION_CONTINUE, $loop_scope->final_actions, true))
-        ) {
+        $is_left_after_an_iteration = !$does_always_break
+            && ($body_end_is_reached || in_array(ScopeAnalyzer::ACTION_CONTINUE, $loop_scope->final_actions, true));
+
+        if ($is_left_after_an_iteration) {
             foreach ($loop_parent_context->vars_in_scope as $var_id => $type) {
                 if (!isset($continue_context->vars_in_scope[$var_id])) {
                     $loop_parent_context->removePossibleReference($var_id);
@@ -1142,7 +1161,7 @@ final class LoopAnalyzer
             );
         }
 
-        if ($pre_conditions && (!$does_sometimes_break || $left_by_breaks_or_an_iteration)) {
+        if ($pre_conditions && (!$does_sometimes_break || ($is_do && $is_left_after_an_iteration))) {
             // if the loop contains an assertion and there are no break statements, we can negate that assertion
             // and apply it to the current context
 
@@ -1211,10 +1230,8 @@ final class LoopAnalyzer
             if ($does_sometimes_break) {
                 $exit_context = clone $loop_parent_context;
 
-                foreach ($left_by_breaks_or_an_iteration as $var_id => $_) {
-                    $end_of_body_type = ($inner_do_context ?? $continue_context)->vars_in_scope[$var_id] ?? null;
-
-                    if ($end_of_body_type !== null && isset($exit_context->vars_in_scope[$var_id])) {
+                foreach (($inner_do_context ?? $continue_context)->vars_in_scope as $var_id => $end_of_body_type) {
+                    if (isset($exit_context->vars_in_scope[$var_id])) {
                         $exit_context->vars_in_scope[$var_id] = $end_of_body_type;
                     }
                 }
@@ -1293,12 +1310,12 @@ final class LoopAnalyzer
             }
 
             if ($does_sometimes_break) {
-                foreach ($left_by_breaks_or_an_iteration as $var_id => $_) {
-                    $type_at_breaks = $loop_scope->getTypeAtBreaks($var_id);
-
-                    if ($type_at_breaks !== null && isset($exit_context->vars_in_scope[$var_id])) {
+                foreach ($loop_parent_context->vars_in_scope as $var_id => $type) {
+                    if (isset($exit_context->vars_in_scope[$var_id])) {
                         $loop_parent_context->vars_in_scope[$var_id] = Type::combineUnionTypes(
-                            $type_at_breaks,
+                            isset($left_by_breaks_or_an_iteration[$var_id])
+                                ? $loop_scope->getTypeAtBreaks($var_id)
+                                : $type,
                             $exit_context->vars_in_scope[$var_id],
                         );
                     }
@@ -1508,6 +1525,30 @@ final class LoopAnalyzer
     }
 
     /**
+     * The variables possibly in scope once the condition of the loop is false: those of the body only when an
+     * iteration can go on from its end (a `break` or a `continue` gives its own to where it lands), those the
+     * condition writes, and those the post-expressions write, which a `continue` runs before the condition
+     *
+     * @param array<string, Union> $condition_written_var_ids
+     * @param array<string, true> $continued_var_ids what the post-expressions assign, if the body can `continue`
+     * @return array<string, bool>
+     * @psalm-mutation-free
+     */
+    private static function getVarsPossiblyInScopeWhenConditionFails(
+        Context $continue_context,
+        bool $body_end_is_reached,
+        array $condition_written_var_ids,
+        array $continued_var_ids,
+    ): array {
+        return $body_end_is_reached
+            ? $continue_context->vars_possibly_in_scope
+            : array_intersect_key(
+                $continue_context->vars_possibly_in_scope,
+                $condition_written_var_ids + $continued_var_ids,
+            );
+    }
+
+    /**
      * After the loop, an offset was read only if it was read where the loop isn't entered, at the end of the body and
      * at every `break` and `continue`
      *
@@ -1676,13 +1717,15 @@ final class LoopAnalyzer
 
         $codebase = $statements_analyzer->codebase;
 
-        if ($codebase->alter_code && $for_context->branch_point === null) {
+        /** @var array<string, true>|null $closure_by_ref_var_ids */
+        $closure_by_ref_var_ids = $stmt->getAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE);
+
+        // the loop standing for the calls of a closure is not in the file
+        if ($codebase->alter_code && $for_context->branch_point === null && $closure_by_ref_var_ids === null) {
             $for_context->branch_point = (int) $stmt->getAttribute('startFilePos');
         }
 
         $loop_scope = new LoopScope($for_context, $context);
-        /** @var array<string, true>|null $closure_by_ref_var_ids */
-        $closure_by_ref_var_ids = $stmt->getAttribute(LoopScope::CLOSURE_CALLS_ATTRIBUTE);
 
         if ($closure_by_ref_var_ids !== null) {
             $loop_scope->iterations_are_closure_calls = true;

@@ -7,6 +7,7 @@ namespace Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Union;
 
 /**
@@ -23,12 +24,14 @@ final class ClassTypeAlias implements TypeAlias
      *                            (see Union::$int_mask_bits)
      * @param array<string, Union> $template_params the templates of `@psalm-type Name<T of bound> = ...`, which are
      *     in the replacement types, with their bounds
+     * @param ?TTypeAlias $import the alias of another class that this one is, for a class that imports it
      * @psalm-mutation-free
      */
     public function __construct(
         public array $replacement_atomic_types,
         public ?int $int_mask_bits = null,
         public array $template_params = [],
+        public ?TTypeAlias $import = null,
     ) {
     }
 

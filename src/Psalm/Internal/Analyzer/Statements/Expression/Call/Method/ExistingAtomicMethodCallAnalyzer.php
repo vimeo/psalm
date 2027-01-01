@@ -16,9 +16,11 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\BuiltinCallArguments;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
@@ -78,6 +80,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
      * @param  ?non-empty-list<Union> $mixin_user_type_params the template params of `$mixin_user_class` on the receiver
      * @param  bool $runs_on_mixin the method runs on the object as the mixin, not through the __call() of the class
      *                             using the mixin
+     * @param non-falsy-string|null $lhs_var_id
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -347,6 +350,15 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $intersection_method_ids,
             $class_storage,
         );
+
+        // `$this->__construct()` of a final class runs the constructor the class declares or inherits
+        if ($declaring_method_id !== null
+            && !$is_first_class_callable
+            && $class_storage->final
+            && strtolower($stmt_name->name) === '__construct'
+        ) {
+            NewAnalyzer::checkLiteralDateArgument($statements_analyzer, $codebase, $args, $declaring_method_id);
+        }
 
         // the arguments are evaluated before the body runs: `$this->init($this->p)` reads the property before `init()`
         // sets it
@@ -754,6 +766,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
     /**
      * @param list<PhpParser\Node\Arg> $args
      * @param TNamedObject|TTemplateParam|null $static_type
+     * @param non-falsy-string|null $lhs_var_id
      */
     private static function applyAssertions(
         StatementsAnalyzer $statements_analyzer,
@@ -1090,6 +1103,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         $fake_function_call = new VirtualFuncCall($stmt->var, $args, $stmt->getAttributes());
 
         FunctionCallAnalyzer::analyze($statements_analyzer, $fake_function_call, $context);
+        GlobalStateAnalyzer::forwardCall($fake_function_call, $stmt);
 
         return $statements_analyzer->node_data->getType($fake_function_call) ?? Type::getMixed();
     }

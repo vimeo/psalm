@@ -27,6 +27,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\MixedToTypeVariableReplacer;
 use Psalm\Issue\AmbiguousConstantInheritance;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\DeprecatedConstant;
@@ -922,6 +923,16 @@ final class ClassConstAnalyzer
             $const_name,
         );
 
+        if ($const_storage?->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE) {
+            ClassLikeAnalyzer::checkPrivateMemberThroughStatic(
+                $statements_analyzer,
+                $context,
+                $stmt->class,
+                'constant',
+                $const_name,
+            );
+        }
+
         $codebase->addReferenceToClassConstant(
             $fq_class_name_lc,
             $const_name,
@@ -1232,7 +1243,8 @@ final class ClassConstAnalyzer
                     && ($const_storage_type->from_docblock || $const_storage_type->from_property)
                     && !UnionTypeComparator::isContainedBy(
                         $statements_analyzer->codebase,
-                        $assigned_type,
+                        // a value of unknown type may have the declared type
+                        MixedToTypeVariableReplacer::replace($assigned_type),
                         self::expandDeclaredType(
                             $statements_analyzer->codebase,
                             $const_storage_type,
@@ -1336,6 +1348,14 @@ final class ClassConstAnalyzer
         $const_id = "{$class_storage->name}::{$const_name}";
         $parent_const_id = "{$parent_classlike_storage->name}::{$const_name}";
 
+        foreach ([$const_storage, $parent_const_storage] as $storage) {
+            try {
+                $codebase->classlikes->resolveConstant($storage);
+            } catch (CircularReferenceException) {
+                // reported on the constants themselves
+            }
+        }
+
         // without a docblock type, the type the parent constant declares natively is what overrides must keep
         $parent_signature_type = $parent_const_storage->signature_type;
         $parent_type = $parent_const_storage->type_location === null && $parent_signature_type !== null
@@ -1350,6 +1370,12 @@ final class ClassConstAnalyzer
                 $class_storage,
                 $const_name,
             );
+
+            if ($const_storage->unresolved_node !== null && !$const_storage->type->from_docblock) {
+                // a value of unknown type may have the type of the parent
+                $expanded_type = MixedToTypeVariableReplacer::replace($expanded_type);
+            }
+
             $expanded_parent_type = self::expandDeclaredType(
                 $codebase,
                 $parent_type,
