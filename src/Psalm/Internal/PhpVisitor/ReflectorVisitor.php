@@ -1562,12 +1562,14 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
         }
 
-        foreach ($storage->details?->docblock_issues ?? [] as $docblock_issue) {
+        $docblock_issues = $storage->details?->docblock_issues ?? [];
+
+        foreach ($docblock_issues as $docblock_issue) {
             if (strpos($docblock_issue->code_location->file_path, 'CoreGenericFunctions.phpstub')
                 || strpos($docblock_issue->code_location->file_path, 'CoreGenericClasses.phpstub')
                 || strpos($this->file_path, 'CoreGenericIterators.phpstub')
             ) {
-                $e = reset($storage->details?->docblock_issues ?? []);
+                $e = reset($docblock_issues);
 
                 $message = $e instanceof TaintedInput
                     ? $e->getJourneyMessage()
