@@ -535,6 +535,79 @@ final class TaintTest extends TestCase
         $this->analyzeFile($file_path, new Context(), false);
     }
 
+    public function testReadingAnItemOfAnArrayReturnedByReferenceDoesNotTaintTheArray(): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        foreach (self::IGNORE as $issue_name) {
+            $this->testConfig->setCustomErrorLevel($issue_name, Config::REPORT_SUPPRESS);
+        }
+        $this->testConfig->setCustomErrorLevel('PossiblyUndefinedStringArrayOffset', Config::REPORT_SUPPRESS);
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface State
+                {
+                    public function &getValues(): array;
+                }
+
+                function read(State $state, bool $b): void
+                {
+                    $_x = ($b ? $state->getValues() : $_GET)["a"];
+                }
+
+                function show(State $state): void
+                {
+                    echo (string) $state->getValues()["q"];
+                    extract($state->getValues());
+                }',
+        );
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame([], IssueBuffer::getIssuesData());
+    }
+
+    public function testWritingThroughAnItemReferenceOfAnArrayReturnedByReferenceTaintsTheArray(): void
+    {
+        foreach (self::IGNORE as $issue_name) {
+            $this->testConfig->setCustomErrorLevel($issue_name, Config::REPORT_SUPPRESS);
+        }
+        $this->testConfig->setCustomErrorLevel('PossiblyUndefinedStringArrayOffset', Config::REPORT_SUPPRESS);
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface State
+                {
+                    public function &getValues(): array;
+                }
+
+                function fill(string &$value): void
+                {
+                    $value = (string) $_GET["x"];
+                }
+
+                function write(State $state): void
+                {
+                    fill($state->getValues()["a"]);
+                    extract($state->getValues());
+                }',
+        );
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/\bTaintedExtract\b/');
+
+        $this->analyzeFile($file_path, new Context(), false);
+    }
+
     /**
      * A taint flow longer than the old hard-coded resolution depth of 40 hops is
      * now detected: resolution runs to a fixed point rather than stopping at an
