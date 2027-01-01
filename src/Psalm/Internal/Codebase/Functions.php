@@ -444,7 +444,7 @@ final class Functions
      * The function a file declares or reaches: null too if the file declaring it was scanned again without it, or
      * deleted, since this one was populated
      *
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|read-globals
      */
     private function getDeclaredFunction(FileStorage $file_storage, string $function_id): ?FunctionStorage
     {
@@ -452,7 +452,7 @@ final class Functions
 
         return $declaring_file_path === null
             ? null
-            : $this->file_storage_provider->find($declaring_file_path)?->functions[$function_id] ?? null;
+            : $this->file_storage_provider->find($declaring_file_path)->functions[$function_id] ?? null;
     }
 
     /**

@@ -383,6 +383,54 @@ final class CachedStorageTest extends TestCase
         }
     }
 
+    /**
+     * @param array<string, string> $files
+     */
+    #[DataProvider('providerFilesReachedThroughAnother')]
+    public function testFilesReloadedTogetherSeeEachOtherThroughAnUnchangedOne(array $files): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+        $directory = (string) getcwd() . DIRECTORY_SEPARATOR;
+        $paths = [];
+
+        foreach ($files as $name => $code) {
+            $this->file_provider->registerFile($directory . $name, $code);
+            $paths[$directory . $name] = $directory . $name;
+        }
+
+        $codebase->addFilesToAnalyze($paths);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+
+        $this->file_provider->registerFile($directory . 'a.php', $files['a.php'] . ' // edited');
+        $this->file_provider->registerFile($directory . 'z.php', $files['z.php'] . ' function added(): void {} const ADDED = 1;');
+        $codebase->reloadFiles($this->project_analyzer, [$directory . 'a.php', $directory . 'z.php']);
+
+        $storage = $codebase->file_storage_provider->get($directory . 'a.php');
+        self::assertArrayHasKey('added', $storage->declaring_function_ids);
+        self::assertArrayHasKey('ADDED', $storage->declaring_constants);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>}>
+     * @psalm-pure
+     */
+    public static function providerFilesReachedThroughAnother(): iterable
+    {
+        yield 'includes' => [[
+            'a.php' => '<?php require_once __DIR__ . "/m.php";',
+            'm.php' => '<?php require_once __DIR__ . "/n.php";',
+            'n.php' => '<?php require_once __DIR__ . "/z.php";',
+            'z.php' => '<?php function z(): void {}',
+        ]];
+        yield 'classes' => [[
+            'a.php' => '<?php function a(M $_m): void {}',
+            'm.php' => '<?php class M { public function with(Z $_z): void {} }',
+            'z.php' => '<?php class Z {}',
+        ]];
+    }
+
     public function testReloadedFileDoesNotGetBackWhatItLostThroughACycle(): void
     {
         $codebase = $this->project_analyzer->getCodebase();

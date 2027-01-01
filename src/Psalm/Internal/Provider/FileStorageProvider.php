@@ -52,7 +52,7 @@ final class FileStorageProvider
      * Like get(), but null for a file that is not scanned, or no longer: the storages of the files that reached it
      * still name it when it is deleted
      *
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function find(string $file_path): ?FileStorage
     {
