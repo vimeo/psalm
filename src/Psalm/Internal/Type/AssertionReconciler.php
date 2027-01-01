@@ -1127,6 +1127,7 @@ final class AssertionReconciler extends Reconciler
      * bound each stands for
      *
      * @param TemplateKeyOrValueOfBounds $bounds
+     * @psalm-pure
      */
     private static function expandBounds(Union $type, array $bounds): Union
     {
