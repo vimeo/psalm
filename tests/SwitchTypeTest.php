@@ -4531,6 +4531,31 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'switchTrueFallthroughKeepsTheSuppressionOfTheCase' => [
+                'code' => '<?php
+                    function f(?string $s, bool $b): void {
+                        switch (true) {
+                            /** @psalm-suppress RiskyTruthyFalsyComparison */
+                            case $s:
+                                echo "1";
+                            case $b:
+                                echo "2";
+                        }
+                    }',
+            ],
+            'switchTrueFallthroughKeepsTheSuppressionOfALaterEmptyCase' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        switch (true) {
+                            case $b:
+                                echo "1";
+                            /** @psalm-suppress RedundantCondition */
+                            case 1:
+                            default:
+                                echo "2";
+                        }
+                    }',
+            ],
             'switchTrueMixedCaseConditionsAcrossTwoFallthroughs' => [
                 'code' => '<?php
                     /** @param array{k?: "a"|"b"|"c"} $a */
@@ -6551,6 +6576,21 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34',
+            ],
+            'switchTrueFallthroughSuppressionDoesNotCoverTheNextLabel' => [
+                'code' => '<?php
+                    function f(?string $s, ?string $t, bool $b): void {
+                        switch (true) {
+                            /** @psalm-suppress RiskyTruthyFalsyComparison */
+                            case $s:
+                                echo "1";
+                            case $t:
+                                echo "2";
+                            case $b:
+                                echo "3";
+                        }
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
             ],
             'switchTrueFallthroughStillReportsRedundantIssetInOriginalLabel' => [
                 'code' => '<?php
