@@ -6809,6 +6809,21 @@ final class ArrayAssignmentTest extends TestCase
                     $nested = ["row" => ["x" => ""]];
                     $nested["row"]["x"][$i] = "z";
 
+                    /** @var array{t: 1, x: string}|array{t: 2} $shapes */
+                    $shapes = ["t" => 2];
+                    $shapes["x"][$i] = "z";
+
+                    /** @var array{x: string} $known */
+                    $known = ["x" => ""];
+                    $k = "x";
+                    $known[$k][$i] = "z";
+
+                    /** @var array{x: string, y: string} $pair */
+                    $pair = ["x" => "", "y" => ""];
+                    /** @var "x"|"y" $either */
+                    $either = "x";
+                    $pair[$either][$i] = "z";
+
                     /** @var array{x?: string} $optional */
                     $optional = [];
                     $optional["x"][$i] = "z";
@@ -6842,6 +6857,9 @@ final class ArrayAssignmentTest extends TestCase
                 'assertions' => [
                     '$row===' => 'array{x: non-empty-string}',
                     '$nested===' => 'array{row: array{x: non-empty-lowercase-string}}',
+                    '$shapes===' => 'array{t: 1|2, x: non-empty-array<int, \'z\'>|string}',
+                    '$known===' => 'array{x: non-empty-string}',
+                    '$pair===' => 'array{x: string, y: string}',
                     '$optional===' => 'array{x: non-empty-array<int, \'z\'>|string}',
                     '$list===' => 'list{non-empty-array<int, \'z\'>|string, ...<string>}',
                     '$first===' => 'list{non-empty-string, ...<string>}',
