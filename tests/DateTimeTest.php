@@ -235,6 +235,7 @@ final class DateTimeTest extends TestCase
                         $e = new DateTimeImmutable($s);
                         $g = new DateInterval("P1D");
                         $h = new Local("garbage");
+                        $i = new DateInterval(/** @psalm-suppress InvalidArgument */ "1D");
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['UnusedVariable'],
@@ -647,15 +648,6 @@ final class DateTimeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
-            'resultOfModifyWithAnInvalidConstantFromPhp83' => [
-                'code' => '<?php
-                    function f(DateTime $d): void {
-                        $result = $d->modify("garbage");
-                    }',
-                'error_message' => 'NoValue',
-                'error_levels' => [],
-                'php_version' => '8.3',
-            ],
             'dateTimeImmutableOfALiteralItCannotParse' => [
                 'code' => '<?php
                     function f(): DateTimeImmutable {
@@ -694,6 +686,34 @@ final class DateTimeTest extends TestCase
                         return new DateTime($b ? "now" : "garbage");
                     }',
                 'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'literalThatTheParentConstructorCannotParse' => [
+                'code' => '<?php
+                    final class Day extends DateTimeImmutable {
+                        public function __construct() {
+                            parent::__construct("garbage");
+                        }
+                    }',
+                'error_message' => 'Argument 1 of DateTimeImmutable::__construct throws for \'garbage',
+            ],
+            'literalThatTheInheritedConstructorCalledThroughSelfCannotParse' => [
+                'code' => '<?php
+                    final class Day extends DateTimeImmutable {
+                        public function reset(): void {
+                            /** @psalm-suppress DirectConstructorCall */
+                            self::__construct("garbage");
+                        }
+                    }',
+                'error_message' => 'Argument 1 of DateTimeImmutable::__construct throws for \'garbage',
+            ],
+            'resultOfModifyWithAnInvalidConstantFromPhp83' => [
+                'code' => '<?php
+                    function f(DateTime $d): void {
+                        $result = $d->modify("garbage");
+                    }',
+                'error_message' => 'NoValue',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
         ];
     }

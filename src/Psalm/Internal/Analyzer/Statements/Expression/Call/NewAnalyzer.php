@@ -1012,7 +1012,12 @@ final class NewAnalyzer extends CallAnalyzer
                 $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
                 if (!$can_extend) {
-                    self::checkLiteralDateArgument($statements_analyzer, $codebase, $stmt, $declaring_method_id);
+                    self::checkLiteralDateArgument(
+                        $statements_analyzer,
+                        $codebase,
+                        $stmt->getArgs(),
+                        $declaring_method_id,
+                    );
                 }
 
                 $caller_identifier = $statements_analyzer->getFullyQualifiedFunctionMethodOrNamespaceName() ?? '';
@@ -1111,11 +1116,13 @@ final class NewAnalyzer extends CallAnalyzer
 
     /**
      * The date and time constructors parse a literal string while the code is analysed: report one they throw for
+     *
+     * @param list<PhpParser\Node\Arg> $args
      */
-    private static function checkLiteralDateArgument(
+    public static function checkLiteralDateArgument(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
-        PhpParser\Node\Expr\New_ $stmt,
+        array $args,
         MethodIdentifier $declaring_method_id,
     ): void {
         $param_name = match (strtolower($declaring_method_id->fq_class_name)) {
@@ -1130,7 +1137,7 @@ final class NewAnalyzer extends CallAnalyzer
 
         $arg_value = null;
 
-        foreach ($stmt->getArgs() as $offset => $arg) {
+        foreach ($args as $offset => $arg) {
             if ($arg->unpack) {
                 return;
             }
@@ -1173,12 +1180,19 @@ final class NewAnalyzer extends CallAnalyzer
         $code_location = new CodeLocation($statements_analyzer, $arg_value);
         $method_id = (string) $declaring_method_id;
 
+        // as the other issues of the argument, it follows the `@psalm-suppress` of the argument's docblock
+        $argument_suppressed_issues = ExpressionAnalyzer::$has_argument_docblocks
+            ? ExpressionAnalyzer::addDocblockSuppressions($statements_analyzer, $arg_value)
+            : [];
+
         IssueBuffer::maybeAdd(
             count($failures) === count($arg_type->getAtomicTypes())
                 ? new InvalidArgument($message, $code_location, $method_id)
                 : new PossiblyInvalidArgument($message, $code_location, $method_id),
             $statements_analyzer->getSuppressedIssues(),
         );
+
+        $statements_analyzer->removeSuppressedIssues($argument_suppressed_issues);
     }
 
     /**
