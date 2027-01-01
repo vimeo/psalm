@@ -3880,9 +3880,11 @@ final class AssignmentAnalyzer
         } elseif (!$assign_value_type->isNever()
             && !$assign_value_atomic_type instanceof TArray
             && !$assign_value_atomic_type instanceof TKeyedArray
-            && !self::hasDestructurableObject($statements_analyzer->codebase, $assign_value_type)
+            && self::getDestructurableObject($statements_analyzer->codebase, $assign_value_atomic_type) === null
         ) {
-            $is_possibly_array = $assign_value_type->hasArray() || $assign_value_type->hasMixed();
+            $is_possibly_array = $assign_value_type->hasArray()
+                || $assign_value_type->hasMixed()
+                || self::hasDestructurableObject($statements_analyzer->codebase, $assign_value_type);
 
             if ($is_possibly_array
                 && $assign_value_atomic_type instanceof TFalse

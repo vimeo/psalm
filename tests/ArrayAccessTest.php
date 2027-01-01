@@ -8471,6 +8471,26 @@ final class ArrayAccessTest extends TestCase
                     }',
                 'error_message' => 'InvalidArrayOffset',
             ],
+            'destructureFalseNextToADomCollectionIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /** @param DOMNodeList<DOMNode>|false $list */
+                    function f(DOMNodeList|false $list): void {
+                        [$node] = $list;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'destructureAnIntNextToAnArrayAccessIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<int, string>|int $list */
+                    function f(ArrayAccess|int $list): void {
+                        [$item] = $list;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'offsetOfSeveralLiteralKeysOnAShapeOrArrayAccessIsPossiblyUndefinedWhereIssetIsFalse' => [
                 'code' => '<?php
                     /**
