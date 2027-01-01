@@ -137,10 +137,12 @@ final class TypeVariableResolver extends MutableTypeVisitor
 
     /**
      * The type as a message shows it: `Box<int>` for a `Box<`_0>` a call returned, whose variable holds an int
+     *
+     * @param ?bool $from_call resolve only the variables of the results of calls, or with null every variable
      */
-    public static function resolveForMessage(Union $type, Codebase $codebase): Union
+    public static function resolveForMessage(Union $type, Codebase $codebase, ?bool $from_call = true): Union
     {
-        (new self($codebase, construction_site_only: false, from_call: true))->traverse($type);
+        (new self($codebase, construction_site_only: false, from_call: $from_call))->traverse($type);
 
         return $type;
     }

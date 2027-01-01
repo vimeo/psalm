@@ -576,6 +576,32 @@ final class PropertiesOfTemplateTest extends TestCase
                     $b = $objAsArray["c"];
                 ',
             ],
+            'overrideOfAMethodWithThePropertiesOfATemplateTheClassBinds' => [
+                'code' => '<?php
+                    final class User {
+                        public string $name = "n";
+                        public int $age = 1;
+                    }
+
+                    /** @template T of object */
+                    abstract class Repo {
+                        /** @return list<properties-of<T>> */
+                        abstract public function rows(): array;
+
+                        /** @param properties-of<T> $row */
+                        public function save(array $row): void { print_r($row); }
+                    }
+
+                    /** @extends Repo<User> */
+                    final class UserRepo extends Repo {
+                        public function rows(): array { return [["name" => "n", "age" => 1]]; }
+
+                        public function save(array $row): void { print_r($row); }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'propertiesOfATemplateAreWithinTheNativeArrayReturnType' => [
                 'code' => '<?php
                     /**
@@ -654,6 +680,74 @@ final class PropertiesOfTemplateTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'inheritedPropertiesOfAreThoseOfTheTemplateTheClassGives' => [
+                'code' => '<?php
+                    class Point {
+                        public int $x = 1;
+                    }
+
+                    /** @template T of object */
+                    interface Hydrator {
+                        /** @param properties-of<T> $properties */
+                        public function hydrate(array $properties): void;
+                    }
+
+                    /**
+                     * @template U of Point
+                     * @implements Hydrator<U>
+                     */
+                    abstract class PointHydrator implements Hydrator {
+                        public function hydrate(array $properties): void {
+                            self::takesX($properties);
+                        }
+
+                        /** @param array{x: int, ...} $properties */
+                        private static function takesX(array $properties): void {
+                            echo $properties["x"];
+                        }
+                    }',
+            ],
+            'inheritedPropertiesOfTwoTemplatesOfTheSameNameKeepBoth' => [
+                'code' => '<?php
+                    class Point {
+                        public int $x = 1;
+                    }
+
+                    class Name {
+                        public string $first = "";
+                    }
+
+                    /** @template TObject of object */
+                    interface Hydrator {
+                        /**
+                         * @template T of Name
+                         * @param T $other
+                         * @param properties-of<T>|properties-of<TObject> $properties
+                         */
+                        public function hydrate(object $other, array $properties): void;
+                    }
+
+                    /**
+                     * @template T of Point
+                     * @implements Hydrator<T>
+                     */
+                    abstract class PointHydrator implements Hydrator {
+                        public function hydrate(object $other, array $properties): void {
+                            self::takesBoth($properties);
+                        }
+
+                        /** @param array{x: int, ...}|array{first: string, ...} $properties */
+                        private static function takesBoth(array $properties): void {
+                            echo count($properties);
+                        }
+                    }
+
+                    /** @param PointHydrator<Point> $hydrator */
+                    function f(PointHydrator $hydrator): void {
+                        $hydrator->hydrate(new Name(), ["x" => 1]);
+                        $hydrator->hydrate(new Name(), ["first" => "a"]);
+                    }',
             ],
             'propertiesOfATemplateReadAndWrittenBack' => [
                 'code' => '<?php

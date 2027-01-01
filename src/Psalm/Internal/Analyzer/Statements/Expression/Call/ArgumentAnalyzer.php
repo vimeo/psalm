@@ -58,7 +58,6 @@ use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualNode;
-use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -90,6 +89,7 @@ use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -279,7 +279,12 @@ final class ArgumentAnalyzer
                 IssueBuffer::maybeAdd(
                     new MixedArgument(
                         'Argument ' . ($argument_offset + 1) . ' of ' . $cased_method_id
-                            . ' cannot be mixed, expecting ' . $expected_type->getId(),
+                            . ' cannot be mixed, expecting '
+                            . TypeVariableResolver::resolveForMessage(
+                                $expected_type,
+                                $codebase,
+                                from_call: null,
+                            )->getId(),
                         new CodeLocation($statements_analyzer, $arg->value),
                         $cased_method_id,
                     ),
@@ -1641,7 +1646,7 @@ final class ArgumentAnalyzer
                 new MixedArgument(
                     'Argument ' . ($argument_offset + 1) . $method_identifier
                         . ' cannot be ' . $input_type->getId() . ', expecting '
-                        . $param_type->getId(),
+                        . TypeVariableResolver::resolveForMessage($param_type, $codebase, from_call: null)->getId(),
                     $arg_location,
                     $cased_method_id,
                     $statements_analyzer->variable_use_graph?->getOriginLocation($input_type, $arg_location),
@@ -2625,6 +2630,28 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * Whether the variable given to a param may still hold null after the call: a type variable takes null as one more
+     * of its bounds, unless its constraint or the native type of the param rejects it
+     *
+     * @param (Closure[_](): Union)|null $signature_param_type
+     * @psalm-pure
+     */
+    private static function takesNull(Union $param_type, ?Closure $signature_param_type): bool
+    {
+        if ($param_type->isNullable()) {
+            return true;
+        }
+
+        $accepts_null = static fn(?Union $type): bool => $type === null || $type->isNullable() || $type->hasMixed();
+
+        return array_any(
+            $param_type->getAtomicTypes(),
+            static fn(Atomic $atomic_type): bool => $atomic_type instanceof TTypeVariable
+                && $accepts_null($atomic_type->bounds->upper_bounds[0]->type ?? null),
+        ) && $accepts_null($signature_param_type ? $signature_param_type() : null);
+    }
+
+    /**
      * @param (Closure(): Union)|null $signature_param_type
      * @param TKeyedArray|TArray|TClassStringMap|null $unpacked_array see verifyType()
      */
@@ -2703,7 +2730,11 @@ final class ArgumentAnalyzer
 
         $was_cloned = false;
 
-        if ($input_type->isNullable() && !$param_type->isNullable()) {
+        // a variable that is only null keeps it: no type would be left
+        if ($input_type->isNullable()
+            && !$input_type->isNull()
+            && !self::takesNull($param_type, $signature_param_type)
+        ) {
             $input_type = $input_type->getBuilder();
             $was_cloned = true;
             $input_type->removeType('null');
@@ -2798,8 +2829,12 @@ final class ArgumentAnalyzer
             return [$added_taints, $removed_taints];
         }
 
-        [$call_added_taints, $call_removed_taints] = $dispatcher->dispatchAddRemoveCallTaints(
-            new AddRemoveCallTaintsEvent($codebase, $cased_method_id, $argument_offset, $input_type, $arg_location),
+        [$call_added_taints, $call_removed_taints] = $dispatcher->getCallTaints(
+            $codebase,
+            $cased_method_id,
+            $argument_offset,
+            $input_type,
+            $arg_location,
         );
 
         // an int the code capped to a delay (min($seconds, 5)) can't make a parameter that sleeps wait for as long as

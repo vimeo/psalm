@@ -34,7 +34,8 @@ final class TTemplateKeyOf extends Atomic
     #[Override]
     public function getKey(bool $include_extra = true): string
     {
-        return 'key-of<' . $this->param_name . '>';
+        // as for a template, the scope tells templates of the same name apart
+        return 'key-of<' . $this->param_name . ':' . $this->defining_class . '>';
     }
 
     #[Override]

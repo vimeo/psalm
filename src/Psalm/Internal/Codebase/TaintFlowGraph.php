@@ -161,6 +161,11 @@ final class TaintFlowGraph extends DataFlowGraph
     private const MAX_CLOSURES_OF_ARGUMENT = 32;
 
     /**
+     * How many nodes the copies of a parameter are looked for in (see mayHoldCopyOf())
+     */
+    private const MAX_COPIES_FOLLOWED = 64;
+
+    /**
      * The types of paths made of alternatives of steps taken one after another (see TaintFlowAnnotation)
      */
     private const STEPS_REGEX = '/^array(?:key|value)-(?:fetch|assignment)'
@@ -179,7 +184,8 @@ final class TaintFlowGraph extends DataFlowGraph
     private const GENERATOR_SEND_STACKS = 16;
 
     /**
-     * The nodes, sources and sinks are kept as rows of $table (see NodeTable)
+     * The nodes, sources and sinks are kept as rows of $table (see NodeTable), but those addNode() adds as they are
+     * until encodeNodes(): many are added several times
      *
      * @var array<string, string|DataFlowNode>
      */
@@ -239,6 +245,9 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $non_object_returns = [];
 
     private NodeTable $table;
+
+    /** @var array<string, true> the ids of the nodes added since encodeNodes() */
+    private array $added_nodes = [];
 
     /**
      * Whether the graph keeps its edges once resolved, for --dump-taint-graph to print them
@@ -579,8 +588,8 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $analysed_files = [];
 
     /**
-     * In an analysis of a file analysed before, the paths it has added again, as they were before it, and null for
-     * those it was the first to add (see startFile()): from id => to id => path
+     * In an analysis of a file or of statements analysed before, the paths it has added again, as they were before it,
+     * and null for those it was the first to add (see startFile() and startOtherState()): from id => to id => path
      *
      * @var ?array<string, array<string, ?Path>>
      */
@@ -815,12 +824,13 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-external-mutation-free
      */
     #[Override]
     public function addNode(DataFlowNode $node): void
     {
-        $this->nodes[$node->id] = $this->table->encode($node);
+        $this->nodes[$node->id] = $node;
+        $this->added_nodes[$node->id] = true;
 
         if ($node->unspecialized_id !== null) {
             /** @var string $node->specialization_key */
@@ -902,10 +912,60 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Whether a variable whose nodes are $parent_nodes may hold the value of $node through copies: paths `=` from it
+     * to local variables, and through either operand of a `??` (see DataFlowNode::mayHoldValueOf()). Other `=` paths,
+     * such as those to the result of calling the value or to a cast of it, don't hold the value itself.
+     *
+     * @param array<string, DataFlowNode> $parent_nodes
+     * @psalm-mutation-free
+     */
+    public function mayHoldCopyOf(array $parent_nodes, DataFlowNode $node): bool
+    {
+        if (DataFlowNode::mayHoldValueOf($parent_nodes, $node)) {
+            return true;
+        }
+
+        $targets = [];
+
+        foreach ($parent_nodes as $parent_node) {
+            $targets[$parent_node->id] = true;
+            $targets[$parent_node->getNarrowedNodeId() ?? $parent_node->id] = true;
+        }
+
+        $queue = [$node->id];
+        $seen = [$node->id => true];
+
+        for ($i = 0; isset($queue[$i]) && $i < self::MAX_COPIES_FOLLOWED; $i++) {
+            foreach ($this->forward_edges[$queue[$i]] ?? [] as $to_id => $path) {
+                if (isset($seen[$to_id])
+                    || ($path->type !== 'coalesce'
+                        && ($path->type !== '='
+                            || !isset($this->nodes[$to_id])
+                            || preg_match(
+                                '/^\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/D',
+                                $this->table->getLabel($this->nodes[$to_id]),
+                            ) !== 1))
+                ) {
+                    continue;
+                }
+
+                if (isset($targets[$to_id])) {
+                    return true;
+                }
+
+                $seen[$to_id] = true;
+                $queue[] = $to_id;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Starts an analysis of a file, which may have been analysed before, by itself or in another file including it:
      * a path it adds again replaces one it has added itself (see addPath()), not one of an earlier analysis.
      *
-     * @return ?array<string, array<string, ?Path>> what to give to endFile()
+     * @return ?array<string, array<string, ?Path>> what to give to endAnalysis()
      * @psalm-external-mutation-free
      */
     public function startFile(string $file_path): ?array
@@ -918,13 +978,28 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Ends the analysis of a file: a flow can take the paths of any of its analyses, as those of the graphs of two
-     * workers (see mergePath())
+     * Starts another analysis of statements from a state they can also run from, as a finally entered by an exception
+     * and from the end of its try: as startFile(), it does not replace the paths of the analyses before it.
      *
-     * @param ?array<string, array<string, ?Path>> $outer_paths what startFile() returned
+     * @return ?array<string, array<string, ?Path>> what to give to endAnalysis()
+     * @psalm-external-mutation-free
+     */
+    public function startOtherState(): ?array
+    {
+        $outer_paths = $this->earlier_paths;
+        $this->earlier_paths = [];
+
+        return $outer_paths;
+    }
+
+    /**
+     * Ends the analysis of a file, or from another state: a flow can take the paths of any of the analyses, as those
+     * of the graphs of two workers (see mergePath())
+     *
+     * @param ?array<string, array<string, ?Path>> $outer_paths what startFile() or startOtherState() returned
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    public function endFile(?array $outer_paths): void
+    public function endAnalysis(?array $outer_paths): void
     {
         $earlier_paths = $this->earlier_paths ?? [];
         $this->earlier_paths = $outer_paths;
@@ -938,6 +1013,24 @@ final class TaintFlowGraph extends DataFlowGraph
                 }
             }
         }
+
+        $this->encodeNodes();
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function encodeNodes(): void
+    {
+        foreach ($this->added_nodes as $id => $_) {
+            $node = $this->nodes[$id] ?? null;
+
+            if ($node instanceof DataFlowNode) {
+                $this->nodes[$id] = $this->table->encode($node);
+            }
+        }
+
+        $this->added_nodes = [];
     }
 
     /**
@@ -979,7 +1072,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * already, from another file: then a flow can take either. Whichever came first, so that the resolution doesn't
      * depend on the order the workers' graphs are merged in. (The analysis of a file adds a path again to replace
      * it, e.g. with the taints a call escapes: see addPath(). An earlier analysis of the file is as another worker:
-     * see endFile().)
+     * see endAnalysis().)
      *
      * Two paths of the same type are merged into one: a flow keeps the taints either keeps, and gets those
      * either adds or gives back. Two paths of different types aren't: they handle open assignments differently (see
@@ -1276,7 +1369,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * its narrowings get their flows from a copy of its nodes with the paths from the other arguments only. The same
      * for the variables assigned a call, and what the function-like called returns that is no object.
      *
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-external-mutation-free
      */
     private function separateObjectArguments(): void
     {
@@ -1416,7 +1509,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * @param array<string, true> $variables the nodes of the variables narrowed
      * @param array<string, string> $object_ids the ids of the copies, by those of the unspecialized nodes
      * @param-out array<string, string> $object_ids
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-external-mutation-free
      */
     private function getObjectNode(
         string $id,
@@ -2403,13 +2496,16 @@ final class TaintFlowGraph extends DataFlowGraph
      * sink with the row of the node of its id is written as null.
      *
      * @return array<string, mixed>
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public function __serialize(): array
     {
+        $this->encodeNodes();
+
         $data = get_object_vars($this);
         unset(
             $data['table'],
+            $data['added_nodes'],
             $data['nodes'],
             $data['sources'],
             $data['sinks'],
@@ -3314,6 +3410,9 @@ final class TaintFlowGraph extends DataFlowGraph
      * Before, it reports the strings written in the code the sinks of keys $key_sinks may be given, and finds the keys
      * of MACs, with one HardcodedSecretSearch: it is built for the first, and kept only for the second.
      *
+     * Skips the search of the strings and keys if TaintedHardcodedSecret is disabled (see Config::isIssueDisabled()),
+     * and does nothing but remove the paths if TaintedTimingComparison is too.
+     *
      * @param array<string, DataFlowNode> $key_sinks
      */
     private function connectTimingComparisons(Codebase $codebase, array $key_sinks): void
@@ -3321,6 +3420,17 @@ final class TaintFlowGraph extends DataFlowGraph
         $input_taints = $codebase->getInputTaints();
         Perf\Collector::step('taint.prepare.secrets_reach');
         [$reached, $leaving_paths_of_secrets] = $this->getNodesSecretsMayReach();
+
+        $reports_hardcoded_secrets = !$codebase->config->isIssueDisabled('TaintedHardcodedSecret');
+
+        if (!$reports_hardcoded_secrets && $codebase->config->isIssueDisabled('TaintedTimingComparison')) {
+            Perf\Collector::step('taint.prepare.secret_paths');
+            $this->removePathsOfSecrets($reached, $leaving_paths_of_secrets);
+            $this->comparison_paths = [];
+            $this->hashes = [];
+
+            return;
+        }
 
         // in the same order whichever order the analysis of the files added them in
         ksort($this->comparison_paths);
@@ -3352,28 +3462,32 @@ final class TaintFlowGraph extends DataFlowGraph
         Perf\Collector::step('taint.prepare.follow_secrets');
         $compared_hashes = $operands_of_nodes === [] ? [] : $this->followSecrets($operands_of_nodes);
 
-        Perf\Collector::step('taint.hardcoded_secrets');
-        $this->reportHardcodedSecrets($key_sinks, $codebase);
-        $this->secret_search?->forgetWrittenCode();
+        if ($reports_hardcoded_secrets) {
+            Perf\Collector::step('taint.hardcoded_secrets');
+            $this->reportHardcodedSecrets($key_sinks, $codebase);
+            $this->secret_search?->forgetWrittenCode();
+        }
 
         // A plain hash compared with user input is a MAC if what it hashes has a string written in the code (see
         // HardcodedSecretSearch::findKeyOfMac()), whatever the time of the comparison
-        Perf\Collector::step('taint.prepare.mac_keys');
         $mac_keys = [];
-        foreach ($compared_hashes as $index => [$operand, $hash, $hash_id, $is_direct]) {
-            // a MAC is checked for equality, and compared itself, not as what a parameter or a property holds
-            if ($hash['data'] === null || !$is_direct || !isset($this->equality_operands[$operand])) {
-                continue;
-            }
-            $operand_node = $this->table->decode($operand, $this->comparison_operands[$operand]);
-            $found = $operand_node->code_location === null ? null : $this->getSecretSearch($codebase)->findKeyOfMac(
-                $hash_id,
-                $operand,
-                $operand_node->code_location,
-                array_keys($this->comparison_paths[$operand]),
-            );
-            if ($found !== null) {
-                $mac_keys[$index] = [$this->getFlowOfFound(...$found, to_id: $operand), $operand_node];
+        if ($reports_hardcoded_secrets) {
+            Perf\Collector::step('taint.prepare.mac_keys');
+            foreach ($compared_hashes as $index => [$operand, $hash, $hash_id, $is_direct]) {
+                // a MAC is checked for equality, and compared itself, not as what a parameter or a property holds
+                if ($hash['data'] === null || !$is_direct || !isset($this->equality_operands[$operand])) {
+                    continue;
+                }
+                $operand_node = $this->table->decode($operand, $this->comparison_operands[$operand]);
+                $found = $operand_node->code_location === null ? null : $this->getSecretSearch($codebase)->findKeyOfMac(
+                    $hash_id,
+                    $operand,
+                    $operand_node->code_location,
+                    array_keys($this->comparison_paths[$operand]),
+                );
+                if ($found !== null) {
+                    $mac_keys[$index] = [$this->getFlowOfFound(...$found, to_id: $operand), $operand_node];
+                }
             }
         }
 
