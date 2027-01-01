@@ -2986,6 +2986,12 @@ final class TaintFlowGraph extends DataFlowGraph
             }
         }
 
+        foreach ($this->shared_bodies as $method_id => $classes) {
+            if (array_diff_key($classes, $other->shared_bodies[$method_id] ?? []) !== []) {
+                return $method_id;
+            }
+        }
+
         // a value that may be no object is the one kept
         foreach ([
             [$this->non_object_arguments, $other->non_object_arguments],
@@ -4551,9 +4557,21 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Whether the node of id $id of a shared body (see getSharedBodyOf()) is one of what the body returns, writes by
+     * reference or leaves in its object, rather than of what it is given
+     *
+     * @psalm-pure
+     */
+    private static function isLeftByBody(string $id): bool
+    {
+        return str_starts_with($id, '$this out of ') || str_ends_with($id, ' out') || preg_match('/[# ]/', $id) !== 1;
+    }
+
+    /**
      * Where flows may go from a source to a sink, if the nodes of the shared bodies (see addSharedBody()) were those of
      * the class declaring the method: the methods they go through the body of, those of them whose nodes for a class
-     * they take, and the properties and methods they take of each class (lowercase class => lowercase name => true).
+     * they take, and the properties and methods they take of each class (lowercase class => lowercase name, with its $
+     * for a property => true).
      *
      * @return array{
      *     array<string, true>,
@@ -4564,7 +4582,7 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function findSharedBodiesOnFlows(Codebase $codebase): array
     {
-        // the nodes a flow goes on from: those of a shared body and those they stand for, either way
+        // as linkSharedBodies() links them
         $links = [];
 
         foreach ($this->nodes as $id => $_) {
@@ -4576,8 +4594,11 @@ final class TaintFlowGraph extends DataFlowGraph
             $body = $this->getSharedBodyOf($unspecialized_id);
 
             if ($body !== null) {
-                $links[$unspecialized_id][$body[2]] = true;
-                $links[$body[2]][$unspecialized_id] = true;
+                if (self::isLeftByBody($body[2])) {
+                    $links[$body[2]][$unspecialized_id] = true;
+                } else {
+                    $links[$unspecialized_id][$body[2]] = true;
+                }
             }
         }
 
@@ -4601,7 +4622,10 @@ final class TaintFlowGraph extends DataFlowGraph
                 $next_ids[$unspecialized_id] = true;
             } else {
                 foreach ($this->specializations[$id] ?? [] as $specialized_id) {
-                    $next_ids[$specialized_id] = true;
+                    // a call doesn't take what the others give the parameter
+                    if (isset($this->forward_edges[$specialized_id])) {
+                        $next_ids[$specialized_id] = true;
+                    }
                 }
 
                 // the property a class declares again isn't linked to its parents', which the body shared reads
@@ -4661,7 +4685,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 $unspecialized_id,
                 $matches,
             ) === 1) {
-                $members[strtolower($matches[1])][strtolower($matches[3])] = true;
+                $members[strtolower($matches[1])][strtolower($matches[2] . $matches[3])] = true;
 
                 if ($matches[2] === '') {
                     $methods[strtolower($matches[1] . '::' . $matches[3])] = true;
@@ -4705,10 +4729,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 $this->addNode($declaring_node);
             }
 
-            if (str_starts_with($body[2], '$this out of ')
-                || str_ends_with($body[2], ' out')
-                || $body[2] === $body[0]
-            ) {
+            if (self::isLeftByBody($body[2])) {
                 $this->addPath($declaring_node, $node, 'parent');
             } else {
                 $this->addPath($node, $declaring_node, 'arg');

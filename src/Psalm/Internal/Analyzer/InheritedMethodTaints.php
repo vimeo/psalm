@@ -63,7 +63,8 @@ final class InheritedMethodTaints
     private static ?array $methods_on_flows = null;
 
     /**
-     * Likewise, the properties and methods of each class a flow goes through: lowercase class => lowercase name => true
+     * Likewise, the properties and methods of each class a flow goes through: lowercase class => lowercase name, with
+     * its $ for a property => true
      *
      * @var array<string, array<string, true>>
      */
@@ -230,7 +231,7 @@ final class InheritedMethodTaints
     }
 
     /**
-     * Whether the body of $method_id names on its object a member of $class a flow goes through (see
+     * Whether the body of $method_id names on its object a property or an override of $class a flow goes through (see
      * $members_on_flows), or a method $class inherits too whose body does
      */
     private static function namesMemberOnFlows(
@@ -257,10 +258,11 @@ final class InheritedMethodTaints
             $name = strtolower($name);
             $called_method_id = $class->declaring_method_ids[$name] ?? null;
 
-            if (isset($members[$name])
+            if (isset($members['$' . $name])
                 || ($called_method_id !== null
-                    && $called_method_id->fq_class_name !== $class_name
-                    && self::namesMemberOnFlows($codebase, $class, $called_method_id))
+                    && (strtolower($called_method_id->fq_class_name) === $class_name
+                        ? isset($members[$name])
+                        : self::namesMemberOnFlows($codebase, $class, $called_method_id)))
             ) {
                 return self::$names_member_on_flows[$key] = true;
             }
