@@ -240,7 +240,6 @@ final class Fingerprints
      * The type the analysis gives a constant of this process: one of PHP, or one the autoloader of the project defines
      *
      * @param array<string, mixed> $predefined_constants
-     * @psalm-pure
      */
     private static function getPredefinedConstantType(array $predefined_constants, string $name): ?Union
     {
