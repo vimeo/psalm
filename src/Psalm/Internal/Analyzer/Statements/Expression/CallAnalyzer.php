@@ -260,11 +260,22 @@ abstract class CallAnalyzer
 
             // a call from trait code is followed into private and final methods only: following every public chain
             // of a trait (Eloquent's attribute methods) multiplies the analysis time
+            $collects_initializations = ($context->collect_nonprivate_initializations && !$in_trait_of_self)
+                || $visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                || $is_final;
+
+            if (!$collects_initializations
+                && $context->reads_of_unset_properties?->isFirstCall($declaring_method_id) === true
+            ) {
+                // what the method sets doesn't count, as a child class may override it, but what it reads does
+                $context = clone $context;
+                $context->collect_nonprivate_initializations = true;
+                $collects_initializations = true;
+            }
+
             if ($class_analyzer instanceof ClassLikeAnalyzer
                 && !$method_storage->is_static
-                && (($context->collect_nonprivate_initializations && !$in_trait_of_self)
-                    || $visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
-                    || $is_final)
+                && $collects_initializations
             ) {
                 $local_vars_in_scope = [];
 
@@ -332,8 +343,6 @@ abstract class CallAnalyzer
                 foreach ($local_vars_possibly_in_scope as $var => $_) {
                     $context->vars_possibly_in_scope[$var] = true;
                 }
-            } elseif (!$method_storage->is_static) {
-                $context->reads_of_unset_properties?->addAll($context);
             }
         }
     }

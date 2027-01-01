@@ -700,6 +700,45 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                             $this->after = 2;
                             $this->unread = 3;
                         }
+                    }
+                    final class Converter {
+                        private $read_by_method;
+                        private $unread;
+
+                        /** @param list<int> $items */
+                        public function __construct(array $items) {
+                            array_map(fn(int $item): string => $this->convert($item), $items);
+                            $this->read_by_method = 4;
+                            $this->unread = 5;
+                        }
+
+                        private function convert(int $item): string {
+                            return $this->read_by_method === null ? "first" : "";
+                        }
+                    }
+                    class Command {
+                        private $name = "";
+
+                        public function setName(string $name): void {
+                            $this->name = $name;
+                        }
+                    }
+                    class ListCommand extends Command {
+                        private $limit;
+
+                        public function __construct() {
+                            $this->setName("list");
+                            $this->log();
+                            $this->limit = 6;
+                        }
+
+                        public function log(): void {
+                            echo "log";
+                        }
+
+                        public function getLimit(): int {
+                            return $this->limit;
+                        }
                     }',
                 'output' => '<?php
                     class Service {
@@ -727,6 +766,45 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                             array_map(fn(int $item): bool => $this->before === $item || $this->after === null, $items);
                             $this->after = 2;
                             $this->unread = 3;
+                        }
+                    }
+                    final class Converter {
+                        private ?int $read_by_method = null;
+                        private int $unread;
+
+                        /** @param list<int> $items */
+                        public function __construct(array $items) {
+                            array_map(fn(int $item): string => $this->convert($item), $items);
+                            $this->read_by_method = 4;
+                            $this->unread = 5;
+                        }
+
+                        private function convert(int $item): string {
+                            return $this->read_by_method === null ? "first" : "";
+                        }
+                    }
+                    class Command {
+                        private string $name = "";
+
+                        public function setName(string $name): void {
+                            $this->name = $name;
+                        }
+                    }
+                    class ListCommand extends Command {
+                        private int $limit;
+
+                        public function __construct() {
+                            $this->setName("list");
+                            $this->log();
+                            $this->limit = 6;
+                        }
+
+                        public function log(): void {
+                            echo "log";
+                        }
+
+                        public function getLimit(): int {
+                            return $this->limit;
                         }
                     }',
                 'php_version' => '7.4',
