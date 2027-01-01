@@ -656,6 +656,14 @@ final class ForeachAnalyzer
             ));
         $foreach_context->forgetReferencesPossiblyBound($value_var_id);
 
+        if (isset($foreach_context->vars_in_scope[$value_var_id])) {
+            $foreach_context->vars_in_scope[$value_var_id] = GlobalStateAnalyzer::propagateToItem(
+                $foreach_context->vars_in_scope[$value_var_id],
+                $statements_analyzer->node_data->getType($stmt->expr),
+                true,
+            );
+        }
+
         // what is written to the value is written to an item of the property
         $item_type = $array_var_id !== null
             ? AssignmentAnalyzer::getReferencedPropertyItemType($statements_analyzer, $stmt->expr, $foreach_context)

@@ -491,16 +491,50 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * Whether the variable is a reference to a static property or to an item of one (`$a = &Foo::$items[0]`)
+     * Whether the variable is, or may be, a reference to a static property or to an item of one
+     * (`$a = &Foo::$items[0]`), directly or through other references
      *
      * @psalm-mutation-free
      */
     private static function isBoundToStaticProperty(Context $context, string $var_id): bool
     {
-        $target = $context->references_in_scope[$var_id] ?? '';
+        $target_ids = [$var_id];
+        $seen = [];
 
-        // the `::` of `$a['b::c']` is in a key
-        return !str_starts_with($target, '$') && str_contains($target, '::');
+        while ($target_ids !== []) {
+            $target_id = array_pop($target_ids);
+
+            if (isset($seen[$target_id])) {
+                continue;
+            }
+
+            $seen[$target_id] = true;
+
+            if (!str_starts_with($target_id, '$')) {
+                if (str_contains($target_id, '::')) {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (isset($context->references_in_scope[$target_id])) {
+                $target_ids[] = $context->references_in_scope[$target_id];
+            }
+
+            foreach ($context->references_possibly_bound_to[$target_id] ?? [] as $possible_target_id => $_) {
+                $target_ids[] = $possible_target_id;
+            }
+
+            // an item of an array is written with it
+            $key_position = strpos($target_id, '[');
+
+            if ($key_position !== false) {
+                $target_ids[] = substr($target_id, 0, $key_position);
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -105,13 +105,17 @@ final class GlobalStateAnalyzer
     }
 
     /**
-     * The type of an item of $holder, which is reached from global state if $holder is
+     * The type of an item of $holder, which is reached from global state if $holder is: its objects are, and the item
+     * itself if it is taken by reference
      *
      * @psalm-pure
      */
-    public static function propagateToItem(Union $item, ?Union $holder): Union
+    public static function propagateToItem(Union $item, ?Union $holder, bool $by_ref = false): Union
     {
-        return $holder !== null && $holder->from_global_state && !$item->from_global_state
+        return $holder !== null
+            && $holder->from_global_state
+            && !$item->from_global_state
+            && ($by_ref || !$item->holdsNoObject())
             ? $item->setProperties(['from_global_state' => true])
             : $item;
     }
@@ -170,16 +174,17 @@ final class GlobalStateAnalyzer
 
             $arg_type = $statements_analyzer->node_data->getType($arg->value);
 
-            if ($arg_type !== null
-                && $arg_type->from_global_state
-                && self::mayBeMutated($arg_type, $statements_analyzer->codebase)
-            ) {
+            if ($arg_type !== null && $arg_type->from_global_state) {
                 $statements_analyzer->signalMutation(
-                    Capabilities::WRITE_GLOBALS,
+                    self::mayBeMutated($arg_type, $statements_analyzer->codebase)
+                        ? Capabilities::WRITE_GLOBALS
+                        : Capabilities::NONE,
                     $context,
                     'passing a value reached from global state to ' . $callee . ', which may mutate it,',
                     $issue_class,
                     $arg->value,
+                    // a function inferred to do less has more of its calls specialized by the taint analysis
+                    Capabilities::WRITE_GLOBALS,
                 );
             }
         }

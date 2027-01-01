@@ -16357,6 +16357,12 @@ final class CapabilitiesTest extends TestCase
             /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
             function writeItemThroughReference(Box $b): void { $ids = &Registry::$ids; set($ids[0], $b); }
             /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
+            function writeThroughTwoReferences(Box $b): void { $id = &Registry::$ids[0]; $other = &$id; set($other, $b); }
+            /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
+            function writeThroughReferenceToItem(Box $b): void { $ids = &Registry::$ids; $id = &$ids[0]; set($id, $b); }
+            /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
+            function writeThroughPossibleReference(Box $b, bool $c): void { $x = 1; $id = &$x; if ($c) { $id = &Registry::$ids[0]; } set($id, $b); }
+            /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
             function writeCopy(Box $b): void { $id = Registry::$ids[0]; set($id, $b); }
             /** @psalm-capabilities read-props|write-props|read-globals|write-refs */
             function writeKeyLikeAStaticProperty(Box $b): void { $ids = ["A::b" => 1]; $id = &$ids["A::b"]; set($id, $b); }
@@ -16398,6 +16404,9 @@ final class CapabilitiesTest extends TestCase
                 'iterateIdsByRef' => 'ImpureGlobalVariable',
                 'writeThroughReference' => 'ImpureFunctionCall',
                 'writeItemThroughReference' => 'ImpureFunctionCall',
+                'writeThroughTwoReferences' => 'ImpureFunctionCall',
+                'writeThroughReferenceToItem' => 'ImpureFunctionCall',
+                'writeThroughPossibleReference' => 'ImpureFunctionCall',
                 'destructure' => 'ImpurePropertyAssignment',
                 'destructureNested' => 'ImpurePropertyAssignment',
                 'destructureItems' => 'ImpurePropertyAssignment',
