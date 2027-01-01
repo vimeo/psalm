@@ -9,10 +9,12 @@ use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\CodeIssue;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
@@ -148,7 +150,8 @@ final class GlobalStateAnalyzer
      * A callee that may write properties may mutate the objects it is given: passing it one
      * reached from global state lets it mutate global state.
      *
-     * @param array<Arg|PhpParser\Node\VariadicPlaceholder> $args
+     * @param array<int, Arg|PhpParser\Node\VariadicPlaceholder> $args
+     * @param array<int, FunctionLikeParameter>|null $params the callee's parameters, null when unknown
      * @param CapabilitySet $callee_capabilities
      * @param class-string<CodeIssue> $issue_class
      */
@@ -156,6 +159,7 @@ final class GlobalStateAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         array $args,
+        ?array $params,
         int $callee_capabilities,
         string $issue_class,
         string $callee,
@@ -167,7 +171,7 @@ final class GlobalStateAnalyzer
             return;
         }
 
-        foreach ($args as $arg) {
+        foreach ($args as $offset => $arg) {
             if (!$arg instanceof Arg) {
                 continue;
             }
@@ -177,7 +181,8 @@ final class GlobalStateAnalyzer
             if ($arg_type !== null && $arg_type->from_global_state) {
                 $statements_analyzer->signalMutation(
                     self::mayBeMutated($arg_type, $statements_analyzer->codebase)
-                        || self::isReference($arg->value, $context)
+                        || $params === null
+                        || ArgumentsAnalyzer::passesByReference($params, [$offset => $arg])
                         ? Capabilities::WRITE_GLOBALS
                         : Capabilities::NONE,
                     $context,
@@ -192,8 +197,8 @@ final class GlobalStateAnalyzer
     }
 
     /**
-     * Whether a callee may mutate a value it is given: it holds an object that is no enum case. An immutable object
-     * may hold one that is not.
+     * Whether a callee may mutate what it is given by value: an object that is no enum case, even an immutable one,
+     * which may hold another object
      *
      * @psalm-capabilities read-props
      */
@@ -213,28 +218,5 @@ final class GlobalStateAnalyzer
         }
 
         return false;
-    }
-
-    /**
-     * Whether the variable, or the one holding the item, is or may be a reference: a callee that takes it by reference
-     * writes what it is bound to
-     *
-     * @psalm-mutation-free
-     */
-    private static function isReference(Expr $expr, Context $context): bool
-    {
-        while ($expr instanceof Expr\ArrayDimFetch) {
-            $expr = $expr->var;
-        }
-
-        if (!$expr instanceof Expr\Variable || !is_string($expr->name)) {
-            return false;
-        }
-
-        $var_id = '$' . $expr->name;
-
-        return isset($context->references_in_scope[$var_id])
-            || isset($context->references_to_external_scope[$var_id])
-            || isset($context->references_possibly_bound_to[$var_id]);
     }
 }
