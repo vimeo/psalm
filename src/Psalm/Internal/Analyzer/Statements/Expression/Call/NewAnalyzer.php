@@ -1228,7 +1228,8 @@ final class NewAnalyzer extends CallAnalyzer
         $key = $stmt->getStartFilePos() . ':' . $stmt->getEndFilePos()
             . ':' . $template_id
             . ':' . implode('&', $bound_ids)
-            . ':' . ($arg_upper_bound?->type->getId() ?? '') . ':' . $constraint->getId();
+            . ':' . ($arg_upper_bound !== null ? self::getFullId($arg_upper_bound->type) : '')
+            . ':' . self::getFullId($constraint);
         $minted_variable = $statements_analyzer->type_variable_tracker->getMintedVariable($key);
 
         if ($minted_variable !== null) {
@@ -2646,7 +2647,7 @@ final class NewAnalyzer extends CallAnalyzer
      * @param bool $unconstrainable whether nothing can constrain the template later, see getUnconstrainableTemplates()
      * @param non-empty-list<TemplateBound> $lower_bounds what the arguments bound the template, or the parent templates
      *     it is given to, by
-     * @param list<array{string, string}> $templates `[class, template]`, see getTemplatesGivenTo()
+     * @param non-empty-list<array{string, string}> $templates `[class, template]`, see getTemplatesGivenTo()
      */
     private static function getTypeVariableOfBoundTemplate(
         StatementsAnalyzer $statements_analyzer,
@@ -2672,7 +2673,7 @@ final class NewAnalyzer extends CallAnalyzer
         return self::mintTypeVariable(
             $statements_analyzer,
             $stmt,
-            implode('::', $templates[0] ?? []),
+            implode('::', $templates[0]),
             TemplateStandinTypeReplacer::getMostSpecificBounds($lower_bounds, true),
             $upper_bound,
             TemplateInferredTypeReplacer::replace(array_values($base_type)[0], $template_result, $codebase),
@@ -3094,7 +3095,7 @@ final class NewAnalyzer extends CallAnalyzer
 
         $key = $stmt->getStartFilePos() . ':' . $stmt->getEndFilePos()
             . ':' . array_key_first($type_map) . '::' . $template_name
-            . '::' . $constraint->getId();
+            . '::' . self::getFullId($constraint);
         $minted_variable = $statements_analyzer->type_variable_tracker->getMintedVariable($key);
 
         if ($minted_variable !== null) {
