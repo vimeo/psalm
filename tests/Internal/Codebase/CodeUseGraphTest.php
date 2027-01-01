@@ -236,6 +236,29 @@ final class CodeUseGraphTest extends TestCase
         }
     }
 
+    public function testDynamicNameIsOnlyReachedFromItsCallers(): void
+    {
+        $graph = new CodeUseGraph();
+        $cli = CodeUseGraph::functionLikeNode('a::cli');
+        $web = CodeUseGraph::functionLikeNode('a::web');
+        $target = CodeUseGraph::functionLikeNode('t::target');
+        $name = CodeUseGraph::dynamicNameNode('a::');
+        $is_entry_point = static fn(string $node_id): bool => $node_id !== $target;
+        $graph->addEdge($cli, $target);
+
+        $calls = [
+            $name => [CodeUseGraph::classNode('a') => [$target => true]],
+            $cli => [CodeUseGraph::PUBLIC_API => [$name => true]],
+        ];
+        self::assertSame(
+            [$target => true],
+            $graph->getOnlyReachableThrough([$cli => true], $is_entry_point, $calls),
+        );
+
+        $calls[$web] = [CodeUseGraph::PUBLIC_API => [$name => true]];
+        self::assertSame([], $graph->getOnlyReachableThrough([$cli => true], $is_entry_point, $calls));
+    }
+
     public function testPotentialCallFromDeadMethodReachesNothing(): void
     {
         $graph = new CodeUseGraph();

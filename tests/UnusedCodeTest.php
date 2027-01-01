@@ -1319,7 +1319,7 @@ final class UnusedCodeTest extends TestCase
         $calls = $codebase->classlikes->getPotentialDynamicMethodCalls($names);
         self::assertEqualsCanonicalizing(
             ['func c::own', 'func p::a', 'func t::b', 'func u::c'],
-            array_keys($calls['func p::run']['class c']),
+            self::getDynamicCallees($calls, 'func p::run', 'class c'),
         );
 
         $codebase->code_use_graph->addEdge('class c', 'class p');
@@ -1328,18 +1328,18 @@ final class UnusedCodeTest extends TestCase
 
         self::assertEqualsCanonicalizing(
             ['func p::a', 'func p::p', 'func t::b', 'func u::c'],
-            array_keys($calls['func p::run']['class p']),
+            self::getDynamicCallees($calls, 'func p::run', 'class p'),
         );
         // P has c() as protected
-        self::assertEqualsCanonicalizing(['func c::own', 'func u::c'], array_keys($calls['func p::run']['class c']));
+        self::assertEqualsCanonicalizing(['func c::own', 'func u::c'], self::getDynamicCallees($calls, 'func p::run', 'class c'));
         self::assertEqualsCanonicalizing(
             ['func d::a', 'func t::b', 'func u::c'],
-            array_keys($calls['func p::run']['class d']),
+            self::getDynamicCallees($calls, 'func p::run', 'class d'),
         );
         // C::run() calls methods on C only, the inherited ones included
         self::assertEqualsCanonicalizing(
             ['func c::own', 'func p::a', 'func p::p', 'func t::b', 'func u::c'],
-            array_keys($calls['func c::run']['class c']),
+            self::getDynamicCallees($calls, 'func c::run', 'class c'),
         );
     }
 
@@ -1367,9 +1367,143 @@ final class UnusedCodeTest extends TestCase
             'h::' => ['outside' => true],
         ]);
 
-        self::assertArrayHasKey('func o::__construct', $calls[CodeUseGraph::PUBLIC_API]['class c']);
-        self::assertArrayNotHasKey('class h', $calls[CodeUseGraph::PUBLIC_API]);
-        self::assertArrayHasKey('func g::__construct', $calls[CodeUseGraph::PUBLIC_API]['class i']);
+        self::assertContains(
+            'func o::__construct',
+            self::getDynamicCallees($calls, CodeUseGraph::PUBLIC_API, 'class c'),
+        );
+        self::assertSame([], self::getDynamicCallees($calls, CodeUseGraph::PUBLIC_API, 'class h'));
+        self::assertContains(
+            'func g::__construct',
+            self::getDynamicCallees($calls, CodeUseGraph::PUBLIC_API, 'class i'),
+        );
+    }
+
+    public function testPublicMethodsReachedByADynamicNameAreStoredOnceForAllTheCallers(): void
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            class P {
+                public function a(): void {}
+                protected function b(): void {}
+                private function c(): void {}
+            }
+            class C extends P { public function d(): void {} }');
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->scanFiles();
+
+        $calls = $codebase->classlikes->getPotentialDynamicMethodCalls([
+            'p::' => ['X::x' => true, 'Y::y' => true, 'P::run' => true, 'outside' => true, 'V::' => true],
+            'd' => ['X::x' => true],
+            'unknown' => ['X::x' => true],
+        ]);
+
+        $p_node = 'dynamic-name p::';
+        $d_node = 'dynamic-name d';
+
+        self::assertEquals(
+            [
+                $p_node => [
+                    'class p' => ['func p::a' => true],
+                    'class c' => ['func p::a' => true, 'func c::d' => true],
+                ],
+                $d_node => ['class c' => ['func c::d' => true]],
+                'func x::x' => [CodeUseGraph::PUBLIC_API => [$p_node => true, $d_node => true]],
+                'func y::y' => [CodeUseGraph::PUBLIC_API => [$p_node => true]],
+                'func p::run' => [
+                    'class p' => ['func p::b' => true, 'func p::c' => true],
+                    'class c' => ['func p::b' => true],
+                    CodeUseGraph::PUBLIC_API => [$p_node => true],
+                ],
+                CodeUseGraph::PUBLIC_API => [CodeUseGraph::PUBLIC_API => [$p_node => true]],
+                'class v' => [CodeUseGraph::PUBLIC_API => [$p_node => true]],
+            ],
+            $calls,
+        );
+    }
+
+    /**
+     * The methods of a class $caller may call by a dynamic name, whether they are stored for it or for the name
+     *
+     * @param array<string, array<string, array<string, true>>> $calls
+     * @return list<string>
+     * @psalm-pure
+     */
+    private static function getDynamicCallees(array $calls, string $caller, string $class_node): array
+    {
+        $callees = $calls[$caller][$class_node] ?? [];
+        foreach ($calls[$caller][CodeUseGraph::PUBLIC_API] ?? [] as $name_node => $_) {
+            $callees += $calls[$name_node][$class_node] ?? [];
+        }
+
+        return array_keys($callees);
+    }
+
+    public function testNumericMethodNameGivenAsACallable(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        // PHP makes the name an int key where it is recorded
+        $this->addFile($file_path, '<?php
+            final class A {
+                public function show(): void {}
+            }
+
+            /** @param callable $c */
+            function call($c): void { $c(); }
+
+            /** @param mixed $c */
+            function callNumeric($c): void { call([$c, "404"]); }
+
+            callNumeric(new A());');
+
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        self::assertContains(
+            'Cannot find any calls to method A::show',
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
+        );
+    }
+
+    public function testUnusedCallerWithADynamicNameDoesNotReachWhatAnotherOneCalls(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->getConfig()->setCustomErrorLevel('PossiblyUnusedMethod', Config::REPORT_INFO);
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, '<?php
+            final class A {
+                private string $a = "a";
+                public function showA(): string { return $this->a; }
+            }
+            final class B {
+                private string $b = "b";
+                public function showB(): string { return $this->b; }
+            }
+            final class Callers {
+                public function first(A $a, string $name): void { $a->$name(); }
+                public function second(A $a, string $name): void { $a->$name(); }
+                public function unused(B $b, string $name): void { $b->$name(); }
+            }
+            new B();
+            (new Callers())->first(new A(), (string) getenv("ACTION"));
+            (new Callers())->second(new A(), (string) getenv("ACTION"));');
+
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $messages = array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message');
+        sort($messages);
+        self::assertSame(
+            [
+                'Cannot find any calls to method Callers::unused',
+                'Cannot find any references to private property B::$b',
+                'Cannot find explicit calls to method A::showA (but did find some potential callers)',
+                'Cannot find explicit calls to method B::showB (but did find some potential callers)',
+            ],
+            $messages,
+        );
     }
 
     public function testInheritedMethodsKeepTheEdgesOfTheirSubclass(): void
