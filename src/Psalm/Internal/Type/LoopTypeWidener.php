@@ -268,7 +268,7 @@ final class LoopTypeWidener
                 } else {
                     $widened_value = Type::combineUnionTypes(
                         $widened_value,
-                        $value->setPossiblyUndefined(false),
+                        $value->setPossiblyUndefined(false, false),
                     );
                 }
             }
@@ -291,13 +291,15 @@ final class LoopTypeWidener
 
     /**
      * What the arrays of the type hold, null without one
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public static function getArrayItems(Union $type): ?Union
     {
         $items = null;
 
         foreach (self::getArrayValues($type) as $value) {
-            $items = Type::combineUnionTypes($items, $value->setPossiblyUndefined(false));
+            $items = Type::combineUnionTypes($items, $value->setPossiblyUndefined(false, false));
         }
 
         return $items;
@@ -324,7 +326,16 @@ final class LoopTypeWidener
      */
     public static function widenNewLiterals(Union $start_type, Union $end_type): Union
     {
-        $end_type = self::widenArrayValues($start_type, $end_type, self::widenNewLiterals(...));
+        // a literal that only moves to another item (`$l = ['a', ...$l]`) is not a new one
+        $start_items = self::getArrayItems($start_type);
+        $end_type = self::widenArrayValues(
+            $start_type,
+            $end_type,
+            static fn(Union $start_value, Union $end_value): Union => self::widenNewLiterals(
+                Type::combineUnionTypes($start_value, $start_items),
+                $end_value,
+            ),
+        );
         $types = [];
         $has_new_literals = false;
 
@@ -359,8 +370,8 @@ final class LoopTypeWidener
             return self::widenPushedLists($end_type, $pushed_levels, 1, $start_type);
         }
 
-        $start_int = $start_type->isSingle() ? $start_type->getSingleAtomic() : null;
-        $end_int = $end_type->isSingle() ? $end_type->getSingleAtomic() : null;
+        $start_int = $start_type->isSingleAtomic() ? $start_type->getSingleAtomic() : null;
+        $end_int = $end_type->isSingleAtomic() ? $end_type->getSingleAtomic() : null;
 
         if ($start_int instanceof TLiteralInt
             && $end_int instanceof TIntRange
@@ -385,6 +396,8 @@ final class LoopTypeWidener
 
     /**
      * What any number of iterations changing flags may leave (`$flags |= 1`, `$flags ^= 5`): any set of their bits
+     *
+     * @psalm-pure
      */
     private static function getTypeOfFlags(Union $start_type, Union $end_type): Union
     {
@@ -393,9 +406,11 @@ final class LoopTypeWidener
         }
 
         $all_bits = 0;
+        $sets_held = [];
 
         foreach ([...$start_type->getLiteralInts(), ...$end_type->getLiteralInts()] as $int) {
             $all_bits |= $int->value;
+            $sets_held[$int->value] = true;
         }
 
         $bits = [];
@@ -406,7 +421,12 @@ final class LoopTypeWidener
             }
         }
 
-        $sets = $all_bits >= 0
+        // an int mask holds all of them already
+        if ($all_bits >= 0 && count($sets_held) === 2 ** count($bits)) {
+            return Type::combineUnionTypes($end_type, $start_type);
+        }
+
+        $sets = $all_bits >= 0 && $bits !== []
             ? TypeParser::getComputedIntsFromMask($bits, max_sets: self::MAX_FLAG_SETS)
             : null;
 
@@ -453,14 +473,15 @@ final class LoopTypeWidener
                         : [];
 
                     foreach (array_diff_key($properties, $start_items) as $property) {
-                        $value = Type::combineUnionTypes($value, $property->setPossiblyUndefined(false));
+                        $value = Type::combineUnionTypes($value, $property->setPossiblyUndefined(false, false));
                     }
 
+                    $kept_items = array_intersect_key($properties, $start_items);
                     // the items before those pushed stay known
                     $atomic = match (true) {
                         $value === null => $atomic,
-                        $start_items !== [] && !$atomic->hasDisjointMembers() => TKeyedArray::make(
-                            array_intersect_key($properties, $start_items),
+                        $kept_items !== [] && !$atomic->hasDisjointMembers() => TKeyedArray::make(
+                            $kept_items,
                             null,
                             [Type::getListKey(), $value],
                             true,

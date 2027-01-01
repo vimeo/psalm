@@ -1589,6 +1589,20 @@ final class ForTest extends TestCase
                         return $b === "x" ? 2 : 3;
                     }',
             ],
+            'forListPrependedWithALiteralKeepsItsLiterals' => [
+                'code' => '<?php
+                    /** @param list<"switch"|"outer"> $types */
+                    function takesTypes(array $types): void { echo count($types); }
+
+                    /** @param list<string> $around */
+                    function f(array $around): void {
+                        $types = ["switch"];
+                        for ($i = count($around) - 1; $i >= 0 && $around[$i] === "switch"; $i--) {
+                            $types = ["outer", ...$types];
+                        }
+                        takesTypes($types);
+                    }',
+            ],
             'forVarsBoundTogetherBeforeTheLoopHoldWhatTheContinueLeft' => [
                 'code' => '<?php
                     $b = "s";

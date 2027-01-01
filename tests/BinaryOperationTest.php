@@ -3406,6 +3406,27 @@ final class BinaryOperationTest extends TestCase
                     }
                     PHP,
             ],
+            'bitwiseOrOfAMaskInALoopStaysAMask' => [
+                'code' => '<?php
+                    final class Flags {
+                        public const A = 1;
+                        public const B = 2;
+                        public const C = 4;
+
+                        /**
+                         * @param list<int-mask-of<self::*>> $list
+                         * @return int-mask-of<self::*>
+                         */
+                        public static function all(array $list): int {
+                            $all = 0;
+                            foreach ($list as $flags) {
+                                $all |= $flags;
+                            }
+                            /** @psalm-check-type-exact $all = 0|1|2|3|4|5|6|7 */;
+                            return $all;
+                        }
+                    }',
+            ],
             'bitwiseOrIntoAPropertyAndAnOffsetReachesEveryCombination' => [
                 'code' => <<<'PHP'
                     <?php

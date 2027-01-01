@@ -1546,6 +1546,98 @@ final class UnusedVariableTest extends TestCase
                         }
                     }',
             ],
+            'valueAssignedInATryOfANestedLoopAndTakenFromAListIsDefined' => [
+                'code' => '<?php
+                    final class Job { public string $name = ""; }
+                    final class Alias {}
+                    final class Group {
+                        /** @return list<Job|Alias> */
+                        public function getJobs(): array { return []; }
+                    }
+                    final class Names {
+                        public function normalize(string $name): string { return strtolower($name); }
+                    }
+                    final class Jobs {
+                        /** @return array<string, Job> */
+                        public function getNew(): array { return []; }
+                        /** @throws InvalidArgumentException */
+                        public function get(string $name): Job {
+                            if ($name === "") {
+                                throw new InvalidArgumentException();
+                            }
+                            return new Job();
+                        }
+                    }
+                    final class Groups {
+                        /** @return iterable<int, Group> */
+                        public static function of(Names $names, Job $job): iterable {
+                            echo $names->normalize($job->name);
+                            yield new Group();
+                        }
+                    }
+                    final class Runner {
+                        public function __construct(private readonly Jobs $jobs, private readonly Names $names) {}
+
+                        public function run(): void {
+                            foreach ($this->jobs->getNew() as $job) {
+                                $visited = [strtolower($job->name) => true];
+                                $pending = [$job];
+                                while ($pending) {
+                                    $current = array_pop($pending);
+                                    foreach (Groups::of($this->names, $current) as $group) {
+                                        foreach ($group->getJobs() as $next) {
+                                            if (!$next instanceof Job) {
+                                                continue;
+                                            }
+                                            $name = $this->names->normalize($next->name);
+                                            if (isset($visited[$name])) {
+                                                continue;
+                                            }
+                                            $visited[$name] = true;
+                                            try {
+                                                $found = $this->jobs->get($name);
+                                            } catch (InvalidArgumentException) {
+                                                continue;
+                                            }
+                                            $pending[] = $found;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nullAConditionExcludedBeforeACopyInANestedLoopDoesNotReachTheNextIteration' => [
+                'code' => '<?php
+                    final class Node { public ?Node $parent = null; }
+                    function change(Node $node, int $key): ?Node { return $key === 1 ? $node : null; }
+                    function typeOf(Node $node): ?Node { return $node->parent; }
+
+                    /** @param list<int> $keys */
+                    function f(Node $node, Node $type, array $keys): void {
+                        while (true) {
+                            echo spl_object_id($type);
+                            if ($node->parent === null) {
+                                break;
+                            }
+                            $parent_type = typeOf($node->parent);
+                            if ($parent_type === null) {
+                                return;
+                            }
+                            foreach ($keys as $key) {
+                                $new = change($parent_type, $key);
+                                if ($new !== null) {
+                                    $parent_type = $new;
+                                }
+                            }
+                            $type = $parent_type;
+                            $node = $node->parent;
+                        }
+                    }',
+            ],
             'valueOfAnIterationReadByTheNextOneAfterAShortCircuit' => [
                 'code' => '<?php
                     /** @param list<string> $tokens */

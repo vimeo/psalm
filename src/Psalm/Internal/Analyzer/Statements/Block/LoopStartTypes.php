@@ -218,13 +218,6 @@ final class LoopStartTypes
             return self::getTypeOfCounter($type, $step);
         }
 
-        if ($type?->isInt() === true
-            && ($value instanceof Expr\AssignOp\BitwiseOr || $value instanceof Expr\AssignOp\BitwiseXor)
-        ) {
-            // each iteration may add a flag
-            return Type::getInt();
-        }
-
         return $value instanceof Expr\AssignOp || $step !== null ? null : $this->getTypeOf($value);
     }
 
@@ -292,7 +285,7 @@ final class LoopStartTypes
             // a condition around the copy may have narrowed anything else
             return $type !== null && count($type->getAtomicTypes()) === 1 && !$type->hasMixed() && !$type->hasBool()
                 && !$type->isNull() && !$type->hasArrayKey() && !$type->hasScalar()
-                ? $type->setPossiblyUndefined(false)
+                ? $type->setPossiblyUndefined(false, false)
                 : null;
         }
 

@@ -11,13 +11,14 @@ use PhpParser\NodeFinder;
 
 use function array_filter;
 use function array_intersect_key;
-use function array_splice;
+use function array_pop;
 use function count;
 use function in_array;
 use function is_array;
 use function is_string;
 use function preg_match_all;
 use function str_contains;
+use function str_starts_with;
 
 use const ARRAY_FILTER_USE_KEY;
 
@@ -139,7 +140,7 @@ final class LoopCarriedVars
 
         $self->breaks[] = [];
         $self->left_writes += $self->stmts($stmts, $state) ?? [];
-        $self->assigned_at_breaks = $reads_at_breaks ? self::merge($self->breaks[0]) : null;
+        $self->assigned_at_breaks = $reads_at_breaks ? self::merge($self->breaks[0] ?? []) : null;
         $self->breaks = [];
         $self->leaves_writes = true;
 
@@ -176,7 +177,7 @@ final class LoopCarriedVars
 
     /**
      * @param array<int, array{Expr, Expr|null}> $writes
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isCountedAndAssigned(array $writes): bool
     {
@@ -215,7 +216,7 @@ final class LoopCarriedVars
             if (str_contains($comment, '@psalm-trace') || str_contains($comment, '@psalm-check-type')) {
                 preg_match_all('/\$(\w+)/', $comment, $matches);
 
-                foreach ($matches[1] as $name) {
+                foreach ($matches[1] ?? [] as $name) {
                     if (!isset($state[$name])) {
                         $this->read[$name] = true;
                     }
@@ -307,8 +308,10 @@ final class LoopCarriedVars
             [$at_end, $breaks, $has_continue] = $this->loopBody($stmt->stmts, $if_true);
             $at_end = $has_continue ? self::addWritesOf($if_true, [$at_end, ...$breaks]) : $at_end;
 
-            foreach ($at_end !== null ? $stmt->loop : [] as $expr) {
-                $at_end = $this->statement($expr, $at_end);
+            if ($at_end !== null) {
+                foreach ($stmt->loop as $expr) {
+                    $at_end = $this->statement($expr, $at_end);
+                }
             }
 
             return self::merge([self::addWritesOf($if_false, [$at_end]), ...$breaks]);
@@ -410,8 +413,7 @@ final class LoopCarriedVars
     {
         $this->breaks[] = [];
         $at_end = $this->stmts($stmts, $state);
-        $jumps = $this->breaks[count($this->breaks) - 1];
-        array_splice($this->breaks, -1);
+        $jumps = array_pop($this->breaks) ?? [];
 
         // the continues are in there too, which only leaves out of the states what they don't assign
         return [$at_end, $jumps, $jumps !== []];
@@ -442,8 +444,7 @@ final class LoopCarriedVars
             );
         }
 
-        $ends = [$previous_end, ...$this->breaks[count($this->breaks) - 1]];
-        array_splice($this->breaks, -1);
+        $ends = [$previous_end, ...array_pop($this->breaks) ?? []];
 
         return self::merge($has_default ? $ends : [$state, ...$ends]);
     }
@@ -652,6 +653,9 @@ final class LoopCarriedVars
         return $this->expr($expr, $state);
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     private function addCopies(string $to, Expr $expr): void
     {
         $name = self::getName($expr);
@@ -676,7 +680,7 @@ final class LoopCarriedVars
     private function children(Node $node, array $state): array
     {
         foreach ($node->getSubNodeNames() as $name) {
-            /** @var mixed $child */
+            /** @var array<Node|scalar|null>|Node|scalar|null $child */
             $child = $node->$name;
 
             foreach (is_array($child) ? $child : [$child] as $item) {
@@ -687,7 +691,13 @@ final class LoopCarriedVars
                 if ($item instanceof Expr) {
                     $state = $this->expr($item, $state);
                 } elseif ($item instanceof Stmt\Class_) {
-                    $state = $this->children(new Expr\Array_($item->getAttribute('args') ?? []), $state);
+                    /** @var array<Node\Arg> $args */
+                    $args = $item->getAttribute('args', []);
+
+                    foreach ($args as $arg) {
+                        $this->addGiven($arg->value);
+                        $state = $this->expr($arg->value, $state);
+                    }
                 } elseif ($item instanceof Node && !$item instanceof Stmt) {
                     $state = $this->children($item, $state);
                 }
@@ -745,6 +755,7 @@ final class LoopCarriedVars
     /**
      * @param array<string, true> $state
      * @return array<string, true>
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function addWrite(Expr $target, ?Expr $value, array $state): array
     {
@@ -780,6 +791,9 @@ final class LoopCarriedVars
         }
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     private function addGiven(Expr $expr): void
     {
         while ($expr instanceof Expr\ArrayDimFetch || $expr instanceof Expr\PropertyFetch) {
@@ -888,7 +902,7 @@ final class LoopCarriedVars
     {
         foreach ($others as $other) {
             foreach ($other ?? [] as $key => $_) {
-                if ($key[0] === '#') {
+                if (str_starts_with($key, '#')) {
                     $state[$key] = true;
                 }
             }
@@ -911,6 +925,7 @@ final class LoopCarriedVars
     /**
      * @param list<array<string, true>|null> $states
      * @return array<string, true>|null
+     * @psalm-pure
      */
     private static function merge(array $states): ?array
     {

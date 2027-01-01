@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\DestructorAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
@@ -47,6 +48,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -293,7 +295,7 @@ final class LoopAnalyzer
                 || $loop_parent_context->finally_scope !== null;
             // what the next iteration assigns before it reads it: what a pass leaves in it starts no other one
             $is_carried = static fn(string $var_id): bool => $carried_vars === null
-                || $var_id[0] !== '$'
+                || !str_starts_with($var_id, '$')
                 || isset($carried_vars->read[self::getRootVarId($var_id)])
                     && ($carried_vars->read[self::getRootVarId($var_id)] || $is_left_from_any_iteration)
                 || ($carried_vars->assigned_at_breaks !== null
@@ -708,6 +710,28 @@ final class LoopAnalyzer
                     $loop_scope->addReferencesAtPassEnd($continue_context);
                 }
 
+                // an iteration that assigns a variable without reading it still destroys what the previous one left
+                if ($i === 0 && !$has_changes) {
+                    foreach ($assignment_mapper->getAssignedVarIds() as $var_id => $_) {
+                        $type = $continue_context->vars_in_scope[$var_id]
+                            ?? $loop_scope->possibly_defined_loop_vars[$var_id]
+                            ?? null;
+
+                        if ($type !== null
+                            && !$is_carried($var_id)
+                            && !in_array($var_id, $always_assigned_before_loop_body_vars, true)
+                            && DestructorAnalyzer::mayHoldObjectWithDestructor(
+                                $statements_analyzer->getCodebase(),
+                                $type,
+                            )
+                        ) {
+                            $has_changes = true;
+
+                            break;
+                        }
+                    }
+                }
+
                 // what an iteration adds to a collection made before the loop (`$queue->insert($a)`) is what the next
                 // one may take from it
                 if ($i === 0 && array_intersect_key($type_variable_tracker->snapshotBounds(), $bounds_before_loop)
@@ -778,7 +802,8 @@ final class LoopAnalyzer
                     $continue_context,
                     $pass_start_types,
                     $not_carried_var_ids,
-                    $carried_vars?->copies ?? [],
+                    $carried_vars->copies ?? [],
+                    $carried_vars->tested ?? [],
                     $type_variable_tracker,
                     $i > 0,
                 );
@@ -800,7 +825,7 @@ final class LoopAnalyzer
                         $statements_analyzer->node_data,
                     ),
                 );
-                $traverser->traverse([...$pre_conditions, ...$stmts]);
+                $traverser->traverse($loop_nodes);
 
                 if (!$is_do) {
                     self::analyzePreConditions(
@@ -880,12 +905,13 @@ final class LoopAnalyzer
                         $pass_start_types,
                         $not_carried_var_ids,
                         [],
+                        [],
                         $type_variable_tracker,
                         $i > 0,
                     );
                 }
 
-                foreach ($carried_vars?->pushed_levels ?? [] as $name => $pushed_levels) {
+                foreach ($carried_vars->pushed_levels ?? [] as $name => $pushed_levels) {
                     $type = $end->vars_in_scope['$' . $name] ?? null;
                     $type_before = $pre_loop_context->vars_in_scope['$' . $name] ?? null;
 
@@ -2620,6 +2646,7 @@ final class LoopAnalyzer
      * @param array<string, Union> $vars_at_last_start
      * @param list<string> $not_carried_var_ids
      * @param array<string, array<string, true>> $copies the variables each variable is a copy of
+     * @param array<string, true> $tested the variables a condition may narrow before they are copied
      * @param bool $widens_literals whether the values of a second pass were new too (`$flags = $flags | $flag`)
      */
     private static function widenStartTypes(
@@ -2627,6 +2654,7 @@ final class LoopAnalyzer
         array $vars_at_last_start,
         array $not_carried_var_ids,
         array $copies,
+        array $tested,
         TypeVariableTracker $type_variable_tracker,
         bool $widens_literals,
     ): void {
@@ -2652,8 +2680,11 @@ final class LoopAnalyzer
                     $from_start_types = ($vars_at_last_start['$' . $from] ?? null)?->getAtomicTypes() ?? [];
                     $new_types = array_filter(
                         $from_type->getAtomicTypes(),
-                        static fn(Atomic $atomic, string $key): bool => !isset($from_start_types[$key])
-                            || !$from_start_types[$key]->equals($atomic, false),
+                        static fn(Atomic $atomic, string $key): bool => (!isset($from_start_types[$key])
+                                || !$from_start_types[$key]->equals($atomic, false))
+                            // `if ($from !== null) $to = $from;`: a pass finds it if the condition lets it through
+                            && (!isset($tested[$from])
+                                || (!$atomic instanceof TNull && !$atomic instanceof TFalse)),
                         ARRAY_FILTER_USE_BOTH,
                     );
 
@@ -2663,6 +2694,7 @@ final class LoopAnalyzer
 
                     $combined = Type::combineUnionTypes($type, $from_type->setTypes($new_types))->setPossiblyUndefined(
                         $type->possibly_undefined,
+                        $type->possibly_undefined_from_try,
                     );
 
                     if (!self::startTheSame($combined, $type)) {
@@ -3309,7 +3341,7 @@ final class LoopAnalyzer
      * Whether an iteration added items under one of a few literal keys (`foreach (['a', 'b'] as $k) $a[$k] = 1;`):
      * the next ones are taken as adding the others
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function mayDefineItsItems(Union $type, ?Union $start_type): bool
     {
