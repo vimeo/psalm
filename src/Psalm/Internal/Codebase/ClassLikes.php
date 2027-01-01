@@ -1215,7 +1215,7 @@ final class ClassLikes
             $classlike_storage->suppressed_issues,
         );
 
-        foreach ($codebase->getStatementsForFile($classlike_storage->location->file_path) as $stmt) {
+        foreach ($project_analyzer->getStatementsForMutations($classlike_storage->location->file_path) as $stmt) {
             [$namespace, $stmts] = $stmt instanceof PhpParser\Node\Stmt\Namespace_
                 ? [(string) $stmt->name, $stmt->stmts]
                 : ['', [$stmt]];
