@@ -5670,6 +5670,220 @@ final class ArrayAssignmentTest extends TestCase
                         return $a["x"] . $a["y"];
                     }',
             ],
+            'nestedCharacterWriteUnderAnOptionalKeyCheckedWithIsset' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: string, y?: string} $a
+                     * @param "x"|"y" $k
+                     */
+                    function f(array $a, string $k): string {
+                        if (isset($a[$k])) {
+                            $a[$k][0] = "z";
+                        }
+                        return $a["x"] ?? "";
+                    }',
+            ],
+            'nestedCharacterWriteUnderAnOptionalKeyCheckedWithArrayKeyExists' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: string, y?: string} $a
+                     * @param "x"|"y" $k
+                     */
+                    function f(array $a, string $k): string {
+                        if (array_key_exists($k, $a)) {
+                            $a[$k][0] = "z";
+                        }
+                        return $a["x"] ?? "";
+                    }',
+            ],
+            'nestedCharacterWriteUnderAnOptionalKeyCheckedWithNotEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: string, y?: string} $a
+                     * @param "x"|"y" $k
+                     */
+                    function f(array $a, string $k): string {
+                        /** @psalm-suppress RiskyTruthyFalsyComparison */
+                        if (!empty($a[$k])) {
+                            $a[$k][0] = "z";
+                        }
+                        return $a["x"] ?? "";
+                    }',
+            ],
+            'nestedCharacterWriteAfterAnEarlyReturnOnAMissingKeyKeepsStringItems' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: string, y?: string} $a
+                     * @param "x"|"y" $k
+                     */
+                    function f(array $a, string $k): string {
+                        if (!isset($a[$k])) {
+                            return "";
+                        }
+                        $a[$k][0] = "z";
+                        return $a["x"] ?? "";
+                    }',
+            ],
+            'nestedCharacterWriteAfterAssigningTheSelectedItemKeepsStrings' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: string, y?: string} $a
+                     * @param "x"|"y" $k
+                     */
+                    function f(array $a, string $k): string {
+                        $a[$k] = "abc";
+                        $a[$k][0] = "z";
+                        return $a["x"] ?? "";
+                    }',
+            ],
+            'nestedCharacterWriteUnderALiteralIterationKeyCheckedWithIsset' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: string, y?: string} $a
+                     */
+                    function f(array $a): string {
+                        foreach (["x", "y"] as $k) {
+                            if (isset($a[$k])) {
+                                $a[$k][0] = "z";
+                            }
+                        }
+                        return $a["x"] ?? "";
+                    }',
+            ],
+            'nestedCharacterWriteUnderAKeyFromArrayKeysKeepsStringItems' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: string, y?: string} $a
+                     */
+                    function f(array $a): string {
+                        foreach (array_keys($a) as $k) {
+                            $a[$k][0] = "z";
+                        }
+                        return $a["x"] ?? "";
+                    }',
+            ],
+            'nestedCharacterWriteUnderAnAliasedArrayKeysValueKeepsStringItems' => [
+                'code' => '<?php
+                    namespace Test;
+                    use function array_keys as keys;
+
+                    /** @param array{x?: string, y?: string} $a */
+                    function f(array $a): string {
+                        foreach (keys(array: $a) as $index => $k) {
+                            $a[$k][0] = "z";
+                        }
+                        return $a["x"] ?? "";
+                    }',
+            ],
+            'nestedWriteAfterRemovingAnArrayKeysItemCanCreateTheItem' => [
+                'code' => '<?php
+                    /** @param array{x?: string, y?: string} $a */
+                    function f(array $a): string {
+                        foreach (array_keys($a) as $k) {
+                            unset($a[$k]);
+                            $a[$k][0] = "z";
+                        }
+                        if (isset($a["x"]) && is_array($a["x"])) {
+                            return "array";
+                        }
+                        return "no";
+                    }',
+            ],
+            'nestedWriteAfterReplacingAnArrayKeysValueCanCreateTheItem' => [
+                'code' => '<?php
+                    /** @param array{x?: string, y?: string} $a */
+                    function f(array $a): string {
+                        foreach (array_keys($a) as $k) {
+                            $k = rand(0, 1) ? "x" : "y";
+                            $a[$k][0] = "z";
+                        }
+                        if (isset($a["x"]) && is_array($a["x"])) {
+                            return "array";
+                        }
+                        return "no";
+                    }',
+            ],
+            'nestedWriteAfterAnOffsetGuardAndUnsetCanCreateTheItem' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: string, y?: string} $a
+                     * @param "x"|"y" $k
+                     */
+                    function f(array $a, string $k): string {
+                        if (isset($a[$k])) {
+                            unset($a[$k]);
+                            $a[$k][0] = "z";
+                        }
+                        if (isset($a["x"]) && is_array($a["x"])) {
+                            return "array";
+                        }
+                        return "no";
+                    }',
+            ],
+            'nestedWriteUnderAKeyFromANamespacedArrayKeysCanCreateTheItem' => [
+                'code' => '<?php
+                    namespace Test;
+
+                    /**
+                     * @param array{x?: string, y?: string} $a
+                     * @return list<"x"|"y">
+                     */
+                    function array_keys(array $a): array {
+                        return $a === [] ? ["x"] : ["y"];
+                    }
+
+                    /** @param array{x?: string, y?: string} $a */
+                    function f(array $a): string {
+                        foreach (array_keys($a) as $k) {
+                            $a[$k][0] = "z";
+                        }
+                        if (isset($a["x"]) && is_array($a["x"])) {
+                            return "array";
+                        }
+                        return "no";
+                    }',
+            ],
+            'nestedWriteUnderAnExistingNullFromArrayKeysCanCreateAnArray' => [
+                'code' => '<?php
+                    /** @param array{x?: string|null, y?: string|null} $a */
+                    function f(array $a): string {
+                        foreach (array_keys($a) as $k) {
+                            $a[$k][0] = "z";
+                        }
+                        if (isset($a["x"]) && is_array($a["x"])) {
+                            return "array";
+                        }
+                        return "no";
+                    }',
+            ],
+            'nestedWriteAfterReplacingTheArrayOfAnArrayKeysSnapshotCanCreateTheItem' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x?: string, y?: string} $a
+                     * @param array{x?: string, y?: string} $other
+                     */
+                    function f(array $a, array $other): string {
+                        foreach (array_keys($a) as $k) {
+                            $a = $other;
+                            $a[$k][0] = "z";
+                        }
+                        if (isset($a["x"]) && is_array($a["x"])) {
+                            return "array";
+                        }
+                        return "no";
+                    }',
+            ],
+            'arrayKeysListIndexWinsWhenForeachUsesTheSameVariable' => [
+                'code' => '<?php
+                    /** @param array{x: string} $a */
+                    function f(array $a): string {
+                        foreach (array_keys($a) as $k => $k) {
+                            /** @psalm-check-type $k = int */;
+                            $a[$k][0] = "z";
+                        }
+                        return $a["x"];
+                    }',
+            ],
             'nestedCharacterWriteUnderAnIteratedOptionalKeyKeepsStringItems' => [
                 'code' => '<?php
                     /**

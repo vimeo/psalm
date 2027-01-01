@@ -323,6 +323,10 @@ final class ForeachAnalyzer
         $entry_vars_in_scope = $context->vars_in_scope;
 
         $foreach_context = clone $context;
+        $array_keys_source = self::getArrayKeysSourceId($statements_analyzer, $stmt->expr);
+        if ($array_keys_source !== null) {
+            $foreach_context->list_key_bound_lists[$array_keys_source] = true;
+        }
 
         self::narrowIteratedVariable($statements_analyzer, $stmt->expr, $foreach_context);
 
@@ -375,6 +379,7 @@ final class ForeachAnalyzer
             $context,
             $var_id,
             $iterator_type,
+            $array_keys_source,
         );
 
         $stmt->setAttribute('alwaysEntered', $iterator_type !== null && $always_non_empty_array);
@@ -476,6 +481,9 @@ final class ForeachAnalyzer
         }
     }
 
+    /**
+     * @param non-falsy-string|null $array_keys_source
+     */
     private static function createLoopScope(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Foreach_ $stmt,
@@ -483,6 +491,7 @@ final class ForeachAnalyzer
         Context $context,
         ?string $var_id,
         ?Union $iterator_type,
+        ?string $array_keys_source,
     ): LoopScope {
         $loop_scope = new LoopScope($foreach_context, $context);
         $loop_scope->body_start = ($stmt->keyVar ?? $stmt->valueVar)->getStartFilePos();
@@ -491,6 +500,17 @@ final class ForeachAnalyzer
 
         $key_var_id = self::getPlainVarId($stmt->keyVar);
         $var_id ??= self::getIteratedArrayId($statements_analyzer, $stmt->expr);
+        if ($array_keys_source !== null
+            && ($foreach_context->parent_remove_vars['#keys ' . $array_keys_source] ?? null)
+                === ($context->parent_remove_vars['#keys ' . $array_keys_source] ?? null)
+        ) {
+            $var_id = $array_keys_source;
+            $key_var_id = self::getPlainVarId($stmt->valueVar);
+            if ($key_var_id === self::getPlainVarId($stmt->keyVar)) {
+                // The list index is assigned after the value when both use the same variable.
+                $key_var_id = null;
+            }
+        }
         if ($var_id !== null
             && $key_var_id !== null
             && $iterator_type?->isArray()
@@ -528,6 +548,37 @@ final class ForeachAnalyzer
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
         );
+    }
+
+    /**
+     * The source array of an array_keys() snapshot, whose keys are valid until the source changes.
+     *
+     * @return non-falsy-string|null
+     */
+    private static function getArrayKeysSourceId(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+    ): ?string {
+        if (!$expr instanceof PhpParser\Node\Expr\FuncCall
+            || !$expr->name instanceof PhpParser\Node\Name
+            || $expr->isPartialFunctionApplication()
+            || $statements_analyzer->codebase->functions->getCalledFunctionAmong(
+                $expr->name,
+                $statements_analyzer,
+                ['array_keys'],
+            ) === null
+        ) {
+            return null;
+        }
+
+        $args = $expr->getArgs();
+        if (count($args) !== 1 || $args[0]->unpack
+            || !$statements_analyzer->node_data->getType($args[0]->value)?->isArray()
+        ) {
+            return null;
+        }
+
+        return self::getIteratedArrayId($statements_analyzer, $args[0]->value);
     }
 
     /**

@@ -1990,7 +1990,9 @@ final class ArrayAssignmentAnalyzer
             $child_stmt_type = $child_stmt_type->setTypes($types);
         }
 
-        $adds_offset = $has_unwritten_array || (!$has_matching_objectlike_property && !$has_matching_string);
+        // A missing key is replayed with null. Its array contains only the written offset.
+        $adds_offset = ($has_unwritten_array || (!$has_matching_objectlike_property && !$has_matching_string))
+            && !($item_may_be_missing && $child_stmt_type->isNull());
 
         return $adds_offset || $had_null
             ? self::addArrayOfTheWrittenOffsets(
@@ -2001,7 +2003,6 @@ final class ArrayAssignmentAnalyzer
                 $adds_offset,
                 $had_null,
                 $item_may_be_missing ? null : $write_below,
-                $item_may_be_missing,
             )
             : $child_stmt_type;
     }
@@ -2022,7 +2023,6 @@ final class ArrayAssignmentAnalyzer
         bool $adds_offset,
         bool $had_null,
         ?Closure $write_below,
-        bool $item_may_be_missing,
     ): Union {
         $properties = [];
         $classStrings = [];
@@ -2035,8 +2035,7 @@ final class ArrayAssignmentAnalyzer
                 $classStrings[$key_value->value] = true;
             }
         }
-        // A missing key is replayed with null. Its array contains only the written offset.
-        if ($adds_offset && !($item_may_be_missing && $child_stmt_type->isNull())) {
+        if ($adds_offset) {
             $child_stmt_type = Type::combineUnionTypes(
                 $child_stmt_type,
                 new Union([
@@ -3784,8 +3783,9 @@ final class ArrayAssignmentAnalyzer
 
             $written_keys = self::getDimKeyValues($statements_analyzer, $current_dim);
             $writes_string_offset = !$is_nested && $written_keys !== [] && self::getStringOffsets($written_keys) !== [];
-            $iterated_key_exists = $writes_string_offset
-                && self::isExistingIteratedKey($statements_analyzer, $context, $child_stmt);
+            $item_exists = $writes_string_offset
+                && (($existing_offsets[spl_object_id($child_stmt)] ?? false)
+                    || self::isExistingIteratedKey($statements_analyzer, $context, $child_stmt));
 
             // the same write, for the item of one key when the array is written under one of several keys
             $write_below = static function (Union $item_type) use (
@@ -3801,15 +3801,15 @@ final class ArrayAssignmentAnalyzer
                 $write_character,
                 $written_keys,
                 $writes_string_offset,
-                $iterated_key_exists,
+                $item_exists,
             ): ?Union {
-                if ($iterated_key_exists && $item_type->isNever()) {
+                if ($item_exists && $item_type->isNever()) {
                     return null;
                 }
 
                 $holds_string = $writes_string_offset && $item_type->hasString();
                 $item_may_be_missing = $item_type->isNever()
-                    || ($holds_string && $item_type->possibly_undefined && !$iterated_key_exists);
+                    || ($holds_string && $item_type->possibly_undefined && !$item_exists);
                 $item_type = $item_type->setPossiblyUndefined(false);
                 if (!$holds_string) {
                     $item_type = self::getItemTakingTheKeys($item_type, $written_keys);
@@ -3908,7 +3908,7 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
-     * Whether the offset is still the key of the current foreach item of this array.
+     * Whether the offset is still the current foreach key of this array, directly or through array_keys().
      */
     private static function isExistingIteratedKey(
         StatementsAnalyzer $statements_analyzer,
