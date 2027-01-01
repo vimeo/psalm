@@ -241,6 +241,26 @@ final class IntMaskComparisonTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'maskComparedWithAValueOfNoKnownType' => [
+                'code' => '<?php' . self::FLAG . '
+                    /**
+                     * @param int-mask-of<Flag::*> $m
+                     * @param array<string, int-mask-of<Flag::*>> $properties
+                     * @param array<string, mixed> $defaults
+                     */
+                    function isDefault(int $m, mixed $default, array $properties, array $defaults): bool {
+                        foreach ($defaults as $key => $value) {
+                            if (($properties[$key] ?? null) === $value) {
+                                unset($properties[$key]);
+                            }
+                        }
+
+                        return $m === $default || in_array($m, $defaults, true);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'matchOnEmptyAndFullSets' => [
                 'code' => '<?php' . self::FLAG . '
                     /** @param int-mask-of<Flag::*> $m */
@@ -276,6 +296,75 @@ final class IntMaskComparisonTest extends TestCase
                         return $m === 0 || $m === 7 || ($m & 2) === 2;
                     }',
             ],
+            'intMaskOfManyFlagsIsTheirRange' => [
+                'code' => '<?php
+                    final class Flag {
+                        public const A = 1;
+                        public const B = 2;
+                        public const C = 4;
+                        public const D = 8;
+                        public const E = 16;
+                        public const F = 32;
+                        public const G = 64;
+                        public const H = 128;
+                        public const I = 256;
+                        public const J = 512;
+                        public const K = 1024;
+                    }
+
+                    /** @return int-mask-of<Flag::*> */
+                    function maskOf(): int {
+                        return 0;
+                    }
+
+                    /** @return int-mask<Flag::A, Flag::B, Flag::C, Flag::D, Flag::E, Flag::F, Flag::G, Flag::H, Flag::I, Flag::J> */
+                    function maskOfConstants(): int {
+                        return 0;
+                    }
+
+                    /** @var int-mask<1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048> $literals */
+                    $literals = 0;
+                    $of = maskOf();
+                    $constants = maskOfConstants();
+                    $combined = $of | maskOf();
+                    /** @var int-mask<-1, 2, 4, 8, 16, 32, 64, 128, 256, 512> $negative */
+                    $negative = 0;
+                    /** @var int-mask<-6, -3, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512> $several_negative */
+                    $several_negative = 0;',
+                'assertions' => [
+                    '$literals===' => 'int<0, 4095>',
+                    '$of===' => 'int<0, 2047>',
+                    '$constants===' => 'int<0, 1023>',
+                    '$combined===' => 'int<0, 2047>',
+                    '$negative===' => 'int<-1, 1022>',
+                    '$several_negative===' => 'int<-6, 1023>',
+                ],
+            ],
+            'intMaskWithAllBitsConstantAndAWideValueStayListed' => [
+                'code' => '<?php
+                    final class F {
+                        public const A = 1;
+                        public const B = 2;
+                        public const ALL = -1;
+                    }
+
+                    /** @var int-mask-of<F::*> $flags */
+                    $flags = 0;
+                    /** @var int-mask<1023> $wide */
+                    $wide = 0;',
+                'assertions' => [
+                    '$flags===' => '-1|0|1|2|3',
+                    '$wide===' => '0|1023',
+                ],
+            ],
+            'intMaskOfValuesSharingBitsListsTheirSets' => [
+                'code' => '<?php
+                    /** @var int-mask<1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31> $m */
+                    $m = 0;',
+                'assertions' => [
+                    '$m===' => '0|1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31',
+                ],
+            ],
             'intMaskOfLiteralUnionIsIntMask' => [
                 'code' => '<?php
                     /** @var int-mask-of<1|2|4> $m */
@@ -295,6 +384,96 @@ final class IntMaskComparisonTest extends TestCase
                     '$m===' => '0|1|2|3|4|5|6|7',
                     '$n===' => '0|1|2|3|4|5|6|7',
                 ],
+            ],
+            'intMaskOrATemplateResolvedToAnInt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @param T $value */
+                        public function set(mixed $value): void {
+                            $this->value = $value;
+                        }
+
+                        /** @return int-mask<1, 2>|T */
+                        public function mask() {
+                            return $this->value;
+                        }
+
+                        /** @var int-mask<1, 2>|T */
+                        public mixed $flags = 1;
+                    }
+
+                    function isEight(int $i): bool {
+                        $box = new Box($i);
+                        return $box->mask() === 8 || $box->flags === 8;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyThatIsAnIntMaskOrATemplateReplacedByAnInt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var int-mask<1, 2>|T */
+                        public mixed $flags = 1;
+                    }
+
+                    /** @param Box<int> $box */
+                    function isEight(Box $box): bool {
+                        return $box->flags === 8;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'intMaskOrATemplateResolvedToAnIntInAnArray' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @param T $value */
+                        public function set(mixed $value): void {
+                            $this->value = $value;
+                        }
+
+                        /** @return array{int-mask<1, 2>|T} */
+                        public function shape(): array {
+                            return [$this->value];
+                        }
+
+                        /** @return list<int-mask<1, 2>|T> */
+                        public function all(): array {
+                            return [$this->value];
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return Box<T>
+                     */
+                    function box(mixed $value): Box {
+                        return new Box($value);
+                    }
+
+                    function isEight(int $i): bool {
+                        $box = new Box($i);
+                        foreach ($box->all() as $item) {
+                            if ($item === 8) {
+                                return true;
+                            }
+                        }
+                        return $box->shape()[0] === 8 || box($i)->shape()[0] === 8;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'intMaskOfUseConstImportsAreResolved' => [
                 'code' => '<?php
@@ -319,6 +498,20 @@ final class IntMaskComparisonTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'matchOnAMaskWithAnAllBitsConstant' => [
+                'code' => '<?php
+                    final class F {
+                        public const A = 1;
+                        public const B = 2;
+                        public const ALL = -1;
+                    }
+
+                    /** @param int-mask-of<F::*> $f */
+                    function f(int $f): bool {
+                        return $f === 5;
+                    }',
+                'error_message' => 'IntMaskComparison',
+            ],
             'identical' => [
                 'code' => '<?php' . self::FLAG . '
                     /** @param int-mask-of<Flag::*> $m */
@@ -525,6 +718,49 @@ final class IntMaskComparisonTest extends TestCase
                     }',
                 'error_message' => 'IntMaskComparison',
             ],
+            'importedTypeAliasOfLiterals' => [
+                'code' => '<?php
+                    /** @psalm-type Flags = int-mask<1, 2, 4> */
+                    final class Foo {}
+
+                    /** @psalm-import-type Flags from Foo */
+                    final class UsesImport {
+                        /** @param Flags $f */
+                        public static function isTwo(int $f): bool {
+                            return $f === 2;
+                        }
+                    }',
+                'error_message' => 'IntMaskComparison',
+            ],
+            'importedTypeAliasOfLiteralsThroughAClassAlias' => [
+                'code' => '<?php
+                    /** @psalm-type Flags = int-mask<1, 2, 4> */
+                    final class Foo {}
+                    class_alias(Foo::class, "FooAlias");
+
+                    /** @psalm-import-type Flags from FooAlias */
+                    final class ViaClassAlias {
+                        /** @param Flags $f */
+                        public static function isTwo(int $f): bool {
+                            return $f === 2;
+                        }
+                    }',
+                'error_message' => 'IntMaskComparison',
+            ],
+            'importedNullableTypeAliasOfLiterals' => [
+                'code' => '<?php
+                    /** @psalm-type Flags = int-mask<1, 2, 4>|null */
+                    final class Foo {}
+
+                    /** @psalm-import-type Flags from Foo */
+                    final class UsesImport {
+                        /** @param Flags $f */
+                        public static function isTwo(?int $f): bool {
+                            return $f === 2;
+                        }
+                    }',
+                'error_message' => 'IntMaskComparison',
+            ],
             'byReferenceParameter' => [
                 'code' => '<?php' . self::FLAG . '
                     /** @param int-mask<Flag::A, Flag::B> $m */
@@ -551,6 +787,31 @@ final class IntMaskComparisonTest extends TestCase
                 'error_message' => 'IntMaskComparison',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'intMaskOrATemplateResolvedToAnObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @param T $value */
+                        public function set(mixed $value): void {
+                            $this->value = $value;
+                        }
+
+                        /** @return int-mask<1, 2>|T */
+                        public function mask() {
+                            return $this->value;
+                        }
+                    }
+
+                    function isOne(): bool {
+                        return (new Box(new stdClass()))->mask() === 1;
+                    }',
+                'error_message' => 'IntMaskComparison',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'masksTooLargeToCombinePairwise' => [
                 'code' => '<?php

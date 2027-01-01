@@ -14,7 +14,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
-use function strpos;
+use function str_starts_with;
 
 /**
  * Marks all property fetches of models inside namespace \app\models as tainted.
@@ -84,7 +84,7 @@ final class TaintActiveRecords implements AddTaintsInterface
             return false;
         }
 
-        return strpos($type->value, 'app\models\\') === 0;
+        return str_starts_with($type->value, 'app\models\\');
     }
 
 

@@ -1,5 +1,6 @@
 <?php
 
+// @psalm-package-version ^2
 // The taints amphp/byte-stream 2 passes along: what a payload's methods return is the content of the payload, so
 // a payload a source taints (e.g. the body of an amphp/http-client response) taints it. Loaded when the analysed
 // code uses the package, refining its classes (see Config::visitStubFiles()).

@@ -5,16 +5,21 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer;
 
 use Psalm\Storage\ImmutableNonCloneableTrait;
+use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 
 /**
+ * A step of the taint trace of an issue ({@see IssueData::$taint_trace}).
+ *
  * @psalm-immutable
- * @internal
+ * @api
  */
 final class DataFlowNodeData
 {
     use ImmutableNonCloneableTrait;
+    use UnserializeMemoryUsageSuppressionTrait;
 
     /**
+     * @internal
      * @psalm-mutation-free
      */
     public function __construct(

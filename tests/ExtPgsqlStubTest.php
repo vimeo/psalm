@@ -43,6 +43,36 @@ final class ExtPgsqlStubTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'pg_fetch_result, pg_field_prtlen and pg_field_is_null accept a null row since PHP 8.3' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function describe(PgSql\Result $result, int $i): string {
+                        $value = pg_fetch_result($result, null, $i);
+                        $length = pg_field_prtlen($result, null, $i);
+                        $isNull = pg_field_is_null($result, null, $i);
+
+                        return var_export([$value, $length, $isNull], true);
+                    }
+
+                    function byName(PgSql\Result $result, int $row): int|false {
+                        return pg_field_prtlen($result, $row, 'name');
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'pg_fetch_result accepts a null row in the newest PHP version too' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function describe(PgSql\Result $result, int $i): string|false|null {
+                        return pg_fetch_result($result, null, $i);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
         ];
     }
 }

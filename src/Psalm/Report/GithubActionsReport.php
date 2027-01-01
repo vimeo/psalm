@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Report;
 
 use Override;
+use Psalm\Internal\Analyzer\DataFlowNodeData;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Report;
 
@@ -40,7 +41,8 @@ final class GithubActionsReport extends Report
                 $issue_data->line_from,
                 $issue_data->column_from,
                 $issue_data->type,
-                $this->escapeControlCharacters(self::getMessageWithCwe($issue_data)) . $issue_reference,
+                $this->escapeControlCharacters(self::getMessageWithCwe($issue_data)) . $issue_reference
+                    . $this->getTaintTrace($issue_data),
             ));
 
             $output .= sprintf(
@@ -52,6 +54,26 @@ final class GithubActionsReport extends Report
         }
 
         return $output;
+    }
+
+    /**
+     * The path from the taint source to the sink, one step per line, as the console report prints it
+     *
+     * @psalm-mutation-free
+     */
+    private function getTaintTrace(IssueData $issue_data): string
+    {
+        $trace = '';
+
+        foreach ($issue_data->taint_trace ?? [] as $node_data) {
+            $trace .= "\n  " . ($node_data instanceof DataFlowNodeData
+                ? $this->escapeControlCharacters($node_data->label) . ' - '
+                    . $this->escapeControlCharacters($node_data->file_name)
+                    . ':' . $node_data->line_from . ':' . $node_data->column_from
+                : $this->escapeControlCharacters($node_data['label']) . ' - <no known location>');
+        }
+
+        return $trace;
     }
 
     /**

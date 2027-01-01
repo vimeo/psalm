@@ -19,9 +19,6 @@ use function str_replace;
  */
 final class StorageByPatternResolver
 {
-    public const RESOLVE_CONSTANTS = 1;
-    public const RESOLVE_ENUMS = 2;
-
     /**
      * @return array<string,ClassConstantStorage>
      * @psalm-mutation-free
@@ -60,7 +57,9 @@ final class StorageByPatternResolver
             }
 
             return [];
-        } elseif ($pattern === '*') {
+        }
+
+        if ($pattern === '*') {
             return $items;
         }
 

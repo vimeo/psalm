@@ -7,4 +7,6 @@ class StubRedeclaringASinkHolder
      * @psalm-mutation-free
      */
     public function __construct(string $html, string $query) {}
+
+    public function run(string $mode = ''): void {}
 }
