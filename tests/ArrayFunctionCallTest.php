@@ -6239,6 +6239,19 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'arrayMapWithAUnionOfAClosureAndACallableHasTheReturnTypesOfBoth' => [
+                'code' => '<?php
+                    /**
+                     * @param Closure(int): int|callable(int): string $callback
+                     * @param list<int> $ints
+                     * @return list<int|string>
+                     */
+                    function map($callback, array $ints): array {
+                        $mapped = array_map($callback, $ints);
+                        /** @psalm-check-type-exact $mapped = list<int|string> */;
+                        return $mapped;
+                    }',
+            ],
             'arrayMapUntypedCallable' => [
                 'code' => '<?php
                     /**

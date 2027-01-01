@@ -248,7 +248,10 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             }
 
             if ($function_call_type->hasCallableType()) {
-                $closure_types = $function_call_type->getClosureTypes() ?: $function_call_type->getCallableTypes();
+                $closure_types = [
+                    ...$function_call_type->getClosureTypes(),
+                    ...$function_call_type->getCallableTypes(),
+                ];
                 $closure_return_type = null;
 
                 // a union of callbacks maps the elements with any of them
