@@ -259,14 +259,14 @@ final class MutableUnion implements TypeNode
 
         if ($new_type) {
             // like in Type::combineUnionTypes(), a null or false that only one of the types ignores is still reported
-            $this->flags = (($this->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0
-                ? ($new_type->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0 || !$new_type->isNullable()
-                : ($new_type->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0 && !$this->isNullable())
+            $this->flags = ($this->hasFlag(Union::IGNORE_NULLABLE_ISSUES)
+                ? $new_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES) || !$new_type->isNullable()
+                : $new_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES) && !$this->isNullable())
                     ? $this->flags | Union::IGNORE_NULLABLE_ISSUES
                     : $this->flags & ~Union::IGNORE_NULLABLE_ISSUES;
-            $this->flags = (($this->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0
-                ? ($new_type->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0 || !$new_type->isFalsable()
-                : ($new_type->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0 && !$this->isFalsable())
+            $this->flags = ($this->hasFlag(Union::IGNORE_FALSABLE_ISSUES)
+                ? $new_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES) || !$new_type->isFalsable()
+                : $new_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES) && !$this->isFalsable())
                     ? $this->flags | Union::IGNORE_FALSABLE_ISSUES
                     : $this->flags & ~Union::IGNORE_FALSABLE_ISSUES;
 

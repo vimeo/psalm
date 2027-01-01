@@ -204,7 +204,7 @@ final class ArithmeticOpAnalyzer
 
             // an operand that may already be a float from an overflow stays one after another int operation
             if ($int_operation === null
-                && (($left_type->flags & Union::FROM_CALCULATION) !== 0 || ($right_type->flags & Union::FROM_CALCULATION) !== 0)
+                && ($left_type->hasFlag(Union::FROM_CALCULATION) || $right_type->hasFlag(Union::FROM_CALCULATION))
                 && $result_type !== null
                 && $result_type->isInt()
             ) {
@@ -1133,12 +1133,12 @@ final class ArithmeticOpAnalyzer
                         )
                         ? Type::combineUnionTypes($left->fallback_params[1], $type)
                         : $type;
-                } elseif (($properties[$key]->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
+                } elseif ($properties[$key]->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                     $properties[$key] = self::combineValues(
                         $codebase,
                         $properties[$key],
                         $type,
-                        ($type->flags & Union::POSSIBLY_UNDEFINED) !== 0,
+                        $type->hasFlag(Union::POSSIBLY_UNDEFINED),
                     );
                 }
             }
@@ -1164,7 +1164,7 @@ final class ArithmeticOpAnalyzer
             foreach ($right->properties as $key => $type) {
                 $is_class_string = isset($right->class_strings[$key]);
                 $properties[$key] = self::mayHaveKey($codebase, $left->type_params[0], $key, $is_class_string)
-                    ? self::combineValues($codebase, $left->type_params[1], $type, ($type->flags & Union::POSSIBLY_UNDEFINED) !== 0)
+                    ? self::combineValues($codebase, $left->type_params[1], $type, $type->hasFlag(Union::POSSIBLY_UNDEFINED))
                     : $type;
             }
 
@@ -1185,7 +1185,7 @@ final class ArithmeticOpAnalyzer
 
             foreach ($left->properties as $key => $type) {
                 $is_class_string = isset($left->class_strings[$key]);
-                $properties[$key] = ($type->flags & Union::POSSIBLY_UNDEFINED) !== 0
+                $properties[$key] = $type->hasFlag(Union::POSSIBLY_UNDEFINED)
                     && self::mayHaveKey($codebase, $right->type_params[0], $key, $is_class_string)
                     ? self::combineValues($codebase, $type, $right->type_params[1], true)
                     : $type;
@@ -1476,10 +1476,10 @@ final class ArithmeticOpAnalyzer
     public static function isKindFromDocblock(PhpParser\Node\Expr $operand, Union $type): bool
     {
         if ($type->isNever()) {
-            return ($type->flags & Union::KIND_FROM_DOCBLOCK) !== 0;
+            return $type->hasFlag(Union::KIND_FROM_DOCBLOCK);
         }
 
-        return !$operand instanceof PhpParser\Node\Expr\Cast && (($type->flags & Union::FROM_DOCBLOCK) !== 0 || ($type->flags & Union::KIND_FROM_DOCBLOCK) !== 0);
+        return !$operand instanceof PhpParser\Node\Expr\Cast && ($type->hasFlag(Union::FROM_DOCBLOCK) || $type->hasFlag(Union::KIND_FROM_DOCBLOCK));
     }
 
     /**
@@ -1626,7 +1626,7 @@ final class ArithmeticOpAnalyzer
             return true;
         }
 
-        if ($statements_source && $operand_type->isNullable() && ($operand_type->flags & Union::IGNORE_NULLABLE_ISSUES) === 0) {
+        if ($statements_source && $operand_type->isNullable() && !$operand_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)) {
             IssueBuffer::maybeAdd(
                 new PossiblyNullOperand(
                     $side . ' operand cannot be nullable, got ' . (string) $operand_type,
@@ -1662,7 +1662,7 @@ final class ArithmeticOpAnalyzer
             return true;
         }
 
-        if ($statements_source && $operand_type->isFalsable() && ($operand_type->flags & Union::IGNORE_FALSABLE_ISSUES) === 0) {
+        if ($statements_source && $operand_type->isFalsable() && !$operand_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES)) {
             IssueBuffer::maybeAdd(
                 new PossiblyFalseOperand(
                     $side . ' operand cannot be falsable, got ' . (string) $operand_type,

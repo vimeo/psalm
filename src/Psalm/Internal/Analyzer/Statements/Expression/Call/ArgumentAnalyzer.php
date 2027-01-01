@@ -469,7 +469,7 @@ final class ArgumentAnalyzer
             : null;
 
         foreach ($array->properties as $key => $property) {
-            if (($property->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
+            if ($property->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                 continue;
             }
 
@@ -512,7 +512,7 @@ final class ArgumentAnalyzer
             }
 
             // the positions of the values after one that may be missing are not known
-            if (($property->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
+            if ($property->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                 return null;
             }
 
@@ -1434,7 +1434,7 @@ final class ArgumentAnalyzer
         $optional_before_required = false;
 
         foreach ($properties as $offset => $property) {
-            if (($property->flags & Union::POSSIBLY_UNDEFINED) === 0) {
+            if (!$property->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                 $optional_before_required = $optional_before_required || $offset > $required_count;
                 $required_count++;
             }
@@ -1455,7 +1455,7 @@ final class ArgumentAnalyzer
                     $positional_property = Type::combineUnionTypes($positional_property, $property);
                 }
 
-                if (($property->flags & Union::POSSIBLY_UNDEFINED) === 0) {
+                if (!$property->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                     $required_before++;
                 }
             }
@@ -1551,8 +1551,8 @@ final class ArgumentAnalyzer
 
         if ($param_type->hasUnconstrainedMixed()) {
             if ($codebase->infer_types_from_usage
-                && ($param_type->flags & Union::FROM_DOCBLOCK) === 0
-                && ($param_type->flags & Union::HAD_TEMPLATE) === 0
+                && !$param_type->hasFlag(Union::FROM_DOCBLOCK)
+                && !$param_type->hasFlag(Union::HAD_TEMPLATE)
                 && $method_id
                 && !str_starts_with($method_id->method_name, '__')
             ) {
@@ -1690,7 +1690,7 @@ final class ArgumentAnalyzer
 
         if ($input_type->isNever()) {
             if (!IssueBuffer::accepts(
-                ($input_type->flags & Union::KIND_FROM_DOCBLOCK) !== 0
+                $input_type->hasFlag(Union::KIND_FROM_DOCBLOCK)
                     ? new NoValueGivenDocblockType(
                         'The docblock types leave no possible value for this argument',
                         $arg_location,
@@ -2658,7 +2658,7 @@ final class ArgumentAnalyzer
             return;
         }
 
-        if (!$input_type_changed && ($param_type->flags & Union::FROM_DOCBLOCK) !== 0 && !$input_type->hasMixed()) {
+        if (!$input_type_changed && $param_type->hasFlag(Union::FROM_DOCBLOCK) && !$input_type->hasMixed()) {
             $types = $input_type->getAtomicTypes();
             foreach ($param_type->getAtomicTypes() as $param_atomic_type) {
                 if ($param_atomic_type instanceof TGenericObject) {
@@ -2711,13 +2711,13 @@ final class ArgumentAnalyzer
         }
 
         if ($input_type->getId() === $param_type->getId()) {
-            if (($input_type->flags & Union::FROM_DOCBLOCK) !== 0) {
+            if ($input_type->hasFlag(Union::FROM_DOCBLOCK)) {
                 $input_type = $input_type->setFromDocblock(false);
             }
         } elseif ($input_type->hasMixed() && $signature_param_type) {
             $was_cloned = true;
             $parent_nodes = $input_type->parent_nodes;
-            $by_ref = ($input_type->flags & Union::BY_REF) !== 0;
+            $by_ref = $input_type->hasFlag(Union::BY_REF);
             $signature_type = $signature_param_type();
             $input_type = $signature_type->setProperties([
                 'ignore_nullable_issues' => $signature_type->isNullable(),
@@ -2730,7 +2730,7 @@ final class ArgumentAnalyzer
             && !$input_type_changed
             && ($unpack || ($context->vars_in_scope[$var_id] ?? null) === $input_type)
         ) {
-            if (!$unpack && ($input_type->flags & Union::KIND_FROM_DOCBLOCK) !== 0 && ($param_type->flags & Union::FROM_DOCBLOCK) === 0) {
+            if (!$unpack && $input_type->hasFlag(Union::KIND_FROM_DOCBLOCK) && !$param_type->hasFlag(Union::FROM_DOCBLOCK)) {
                 $context->vars_in_scope[$var_id] = $input_type->setProperties(['kind_from_docblock' => false]);
             }
 

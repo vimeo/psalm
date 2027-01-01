@@ -84,6 +84,6 @@ final class StrtolowerReturnTypeProvider implements FunctionReturnTypeProviderIn
             $literals[] = Type::getAtomicStringFromLiteral($map($atomic_type->value));
         }
 
-        return new Union($literals, ['from_docblock' => ($type->flags & Union::FROM_DOCBLOCK) !== 0]);
+        return new Union($literals, ['from_docblock' => $type->hasFlag(Union::FROM_DOCBLOCK)]);
     }
 }

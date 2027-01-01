@@ -177,8 +177,8 @@ final class UnionTypeComparator
 
         $pair = $input_type->getId() . "\0" . $container_type->getId() . "\0"
             . (int) $ignore_null . (int) $ignore_false . (int) $allow_interface_equality
-            . (int) $allow_float_int_equality . (int) (($input_type->flags & Union::POSSIBLY_UNDEFINED) !== 0)
-            . (int) (($container_type->flags & Union::POSSIBLY_UNDEFINED) !== 0);
+            . (int) $allow_float_int_equality . (int) ($input_type->hasFlag(Union::POSSIBLY_UNDEFINED))
+            . (int) ($container_type->hasFlag(Union::POSSIBLY_UNDEFINED));
 
         // the comparison of these types goes on around this one, and nothing found so far says they don't match
         if (isset(self::$comparing[$pair])) {
@@ -299,9 +299,9 @@ final class UnionTypeComparator
             $union_comparison_result->scalar_type_match_found = true;
         }
 
-        if (($input_type->flags & Union::POSSIBLY_UNDEFINED) !== 0
-            && ($input_type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) === 0
-            && ($container_type->flags & Union::POSSIBLY_UNDEFINED) === 0
+        if ($input_type->hasFlag(Union::POSSIBLY_UNDEFINED)
+            && !$input_type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)
+            && !$container_type->hasFlag(Union::POSSIBLY_UNDEFINED)
         ) {
             return false;
         }
@@ -710,7 +710,7 @@ final class UnionTypeComparator
     ): TypeComparisonResult {
         $can_be_cast_to_string = $input_type_part instanceof TNamedObject
             || $input_type_part instanceof TObjectWithProperties;
-        $is_docblock_template_default = ($input_type->flags & Union::FROM_TEMPLATE_DEFAULT) !== 0 && ($input_type->flags & Union::FROM_DOCBLOCK) !== 0;
+        $is_docblock_template_default = $input_type->hasFlag(Union::FROM_TEMPLATE_DEFAULT) && $input_type->hasFlag(Union::FROM_DOCBLOCK);
 
         $merged = new TypeComparisonResult();
         $all_coerced_from_as_mixed = true;
@@ -1646,7 +1646,7 @@ final class UnionTypeComparator
             return true;
         }
 
-        if (($input_type->flags & Union::POSSIBLY_UNDEFINED) !== 0 && ($container_type->flags & Union::POSSIBLY_UNDEFINED) === 0) {
+        if ($input_type->hasFlag(Union::POSSIBLY_UNDEFINED) && !$container_type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
             return false;
         }
 

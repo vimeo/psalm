@@ -173,8 +173,8 @@ final class YieldAnalyzer
             $sent_type = Type::combineUnionTypes(
                 $sent_type,
                 $awaited_types[$key] ?? $declared_send_type ?? new Union([$atomic_type], [
-                    'ignore_nullable_issues' => ($yielded_type->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0,
-                    'ignore_falsable_issues' => ($yielded_type->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0,
+                    'ignore_nullable_issues' => $yielded_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES),
+                    'ignore_falsable_issues' => $yielded_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES),
                 ]),
                 $codebase,
             );

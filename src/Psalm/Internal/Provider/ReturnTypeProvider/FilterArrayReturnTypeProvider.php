@@ -116,9 +116,9 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
                 $event->getCodeLocation(),
                 $function_id,
             );
-            $may_be_missing = $value === null || ($value->flags & Union::POSSIBLY_UNDEFINED) !== 0;
+            $may_be_missing = $value === null || $value->hasFlag(Union::POSSIBLY_UNDEFINED);
 
-            if ($type !== null && $type->isNever() && !$may_be_missing && ($filter->flags & Union::POSSIBLY_UNDEFINED) === 0) {
+            if ($type !== null && $type->isNever() && !$may_be_missing && !$filter->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                 // throws, unless there is no such input at all
                 return $is_input ? Type::getNull() : $type;
             }
@@ -129,7 +129,7 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
 
             if ($type !== null) {
                 $properties[$key] = $type->setPossiblyUndefined(
-                    ($filter->flags & Union::POSSIBLY_UNDEFINED) !== 0 || ($may_be_missing && !$add_empty->isTrue()),
+                    $filter->hasFlag(Union::POSSIBLY_UNDEFINED) || ($may_be_missing && !$add_empty->isTrue()),
                 );
             }
         }
@@ -217,7 +217,7 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
 
                 if (!$options instanceof TKeyedArray
                     || $options->fallback_params !== null
-                    || ($options_type->flags & Union::POSSIBLY_UNDEFINED) !== 0
+                    || $options_type->hasFlag(Union::POSSIBLY_UNDEFINED)
                 ) {
                     return Type::getMixed();
                 }
@@ -225,8 +225,8 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
         }
 
         if (!$filter->isSingleIntLiteral()
-            || ($filter !== $definition && ($filter->flags & Union::POSSIBLY_UNDEFINED) !== 0)
-            || ($flags !== null && (!$flags->isSingleIntLiteral() || ($flags->flags & Union::POSSIBLY_UNDEFINED) !== 0))
+            || ($filter !== $definition && $filter->hasFlag(Union::POSSIBLY_UNDEFINED))
+            || ($flags !== null && (!$flags->isSingleIntLiteral() || $flags->hasFlag(Union::POSSIBLY_UNDEFINED)))
         ) {
             return Type::getMixed();
         }

@@ -334,7 +334,7 @@ final class ExpressionAnalyzer
 
         // the null of a reference bound to an offset of unknown key is there only for a check of whether the binding
         // created the item
-        if (($type->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0
+        if ($type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)
             && $type->isNullable()
             && !$type->isNull()
             && $operand instanceof PhpParser\Node\Expr\Variable
@@ -824,7 +824,7 @@ final class ExpressionAnalyzer
         $location = new CodeLocation($statements_analyzer, $stmt);
 
         IssueBuffer::maybeAdd(
-            ($type->flags & Union::KIND_FROM_DOCBLOCK) !== 0
+            $type->hasFlag(Union::KIND_FROM_DOCBLOCK)
                 ? new NoValueGivenDocblockType('The docblock types leave no possible value for this ' . $use, $location)
                 : new NoValue(
                     'All possible types for this ' . $use . ' were invalidated - This may be dead code',

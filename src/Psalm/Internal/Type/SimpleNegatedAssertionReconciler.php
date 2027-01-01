@@ -300,7 +300,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         ?CodeLocation $code_location,
         array $suppressed_issues,
     ): Union {
-        if (($existing_var_type->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
+        if ($existing_var_type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
             // a variable that is not set reads as null (and may still be undefined), an offset or a property
             // that is not set has no value unless it can hold an explicit null
             return ($key !== null && str_starts_with($key, '$') && strpbrk($key, '[-:') === false)
@@ -310,14 +310,14 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         }
 
         if (!$existing_var_type->isNullable()
-            && ($existing_var_type->flags & Union::INITIALIZED) !== 0
-            && ($existing_var_type->flags & Union::IGNORE_ISSET) === 0
+            && $existing_var_type->hasFlag(Union::INITIALIZED)
+            && !$existing_var_type->hasFlag(Union::IGNORE_ISSET)
             && $key
             && !str_contains($key, '[')
             && (!$existing_var_type->hasMixed() || $existing_var_type->isAlwaysTruthy())
         ) {
             if ($code_location) {
-                if (($existing_var_type->flags & Union::FROM_STATIC_PROPERTY) !== 0) {
+                if ($existing_var_type->hasFlag(Union::FROM_STATIC_PROPERTY)) {
                     IssueBuffer::maybeAdd(
                         new RedundantPropertyInitializationCheck(
                             'Static property ' . $key . ' with type '
@@ -327,7 +327,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                         ),
                         $suppressed_issues,
                     );
-                } elseif (($existing_var_type->flags & Union::FROM_PROPERTY) !== 0) {
+                } elseif ($existing_var_type->hasFlag(Union::FROM_PROPERTY)) {
                     IssueBuffer::maybeAdd(
                         new RedundantPropertyInitializationCheck(
                             'Property ' . $key . ' with type '
@@ -336,7 +336,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                         ),
                         $suppressed_issues,
                     );
-                } elseif (($existing_var_type->flags & Union::FROM_DOCBLOCK) !== 0) {
+                } elseif ($existing_var_type->hasFlag(Union::FROM_DOCBLOCK)) {
                     IssueBuffer::maybeAdd(
                         new DocblockTypeContradiction(
                             'Cannot resolve types for '
@@ -369,15 +369,15 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
         // a typed property that nothing initializes (see InstancePropertyFetchAnalyzer) has no value when it is
         // not set: reading it throws
-        if (($existing_var_type->flags & Union::IGNORE_ISSET) !== 0
-            && ($existing_var_type->flags & Union::INITIALIZED) === 0
+        if ($existing_var_type->hasFlag(Union::IGNORE_ISSET)
+            && !$existing_var_type->hasFlag(Union::INITIALIZED)
             && !$existing_var_type->isNullable()
         ) {
             return Type::getNever();
         }
 
         // a property that is not set stays uninitialized
-        return Type::getNull()->setProperties(['initialized' => ($existing_var_type->flags & Union::INITIALIZED) !== 0]);
+        return Type::getNull()->setProperties(['initialized' => $existing_var_type->hasFlag(Union::INITIALIZED)]);
     }
 
     private static function reconcileCallable(
@@ -536,7 +536,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
     ): Union {
         $compared_with_one_value = self::isComparedWithOneValue($assertion);
         // an integer calculation may have overflowed to a float
-        $may_have_overflowed = !$is_equality && ($existing_var_type->flags & Union::FROM_CALCULATION) !== 0;
+        $may_have_overflowed = !$is_equality && $existing_var_type->hasFlag(Union::FROM_CALCULATION);
         $remaining_types = [];
         $redundant = !($may_have_overflowed && $kind instanceof TFloat && $existing_var_type->hasInt());
 
@@ -606,9 +606,9 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         return self::finishReconciliation(
             $remaining_types !== []
                 ? TypeCombiner::combine($remaining_types)->setProperties([
-                    'ignore_falsable_issues' => ($existing_var_type->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0,
-                    'ignore_nullable_issues' => ($existing_var_type->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0,
-                    'from_docblock' => ($existing_var_type->flags & Union::FROM_DOCBLOCK) !== 0,
+                    'ignore_falsable_issues' => $existing_var_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES),
+                    'ignore_nullable_issues' => $existing_var_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES),
+                    'from_docblock' => $existing_var_type->hasFlag(Union::FROM_DOCBLOCK),
                 ])
                 : null,
             $redundant,
@@ -921,7 +921,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         bool $report = true,
     ): Union {
         // a value that may be undefined is empty without being falsy
-        $possibly_undefined = ($existing_var_type->flags & Union::POSSIBLY_UNDEFINED) !== 0 || ($existing_var_type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) !== 0;
+        $possibly_undefined = $existing_var_type->hasFlag(Union::POSSIBLY_UNDEFINED) || $existing_var_type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY);
         $redundant = !$possibly_undefined;
         $types = [];
 
@@ -996,7 +996,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
         return $existing_var_type
             ->setTypes($falsy_types)
-            ->setProperties(['from_docblock' => ($existing_var_type->flags & Union::FROM_DOCBLOCK) !== 0]);
+            ->setProperties(['from_docblock' => $existing_var_type->hasFlag(Union::FROM_DOCBLOCK)]);
     }
 
     /**

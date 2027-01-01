@@ -482,11 +482,11 @@ final class BuiltinCallArguments
 
         if ($type === null
             || !$type->isSingleAtomic()
-            || ($type->flags & Union::POSSIBLY_UNDEFINED) !== 0
+            || $type->hasFlag(Union::POSSIBLY_UNDEFINED)
             || $type->containsFromTypeVariable()
             || !($array = $type->getSingleAtomic()) instanceof TKeyedArray
             || $array->fallback_params !== null
-            || array_any($array->properties, static fn(Union $property): bool => ($property->flags & Union::POSSIBLY_UNDEFINED) !== 0)
+            || array_any($array->properties, static fn(Union $property): bool => $property->hasFlag(Union::POSSIBLY_UNDEFINED))
         ) {
             return null;
         }

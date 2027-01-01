@@ -569,8 +569,8 @@ final class ConstFetchAnalyzer
 
         // a loop or a `try` may not have reached the define()
         if ($is_defined?->isTrue() === true
-            && ($is_defined->flags & Union::POSSIBLY_UNDEFINED) === 0
-            && ($is_defined->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) === 0
+            && !$is_defined->hasFlag(Union::POSSIBLY_UNDEFINED)
+            && !$is_defined->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)
         ) {
             return;
         }

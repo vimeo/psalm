@@ -103,7 +103,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
             && (!$callback_arg || !self::isVoidClosure($statements_source, $callback_arg->value))
         ) {
             return Type::getEmptyArray()->setProperties([
-                'possibly_filled_by_include' => ($array_arg_type->flags & Union::POSSIBLY_FILLED_BY_INCLUDE) !== 0,
+                'possibly_filled_by_include' => $array_arg_type->hasFlag(Union::POSSIBLY_FILLED_BY_INCLUDE),
             ]);
         }
 
@@ -436,7 +436,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
             $param_offset === 0,
         );
 
-        return ($read_key_type->flags & Union::FROM_ARRAY_KEY) !== 0 && $narrowed_type->hasInt() ? $key_type : $narrowed_type;
+        return $read_key_type->hasFlag(Union::FROM_ARRAY_KEY) && $narrowed_type->hasInt() ? $key_type : $narrowed_type;
     }
 
     /**

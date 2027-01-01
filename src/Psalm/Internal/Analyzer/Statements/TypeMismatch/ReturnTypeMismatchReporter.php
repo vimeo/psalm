@@ -155,7 +155,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     #[Override]
     protected function isStrict(): bool
     {
-        return $this->context->strict_types && ($this->expected_type->flags & Union::FROM_DOCBLOCK) === 0;
+        return $this->context->strict_types && !$this->expected_type->hasFlag(Union::FROM_DOCBLOCK);
     }
 
     #[Override]

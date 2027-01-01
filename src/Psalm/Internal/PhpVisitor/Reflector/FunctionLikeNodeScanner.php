@@ -550,7 +550,7 @@ final class FunctionLikeNodeScanner
             $var_comment_type = $var_comment?->type;
 
             //both way to document type were used
-            if ($param_storage->type && ($param_storage->type->flags & Union::FROM_DOCBLOCK) !== 0 && $var_comment_type) {
+            if ($param_storage->type && $param_storage->type->hasFlag(Union::FROM_DOCBLOCK) && $var_comment_type) {
                 $this->file_storage->scan_issues[] = new InvalidDocblock(
                     'Param ' . $param_storage->name . ' of ' . $cased_function_id .
                     ' should be documented as a param or a property, not both',
@@ -1583,8 +1583,8 @@ final class FunctionLikeNodeScanner
         }
 
         $property_type = $property_storage->type->setProperties([
-            'ignore_nullable_issues' => ($storage->return_type->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0,
-            'ignore_falsable_issues' => ($storage->return_type->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0,
+            'ignore_nullable_issues' => $storage->return_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES),
+            'ignore_falsable_issues' => $storage->return_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES),
         ]);
 
         // the same instance tells that no docblock declares the type of the property

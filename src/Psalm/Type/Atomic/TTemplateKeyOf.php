@@ -75,7 +75,7 @@ final class TTemplateKeyOf extends Atomic
             $codebase,
         );
         if ($as->hasMixed()) {
-            return new TArrayKey(($as->flags & Union::FROM_DOCBLOCK) !== 0);
+            return new TArrayKey($as->hasFlag(Union::FROM_DOCBLOCK));
         }
 
         if ($as === $this->as) {

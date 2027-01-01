@@ -356,9 +356,9 @@ final class CoalesceAnalyzer
         $type = $var_id !== null ? $context->vars_in_scope[$var_id] ?? null : null;
 
         return $type !== null
-            && ($type->flags & Union::POSSIBLY_UNDEFINED) === 0
-            && ($type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) === 0
-            && ($type->flags & Union::POSSIBLY_MISSING_OFFSET) === 0
+            && !$type->hasFlag(Union::POSSIBLY_UNDEFINED)
+            && !$type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)
+            && !$type->hasFlag(Union::POSSIBLY_MISSING_OFFSET)
             && !Reconciler::mayHoldNull($type);
     }
 

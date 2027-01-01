@@ -227,7 +227,7 @@ final class ClassConstAnalyzer
     public static function hasDeclaredType(?ClassConstantStorage $constant): bool
     {
         return $constant !== null
-            && ($constant->signature_type !== null || ((($constant->type?->flags ?? 0) & Union::FROM_DOCBLOCK) !== 0));
+            && ($constant->signature_type !== null || ($constant->type?->hasFlag(Union::FROM_DOCBLOCK) === true));
     }
 
     /**
@@ -587,7 +587,7 @@ final class ClassConstAnalyzer
                         $context,
                         $statements_analyzer->getSuppressedIssues(),
                         new ClassLikeNameOptions(
-                            from_docblock: ($lhs_type->flags & Union::FROM_DOCBLOCK) !== 0,
+                            from_docblock: $lhs_type->hasFlag(Union::FROM_DOCBLOCK),
                             context: $context,
                         ),
                         $context->check_classes,
@@ -975,7 +975,7 @@ final class ClassConstAnalyzer
             ? strtolower($stmt->class->toString())
             : null;
 
-        $is_declared = ($class_constant_type->flags & Union::FROM_DOCBLOCK) !== 0 || self::hasDeclaredType($const_storage);
+        $is_declared = $class_constant_type->hasFlag(Union::FROM_DOCBLOCK) || self::hasDeclaredType($const_storage);
         $may_be_overridden = $late_static_binding;
         $using_classes_type = null;
 
@@ -1204,7 +1204,7 @@ final class ClassConstAnalyzer
                     // There is an issue with constants over a certain length where additional values
                     // are added to fallback_params in the assigned_type but not in const_storage_type
                     // which causes a false flag for this error to appear. Usually happens with arrays
-                    && (($const_storage_type->flags & Union::FROM_DOCBLOCK) !== 0 || ($const_storage_type->flags & Union::FROM_PROPERTY) !== 0)
+                    && ($const_storage_type->hasFlag(Union::FROM_DOCBLOCK) || $const_storage_type->hasFlag(Union::FROM_PROPERTY))
                     && !UnionTypeComparator::isContainedBy(
                         $statements_analyzer->codebase,
                         $assigned_type,
@@ -1800,7 +1800,7 @@ final class ClassConstAnalyzer
             }
         }
 
-        if ($lhs_type->isNullable() && ($lhs_type->flags & Union::IGNORE_NULLABLE_ISSUES) === 0) {
+        if ($lhs_type->isNullable() && !$lhs_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)) {
             IssueBuffer::maybeAdd(
                 new UndefinedClass(
                     'Type null cannot be used as a class',

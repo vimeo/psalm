@@ -118,7 +118,7 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        if ($lhs_type_part instanceof TFalse && ($stmt_var_type->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0) {
+        if ($lhs_type_part instanceof TFalse && $stmt_var_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES)) {
             return;
         }
 
@@ -733,7 +733,7 @@ final class AtomicPropertyFetchAnalyzer
         if ($class_storage->isMutationFree()
             || ($is_readonly
                 && ($stmt->var instanceof PhpParser\Node\Expr\Variable
-                    || ((($statements_analyzer->node_data->getType($stmt->var)?->flags ?? Union::HAS_MUTATIONS) & Union::HAS_MUTATIONS) === 0)))
+                    || ($statements_analyzer->node_data->getType($stmt->var)?->hasFlag(Union::HAS_MUTATIONS) === false)))
         ) {
             $class_property_type = $class_property_type->setProperties([
                 'has_mutations' => false,
@@ -790,7 +790,7 @@ final class AtomicPropertyFetchAnalyzer
      */
     private static function getShapePropertyReadType(Union $property_type): Union
     {
-        if (($property_type->flags & Union::POSSIBLY_UNDEFINED) === 0) {
+        if (!$property_type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
             return $property_type;
         }
 
@@ -1055,7 +1055,7 @@ final class AtomicPropertyFetchAnalyzer
      */
     private static function keepIssetOfMagicPropertyOpen(Context $context, Union $type): Union
     {
-        return $context->inside_isset && ($type->flags & Union::IGNORE_ISSET) === 0
+        return $context->inside_isset && !$type->hasFlag(Union::IGNORE_ISSET)
             ? $type->setProperties(['ignore_isset' => true])
             : $type;
     }

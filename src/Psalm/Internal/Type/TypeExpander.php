@@ -253,7 +253,7 @@ final class TypeExpander
             );
         }
 
-        if (($union->flags & Union::FROM_DOCBLOCK) !== 0) {
+        if ($union->hasFlag(Union::FROM_DOCBLOCK)) {
             return $unfolded;
         }
 
@@ -407,7 +407,7 @@ final class TypeExpander
             return null;
         }
 
-        $properties = ['from_docblock' => ($type->flags & Union::FROM_DOCBLOCK) !== 0, 'possibly_undefined' => ($type->flags & Union::POSSIBLY_UNDEFINED) !== 0];
+        $properties = ['from_docblock' => $type->hasFlag(Union::FROM_DOCBLOCK), 'possibly_undefined' => $type->hasFlag(Union::POSSIBLY_UNDEFINED)];
         $is_never = true;
 
         // so a recursive union is neither mixed nor never, which is told without unfolding it
@@ -517,8 +517,8 @@ final class TypeExpander
             }
 
             return $expanded_parts === $recursive_parts ? $return_type : Union::makeRecursive($expanded_parts, [
-                'from_docblock' => ($return_type->flags & Union::FROM_DOCBLOCK) !== 0,
-                'possibly_undefined' => ($return_type->flags & Union::POSSIBLY_UNDEFINED) !== 0,
+                'from_docblock' => $return_type->hasFlag(Union::FROM_DOCBLOCK),
+                'possibly_undefined' => $return_type->hasFlag(Union::POSSIBLY_UNDEFINED),
                 'parent_nodes' => $return_type->parent_nodes,
             ]);
         }
@@ -596,17 +596,17 @@ final class TypeExpander
         if (!$changed) {
             // the usual case, where the type already has the values set below, without the dynamic reads of
             // setProperties(): keep both lists in sync
-            if (($return_type->flags & Union::FROM_CALCULATION) === 0
+            if (!$return_type->hasFlag(Union::FROM_CALCULATION)
                 && $return_type->initialized_class === null
-                && ($return_type->flags & Union::FAILED_RECONCILIATION) === 0
-                && ($return_type->flags & Union::IGNORE_ISSET) === 0
-                && ($return_type->flags & Union::FROM_TEMPLATE_DEFAULT) === 0
-                && ($return_type->flags & Union::REFERENCE_FREE) === 0
-                && ($return_type->flags & Union::CLOSURE_STATE) === 0
-                && ($return_type->flags & Union::ALLOW_MUTATIONS) !== 0
-                && ($return_type->flags & Union::HAS_MUTATIONS) !== 0
-                && ($return_type->flags & Union::PROPAGATE_PARENT_NODES) === 0
-                && ($return_type->flags & Union::DIFFERENT) === 0
+                && !$return_type->hasFlag(Union::FAILED_RECONCILIATION)
+                && !$return_type->hasFlag(Union::IGNORE_ISSET)
+                && !$return_type->hasFlag(Union::FROM_TEMPLATE_DEFAULT)
+                && !$return_type->hasFlag(Union::REFERENCE_FREE)
+                && !$return_type->hasFlag(Union::CLOSURE_STATE)
+                && $return_type->hasFlag(Union::ALLOW_MUTATIONS)
+                && $return_type->hasFlag(Union::HAS_MUTATIONS)
+                && !$return_type->hasFlag(Union::PROPAGATE_PARENT_NODES)
+                && !$return_type->hasFlag(Union::DIFFERENT)
             ) {
                 return $return_type;
             }
@@ -2313,9 +2313,9 @@ final class TypeExpander
         }
 
         // a constant that may be a float from an overflow stays one where it is fetched
-        return (($expanded->flags & Union::FROM_CALCULATION) !== 0) === (($type->flags & Union::FROM_CALCULATION) !== 0)
+        return $expanded->hasFlag(Union::FROM_CALCULATION) === $type->hasFlag(Union::FROM_CALCULATION)
             ? $expanded
-            : $expanded->setProperties(['from_calculation' => ($type->flags & Union::FROM_CALCULATION) !== 0]);
+            : $expanded->setProperties(['from_calculation' => $type->hasFlag(Union::FROM_CALCULATION)]);
     }
 
     /**

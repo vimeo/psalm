@@ -103,9 +103,9 @@ final class ElseAnalyzer
                     if (($else_context->vars_in_scope[$changed_var_id] ?? null)?->isNever()
                         && $original_type !== null
                         && !$original_type->isNever()
-                        && ($original_type->flags & Union::FROM_DOCBLOCK) === 0
-                        && ($original_type->flags & Union::POSSIBLY_UNDEFINED) === 0
-                        && ($original_type->flags & Union::INITIALIZED) !== 0
+                        && !$original_type->hasFlag(Union::FROM_DOCBLOCK)
+                        && !$original_type->hasFlag(Union::POSSIBLY_UNDEFINED)
+                        && $original_type->hasFlag(Union::INITIALIZED)
                         && !self::assertsUnset($else_types[$changed_var_id] ?? [])
                     ) {
                         $if_scope->implicit_else_is_impossible = true;

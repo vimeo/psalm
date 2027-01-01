@@ -270,7 +270,7 @@ abstract class CallAnalyzer
 
                 foreach ($context->vars_in_scope as $var_id => $type) {
                     if (str_starts_with($var_id, '$this->')) {
-                        if (($type->flags & Union::INITIALIZED) !== 0) {
+                        if ($type->hasFlag(Union::INITIALIZED)) {
                             // removing a property may have removed those it is an alias of
                             $local_vars_in_scope[$var_id] = $type;
 
@@ -318,7 +318,7 @@ abstract class CallAnalyzer
                 // the properties the method initialized are assigned by the call (a finally block hands them to the
                 // returns of the constructor it runs for)
                 foreach ($context->vars_in_scope as $var => $type) {
-                    if (str_starts_with($var, '$this->') && ($type->flags & Union::INITIALIZED) !== 0 && !isset($local_vars_in_scope[$var])) {
+                    if (str_starts_with($var, '$this->') && $type->hasFlag(Union::INITIALIZED) && !isset($local_vars_in_scope[$var])) {
                         $context->assigned_var_ids[$var] ??= 0;
                     }
                 }
@@ -864,7 +864,7 @@ abstract class CallAnalyzer
      */
     private static function mayBeUnset(Union $property_type, ?Union $written_type): bool
     {
-        return $property_type->isNever() || ($written_type !== null && ($property_type->flags & Union::POSSIBLY_UNDEFINED) !== 0);
+        return $property_type->isNever() || ($written_type !== null && $property_type->hasFlag(Union::POSSIBLY_UNDEFINED));
     }
 
     /**
@@ -1596,8 +1596,8 @@ abstract class CallAnalyzer
             || $method_name_type === null
             || count($pair->properties) !== 2
             || $pair->fallback_params !== null
-            || ($class_type->flags & Union::POSSIBLY_UNDEFINED) !== 0
-            || ($method_name_type->flags & Union::POSSIBLY_UNDEFINED) !== 0
+            || $class_type->hasFlag(Union::POSSIBLY_UNDEFINED)
+            || $method_name_type->hasFlag(Union::POSSIBLY_UNDEFINED)
             || !$method_name_type->allStringLiterals()
             // `[$a, 'x']|[$b, 'y']` is one pair, which doesn't tell the method of each object
             || (!$class_type->isSingleAtomic() && !$method_name_type->isSingleAtomic())
@@ -3264,7 +3264,7 @@ abstract class CallAnalyzer
 
                     // a never keeps telling whether only a docblock rules the value out
                     if (!$op_vars_in_scope[$var_id]->isNever()
-                        || ($op_vars_in_scope[$var_id]->flags & Union::KIND_FROM_DOCBLOCK) === 0
+                        || !$op_vars_in_scope[$var_id]->hasFlag(Union::KIND_FROM_DOCBLOCK)
                     ) {
                         $op_vars_in_scope[$var_id] = $op_vars_in_scope[$var_id]->setFromDocblock(true);
                     }

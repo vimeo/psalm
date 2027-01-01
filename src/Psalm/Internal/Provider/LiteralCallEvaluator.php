@@ -88,7 +88,7 @@ final class LiteralCallEvaluator
             }
 
             $values[] = $known_values[0];
-            $from_docblock = $from_docblock || ($type->flags & Union::FROM_DOCBLOCK) !== 0;
+            $from_docblock = $from_docblock || $type->hasFlag(Union::FROM_DOCBLOCK);
         }
 
         if (!self::isPredictable($event, $values)) {

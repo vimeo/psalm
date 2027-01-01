@@ -140,7 +140,7 @@ final class TShapeWithConstantKeys extends Atomic
                 ? $key_to_string($this->constant_keys[$key])
                 : TKeyedArray::escapeAndQuote($key) . (isset($this->class_strings[$key]) ? '::class' : '');
 
-            $properties[] = $key . (($type->flags & Union::POSSIBLY_UNDEFINED) !== 0 ? '?' : '') . ': ' . $type_to_string($type);
+            $properties[] = $key . ($type->hasFlag(Union::POSSIBLY_UNDEFINED) ? '?' : '') . ': ' . $type_to_string($type);
         }
 
         $params_part = $this->fallback_params !== null

@@ -1159,7 +1159,7 @@ final class FunctionLikeDocblockScanner
                     // a check of the param against its docblock type is still one against the docblock
                     $param_storage->type = new Union([
                         new TTemplateParam($template_name, $template_as_type, $template_function_id),
-                    ], ['from_docblock' => ($template_as_type->flags & Union::FROM_DOCBLOCK) !== 0]);
+                    ], ['from_docblock' => $template_as_type->hasFlag(Union::FROM_DOCBLOCK)]);
                 }
 
                 // spaces are allowed before $foo in get(string $foo) magic method
@@ -2712,7 +2712,7 @@ final class FunctionLikeDocblockScanner
 
         $return_bound = $docblock_info->return_type !== null
             && $signature_return_type !== null
-            && ($signature_return_type->flags & Union::BY_REF) === 0
+            && !$signature_return_type->hasFlag(Union::BY_REF)
             && !$signature_return_type->isVoid()
             && !$signature_return_type->isNever()
             && !$signature_return_type->isMixed()

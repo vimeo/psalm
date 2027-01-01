@@ -164,7 +164,7 @@ final class DoAnalyzer
 
         foreach ($inner_loop_context->vars_in_scope as $var_id => $type) {
             if ($type->hasMixed()) {
-                $mixed_vars[$var_id] = ($type->flags & Union::POSSIBLY_UNDEFINED) !== 0 || ($type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) !== 0;
+                $mixed_vars[$var_id] = $type->hasFlag(Union::POSSIBLY_UNDEFINED) || $type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY);
             }
         }
 

@@ -266,7 +266,7 @@ final class VariableFetchAnalyzer
 
         if ($type === null) {
             $type = self::getGlobalType($var_name, $codebase->analysis_php_version_id);
-        } elseif (($type->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
+        } elseif ($type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
             // assigned on some paths only: the others leave it the type it has by default
             $type = Type::combineUnionTypes(
                 $type->setPossiblyUndefined(false),
@@ -323,7 +323,7 @@ final class VariableFetchAnalyzer
             && !$assigned_to_reference
             && !$array_assignment
         ) {
-            if (($type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) !== 0) {
+            if ($type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)) {
                 // unset($x) accepts an undefined variable, unset($x[0]) reads it
                 if (!$context->inside_unset || $stmt->getAttribute(UnsetAnalyzer::TARGET_ATTRIBUTE) !== true) {
                     IssueBuffer::maybeAdd(
@@ -337,7 +337,7 @@ final class VariableFetchAnalyzer
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 }
-            } elseif (($type->flags & Union::POSSIBLY_UNDEFINED) !== 0 && !$context->inside_unset) {
+            } elseif ($type->hasFlag(Union::POSSIBLY_UNDEFINED) && !$context->inside_unset) {
                 // a variable some branches or a loop's previous iterations define
                 self::reportPossiblyUndefined(
                     $statements_analyzer,
@@ -407,7 +407,7 @@ final class VariableFetchAnalyzer
             return $type;
         }
 
-        if (!$context->check_variables && ($type->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
+        if (!$context->check_variables && $type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
             // where the variable isn't assigned, it holds a value from elsewhere (extract(), the including scope),
             // so it can be anything
             return Type::getMixed()->setParentNodes($type->parent_nodes);
@@ -415,11 +415,11 @@ final class VariableFetchAnalyzer
 
         if (!$type->hasMixed()) {
             if ($array_assignment) {
-                if (($type->flags & Union::POSSIBLY_UNDEFINED) !== 0 || ($type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) !== 0) {
+                if ($type->hasFlag(Union::POSSIBLY_UNDEFINED) || $type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)) {
                     // where it isn't defined, the item written creates the array
                     return Type::combineUnionTypes($type->setPossiblyUndefined(false, false), Type::getEmptyArray());
                 }
-            } elseif (($type->flags & Union::POSSIBLY_UNDEFINED) !== 0 && ($type->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) === 0 && !$type->isNullable()) {
+            } elseif ($type->hasFlag(Union::POSSIBLY_UNDEFINED) && !$type->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY) && !$type->isNullable()) {
                 // reading an undefined variable gives null
                 return $type->setPossiblyUndefined(false)->getBuilder()->addType(new TNull())->freeze();
             }

@@ -70,7 +70,7 @@ final class CurlGetinfoReturnTypeProvider implements FunctionReturnTypeProviderI
                 return null;
             }
 
-            $reports_false = $reports_false || ($type->isFalsable() && ($type->flags & Union::IGNORE_FALSABLE_ISSUES) === 0);
+            $reports_false = $reports_false || ($type->isFalsable() && !$type->hasFlag(Union::IGNORE_FALSABLE_ISSUES));
             $return_type = Type::combineUnionTypes($type, $return_type);
         }
 

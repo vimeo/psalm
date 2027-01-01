@@ -89,7 +89,7 @@ enum NullsafeChainState
     public function afterLink(?Union $own_type, bool $own_nullable = false): self
     {
         if ($own_nullable
-            || ($own_type && ($own_type->flags & Union::IGNORE_NULLABLE_ISSUES) === 0 && self::holdsNull($own_type))
+            || ($own_type && !$own_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES) && self::holdsNull($own_type))
         ) {
             return self::ShortCircuitAndNull;
         }

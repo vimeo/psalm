@@ -165,6 +165,15 @@ trait UnionTrait
     }
 
     /**
+     * @param int $flag one of the constants of {@see Union}, or several: true if one of them is set
+     * @psalm-mutation-free
+     */
+    public function hasFlag(int $flag): bool
+    {
+        return ($this->flags & $flag) !== 0;
+    }
+
+    /**
      * @psalm-mutation-free
      * @return non-empty-array<string, Atomic>
      */
@@ -1166,7 +1175,7 @@ trait UnionTrait
      */
     public function isAlwaysTruthy(): bool
     {
-        if (($this->flags & Union::POSSIBLY_UNDEFINED) !== 0 || ($this->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) !== 0) {
+        if ($this->hasFlag(Union::POSSIBLY_UNDEFINED) || $this->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY)) {
             return false;
         }
 
@@ -1632,7 +1641,7 @@ trait UnionTrait
         bool $prevent_template_covariance = false,
         ?Context $context = null,
     ): bool {
-        if (($this->flags & Union::CHECKED) !== 0) {
+        if ($this->hasFlag(Union::CHECKED)) {
             return true;
         }
 
@@ -1789,7 +1798,7 @@ trait UnionTrait
             return false;
         }
 
-        if (($this->flags & Union::DIFFERENT) !== 0 || ($other_type->flags & Union::DIFFERENT) !== 0) {
+        if ($this->hasFlag(Union::DIFFERENT) || $other_type->hasFlag(Union::DIFFERENT)) {
             return false;
         }
 

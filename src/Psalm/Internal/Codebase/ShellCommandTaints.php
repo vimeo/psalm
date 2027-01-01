@@ -121,7 +121,7 @@ final class ShellCommandTaints
                 }
 
                 // what the flows don't tell apart, the type may: a program pushed first isn't under a known key
-                if ($program === null || ($program->flags & Union::POSSIBLY_UNDEFINED) !== 0 || !$program->allStringLiterals()) {
+                if ($program === null || $program->hasFlag(Union::POSSIBLY_UNDEFINED) || !$program->allStringLiterals()) {
                     $paths["arrayvalue-fetch-'0'"] = TaintKind::INPUT_SHELL;
                 }
 

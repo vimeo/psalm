@@ -119,7 +119,7 @@ final class ClasslikeReplacer extends MutableTypeVisitor
                 ? Type::combineUnionTypes(
                     $properties[$key],
                     $type,
-                    possibly_undefined: ($properties[$key]->flags & Union::POSSIBLY_UNDEFINED) !== 0 && ($type->flags & Union::POSSIBLY_UNDEFINED) !== 0,
+                    possibly_undefined: $properties[$key]->hasFlag(Union::POSSIBLY_UNDEFINED) && $type->hasFlag(Union::POSSIBLY_UNDEFINED),
                 )
                 : $type;
         }

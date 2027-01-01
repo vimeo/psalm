@@ -31,7 +31,7 @@ final class FreshnessForgetter extends MutableTypeVisitor
     #[Override]
     protected function enterNode(TypeNode &$type): ?int
     {
-        if ($type instanceof Union && (($type->flags & Union::REFERENCE_FREE) !== 0 || ($type->flags & Union::CLOSURE_STATE) !== 0)) {
+        if ($type instanceof Union && ($type->hasFlag(Union::REFERENCE_FREE) || $type->hasFlag(Union::CLOSURE_STATE))) {
             $this->forgot = true;
             $type = $type->setProperties(['reference_free' => false, 'closure_state' => false]);
         }

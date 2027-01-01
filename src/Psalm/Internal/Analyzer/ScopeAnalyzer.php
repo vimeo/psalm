@@ -453,7 +453,7 @@ final class ScopeAnalyzer
      */
     public static function neverReturns(?Union $type): bool
     {
-        return $type !== null && $type->isNever() && ($type->flags & Union::KIND_FROM_DOCBLOCK) === 0;
+        return $type !== null && $type->isNever() && !$type->hasFlag(Union::KIND_FROM_DOCBLOCK);
     }
 
     /**

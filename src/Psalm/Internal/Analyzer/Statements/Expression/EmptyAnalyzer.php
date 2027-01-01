@@ -44,9 +44,9 @@ final class EmptyAnalyzer
         if ($expr_type) {
             if ($expr_type->hasBool()
                 && $expr_type->isSingleAtomic()
-                && ($expr_type->flags & Union::FROM_DOCBLOCK) === 0
+                && !$expr_type->hasFlag(Union::FROM_DOCBLOCK)
                 // empty() is how a possibly undefined variable or offset is tested
-                && ($expr_type->flags & Union::POSSIBLY_UNDEFINED) === 0
+                && !$expr_type->hasFlag(Union::POSSIBLY_UNDEFINED)
             ) {
                 IssueBuffer::maybeAdd(
                     new InvalidArgument(

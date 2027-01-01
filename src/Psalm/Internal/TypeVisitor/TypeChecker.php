@@ -198,7 +198,7 @@ final class TypeChecker extends TypeVisitor
             return null;
         }
 
-        if (($type instanceof Atomic ? $type->checked : ($type->flags & Union::CHECKED) !== 0)
+        if (($type instanceof Atomic ? $type->checked : $type->hasFlag(Union::CHECKED))
             && (!array_key_exists($id = spl_object_id($type), $this->checked_types)
                 || $this->checked_types[$id] === [$type, $this->position, $this->bound_position])
         ) {

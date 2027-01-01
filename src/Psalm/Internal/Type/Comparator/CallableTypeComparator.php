@@ -255,8 +255,8 @@ final class CallableTypeComparator
                     $codebase,
                     $input_return,
                     $container_type_part->return_type,
-                    ($input_return->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0,
-                    ($input_return->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0,
+                    $input_return->hasFlag(Union::IGNORE_NULLABLE_ISSUES),
+                    $input_return->hasFlag(Union::IGNORE_FALSABLE_ISSUES),
                     $atomic_comparison_result,
                 )
             ) {

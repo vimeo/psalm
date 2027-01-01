@@ -814,7 +814,7 @@ final class TypeCombiner
             // so that adding to $parent_nodes does not copy them
             unset($combination->objectlike_entry_parent_nodes[$key]);
 
-            if ((($entry->flags & Union::FAILED_RECONCILIATION) !== 0) === (($type->flags & Union::FAILED_RECONCILIATION) !== 0)) {
+            if ($entry->hasFlag(Union::FAILED_RECONCILIATION) === $type->hasFlag(Union::FAILED_RECONCILIATION)) {
                 $parent_nodes ??= $entry->parent_nodes;
                 $entry = $entry->setParentNodes([]);
                 $parent_nodes += $type->parent_nodes;
@@ -924,7 +924,7 @@ final class TypeCombiner
      */
     private static function gatherLiterals(array &$literals, Union $type): bool
     {
-        if ($type->int_mask_bits !== null || ($type->flags & Union::FAILED_RECONCILIATION) !== 0 || $type->getRecursiveParts() !== null) {
+        if ($type->int_mask_bits !== null || $type->hasFlag(Union::FAILED_RECONCILIATION) || $type->getRecursiveParts() !== null) {
             return false;
         }
 
@@ -978,7 +978,7 @@ final class TypeCombiner
     private static function setEntryTypes(Union $entry, array $types): Union
     {
         // setTypes() takes from_docblock from the types alone
-        return $entry->setTypes($types)->setProperties(['from_docblock' => ($entry->flags & Union::FROM_DOCBLOCK) !== 0]);
+        return $entry->setTypes($types)->setProperties(['from_docblock' => $entry->hasFlag(Union::FROM_DOCBLOCK)]);
     }
 
     /**
@@ -1660,7 +1660,7 @@ final class TypeCombiner
                 if (!$value_type) {
                     $combination->objectlike_entries[$candidate_property_name] = $candidate_property_type
                         ->setPossiblyUndefined($existing_objectlike_entries
-                            || ($candidate_property_type->flags & Union::POSSIBLY_UNDEFINED) !== 0);
+                            || $candidate_property_type->hasFlag(Union::POSSIBLY_UNDEFINED));
                     if ($existing_objectlike_entries && $combination->objectlike_same_fallback_key) {
                         $combination->objectlike_missing_keys[$candidate_property_name]
                             = !$combination->objectlike_some_sealed;
@@ -1674,7 +1674,7 @@ final class TypeCombiner
                         $codebase,
                         $overwrite_empty_array && $overwrite_array_values,
                     );
-                    if ((($value_type->flags & Union::POSSIBLY_UNDEFINED) === 0 || ($candidate_property_type->flags & Union::POSSIBLY_UNDEFINED) === 0)
+                    if ((!$value_type->hasFlag(Union::POSSIBLY_UNDEFINED) || !$candidate_property_type->hasFlag(Union::POSSIBLY_UNDEFINED))
                         && $overwrite_empty_array
                     ) {
                         $combination->objectlike_entries[$candidate_property_name] =
@@ -1682,7 +1682,7 @@ final class TypeCombiner
                     }
                 }
 
-                if (($candidate_property_type->flags & Union::POSSIBLY_UNDEFINED) === 0) {
+                if (!$candidate_property_type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                     $min_count++;
                 } elseif ($type->fallback_params === null) {
                     $combination->objectlike_missing_keys[$candidate_property_name] = false;
@@ -1768,7 +1768,7 @@ final class TypeCombiner
 
             foreach ([$type->properties, $missing_entries] as $changed_entries) {
                 foreach ($changed_entries as $k => $_) {
-                    if (($combination->objectlike_entries[$k]->flags & Union::POSSIBLY_UNDEFINED) !== 0
+                    if ($combination->objectlike_entries[$k]->hasFlag(Union::POSSIBLY_UNDEFINED)
                         && (!$combination->objectlike_same_fallback_key
                             || ($combination->objectlike_missing_keys[$k] ?? true) === false)
                     ) {
@@ -3131,14 +3131,14 @@ final class TypeCombiner
         foreach ($input->properties as $key => $input_property) {
             $container_property = $container->properties[$key] ?? null;
             if ($container_property === null
-                || (($input_property->flags & Union::POSSIBLY_UNDEFINED) !== 0 && ($container_property->flags & Union::POSSIBLY_UNDEFINED) === 0)
+                || ($input_property->hasFlag(Union::POSSIBLY_UNDEFINED) && !$container_property->hasFlag(Union::POSSIBLY_UNDEFINED))
             ) {
                 return false;
             }
         }
 
         foreach ($container->properties as $key => $container_property) {
-            if (!isset($input->properties[$key]) && ($container_property->flags & Union::POSSIBLY_UNDEFINED) === 0) {
+            if (!isset($input->properties[$key]) && !$container_property->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                 return false;
             }
         }
@@ -3252,7 +3252,7 @@ final class TypeCombiner
             $b_property = $b->properties[$key] ?? null;
             if ($a_property !== null
                 && $b_property !== null
-                && (($a_property->flags & Union::POSSIBLY_UNDEFINED) !== 0) === (($b_property->flags & Union::POSSIBLY_UNDEFINED) !== 0)
+                && $a_property->hasFlag(Union::POSSIBLY_UNDEFINED) === $b_property->hasFlag(Union::POSSIBLY_UNDEFINED)
                 && $a_property->getId() === $b_property->getId()
             ) {
                 continue;
@@ -3272,7 +3272,7 @@ final class TypeCombiner
         $properties = $a->properties;
         if ($a_property !== null && $b_property !== null) {
             $properties[$differing_key] = Type::combineUnionTypes($a_property, $b_property, $codebase)
-                ->setPossiblyUndefined(($a_property->flags & Union::POSSIBLY_UNDEFINED) !== 0 || ($b_property->flags & Union::POSSIBLY_UNDEFINED) !== 0);
+                ->setPossiblyUndefined($a_property->hasFlag(Union::POSSIBLY_UNDEFINED) || $b_property->hasFlag(Union::POSSIBLY_UNDEFINED));
         } else {
             $properties[$differing_key] = ($a_property ?? $b_property ?? Type::getNever())
                 ->setPossiblyUndefined(true);
@@ -3306,7 +3306,7 @@ final class TypeCombiner
         [$key_type, $value_type] = $fallback_params;
 
         foreach ($combination->objectlike_entries as $property_name => $property_type) {
-            if (($property_type->flags & Union::POSSIBLY_UNDEFINED) === 0) {
+            if (!$property_type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                 return null;
             }
 
@@ -3375,7 +3375,7 @@ final class TypeCombiner
 
                 $combination->objectlike_entries[$key] = $objectlike_entry !== null
                     ? Type::combineUnionTypes($objectlike_entry, $array_value_type)
-                        ->setPossiblyUndefined(($objectlike_entry->flags & Union::POSSIBLY_UNDEFINED) !== 0 || $array_may_lack_each_key)
+                        ->setPossiblyUndefined($objectlike_entry->hasFlag(Union::POSSIBLY_UNDEFINED) || $array_may_lack_each_key)
                     : $array_value_type->setPossiblyUndefined(true);
             }
 
@@ -3403,7 +3403,7 @@ final class TypeCombiner
                 foreach ($combination->objectlike_missing_keys as $k => $only_unsealed_lack_it) {
                     $objectlike_entry = $combination->objectlike_entries[$k];
                     if ($only_unsealed_lack_it
-                        && ($objectlike_entry->flags & Union::POSSIBLY_UNDEFINED) !== 0
+                        && $objectlike_entry->hasFlag(Union::POSSIBLY_UNDEFINED)
                         && $combination->fallbackKeyAlwaysContains($k)
                         && ($objectlike_entry->hasMixed()
                             ? $fallback_value_type->hasMixed()

@@ -116,7 +116,7 @@ final class ClassConstantStorage implements HasAttributesInterface
         if ($unresolved_node !== null) {
             $unresolved_node = ExpressionResolver::replaceSelf($unresolved_node, $class_name);
             $inferred_type = $inferred_type?->replaceClassLike($trait_name, $class_name);
-            $type = (($type?->flags ?? 0) & Union::FROM_DOCBLOCK) !== 0 ? $type : $inferred_type;
+            $type = $type?->hasFlag(Union::FROM_DOCBLOCK) === true ? $type : $inferred_type;
         }
 
         return new self(

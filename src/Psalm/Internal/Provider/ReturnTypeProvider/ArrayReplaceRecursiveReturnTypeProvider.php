@@ -216,7 +216,7 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
             }
 
             // a key the replacement may not have keeps what it had too
-            $properties[$key] = ($value->flags & Union::POSSIBLY_UNDEFINED) !== 0
+            $properties[$key] = $value->hasFlag(Union::POSSIBLY_UNDEFINED)
                 ? Type::combineUnionTypes($replaced_value, $value_type, $codebase)
                 : $value_type;
         }
@@ -318,7 +318,7 @@ final class ArrayReplaceRecursiveReturnTypeProvider implements FunctionReturnTyp
     {
         $replaced_arrays = [];
         // a key the replaced array may not have, or a value that may not be an array, just takes the replacement
-        $can_be_not_array = ($replaced->flags & Union::POSSIBLY_UNDEFINED) !== 0;
+        $can_be_not_array = $replaced->hasFlag(Union::POSSIBLY_UNDEFINED);
 
         foreach ($replaced->getAtomicTypes() as $atomic) {
             if ($atomic instanceof TArray || $atomic instanceof TKeyedArray) {

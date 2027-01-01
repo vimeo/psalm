@@ -179,7 +179,7 @@ final class PurityArguments
      */
     public static function isOmittedArgument(Union $argument): bool
     {
-        return ($argument->flags & Union::HAD_TEMPLATE) !== 0
+        return $argument->hasFlag(Union::HAD_TEMPLATE)
             && ($argument->isMixed() || Capabilities::isPurityType($argument));
     }
 }

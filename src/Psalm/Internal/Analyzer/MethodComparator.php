@@ -1308,7 +1308,7 @@ final class MethodComparator
                 }
 
                 if (!$guide_param->type->hasMixed()
-                    && ($guide_param->type->flags & Union::FROM_DOCBLOCK) === 0
+                    && !$guide_param->type->hasFlag(Union::FROM_DOCBLOCK)
                     && ($implementer_param_type || $guide_param_signature_type)
                 ) {
                     if ($implementer_param_type

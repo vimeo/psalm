@@ -211,13 +211,13 @@ final class ArrayValueAssertionReconciler
                 $properties[$key] = $kept_value_type->getId() === $value_type->getId()
                     ? $property
                     : $kept_value_type->setPossiblyUndefined(
-                        ($property->flags & Union::POSSIBLY_UNDEFINED) !== 0,
-                        ($property->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) !== 0,
+                        $property->hasFlag(Union::POSSIBLY_UNDEFINED),
+                        $property->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY),
                     );
                 continue;
             }
 
-            if (($property->flags & Union::POSSIBLY_UNDEFINED) === 0) {
+            if (!$property->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                 return null;
             }
 

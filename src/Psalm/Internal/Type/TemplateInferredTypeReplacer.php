@@ -112,8 +112,8 @@ final class TemplateInferredTypeReplacer
             }
 
             return $parts === $recursive_parts ? $union : Union::makeRecursive($parts, [
-                'from_docblock' => ($union->flags & Union::FROM_DOCBLOCK) !== 0,
-                'possibly_undefined' => ($union->flags & Union::POSSIBLY_UNDEFINED) !== 0,
+                'from_docblock' => $union->hasFlag(Union::FROM_DOCBLOCK),
+                'possibly_undefined' => $union->hasFlag(Union::POSSIBLY_UNDEFINED),
                 'parent_nodes' => $union->parent_nodes,
             ]);
         }
@@ -594,7 +594,7 @@ final class TemplateInferredTypeReplacer
                     $recursive_bounds[] = $template_type;
                 } elseif ($template_type) {
                     $should_set = false;
-                    $from_array_key = $from_array_key || ($template_type->flags & Union::FROM_ARRAY_KEY) !== 0;
+                    $from_array_key = $from_array_key || $template_type->hasFlag(Union::FROM_ARRAY_KEY);
                     $has_never_from_docblock = $has_never_from_docblock || self::isNeverFromDocblock($template_type);
 
                     foreach ($template_type->getAtomicTypes() as $template_type_part) {
@@ -657,7 +657,7 @@ final class TemplateInferredTypeReplacer
                 );
 
                 $should_set = false;
-                $from_array_key = $from_array_key || ($conditional_type->flags & Union::FROM_ARRAY_KEY) !== 0;
+                $from_array_key = $from_array_key || $conditional_type->hasFlag(Union::FROM_ARRAY_KEY);
                 $has_never_from_docblock = $has_never_from_docblock || self::isNeverFromDocblock($conditional_type);
                 $new_types = [...$new_types, ...array_values($conditional_type->getAtomicTypes())];
             }
@@ -671,7 +671,7 @@ final class TemplateInferredTypeReplacer
 
         return $recursive_bounds !== []
             ? self::combineWithRecursiveBounds($recursive_bounds, $replaced_types, $codebase)
-                ->setPossiblyUndefined(($union->flags & Union::POSSIBLY_UNDEFINED) !== 0)
+                ->setPossiblyUndefined($union->hasFlag(Union::POSSIBLY_UNDEFINED))
             : self::markNever(
                 self::combineReplacedTypes($union, $replaced_types, $from_array_key, $codebase),
                 $has_never_from_docblock,
@@ -685,7 +685,7 @@ final class TemplateInferredTypeReplacer
      */
     private static function isNeverFromDocblock(Union $type): bool
     {
-        return $type->isNever() && ($type->flags & Union::KIND_FROM_DOCBLOCK) !== 0;
+        return $type->isNever() && $type->hasFlag(Union::KIND_FROM_DOCBLOCK);
     }
 
     /**
@@ -745,7 +745,7 @@ final class TemplateInferredTypeReplacer
                 ? $atomic_types
                 : TypeCombiner::combine($atomic_types, $codebase)->getAtomicTypes(),
         ))->setProperties([
-            'from_array_key' => $from_array_key || ($union->flags & Union::FROM_ARRAY_KEY) !== 0,
+            'from_array_key' => $from_array_key || $union->hasFlag(Union::FROM_ARRAY_KEY),
         ]);
     }
 
@@ -1145,7 +1145,7 @@ final class TemplateInferredTypeReplacer
             $atomic_type instanceof TKeyedArray
                 => array_any(
                     $atomic_type->properties,
-                    static fn(Union $property): bool => ($property->flags & Union::POSSIBLY_UNDEFINED) === 0
+                    static fn(Union $property): bool => !$property->hasFlag(Union::POSSIBLY_UNDEFINED)
                         && self::isNeverUnionAsInput($property, $template_result, $codebase),
                 ),
             $atomic_type instanceof TNonEmptyArray

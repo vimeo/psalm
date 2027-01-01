@@ -858,7 +858,7 @@ final class ArgumentsAnalyzer
         if (array_all(
             $arg_atomics,
             static fn(Atomic $atomic): bool => $atomic instanceof TKeyedArray
-                && (((($atomic->properties[$param->name] ?? null)?->flags ?? Union::POSSIBLY_UNDEFINED) & Union::POSSIBLY_UNDEFINED) === 0),
+                && (($atomic->properties[$param->name] ?? null)?->hasFlag(Union::POSSIBLY_UNDEFINED) === false),
         )) {
             return null;
         }
@@ -978,7 +978,7 @@ final class ArgumentsAnalyzer
             return [
                 null,
                 count($values),
-                array_all($values, static fn(Union $value): bool => ($value->flags & Union::POSSIBLY_UNDEFINED) === 0),
+                array_all($values, static fn(Union $value): bool => !$value->hasFlag(Union::POSSIBLY_UNDEFINED)),
             ];
         }
 
@@ -991,7 +991,7 @@ final class ArgumentsAnalyzer
                 $names[] = $key;
             } elseif ($names === []) {
                 $positional_count++;
-                $count_is_exact = $count_is_exact && ($property->flags & Union::POSSIBLY_UNDEFINED) === 0;
+                $count_is_exact = $count_is_exact && !$property->hasFlag(Union::POSSIBLY_UNDEFINED);
             } else {
                 // PHP throws for a positional argument after a named one
                 return [null, null, false];
@@ -1179,7 +1179,7 @@ final class ArgumentsAnalyzer
         if (array_all(array_keys($unpacked_atomic->properties), static fn(int|string $key): bool => is_int($key))
             && array_all(
                 $unpacked_atomic->properties,
-                static fn(Union $property): bool => ($property->flags & Union::POSSIBLY_UNDEFINED) === 0,
+                static fn(Union $property): bool => !$property->hasFlag(Union::POSSIBLY_UNDEFINED),
             )
         ) {
             return array_values($unpacked_atomic->properties);
@@ -3129,7 +3129,7 @@ final class ArgumentsAnalyzer
             if ($atomic instanceof TKeyedArray) {
                 $atomic = $atomic->is_list && array_any(
                     $atomic->properties,
-                    static fn(Union $property): bool => ($property->flags & Union::POSSIBLY_UNDEFINED) !== 0,
+                    static fn(Union $property): bool => $property->hasFlag(Union::POSSIBLY_UNDEFINED),
                 )
                     ? Type::getListAtomic($atomic->getGenericValueType())
                     : $atomic->withItems(
@@ -3360,7 +3360,7 @@ final class ArgumentsAnalyzer
 
                 // PHP checks or coerces what a declared type takes: a string is no longer an int there, unless the
                 // declared type accepts ints
-                $param_storage->type = ($newly_inferred_type->flags & Union::FROM_ARRAY_KEY) !== 0
+                $param_storage->type = $newly_inferred_type->hasFlag(Union::FROM_ARRAY_KEY)
                     && $param_storage->signature_type !== null
                     && !$param_storage->signature_type->hasInt()
                     && !$param_storage->signature_type->hasMixed()
@@ -4176,7 +4176,7 @@ final class ArgumentsAnalyzer
                             $has_name = false;
 
                             foreach ($array_type->properties as $key => $property) {
-                                if (($property->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
+                                if ($property->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                                     $position = null;
                                 } elseif (is_string($key)) {
                                     $has_name = true;
@@ -4948,8 +4948,8 @@ final class ArgumentsAnalyzer
                 $properties[$key] = $param_offset === null
                     ? Type::combineUnionTypes($property, $any_out_type, $codebase)
                     : ($out_types[$param_offset] ?? $property)->setPossiblyUndefined(
-                        ($property->flags & Union::POSSIBLY_UNDEFINED) !== 0,
-                        ($property->flags & Union::POSSIBLY_UNDEFINED_FROM_TRY) !== 0,
+                        $property->hasFlag(Union::POSSIBLY_UNDEFINED),
+                        $property->hasFlag(Union::POSSIBLY_UNDEFINED_FROM_TRY),
                     );
             }
 
@@ -5035,7 +5035,7 @@ final class ArgumentsAnalyzer
                         || $arg->value instanceof PhpParser\Node\Expr\StaticCall
                     ) && (
                         !($arg_value_type = $statements_analyzer->node_data->getType($arg->value))
-                        || ($arg_value_type->flags & Union::BY_REF) === 0
+                        || !$arg_value_type->hasFlag(Union::BY_REF)
                     )
                 ))
         ) {
@@ -5272,7 +5272,7 @@ final class ArgumentsAnalyzer
             ? $context->vars_in_scope['$' . $arg->value->name] ?? null
             : null;
 
-        if ($type_in_scope !== null && ($type_in_scope->flags & Union::POSSIBLY_UNDEFINED) === 0) {
+        if ($type_in_scope !== null && !$type_in_scope->hasFlag(Union::POSSIBLY_UNDEFINED)) {
             $type = $type_in_scope;
         }
 
@@ -5891,7 +5891,7 @@ final class ArgumentsAnalyzer
                 && !$read_as_set_superglobal
                 && $arg->value instanceof PhpParser\Node\Expr\Variable
                 && isset($context->vars_in_scope[$var_id])
-                && ($context->vars_in_scope[$var_id]->flags & Union::POSSIBLY_UNDEFINED) !== 0
+                && $context->vars_in_scope[$var_id]->hasFlag(Union::POSSIBLY_UNDEFINED)
             ) {
                 $var_type = $context->vars_in_scope[$var_id]->setPossiblyUndefined(false, false);
 
@@ -6138,7 +6138,7 @@ final class ArgumentsAnalyzer
         if ($unpacked_type instanceof TKeyedArray && $unpacked_type->is_list) {
             return count(array_filter(
                 $unpacked_type->properties,
-                static fn(Union $property_type): bool => ($property_type->flags & Union::POSSIBLY_UNDEFINED) === 0,
+                static fn(Union $property_type): bool => !$property_type->hasFlag(Union::POSSIBLY_UNDEFINED),
             ));
         }
 
@@ -6299,7 +6299,7 @@ final class ArgumentsAnalyzer
                                 foreach ($function_params as $k => $param) {
                                     if (($k === $position || $param->name === $property_name)
                                         // it has its default value when the key is missing
-                                        && (($property_type->flags & Union::POSSIBLY_UNDEFINED) === 0 || !$param->is_optional)
+                                        && (!$property_type->hasFlag(Union::POSSIBLY_UNDEFINED) || !$param->is_optional)
                                     ) {
                                         unset($function_params[$k]);
                                     }

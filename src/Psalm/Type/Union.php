@@ -392,7 +392,7 @@ class Union implements TypeNode
      */
     public function setDifferent(bool $different): self
     {
-        if ($different === (($this->flags & self::DIFFERENT) !== 0)) {
+        if ($different === $this->hasFlag(self::DIFFERENT)) {
             return $this;
         }
         $cloned = clone $this;
@@ -464,9 +464,9 @@ class Union implements TypeNode
     /** @return static */
     public function setPossiblyUndefined(bool $possibly_undefined, ?bool $from_try = null): self
     {
-        $from_try ??= ($this->flags & self::POSSIBLY_UNDEFINED_FROM_TRY) !== 0;
-        if ((($this->flags & self::POSSIBLY_UNDEFINED) !== 0) === $possibly_undefined
-            && (($this->flags & self::POSSIBLY_UNDEFINED_FROM_TRY) !== 0) === $from_try
+        $from_try ??= $this->hasFlag(self::POSSIBLY_UNDEFINED_FROM_TRY);
+        if ($this->hasFlag(self::POSSIBLY_UNDEFINED) === $possibly_undefined
+            && $this->hasFlag(self::POSSIBLY_UNDEFINED_FROM_TRY) === $from_try
         ) {
             return $this;
         }
@@ -482,7 +482,7 @@ class Union implements TypeNode
 
     public function setByRef(bool $by_ref): static
     {
-        if ($by_ref === (($this->flags & self::BY_REF) !== 0)) {
+        if ($by_ref === $this->hasFlag(self::BY_REF)) {
             return $this;
         }
         $cloned = clone $this;

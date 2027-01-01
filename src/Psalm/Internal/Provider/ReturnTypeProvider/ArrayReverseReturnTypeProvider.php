@@ -141,7 +141,7 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
                         ...array_values($array_item_type->getAtomicTypes()),
                     ]);
                 }
-                if (($array_item_type->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
+                if ($array_item_type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                     ++$num_undefined;
                 }
                 ++$i;

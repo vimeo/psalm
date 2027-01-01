@@ -158,7 +158,7 @@ final class TObjectWithProperties extends TObject
 
         foreach ($this->properties as $name => $type) {
             $properties[] = ($quote_names ? TKeyedArray::escapeAndQuote($name) : $name)
-                . (($type->flags & Union::POSSIBLY_UNDEFINED) !== 0 ? '?' : '') . ':' . $to_string($type);
+                . ($type->hasFlag(Union::POSSIBLY_UNDEFINED) ? '?' : '') . ':' . $to_string($type);
         }
 
         return $properties;

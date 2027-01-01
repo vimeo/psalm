@@ -1383,7 +1383,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                             ? $check_type->flags | Union::POSSIBLY_UNDEFINED
                             : $check_type->flags & ~Union::POSSIBLY_UNDEFINED;
 
-                        if ((($check_type->flags & Union::POSSIBLY_UNDEFINED) !== 0) !== (($checked_type->flags & Union::POSSIBLY_UNDEFINED) !== 0)
+                        if ($check_type->hasFlag(Union::POSSIBLY_UNDEFINED) !== $checked_type->hasFlag(Union::POSSIBLY_UNDEFINED)
                             || !UnionTypeComparator::isContainedBy(
                                 $this->codebase,
                                 $checked_type,
@@ -1397,7 +1397,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                                 allow_float_int_equality: false,
                             ))
                         ) {
-                            $check_var = $checked_var_id . (($checked_type->flags & Union::POSSIBLY_UNDEFINED) !== 0 ? "?" : "");
+                            $check_var = $checked_var_id . ($checked_type->hasFlag(Union::POSSIBLY_UNDEFINED) ? "?" : "");
                             IssueBuffer::maybeAdd(
                                 new CheckType(
                                     "Checked variable $checked_var = {$check_type->getId()} does not match "

@@ -1328,7 +1328,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         return MethodCallPurityAnalyzer::getCapabilitiesForReceiver(
             $capabilities & ~Capabilities::READ_PROPS,
             false,
-            ($callable->properties[0]->flags & Union::FROM_GLOBAL_STATE) !== 0,
+            $callable->properties[0]->hasFlag(Union::FROM_GLOBAL_STATE),
         ) | (isset($context->vars_in_scope['$this']) ? $capabilities & Capabilities::WRITE_THIS_PROPS : 0);
     }
 
@@ -2945,7 +2945,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     {
         if (count($array->properties) !== 2
             || !isset($array->properties[0], $array->properties[1])
-            || ($array->properties[1]->flags & Union::POSSIBLY_UNDEFINED) !== 0
+            || $array->properties[1]->hasFlag(Union::POSSIBLY_UNDEFINED)
             || count($method_names = $array->properties[1]->getAtomicTypes()) < 2
             || !array_all(
                 $method_names,
@@ -3538,7 +3538,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             }
 
             foreach ($shape->properties as $key => $property) {
-                if (($property->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
+                if ($property->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                     return;
                 }
 

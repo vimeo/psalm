@@ -209,8 +209,8 @@ final class GenericTypeComparator
                 $codebase,
                 $input_param,
                 $container_param,
-                ($input_param->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0,
-                ($input_param->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0,
+                $input_param->hasFlag(Union::IGNORE_NULLABLE_ISSUES),
+                $input_param->hasFlag(Union::IGNORE_FALSABLE_ISSUES),
                 $param_comparison_result,
                 $allow_interface_equality,
                 $allow_float_int_equality,
@@ -411,7 +411,7 @@ final class GenericTypeComparator
         $input_param = TypeExpander::expandUnion($codebase, $input_param, null, null, null);
         $is_literal = self::isKnownByLiterals($codebase, $input_param, $container_param);
 
-        if (!$is_literal && ($container_param->flags & Union::HAD_TEMPLATE) !== 0) {
+        if (!$is_literal && $container_param->hasFlag(Union::HAD_TEMPLATE)) {
             return true;
         }
 
@@ -480,8 +480,8 @@ final class GenericTypeComparator
             $codebase,
             $container_param,
             $input_param,
-            ($container_param->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0,
-            ($container_param->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0,
+            $container_param->hasFlag(Union::IGNORE_NULLABLE_ISSUES),
+            $container_param->hasFlag(Union::IGNORE_FALSABLE_ISSUES),
             $param_comparison_result,
             $allow_interface_equality,
             $allow_float_int_equality,

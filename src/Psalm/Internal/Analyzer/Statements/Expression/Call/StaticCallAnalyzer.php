@@ -302,7 +302,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
             $stmt,
             $context,
             $lhs_type->getAtomicTypes(),
-            ($lhs_type->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0 || $class_state->isNullOnlyByShortCircuit(),
+            $lhs_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES) || $class_state->isNullOnlyByShortCircuit(),
             $has_existing_method,
             $args_analyzed,
             $template_result,
@@ -323,7 +323,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
             $class_state->afterLink($stmt_type)->markOn($stmt);
 
-            if ($stmt_type && (!$stmt_type->isNullable() || ($stmt_type->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0)) {
+            if ($stmt_type && (!$stmt_type->isNullable() || $stmt_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES))) {
                 $statements_analyzer->node_data->setType(
                     $stmt,
                     Type::combineUnionTypes($stmt_type, Type::getNull()),
@@ -697,11 +697,11 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 foreach ($declaring_storage->properties as $property_name => $property_storage) {
                     $context_type = $context->vars_in_scope['$this->' . $property_name] ?? null;
                     if (!$property_storage->is_static
-                        && (!$context_type || ($context_type->flags & Union::INITIALIZED) === 0)
+                        && (!$context_type || !$context_type->hasFlag(Union::INITIALIZED))
                         && self::isPropertyOf($self_storage, $property_name, $declaring_storage)
                     ) {
                         // the type the class sees, unless the constructor narrowed it before the call
-                        $property_type = ((($context_type?->flags ?? 0) & Union::FROM_PROPERTY) !== 0)
+                        $property_type = ($context_type?->hasFlag(Union::FROM_PROPERTY) === true)
                             ? $context_type
                             : $property_storage->type ?? Type::getMixed();
                         $context->vars_in_scope['$this->' . $property_name]

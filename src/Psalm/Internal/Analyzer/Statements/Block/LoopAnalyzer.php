@@ -712,8 +712,8 @@ final class LoopAnalyzer
                                 $continue_context->vars_in_scope[$var_id],
                                 $pre_loop_context->vars_in_scope[$var_id],
                             )
-                            || (($continue_context->vars_in_scope[$var_id]->flags & Union::FROM_DOCBLOCK) !== 0)
-                                !== (($pre_loop_context->vars_in_scope[$var_id]->flags & Union::FROM_DOCBLOCK) !== 0)
+                            || $continue_context->vars_in_scope[$var_id]->hasFlag(Union::FROM_DOCBLOCK)
+                                !== $pre_loop_context->vars_in_scope[$var_id]->hasFlag(Union::FROM_DOCBLOCK)
                             // the value of an iteration is not the one the last one ended with
                             || array_keys($continue_context->vars_in_scope[$var_id]->parent_nodes)
                                 !== array_keys($pre_loop_context->vars_in_scope[$var_id]->parent_nodes)
@@ -1336,7 +1336,7 @@ final class LoopAnalyzer
 
             if ($type_before !== null
                 && isset($written_var_ids[$var_id])
-                && ((($type->flags & Union::POSSIBLY_UNDEFINED) !== 0) !== (($type_before->flags & Union::POSSIBLY_UNDEFINED) !== 0)
+                && ($type->hasFlag(Union::POSSIBLY_UNDEFINED) !== $type_before->hasFlag(Union::POSSIBLY_UNDEFINED)
                     || array_diff_key($type->parent_nodes, $type_before->parent_nodes) !== []
                     || !UnionTypeComparator::isContainedBy($statements_analyzer->codebase, $type, $type_before))
             ) {
@@ -1392,7 +1392,7 @@ final class LoopAnalyzer
             : [];
 
         foreach ($loop_parent_context->vars_in_scope as $var_id => $type) {
-            if (($type->flags & Union::POSSIBLY_UNDEFINED) !== 0 || !self::isLoopVar($var_id)) {
+            if ($type->hasFlag(Union::POSSIBLY_UNDEFINED) || !self::isLoopVar($var_id)) {
                 continue;
             }
 
@@ -1400,11 +1400,11 @@ final class LoopAnalyzer
             if (($loop_scope->vars_at_breaks !== null
                     && !$loop_scope->breaks_through_finally
                     && (!isset($loop_scope->vars_at_breaks[$var_id])
-                        || ($loop_scope->vars_at_breaks[$var_id]->flags & Union::POSSIBLY_UNDEFINED) !== 0))
+                        || $loop_scope->vars_at_breaks[$var_id]->hasFlag(Union::POSSIBLY_UNDEFINED)))
                 || ($loop_scope->vars_at_continues !== null
                     && !$loop_scope->continues_through_finally
                     && (!isset($loop_scope->vars_at_continues[$var_id])
-                        || ($loop_scope->vars_at_continues[$var_id]->flags & Union::POSSIBLY_UNDEFINED) !== 0)
+                        || $loop_scope->vars_at_continues[$var_id]->hasFlag(Union::POSSIBLY_UNDEFINED))
                     && !isset($assigned_after_continue[$var_id]))
             ) {
                 $loop_parent_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
@@ -1868,8 +1868,8 @@ final class LoopAnalyzer
     ): void {
         foreach ($context->vars_in_scope as $var_id => $type) {
             if (!isset($context->assigned_var_ids[$var_id])
-                && ($type->flags & Union::POSSIBLY_UNDEFINED) === 0
-                && (!isset($entry_vars_in_scope[$var_id]) || ($entry_vars_in_scope[$var_id]->flags & Union::POSSIBLY_UNDEFINED) !== 0)
+                && !$type->hasFlag(Union::POSSIBLY_UNDEFINED)
+                && (!isset($entry_vars_in_scope[$var_id]) || $entry_vars_in_scope[$var_id]->hasFlag(Union::POSSIBLY_UNDEFINED))
             ) {
                 $loop_start = (int) $stmt->getAttribute('startFilePos');
 
@@ -1898,7 +1898,7 @@ final class LoopAnalyzer
                     $context->vars_in_scope[$var_id] = Type::combineUnionTypes($type_at_breaks, $type)
                         ->setPossiblyUndefined(
                             $loop_scope->vars_at_breaks !== null
-                                && ($type_at_breaks === null || ($type_at_breaks->flags & Union::POSSIBLY_UNDEFINED) !== 0),
+                                && ($type_at_breaks === null || $type_at_breaks->hasFlag(Union::POSSIBLY_UNDEFINED)),
                         );
                 }
 
@@ -2312,7 +2312,7 @@ final class LoopAnalyzer
 
                 if ($defined_in_loop_type) {
                     // possibly undefined after the loop if a break of any pass leaves it undefined
-                    if (($defined_in_loop_type->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
+                    if ($defined_in_loop_type->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                         $type = $type->setPossiblyUndefined(true);
                     }
                 } elseif (!isset($context->vars_in_scope[$var_id])) {
@@ -2320,7 +2320,7 @@ final class LoopAnalyzer
                 }
 
                 // a property or offset missing at a break is unknown there, not unset
-                if (($type->flags & Union::POSSIBLY_UNDEFINED) !== 0 && !self::isLoopVar($var_id)) {
+                if ($type->hasFlag(Union::POSSIBLY_UNDEFINED) && !self::isLoopVar($var_id)) {
                     continue;
                 }
 
@@ -2357,7 +2357,7 @@ final class LoopAnalyzer
                 if ($break_type) {
                     if (isset($loop_scope->unknown_offsets[$var_id])
                         || (!self::isLoopVar($var_id)
-                            && (($type->flags & Union::POSSIBLY_UNDEFINED) !== 0) !== (($break_type->flags & Union::POSSIBLY_UNDEFINED) !== 0))
+                            && $type->hasFlag(Union::POSSIBLY_UNDEFINED) !== $break_type->hasFlag(Union::POSSIBLY_UNDEFINED))
                     ) {
                         // an offset or a property only some of the ways out of the loop know: the type of the array
                         // or the declared type of the property tells
@@ -2371,8 +2371,8 @@ final class LoopAnalyzer
                 ) {
                     // an iteration ends at the end of the body or at a continue: a variable defined at both is
                     // defined after the loop
-                    $is_possibly_undefined = ($type->flags & Union::POSSIBLY_UNDEFINED) !== 0
-                        || ($loop_scope->vars_at_continues[$var_id]->flags & Union::POSSIBLY_UNDEFINED) !== 0;
+                    $is_possibly_undefined = $type->hasFlag(Union::POSSIBLY_UNDEFINED)
+                        || $loop_scope->vars_at_continues[$var_id]->hasFlag(Union::POSSIBLY_UNDEFINED);
 
                     if (isset($loop_scope->possibly_defined_loop_vars[$var_id])) {
                         // the type already holds what the continues left, but a property or offset missing at a
@@ -2807,7 +2807,7 @@ final class LoopAnalyzer
                     $at_continues = $loop_scope->vars_at_continues[$var] ?? $type->setPossiblyUndefined(true);
 
                     // a property or an offset not known at every `continue` is forgotten, as after an `if`
-                    if (!self::isLoopVar($var) && ($at_continues->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
+                    if (!self::isLoopVar($var) && $at_continues->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                         $continue_context->forgetKeepingReferencesPossiblyBound($var);
                     } else {
                         $continue_context->vars_in_scope[$var] = Type::combineUnionTypes($type, $at_continues);
@@ -2818,7 +2818,7 @@ final class LoopAnalyzer
                 if ($continue_context->has_returned && !$loop_scope->iterations_are_closure_calls) {
                     foreach ($loop_scope->vars_at_continues as $var => $at_continues) {
                         // writing to a variable bound to another one there (`$a = &$b; return;`) changes both
-                        if ((self::isLoopVar($var) || ($at_continues->flags & Union::POSSIBLY_UNDEFINED) === 0)
+                        if ((self::isLoopVar($var) || !$at_continues->hasFlag(Union::POSSIBLY_UNDEFINED))
                             && !isset($continue_context->references_in_scope[$var])
                             && !in_array($var, $continue_context->references_in_scope, true)
                         ) {
@@ -2831,7 +2831,7 @@ final class LoopAnalyzer
                 foreach ($loop_scope->vars_at_continues as $var => $at_continues) {
                     if (!isset($continue_context->vars_in_scope[$var]) && self::isLoopVar($var)) {
                         $continue_context->vars_in_scope[$var] = $at_continues->setPossiblyUndefined(
-                            ($at_continues->flags & Union::POSSIBLY_UNDEFINED) !== 0 || $body_end_is_reached,
+                            $at_continues->hasFlag(Union::POSSIBLY_UNDEFINED) || $body_end_is_reached,
                         );
                     }
                 }
@@ -3455,14 +3455,14 @@ final class LoopAnalyzer
         }
 
         return $type->getId() !== $other_type->getId()
-            || (($type->flags & Union::POSSIBLY_UNDEFINED) !== 0) !== (($other_type->flags & Union::POSSIBLY_UNDEFINED) !== 0)
-            || (($type->flags & Union::POSSIBLY_FILLED_BY_INCLUDE) !== 0) !== (($other_type->flags & Union::POSSIBLY_FILLED_BY_INCLUDE) !== 0)
-            || (($type->flags & Union::FROM_ARRAY_KEY) !== 0) !== (($other_type->flags & Union::FROM_ARRAY_KEY) !== 0)
-            || (($type->flags & Union::REFERENCE_FREE) !== 0) !== (($other_type->flags & Union::REFERENCE_FREE) !== 0)
-            || (($type->flags & Union::CLOSURE_STATE) !== 0) !== (($other_type->flags & Union::CLOSURE_STATE) !== 0)
-            || (($type->flags & Union::ALLOW_MUTATIONS) !== 0) !== (($other_type->flags & Union::ALLOW_MUTATIONS) !== 0)
-            || (($type->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0) !== (($other_type->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0)
-            || (($type->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0) !== (($other_type->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0)
+            || $type->hasFlag(Union::POSSIBLY_UNDEFINED) !== $other_type->hasFlag(Union::POSSIBLY_UNDEFINED)
+            || $type->hasFlag(Union::POSSIBLY_FILLED_BY_INCLUDE) !== $other_type->hasFlag(Union::POSSIBLY_FILLED_BY_INCLUDE)
+            || $type->hasFlag(Union::FROM_ARRAY_KEY) !== $other_type->hasFlag(Union::FROM_ARRAY_KEY)
+            || $type->hasFlag(Union::REFERENCE_FREE) !== $other_type->hasFlag(Union::REFERENCE_FREE)
+            || $type->hasFlag(Union::CLOSURE_STATE) !== $other_type->hasFlag(Union::CLOSURE_STATE)
+            || $type->hasFlag(Union::ALLOW_MUTATIONS) !== $other_type->hasFlag(Union::ALLOW_MUTATIONS)
+            || $type->hasFlag(Union::IGNORE_NULLABLE_ISSUES) !== $other_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)
+            || $type->hasFlag(Union::IGNORE_FALSABLE_ISSUES) !== $other_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES)
             || array_diff_key($type->getAtomicTypes(), $other_type->getAtomicTypes()) !== []
             || array_diff_key($other_type->getAtomicTypes(), $type->getAtomicTypes()) !== []
             || $type->containsFromTypeVariable() !== $other_type->containsFromTypeVariable()

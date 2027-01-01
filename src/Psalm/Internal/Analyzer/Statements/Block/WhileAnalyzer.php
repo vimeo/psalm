@@ -36,7 +36,7 @@ final class WhileAnalyzer
             if ($cond_variable instanceof PhpParser\Node\Expr\Variable
                 && is_string($cond_variable->name)
                 && isset($context->vars_in_scope['$' . $cond_variable->name])
-                && ($context->vars_in_scope['$' . $cond_variable->name]->flags & Union::POSSIBLY_UNDEFINED) === 0
+                && !$context->vars_in_scope['$' . $cond_variable->name]->hasFlag(Union::POSSIBLY_UNDEFINED)
             ) {
                 $init_var_types[$cond_variable->name] = $context->vars_in_scope['$' . $cond_variable->name];
             }

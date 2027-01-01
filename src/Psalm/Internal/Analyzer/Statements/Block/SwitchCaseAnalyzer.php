@@ -1308,7 +1308,7 @@ final class SwitchCaseAnalyzer
             if (!isset($vars[$var_id])) {
                 unset($switch_scope->new_vars_in_scope[$var_id]);
             } elseif (str_ends_with($var_id, ']')
-                && (($type->flags & Union::POSSIBLY_UNDEFINED) !== 0) !== (($vars[$var_id]->flags & Union::POSSIBLY_UNDEFINED) !== 0)
+                && $type->hasFlag(Union::POSSIBLY_UNDEFINED) !== $vars[$var_id]->hasFlag(Union::POSSIBLY_UNDEFINED)
             ) {
                 unset($switch_scope->new_vars_in_scope[$var_id]);
                 $switch_scope->unknown_offsets[$var_id] = true;
@@ -1350,7 +1350,7 @@ final class SwitchCaseAnalyzer
 
             $break_type = $case_scope->break_vars[$var_id] ?? null;
             $changed_at_breaks = $case_scope->break_vars !== null
-                && ($break_type === null || (($break_type->flags & Union::POSSIBLY_UNDEFINED) !== 0 && ($type->flags & Union::POSSIBLY_UNDEFINED) === 0));
+                && ($break_type === null || ($break_type->hasFlag(Union::POSSIBLY_UNDEFINED) && !$type->hasFlag(Union::POSSIBLY_UNDEFINED)));
 
             // what a way out of the case drops counts only when it changed something the variable depends on: a
             // variable of which the case only narrowed the object is kept, as after an if
@@ -1678,7 +1678,7 @@ final class SwitchCaseAnalyzer
         // comparing `$a ?? D` reports a group that `$a` can't match
         if ($last_label_expr === null
             || $var_type === null
-            || ($var_type->flags & Union::POSSIBLY_UNDEFINED) !== 0
+            || $var_type->hasFlag(Union::POSSIBLY_UNDEFINED)
             || $var_type->isNullable()
             || $var_type->isNever()
             || self::getLabelsOtherThanDefault(

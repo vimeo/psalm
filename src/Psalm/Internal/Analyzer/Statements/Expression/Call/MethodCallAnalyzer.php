@@ -446,14 +446,14 @@ final class MethodCallAnalyzer extends CallAnalyzer
         ) {
             $receiver_state->afterLink($stmt_type)->markOn($stmt);
 
-            if ($stmt_type && (!$stmt_type->isNullable() || ($stmt_type->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0)) {
+            if ($stmt_type && (!$stmt_type->isNullable() || $stmt_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES))) {
                 $stmt_type = Type::combineUnionTypes($stmt_type, Type::getNull());
             }
         }
 
         if ($result->returns_by_ref && !$result->returns_by_value) {
             $stmt_type = ($stmt_type ?? Type::getMixed())->setByRef(true);
-        } elseif ((($stmt_type?->flags ?? 0) & Union::BY_REF) !== 0) {
+        } elseif ($stmt_type?->hasFlag(Union::BY_REF) === true) {
             // a method of another receiver returns a value, whatever the return type of the first one says
             $stmt_type = $stmt_type->setByRef(false);
         }
@@ -521,7 +521,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 // the arguments may have been narrowed since: the call returns what both types allow, and its data
                 // flows from the arguments as they are now
                 $known_type = (Type::intersectUnionTypes($known_type, $result->return_type, $codebase) ?? $known_type)
-                    ->setProperties(['has_mutations' => ($known_type->flags & Union::HAS_MUTATIONS) !== 0])
+                    ->setProperties(['has_mutations' => $known_type->hasFlag(Union::HAS_MUTATIONS)])
                     ->setParentNodes($result->return_type->parent_nodes);
             } elseif ($known_type->parent_nodes === []) {
                 // an assertion on the call (`@psalm-assert-if-true T $this->first()`) gives its type, not its flows
@@ -562,7 +562,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             && !$result->invalid_method_call_types
             && ($class_type->isNullable()
                 || $class_type->isFalsable()
-                || (($class_type->flags & Union::FROM_DOCBLOCK) !== 0 && !$keep_docblock_types))
+                || ($class_type->hasFlag(Union::FROM_DOCBLOCK) && !$keep_docblock_types))
             // what an argument writes into the receiver's variable (`$h->foo($h = null)`) is not the object the method
             // was called on
             && !FormulaGenerator::argumentsMayReassign(
@@ -633,7 +633,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
         ?array $called_method_names,
     ): void {
         if ($receiver_type->isNullable()
-            && ($receiver_type->flags & Union::IGNORE_NULLABLE_ISSUES) === 0
+            && !$receiver_type->hasFlag(Union::IGNORE_NULLABLE_ISSUES)
             && !($context->inside_isset && in_array('offsetGet', $called_method_names ?? [], true))
             && !$receiver_state->isNullOnlyByShortCircuit()
         ) {
@@ -646,7 +646,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             );
         }
 
-        if ($receiver_type->isFalsable() && ($receiver_type->flags & Union::IGNORE_FALSABLE_ISSUES) === 0) {
+        if ($receiver_type->isFalsable() && !$receiver_type->hasFlag(Union::IGNORE_FALSABLE_ISSUES)) {
             IssueBuffer::maybeAdd(
                 new PossiblyFalseReference(
                     self::getEmptyReceiverMessage($called_method_names, 'possibly false'),

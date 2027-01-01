@@ -14985,9 +14985,9 @@ final class FunctionCallTest extends TestCase
             $context = new Context();
             $this->analyzeFile($file_path, $context);
 
-            self::assertSame($ignored, ($context->vars_in_scope['$host']->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0);
-            self::assertSame($ignored, ($context->vars_in_scope['$host']->flags & Union::IGNORE_NULLABLE_ISSUES) !== 0);
-            self::assertSame($ignored, ($context->vars_in_scope['$parts']->flags & Union::IGNORE_FALSABLE_ISSUES) !== 0);
+            self::assertSame($ignored, $context->vars_in_scope['$host']->hasFlag(Union::IGNORE_FALSABLE_ISSUES));
+            self::assertSame($ignored, $context->vars_in_scope['$host']->hasFlag(Union::IGNORE_NULLABLE_ISSUES));
+            self::assertSame($ignored, $context->vars_in_scope['$parts']->hasFlag(Union::IGNORE_FALSABLE_ISSUES));
         }
     }
 

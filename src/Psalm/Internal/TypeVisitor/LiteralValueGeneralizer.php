@@ -59,7 +59,7 @@ final class LiteralValueGeneralizer extends MutableTypeVisitor
 
         if ($has_literal) {
             $type = TypeCombiner::combine($atomic_types, $this->codebase)
-                ->setProperties(['possibly_undefined' => ($type->flags & Union::POSSIBLY_UNDEFINED) !== 0]);
+                ->setProperties(['possibly_undefined' => $type->hasFlag(Union::POSSIBLY_UNDEFINED)]);
         }
 
         return null;

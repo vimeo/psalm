@@ -402,29 +402,29 @@ final class UnionTest extends TestCase
     {
         $union = new Union([new TInt()], ['checked' => true, 'from_property' => true]);
 
-        self::assertFalse(($union->flags & Union::CHECKED) !== 0);
-        self::assertTrue(($union->flags & Union::FROM_PROPERTY) !== 0);
+        self::assertFalse($union->hasFlag(Union::CHECKED));
+        self::assertTrue($union->hasFlag(Union::FROM_PROPERTY));
     }
 
     public function testConstructorIsFromDocblockWhenOneTypeIs(): void
     {
-        self::assertTrue(((new Union([new TInt(true), new TNever()]))->flags & Union::FROM_DOCBLOCK) !== 0);
-        self::assertTrue(((new Union([new TNever(), new TInt(true)]))->flags & Union::FROM_DOCBLOCK) !== 0);
-        self::assertTrue(((new Union([new TInt()], ['from_docblock' => true]))->flags & Union::FROM_DOCBLOCK) !== 0);
-        self::assertFalse(((new Union([new TInt(), new TNever()]))->flags & Union::FROM_DOCBLOCK) !== 0);
+        self::assertTrue((new Union([new TInt(true), new TNever()]))->hasFlag(Union::FROM_DOCBLOCK));
+        self::assertTrue((new Union([new TNever(), new TInt(true)]))->hasFlag(Union::FROM_DOCBLOCK));
+        self::assertTrue((new Union([new TInt()], ['from_docblock' => true]))->hasFlag(Union::FROM_DOCBLOCK));
+        self::assertFalse((new Union([new TInt(), new TNever()]))->hasFlag(Union::FROM_DOCBLOCK));
     }
 
     public function testBuilderAndFreezeDeriveTheFlagsOfTheTypes(): void
     {
-        self::assertTrue(((new Union([new TNever()]))->getBuilder()->freeze()->flags & Union::EXPLICIT_NEVER) !== 0);
-        self::assertTrue(((new Union([new TInt(true)]))->getBuilder()->freeze()->flags & Union::FROM_DOCBLOCK) !== 0);
-        self::assertTrue((Type::getInt()->getBuilder()->setTypes([new TInt(true)])->freeze()->flags & Union::FROM_DOCBLOCK) !== 0);
+        self::assertTrue((new Union([new TNever()]))->getBuilder()->freeze()->hasFlag(Union::EXPLICIT_NEVER));
+        self::assertTrue((new Union([new TInt(true)]))->getBuilder()->freeze()->hasFlag(Union::FROM_DOCBLOCK));
+        self::assertTrue(Type::getInt()->getBuilder()->setTypes([new TInt(true)])->freeze()->hasFlag(Union::FROM_DOCBLOCK));
 
         $builder = Type::getInt()->getBuilder();
         $builder->flags |= Union::FROM_DOCBLOCK;
-        self::assertTrue(($builder->freeze()->flags & Union::FROM_DOCBLOCK) !== 0);
-        self::assertFalse((Type::getInt()->getBuilder()->freeze()->flags & Union::FROM_DOCBLOCK) !== 0);
-        self::assertFalse((Type::getInt()->getBuilder()->freeze()->flags & Union::EXPLICIT_NEVER) !== 0);
+        self::assertTrue($builder->freeze()->hasFlag(Union::FROM_DOCBLOCK));
+        self::assertFalse(Type::getInt()->getBuilder()->freeze()->hasFlag(Union::FROM_DOCBLOCK));
+        self::assertFalse(Type::getInt()->getBuilder()->freeze()->hasFlag(Union::EXPLICIT_NEVER));
     }
 
     public function testBuilderAndFreezeKeepTheTypesAndTheLiteralsOfTheUnion(): void

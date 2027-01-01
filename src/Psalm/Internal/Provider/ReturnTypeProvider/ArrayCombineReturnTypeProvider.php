@@ -91,7 +91,7 @@ final class ArrayCombineReturnTypeProvider implements FunctionReturnTypeProvider
         $is_list = true;
         $prev_key = -1;
         foreach ($keys as $key) {
-            if (($key->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
+            if ($key->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                 return null;
             }
             if ($key->isSingleIntLiteral()) {
@@ -110,7 +110,7 @@ final class ArrayCombineReturnTypeProvider implements FunctionReturnTypeProvider
         }
 
         foreach ($values as $value) {
-            if (($value->flags & Union::POSSIBLY_UNDEFINED) !== 0) {
+            if ($value->hasFlag(Union::POSSIBLY_UNDEFINED)) {
                 return null;
             }
         }
