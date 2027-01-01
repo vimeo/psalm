@@ -2762,6 +2762,105 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => ['MissingTemplateParam'],
                 'php_version' => '8.0',
             ],
+            'onlyArgumentThatIsATemplateIsTheKeyWhereItsBoundMayBeAKey' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    class Collection {
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @return array<TKey, TValue> */
+                        public function all(): array {
+                            return $this->items;
+                        }
+                    }
+
+                    final class Tag {}
+
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return Collection<T>
+                     */
+                    function make(mixed $v): Collection {
+                        return new Collection([]);
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T $v
+                     * @return Collection<T>
+                     */
+                    function makeOfObjects(object $v): Collection {
+                        return new Collection([]);
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Collection<T>
+                     */
+                    final class Sub extends Collection {}
+
+                    /** @param Sub<string> $sub */
+                    function f(string $s, Tag $t, Sub $sub): void {
+                        $all = make($s)->all();
+                        /** @psalm-check-type-exact $all = array<string, mixed> */;
+                        $objects = makeOfObjects($t)->all();
+                        /** @psalm-check-type-exact $objects = array<array-key, Tag> */;
+                        $fromSub = $sub->all();
+                        /** @psalm-check-type-exact $fromSub = array<string, mixed> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam', 'InvalidTemplateParam', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'extendsWithAConstantOfAClassDeclaredLaterIsTheKey' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    class Collection {
+                        /** @param array<TKey, TValue> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @return array<TKey, TValue> */
+                        public function all(): array {
+                            return $this->items;
+                        }
+                    }
+
+                    /** @extends Collection<Child::KEY> */
+                    final class Keyed extends Collection {}
+
+                    function f(Keyed $keyed): void {
+                        $all = $keyed->all();
+                        /** @psalm-check-type-exact $all = array<\'k\', mixed> */;
+                    }
+
+                    class ParentConsts {
+                        const KEY = "k";
+                    }
+
+                    final class Child extends ParentConsts {}',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'arrayObjectWithTheOnlyArgumentOfAClassGivesTheValue' => [
+                'code' => '<?php
+                    /** @param ArrayObject<stdClass> $objects */
+                    function f(ArrayObject $objects): void {
+                        $copy = $objects->getArrayCopy();
+                        /** @psalm-check-type-exact $copy = array<array-key, stdClass> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+                'php_version' => '8.0',
+            ],
             'classTemplateUnionType' => [
                 'code' => '<?php
                     /**
@@ -10473,6 +10572,36 @@ final class ClassTemplateTest extends TestCase
                     /** @param Collection<Tag> $tags */
                     function f(Collection $tags): void {}',
                 'error_message' => 'MissingTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32 - Collection has missing template params, expecting 2',
+            ],
+            'onlyArgumentWithAPurityArgumentIsStillAMissingTemplateParam' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @psalm-purity-template TPurity(impure)
+                     */
+                    class Lazy {}
+
+                    final class Tag {}
+
+                    /** @param Lazy[pure]<Tag> $lazy */
+                    function f(Lazy $lazy): void {}',
+                'error_message' => 'MissingTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32 - Lazy has missing template params, expecting 2',
+            ],
+            'extendsWithTheOnlyArgumentAndAPurityArgumentIsStillAMissingTemplateParam' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     * @psalm-purity-template TPurity(impure)
+                     */
+                    class Lazy {}
+
+                    final class Tag {}
+
+                    /** @extends Lazy[pure]<Tag> */
+                    final class LazyTags extends Lazy {}',
+                'error_message' => 'MissingTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:33',
             ],
             'onlyArgumentThatMayBeAKeyIsStillTheKey' => [
                 'code' => '<?php

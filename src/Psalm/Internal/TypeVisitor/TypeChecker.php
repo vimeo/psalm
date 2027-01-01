@@ -558,9 +558,10 @@ final class TypeChecker extends TypeVisitor
         $type_template_count = PurityArguments::countTypeTemplates($class_storage);
         $purity_template_count = count($expected_type_params) - $type_template_count;
 
-        // trailing templates with a default need not be given
+        // trailing templates with a default need not be given, and a purity argument is not a type argument
         if (count($type_args) > $omitted_count
-            && $class_storage->getRequiredTemplateParamCount() > $template_param_count
+            && ($class_storage->getRequiredTemplateParamCount() > $template_param_count
+                || TemplateDefaults::getRequiredTypeTemplateCount($class_storage) > count($type_args) - $omitted_count)
         ) {
             IssueBuffer::maybeAdd(
                 new MissingTemplateParam(
