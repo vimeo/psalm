@@ -3305,6 +3305,7 @@ final class ClassLikes
      *
      * @param array<lowercase-string, list<UnusedMember>> $unused_members
      * @return array<string, CodeLocation>
+     * @psalm-capabilities read-props
      */
     private function getRemovableMembers(CodeUseGraph $code_use_graph, array $unused_members): array
     {
@@ -3387,14 +3388,12 @@ final class ClassLikes
                     $declaring_class = $classlike_storage->declaring_property_ids[$property_name] ?? null;
 
                     // a class may lack a property of its interface
-                    if ($contract_storage !== null
-                        && $declaring_class !== null
-                        && ($contract_storage->is_interface || $property_storage->is_abstract)
+                    if ($declaring_class !== null
+                        && ($contract_storage?->is_interface || $property_storage->is_abstract)
                     ) {
-                        foreach ([$contract_storage->name, $declaring_class] as $fq_class_name) {
-                            $property_nodes[CodeUseGraph::propertyNode(strtolower($fq_class_name), $property_name)]
-                                = true;
-                        }
+                        $property_nodes[CodeUseGraph::propertyNode($contract_lc, $property_name)] = true;
+                        $property_nodes[CodeUseGraph::propertyNode(strtolower($declaring_class), $property_name)]
+                            = true;
                     }
                 }
             }
