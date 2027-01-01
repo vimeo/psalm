@@ -5749,6 +5749,62 @@ final class ArrayAccessTest extends TestCase
                     '$used' => 'int<0, 9>',
                 ],
             ],
+            'offsetsOfAClassWithAMissingParentMayBeThoseOfAnArrayAccess' => [
+                'code' => '<?php
+                    final class Container extends Vendor\Container {}
+
+                    final class A {
+                        public function __construct(private Container $container) {}
+
+                        public function read(): mixed {
+                            return $this->container["logger"];
+                        }
+
+                        public function write(): void {
+                            $this->container["logger"] = 1;
+                            $this->container[] = 1;
+                        }
+
+                        public function forget(): bool {
+                            unset($this->container["logger"]);
+
+                            return isset($this->container["logger"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'MissingDependency', 'UndefinedMethod'],
+                'php_version' => '8.1',
+            ],
+            'offsetsOfAnObjectWithAMissingInterfaceMayBeThoseOfAnArrayAccess' => [
+                'code' => '<?php
+                    interface Items extends Vendor\Items {}
+                    abstract class Collection implements Vendor\Items {}
+
+                    function read(Items $items): mixed {
+                        return $items["k"];
+                    }
+
+                    function write(Collection $collection): void {
+                        $collection["k"] = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'MissingDependency', 'UndefinedInterfaceMethod', 'UndefinedMethod'],
+                'php_version' => '8.1',
+            ],
+            'offsetOfAnAliasedClassWithAMissingGrandparent' => [
+                'code' => '<?php
+                    class Base extends Vendor\Container {}
+                    final class Container extends Base {}
+                    class_alias(Container::class, "ContainerAlias");
+
+                    /** @param ContainerAlias $container */
+                    function read($container): mixed {
+                        return $container["logger"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedClass', 'MissingDependency', 'UndefinedMethod'],
+                'php_version' => '8.1',
+            ],
             'missingOffsetPassedByReferenceIsNull' => [
                 'code' => '<?php
                     /**
@@ -9333,6 +9389,41 @@ final class ArrayAccessTest extends TestCase
                         echo $i["k"];
                     }',
                 'error_message' => 'InvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Cannot access array value on non-array variable $i of type I',
+            ],
+            'arrayAccessOnAnObjectWhoseParentIsKnown' => [
+                'code' => '<?php
+                    class Container {}
+                    final class Child extends Container {}
+
+                    function f(Child $child): void {
+                        echo $child["k"];
+                    }',
+                'error_message' => 'InvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:30 - Cannot access array value on non-array variable $child of type Child',
+            ],
+            'arrayAccessOnAnObjectWithAMissingTrait' => [
+                'code' => '<?php
+                    final class Container {
+                        /** @psalm-suppress UndefinedTrait */
+                        use Vendor\ContainerTrait;
+                    }
+
+                    function f(Container $container): void {
+                        echo $container["k"];
+                    }',
+                'error_message' => 'InvalidArrayAccess',
+                'error_levels' => ['UndefinedTrait'],
+            ],
+            'offsetOfAnObjectWithAMissingParentReportsTheParent' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedClass */
+                    final class Container extends Vendor\Container {}
+
+                    function f(): void {
+                        /** @psalm-suppress MissingDependency */
+                        $container = new Container();
+                        echo $container["k"];
+                    }',
+                'error_message' => 'MissingDependency - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:30',
             ],
             'arrayAccessOnAnObjectWithMagicCall' => [
                 'code' => '<?php
