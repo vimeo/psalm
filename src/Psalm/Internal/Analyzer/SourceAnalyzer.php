@@ -315,10 +315,14 @@ abstract class SourceAnalyzer implements StatementsSource
 
             $src->intrinsic_capabilities |= $mutation_level;
 
-            if ($src->storage instanceof MethodStorage
+            $codebase = $src->getCodebase();
+
+            // only the suggestions of annotations read them (see ProjectAnalyzer::suggestsPurityAnnotations())
+            if (($codebase->config->suggest_purity_annotations || $codebase->alter_code)
+                && $src->storage instanceof MethodStorage
                 && $src->storage->defining_fqcln !== null
             ) {
-                $src->getCodebase()->analyzer->addMutableClass(
+                $codebase->analyzer->addMutableClass(
                     $src->storage->defining_fqcln,
                     $src->intrinsic_capabilities,
                 );
