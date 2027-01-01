@@ -9086,8 +9086,11 @@ final class FunctionCallTest extends TestCase
                     $fputs = fputs($stream, "abc");
                     $gzwrite = gzwrite($stream, "abc");
                     $gzputs = gzputs($stream, "abc");
+                    $fputcsv = fputcsv($stream, ["abc"], ",", "\"", "");
                     $file = (new SplFileObject("a", "w"))->fwrite("abc");
-                    $temp_file = (new SplTempFileObject())->fwrite("abc");',
+                    $temp_file = (new SplTempFileObject())->fwrite("abc");
+                    $file_csv = (new SplFileObject("a", "w"))->fputcsv(["abc"], ",", "\"", "");
+                    $temp_file_csv = (new SplTempFileObject())->fputcsv(["abc"], ",", "\"", "");',
                 'assertions' => [
                     '$strrpos===' => 'false|int<0, max>',
                     '$strripos===' => 'false|int<0, max>',
@@ -9107,8 +9110,11 @@ final class FunctionCallTest extends TestCase
                     '$gzputs===' => 'false|int<0, max>',
                     '$file===' => 'false|int<0, max>',
                     '$temp_file===' => 'false|int<0, max>',
+                    '$fputcsv===' => 'false|int<0, max>',
+                    '$file_csv===' => 'false|int<0, max>',
+                    '$temp_file_csv===' => 'false|int<0, max>',
                 ],
-                'ignored_issues' => [],
+                'ignored_issues' => ['DeprecatedMethod'],
                 'php_version' => '8.5',
             ],
             'positionsAndWrittenBytesAreNotNegativeBeforePhp80' => [
@@ -9133,8 +9139,11 @@ final class FunctionCallTest extends TestCase
                     $fputs = fputs($stream, "abc");
                     $gzwrite = gzwrite($stream, "abc");
                     $gzputs = gzputs($stream, "abc");
+                    $fputcsv = fputcsv($stream, ["abc"], ",", "\"", "");
                     $file = (new SplFileObject("a", "w"))->fwrite("abc");
-                    $temp_file = (new SplTempFileObject())->fwrite("abc");',
+                    $temp_file = (new SplTempFileObject())->fwrite("abc");
+                    $file_csv = (new SplFileObject("a", "w"))->fputcsv(["abc"], ",", "\"", "");
+                    $temp_file_csv = (new SplTempFileObject())->fputcsv(["abc"], ",", "\"", "");',
                 'assertions' => [
                     '$strrpos===' => 'false|int<0, max>',
                     '$strripos===' => 'false|int<0, max>',
@@ -9154,8 +9163,11 @@ final class FunctionCallTest extends TestCase
                     '$gzputs===' => 'false|int<0, max>',
                     '$file===' => 'false|int<0, max>',
                     '$temp_file===' => 'false|int<0, max>',
+                    '$fputcsv===' => 'false|int<0, max>',
+                    '$file_csv===' => 'false|int<0, max>',
+                    '$temp_file_csv===' => 'false|int<0, max>',
                 ],
-                'ignored_issues' => [],
+                'ignored_issues' => ['DeprecatedMethod'],
                 'php_version' => '7.4',
             ],
             'bytesWrittenByAFileObjectBeforePhp74' => [
@@ -9194,12 +9206,16 @@ final class FunctionCallTest extends TestCase
                     $zend = zend_version();
                     $sapi = php_sapi_name();
                     $sapi_constant = PHP_SAPI;
-                    $extensions = get_loaded_extensions();',
+                    $extensions = get_loaded_extensions();
+                    $zend_extensions = get_loaded_extensions(true);
+                    $either = get_loaded_extensions((bool) rand(0, 1));',
                 'assertions' => [
                     '$zend===' => 'non-empty-string',
                     '$sapi===' => 'non-empty-string',
                     '$sapi_constant===' => 'non-empty-string',
-                    '$extensions===' => 'list<non-empty-string>',
+                    '$extensions===' => 'non-empty-list<non-empty-string>',
+                    '$zend_extensions===' => 'list<non-empty-string>',
+                    '$either===' => 'list<non-empty-string>',
                 ],
             ],
             'zendVersionIsPure' => [

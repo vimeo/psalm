@@ -25293,6 +25293,7 @@ return array (
   ),
   'fputcsv' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'stream' => 'resource',
     'fields' => 'array<array-key, Stringable|null|scalar>',
@@ -83444,6 +83445,7 @@ return array (
   ),
   'splfileobject::fputcsv' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'fields' => 'array<array-key, Stringable|null|scalar>',
     'separator=' => 'string',
@@ -84641,6 +84643,7 @@ return array (
   ),
   'spltempfileobject::fputcsv' => 
   array (
+    0 => 'false|int<0, max>',
     -1 => 'false|int',
     'fields' => 'array<array-key, Stringable|null|scalar>',
     'separator=' => 'string',
