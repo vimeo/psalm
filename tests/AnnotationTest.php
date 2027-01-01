@@ -1632,6 +1632,25 @@ final class AnnotationTest extends TestCase
                         g(1, new \Number());
                     }',
             ],
+            'negatedAssertionOfAClassNamedNumber' => [
+                'code' => '<?php
+                    final class Number {}
+
+                    /** @psalm-assert !Number $v */
+                    function notNumber(mixed $v): void {
+                        if ($v instanceof Number) {
+                            throw new Exception();
+                        }
+                    }
+
+                    function f(Number|string $v): string {
+                        notNumber($v);
+                        return $v;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'bcMathNumberIsTheClass' => [
                 'code' => '<?php
                     namespace App;
@@ -6067,6 +6086,30 @@ final class AnnotationTest extends TestCase
                     /** @param array<number, string> $a */
                     function f(array $a): void {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - Invalid array key type number in docblock for f',
+            ],
+            'negatedAssertionOfNumber' => [
+                'code' => '<?php
+                    /** @psalm-assert !number $v */
+                    function notNumber(mixed $v): void {
+                        if (is_int($v) || is_float($v)) {
+                            throw new Exception();
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:30 - Docblock assertions cannot have a prefix before number, which is a union',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedConditionalAssertionOfNumber' => [
+                'code' => '<?php
+                    namespace App;
+
+                    /** @psalm-assert-if-true !Number $v */
+                    function isNotNumber(mixed $v): bool {
+                        return !is_int($v) && !is_float($v);
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Docblock assertions cannot have a prefix before Number, which is a union',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'fullyQualifiedNumberIsAClass' => [
                 'code' => '<?php

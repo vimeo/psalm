@@ -83,7 +83,7 @@ show(new Number()); // no issue
 show(1);            // InvalidArgument
 ```
 
-In a native type, `number` and `callback` are always class names.
+In a native type, `number` and `callback` are always class names. `callback` takes no signature: write `callable(int): string`.
 
 ## class-string, interface-string
 
