@@ -6159,6 +6159,56 @@ final class ArrayAccessTest extends TestCase
                         return $first;
                     }',
             ],
+            'destructureATemplateBoundToADomCollectionOrASimpleXmlElement' => [
+                'code' => '<?php
+                    /**
+                     * @template T of DOMNodeList<DOMNode>
+                     * @param Countable&T $nodes
+                     */
+                    function first($nodes): ?DOMNode {
+                        [$first] = $nodes;
+                        return $first;
+                    }
+
+                    /**
+                     * @template T of SimpleXMLElement
+                     * @param Countable&T $element
+                     */
+                    function element($element): ?SimpleXMLElement {
+                        [$first] = $element;
+                        return $first;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'destructureAResourceBundleGivesWhatItsOffsetGives' => [
+                'code' => '<?php
+                    function read(ResourceBundle $bundle): void {
+                        ["Currencies" => $currencies, 0 => $first] = $bundle;
+                        /** @psalm-check-type-exact $currencies = ResourceBundle|array<array-key, mixed>|int|string|null */
+                        /** @psalm-check-type-exact $first = ResourceBundle|array<array-key, mixed>|int|string|null */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'destructureAnObjectOfAClassWithAnUnknownParentAsItsOffsetIsRead' => [
+                'code' => '<?php
+                    /** @psalm-suppress UndefinedClass */
+                    final class Container extends Vendor\Container {}
+
+                    function unknownParent(): mixed {
+                        /** @psalm-suppress MissingDependency */
+                        $c = new Container();
+                        /** @psalm-suppress MixedAssignment */
+                        ["a" => $x] = $c;
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'destructureAnObjectOfAnUnknownClassAsItsOffsetIsRead' => [
                 'code' => '<?php
                     /** @psalm-suppress UndefinedClass */
@@ -8411,6 +8461,16 @@ final class ArrayAccessTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'destructureAnObjectIntersectedWithAnObjectShape' => [
+                'code' => '<?php
+                    final class Plain { public int $a = 1; }
+
+                    /** @param Plain&object{b: int} $p */
+                    function withProperties($p): void {
+                        [$a] = $p;
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
             'offsetOfSeveralLiteralKeysOnAShapeOrArrayAccessIsPossiblyUndefinedWhereIssetIsFalse' => [
                 'code' => '<?php
                     /**
