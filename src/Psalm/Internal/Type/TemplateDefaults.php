@@ -269,7 +269,7 @@ final class TemplateDefaults
     ): void {
         $template_types = $storage->template_types ?? [];
 
-        foreach ($storage->template_defaults as $template_name => $default) {
+        foreach ($storage->details?->template_defaults ?? [] as $template_name => $default) {
             $defining_id = array_key_first($template_types[$template_name] ?? []);
 
             if ($defining_id === null || !self::isUninferred($template_result, $template_name, $defining_id)) {
@@ -328,7 +328,7 @@ final class TemplateDefaults
         foreach ($storage->template_types ?? [] as $template_name => $type_map) {
             $defining_id = array_key_first($type_map);
 
-            if (isset($storage->template_defaults[$template_name])
+            if (isset($storage->details?->template_defaults[$template_name])
                 || !self::isUninferred($template_result, $template_name, $defining_id)
             ) {
                 continue;

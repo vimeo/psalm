@@ -307,13 +307,13 @@ final class ReturnTypeVariables
             return false;
         }
 
-        $out_types = array_map(static fn(FunctionLikeParameter $param): ?Union => $param->out_type, $params);
+        $out_types = array_map(static fn(FunctionLikeParameter $param): ?Union => $param->details?->out_type, $params);
 
         if ($callee instanceof MethodIdentifier) {
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($callee) ?? $callee;
 
             if ($codebase->methods->hasStorage($declaring_method_id)) {
-                $out_types[] = $codebase->methods->getStorage($declaring_method_id)->self_out_type;
+                $out_types[] = $codebase->methods->getStorage($declaring_method_id)->method_details?->self_out_type;
             }
         }
 
@@ -427,7 +427,7 @@ final class ReturnTypeVariables
                 ) {
                     $atomic_type = $atomic_type->replace(array_map(
                         static fn(FunctionLikeParameter $param): FunctionLikeParameter
-                            => $param->type_inferred && $param->signature_type
+                            => ($param->flags & FunctionLikeParameter::TYPE_INFERRED) !== 0 && $param->signature_type
                                 ? $param->setType($param->signature_type)
                                 : $param,
                         $atomic_type->params,

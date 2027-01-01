@@ -784,7 +784,7 @@ final class IssueSuppressionTest extends TestCase
                 }
             ',
             static function (ClassLikeStorage $storage): void {
-                $storage->methods['foo']->suppressed_issues[] = 'PossiblyUnusedMethod';
+                $storage->methods['foo']->ownDetails()->suppressed_issues[] = 'PossiblyUnusedMethod';
             },
         );
     }
@@ -804,7 +804,7 @@ final class IssueSuppressionTest extends TestCase
                 }
             ',
             static function (ClassLikeStorage $storage): void {
-                $storage->methods['foo']->suppressed_issues[] = 'PossiblyUnusedMethod';
+                $storage->methods['foo']->ownDetails()->suppressed_issues[] = 'PossiblyUnusedMethod';
             },
         );
     }
@@ -824,7 +824,7 @@ final class IssueSuppressionTest extends TestCase
                 }
             ',
             static function (ClassLikeStorage $storage): void {
-                $storage->methods['foo']->suppressed_issues[] = 'PossiblyUnusedMethod';
+                $storage->methods['foo']->ownDetails()->suppressed_issues[] = 'PossiblyUnusedMethod';
             },
         );
     }

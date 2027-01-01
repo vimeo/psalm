@@ -10,6 +10,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFet
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Union;
@@ -110,15 +111,15 @@ final class TaintedCall
             $graph->addNode($param_node);
             $graph->addPath($argument_node, $param_node, 'arg', $added_taints, $removed_taints);
 
-            if ($param->sinks !== 0) {
+            if (($param->details?->sinks ?? 0) !== 0) {
                 $graph->addSink($param_node);
             }
 
-            if ($param->value_sinks !== 0) {
-                $graph->addArgumentValuesSink($param_node, $param->value_sinks);
+            if (($param->details?->value_sinks ?? 0) !== 0) {
+                $graph->addArgumentValuesSink($param_node, $param->details?->value_sinks ?? 0);
             }
 
-            $graph->addArgumentKeySinks($param_node, $param->key_sinks);
+            $graph->addArgumentKeySinks($param_node, $param->details?->key_sinks ?? []);
 
             ShellCommandTaints::addArgumentSink(
                 $graph,
@@ -171,7 +172,7 @@ final class TaintedCall
             $specialization_location,
             $return_node,
             $input_taints,
-            $storage->removed_taints,
+            $storage->taints?->removed_taints ?? 0,
             DecodingCalls::getPathTypeFromTypes($builtin_id, $types_by_name),
         );
 
@@ -230,6 +231,6 @@ final class TaintedCall
 
         $last = count($storage->params) - 1;
 
-        return $last >= 0 && $storage->params[$last]->is_variadic ? $last : null;
+        return $last >= 0 && ($storage->params[$last]->flags & FunctionLikeParameter::IS_VARIADIC) !== 0 ? $last : null;
     }
 }

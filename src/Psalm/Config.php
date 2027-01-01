@@ -4360,7 +4360,7 @@ final class Config
             $issues = $file_storage->docblock_issues;
 
             foreach ($file_storage->functions as $function_storage) {
-                $issues = [...$issues, ...$function_storage->docblock_issues];
+                $issues = [...$issues, ...($function_storage->details?->docblock_issues ?? [])];
             }
 
             foreach ($file_storage->classlikes_in_file as $fq_classlike_name) {
@@ -4372,7 +4372,7 @@ final class Config
                 $issues = [...$issues, ...$classlike_storage->docblock_issues];
 
                 foreach ($classlike_storage->methods as $method_storage) {
-                    $issues = [...$issues, ...$method_storage->docblock_issues];
+                    $issues = [...$issues, ...($method_storage->details?->docblock_issues ?? [])];
                 }
             }
 

@@ -37,6 +37,7 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\NamedArguments;
@@ -310,8 +311,8 @@ final class Populator
             foreach ($class_storage->methods as $method_storage) {
                 self::shareFunctionLikeTypes($method_storage, $types);
 
-                if ($method_storage->own_signature !== null) {
-                    self::shareFunctionLikeTypes($method_storage->own_signature, $types);
+                if ($method_storage->method_details?->own_signature !== null) {
+                    self::shareFunctionLikeTypes($method_storage->method_details?->own_signature, $types);
                 }
             }
 
@@ -369,12 +370,12 @@ final class Populator
      */
     private static function inheritThrows(MethodStorage $method_storage, MethodStorage $overridden_storage): void
     {
-        if ($overridden_storage->throws && (!$method_storage->throws || $method_storage->inheritdoc)) {
-            $method_storage->throws += $overridden_storage->throws;
-            $method_storage->throw_intersections += $overridden_storage->throw_intersections;
-            $method_storage->throws_alone += $overridden_storage->throws_alone;
-            $method_storage->inherited_throw_templates += $overridden_storage->throw_templates
-                + $overridden_storage->inherited_throw_templates;
+        if (($overridden_storage->thrown?->throws ?? []) && (!($method_storage->thrown?->throws ?? []) || ($method_storage->flags & FunctionLikeStorage::INHERITDOC) !== 0)) {
+            $method_storage->setThrown('throws', ($method_storage->thrown?->throws ?? []) + ($overridden_storage->thrown?->throws ?? []));
+            $method_storage->setThrown('throw_intersections', ($method_storage->thrown?->throw_intersections ?? []) + ($overridden_storage->thrown?->throw_intersections ?? []));
+            $method_storage->setThrown('throws_alone', ($method_storage->thrown?->throws_alone ?? []) + ($overridden_storage->thrown?->throws_alone ?? []));
+            $method_storage->setThrown('inherited_throw_templates', ($method_storage->thrown?->inherited_throw_templates ?? []) + ($overridden_storage->thrown?->throw_templates ?? [])
+                + ($overridden_storage->thrown?->inherited_throw_templates ?? []));
         }
     }
 
@@ -480,12 +481,14 @@ final class Populator
      */
     private function resolveDeferredCapabilities(ClassLikeStorage|FunctionLikeStorage $storage): void
     {
-        if ($storage->capabilities_type === null) {
+        $holder = $storage instanceof FunctionLikeStorage ? $storage->details : $storage;
+
+        if ($holder?->capabilities_type === null) {
             return;
         }
 
-        $storage->capabilities = $this->resolveCapabilitiesType($storage->capabilities_type) & $storage->capabilities;
-        $storage->capabilities_type = null;
+        $storage->capabilities = $this->resolveCapabilitiesType($holder->capabilities_type) & $storage->capabilities;
+        $holder->capabilities_type = null;
     }
 
     /**
@@ -570,7 +573,7 @@ final class Populator
      */
     private function populateGeneratorPurity(FunctionLikeStorage $storage, ?ClassLikeStorage $class_storage): void
     {
-        if (!$storage->has_yield
+        if (($storage->flags & FunctionLikeStorage::HAS_YIELD) === 0
             || $storage->return_type === null
             || $storage->capabilities === Capabilities::ALL
         ) {
@@ -579,7 +582,7 @@ final class Populator
 
         $purity_types = [new TCapabilities($storage->capabilities & ~Capabilities::READ_PROPS)];
 
-        foreach ($storage->purity_from_templates as $template_name) {
+        foreach ($storage->details?->purity_from_templates ?? [] as $template_name) {
             $bounds = $storage->template_types[$template_name]
                 ?? $class_storage->template_types[$template_name]
                 ?? [];
@@ -744,7 +747,7 @@ final class Populator
 
         foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
             foreach ($class_storage->methods as $method_storage) {
-                if ($method_storage->is_static) {
+                if (($method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0) {
                     continue;
                 }
 
@@ -753,7 +756,7 @@ final class Populator
 
                     if ($callee_storage !== null
                         && $callee_storage !== $method_storage
-                        && !$callee_storage->is_static
+                        && ($callee_storage->flags & FunctionLikeStorage::IS_STATIC) === 0
                     ) {
                         $callee_id = spl_object_id($callee_storage);
                         $callees[$callee_id] = $callee_storage;
@@ -779,19 +782,19 @@ final class Populator
                         );
                     }
 
-                    foreach ($callee_storage->this_property_item_mutations as $name => $item_mutations) {
-                        $method_storage->this_property_item_mutations[$name] = self::mergeMutations(
-                            $method_storage->this_property_item_mutations[$name] ?? [],
+                    foreach ($callee_storage->method_details?->this_property_item_mutations ?? [] as $name => $item_mutations) {
+                        $method_storage->ownMethodDetails()->this_property_item_mutations[$name] = self::mergeMutations(
+                            $method_storage->method_details?->this_property_item_mutations[$name] ?? [],
                             $item_mutations,
                             $changed,
                         );
                     }
 
                     // what the callbacks it passes to a call write
-                    if (isset($callee_storage->param_property_mutations['this'])) {
-                        $method_storage->param_property_mutations['this'] = self::mergeMutations(
-                            $method_storage->param_property_mutations['this'] ?? [],
-                            $callee_storage->param_property_mutations['this'],
+                    if (isset($callee_storage->details?->param_property_mutations['this'])) {
+                        $method_storage->ownDetails()->param_property_mutations['this'] = self::mergeMutations(
+                            $method_storage->details?->param_property_mutations['this'] ?? [],
+                            ($callee_storage->details?->param_property_mutations ?? [])['this'],
                             $changed,
                         );
                     }
@@ -873,8 +876,8 @@ final class Populator
                             $callee_id = spl_object_id($callee[0]);
                             $calls[$callee_id][$call_id] = [$callee[1], $callee[2]];
 
-                            if ($callee[0]->static_property_mutations !== null) {
-                                $added_mutations[$callee_id] = $callee[0]->static_property_mutations;
+                            if ($callee[0]->details?->static_property_mutations !== null) {
+                                $added_mutations[$callee_id] = $callee[0]->details?->static_property_mutations;
                             }
                         }
                     }
@@ -914,10 +917,10 @@ final class Populator
                             $caller_id = spl_object_id($caller_storage);
 
                             foreach ($caller_mutations as $mutation => $writes_property) {
-                                $existing = $caller_storage->static_property_mutations[$mutation] ?? null;
+                                $existing = $caller_storage->details?->static_property_mutations[$mutation] ?? null;
 
                                 if ($existing === null || ($writes_property && !$existing)) {
-                                    $caller_storage->static_property_mutations[$mutation] = $writes_property;
+                                    $caller_storage->ownDetails()->static_property_mutations[$mutation] = $writes_property;
 
                                     if (isset($calls[$caller_id])) {
                                         $added_mutations[$caller_id][$mutation] = $writes_property;
@@ -1363,7 +1366,7 @@ final class Populator
         foreach ($storage->methods as $method) {
             $this->resolveTemplateBoundAliases($method);
 
-            if ($method->capabilities_type !== null) {
+            if ($method->details?->capabilities_type !== null) {
                 $this->resolveDeferredCapabilities($method);
                 FunctionLikeDocblockScanner::applyPurityTemplateLowerBounds($storage, $method);
             }
@@ -1383,10 +1386,10 @@ final class Populator
 
         if ($storage->capabilities !== Capabilities::ALL) {
             foreach ($storage->methods as $method) {
-                if (!$method->has_mutations_annotation) {
+                if (($method->flags & FunctionLikeStorage::HAS_MUTATIONS_ANNOTATION) === 0) {
                     $method->capabilities = $storage->capabilities & $method->capabilities;
                 }
-                $method->containing_class_capabilities = $storage->capabilities;
+                $method->setMethodDetail('containing_class_capabilities', $storage->capabilities);
             }
 
             if ($storage->isMutationFree()) {
@@ -1401,8 +1404,8 @@ final class Populator
 
         if ($storage->specialize_instance) {
             foreach ($storage->methods as $method) {
-                if (!$method->is_static) {
-                    $method->specialize_call = true;
+                if (($method->flags & FunctionLikeStorage::IS_STATIC) === 0) {
+                    $method->setFlag(FunctionLikeStorage::SPECIALIZE_CALL, true);
                 }
             }
         }
@@ -1672,12 +1675,12 @@ final class Populator
 
                     // a method documenting its params takes the return type of the overridden one only when that
                     // documents it, with no template of its own: the params of the method don't bind it
-                    if (($declaring_method_storage->has_docblock_param_types
-                            || $declaring_method_storage->has_docblock_return_type)
-                        && !$method_storage->has_docblock_return_type
+                    if ((($declaring_method_storage->flags & FunctionLikeStorage::HAS_DOCBLOCK_PARAM_TYPES) !== 0
+                            || ($declaring_method_storage->flags & FunctionLikeStorage::HAS_DOCBLOCK_RETURN_TYPE) !== 0)
+                        && ($method_storage->flags & FunctionLikeStorage::HAS_DOCBLOCK_RETURN_TYPE) === 0
                         && !$has_conflict
-                        && (!$method_storage->has_docblock_param_types
-                            || ($declaring_method_storage->has_docblock_return_type
+                        && (($method_storage->flags & FunctionLikeStorage::HAS_DOCBLOCK_PARAM_TYPES) === 0
+                            || (($declaring_method_storage->flags & FunctionLikeStorage::HAS_DOCBLOCK_RETURN_TYPE) !== 0
                                 && !self::returnTypeUsesAMethodTemplate($declaring_method_storage)))
                     ) {
                         $documenting_method_id = $storage->documenting_method_ids[$method_name] ?? null;
@@ -1710,12 +1713,12 @@ final class Populator
                     }
 
                     // tell the declaring class it's overridden downstream, by a method of this class or of a trait
-                    $declaring_method_storage->overridden_downstream = true;
-                    $declaring_method_storage->overridden_somewhere = true;
+                    $declaring_method_storage->setFlag(FunctionLikeStorage::OVERRIDDEN_DOWNSTREAM, true);
+                    $declaring_method_storage->setFlag(FunctionLikeStorage::OVERRIDDEN_SOMEWHERE, true);
 
-                    if ($declaring_method_storage->mutation_free_assumed) {
+                    if (($declaring_method_storage->flags & FunctionLikeStorage::MUTATION_FREE_ASSUMED) !== 0) {
                         $declaring_method_storage->capabilities = Capabilities::ALL;
-                        $declaring_method_storage->mutation_free_assumed = false;
+                        $declaring_method_storage->setFlag(FunctionLikeStorage::MUTATION_FREE_ASSUMED, false);
                     }
 
                     if (!$is_own_method) {
@@ -1726,12 +1729,12 @@ final class Populator
 
                     // a method without its own tag keeps the tag of the method it overrides, while a method that
                     // disallows named arguments is reported as MethodSignatureMismatch, as the parent allows them
-                    if ($method_storage->named_arguments === null
-                        && $declaring_method_storage->named_arguments !== null
-                        && $declaring_method_storage->named_arguments !== NamedArguments::NOT_ALLOWED
+                    if ($method_storage->details?->named_arguments === null
+                        && $declaring_method_storage->details?->named_arguments !== null
+                        && $declaring_method_storage->details?->named_arguments !== NamedArguments::NOT_ALLOWED
                         && ($method_name !== '__construct' || $declaring_class_storage->preserve_constructor_signature)
                     ) {
-                        $method_storage->named_arguments = $declaring_method_storage->named_arguments;
+                        $method_storage->setDetail('named_arguments', $declaring_method_storage->details?->named_arguments);
                     }
                 }
 
@@ -1776,8 +1779,8 @@ final class Populator
         // the class has the final constructor of the trait as if it declared it
         if ($constructor_id !== null
             && !isset($storage->methods['__construct'])
-            && $storage_provider->get($constructor_id->fq_class_name)
-                ->methods[$constructor_id->method_name]->final
+            && ($storage_provider->get($constructor_id->fq_class_name)
+                ->methods[$constructor_id->method_name]->flags & FunctionLikeStorage::FINAL) !== 0
         ) {
             $storage->preserve_constructor_signature = true;
         }
@@ -2186,8 +2189,8 @@ final class Populator
         $method = $storage->methods[$method_name] ?? null;
 
         return $method !== null
-            && $method->stubbed
-            && !$pseudo_method->stubbed
+            && ($method->flags & FunctionLikeStorage::STUBBED) !== 0
+            && ($pseudo_method->flags & FunctionLikeStorage::STUBBED) === 0
             && $method->visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC;
     }
 
@@ -3198,10 +3201,10 @@ final class Populator
 
             if ($method_name_lc !== '__construct'
                 || $parent_storage->preserve_constructor_signature
-                || $declaring_method_storage?->abstract
+                || (($declaring_method_storage?->flags ?? 0) & FunctionLikeStorage::ABSTRACT) !== 0
             ) {
                 if ($parent_storage->is_trait) {
-                    if ($declaring_method_storage?->abstract) {
+                    if ((($declaring_method_storage?->flags ?? 0) & FunctionLikeStorage::ABSTRACT) !== 0) {
                         $storage->overridden_method_ids[$method_name_lc][$declaring_method_id->fq_class_name]
                             = $declaring_method_id;
                     }
@@ -3233,8 +3236,8 @@ final class Populator
                             || $declaring_visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
                             // a final constructor cannot be overridden even when it is private, unlike other methods
                             || ($method_name_lc === '__construct'
-                                && $declaring_method_storage->final
-                                && !$declaring_method_storage->final_from_docblock))
+                                && ($declaring_method_storage->flags & FunctionLikeStorage::FINAL) !== 0
+                                && ($declaring_method_storage->flags & FunctionLikeStorage::FINAL_FROM_DOCBLOCK) === 0))
                         && !(isset($storage->methods[$method_name_lc])
                             && self::isNativeMethodOfLaterVersion($declaring_class_storage, $declaring_method_id))
                     ) {
@@ -3274,8 +3277,9 @@ final class Populator
                         ?? $implementing_class_storage->pseudo_methods[$implementing_method_id->method_name]
                         ?? $implementing_class_storage->pseudo_static_methods[$implementing_method_id->method_name];
 
-                    if (!$method->abstract
-                        || !empty($storage->methods[$implementing_method_id->method_name]->abstract)
+                    if (($method->flags & FunctionLikeStorage::ABSTRACT) === 0
+                        || (($storage->methods[$implementing_method_id->method_name]->flags ?? 0)
+                            & FunctionLikeStorage::ABSTRACT) !== 0
                     ) {
                         continue;
                     }
@@ -3443,7 +3447,7 @@ final class Populator
         $promoted_params = [];
 
         foreach ($storage->methods['__construct']->params ?? [] as $param) {
-            if ($param->promoted_property) {
+            if (($param->flags & FunctionLikeParameter::PROMOTED_PROPERTY) !== 0) {
                 $promoted_params[$param->name] = $param;
             }
         }

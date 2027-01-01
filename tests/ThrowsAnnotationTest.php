@@ -3285,7 +3285,7 @@ final class ThrowsAnnotationTest extends TestCase
         $method_storage = $is_static
             ? $class_storage->pseudo_static_methods[$method_name_lc]
             : $class_storage->pseudo_methods[$method_name_lc];
-        $method_storage->throws[$exception_class] = true;
+        $method_storage->ownThrown()->throws[$exception_class] = true;
 
         $codebase->config->visitStubFiles($codebase);
 

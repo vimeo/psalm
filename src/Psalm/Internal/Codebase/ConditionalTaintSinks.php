@@ -50,7 +50,7 @@ final class ConditionalTaintSinks
         string $cased_function_id,
         CodeLocation $call_location,
     ): void {
-        if ($storage->conditional_taint_sinks === []) {
+        if (($storage->taints?->conditional_taint_sinks ?? []) === []) {
             return;
         }
 
@@ -122,7 +122,7 @@ final class ConditionalTaintSinks
         ?array $nodes_by_param,
         array $all_nodes = [],
     ): void {
-        foreach ($storage->conditional_taint_sinks as $sink) {
+        foreach ($storage->taints?->conditional_taint_sinks ?? [] as $sink) {
             $type = TypeExpander::expandUnion(
                 $codebase,
                 TemplateInferredTypeReplacer::replace($sink['type'], $template_result, $codebase),

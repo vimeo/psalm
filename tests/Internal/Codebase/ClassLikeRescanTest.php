@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\Internal\Codebase;
 
 use PHPUnit\Framework\Attributes\TestWith;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Tests\TestCase;
 
 use function getcwd;
@@ -62,8 +63,8 @@ final class ClassLikeRescanTest extends TestCase
         );
 
         $this->assertTrue(
-            $this->project_analyzer->getCodebase()->classlike_storage_provider->get('base')->methods['name']
-                ->overridden_somewhere,
+            ($this->project_analyzer->getCodebase()->classlike_storage_provider->get('base')->methods['name']
+                ->flags & FunctionLikeStorage::OVERRIDDEN_SOMEWHERE) !== 0,
         );
     }
 

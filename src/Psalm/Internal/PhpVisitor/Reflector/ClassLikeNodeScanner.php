@@ -77,6 +77,7 @@ use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\EnumCaseStorage;
 use Psalm\Storage\FileStorage;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Storage\TemplateVariance;
@@ -670,10 +671,10 @@ final class ClassLikeNodeScanner
                 // a pseudo-method is never analysed: its docblock issues are the class's
                 $storage->docblock_issues = [
                     ...$storage->docblock_issues,
-                    ...$pseudo_method_storage->docblock_issues,
+                    ...($pseudo_method_storage->details?->docblock_issues ?? []),
                 ];
 
-                if ($pseudo_method_storage->is_static) {
+                if (($pseudo_method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0) {
                     [$overloads, $seen_pseudo_methods['static']] = self::addPseudoMethodOverload(
                         $storage->pseudo_static_method_overloads,
                         $storage->pseudo_static_methods,
@@ -1751,7 +1752,7 @@ final class ClassLikeNodeScanner
         $storage->defining_fqcln = $class_storage->name;
 
         $storage->capabilities = Capabilities::NONE;
-        $storage->mutation_free_assumed = true;
+        $storage->setFlag(FunctionLikeStorage::MUTATION_FREE_ASSUMED, true);
 
         $class_storage->declaring_method_ids['__construct'] = new MethodIdentifier(
             $class_storage->name,

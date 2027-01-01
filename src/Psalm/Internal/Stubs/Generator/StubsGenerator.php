@@ -9,6 +9,7 @@ use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
@@ -221,7 +222,7 @@ final class StubsGenerator
         return new VirtualFunction(
             $function_name,
             [
-                'byRef' => $function_storage->returns_by_ref,
+                'byRef' => ($function_storage->flags & FunctionLikeStorage::RETURNS_BY_REF) !== 0,
                 'params' => self::getFunctionParamNodes($codebase, $function_storage),
                 'returnType' => $function_storage->signature_return_type
                     ? self::getParserTypeFromPsalmType($function_storage->signature_return_type)
@@ -244,8 +245,9 @@ final class StubsGenerator
         string $namespace_name,
     ): string {
         $declaration = $template_name . ' as ' . $bound->toNamespacedString($namespace_name, [], null, false);
-        $lower_bound = $storage->type_template_lower_bounds[$template_name] ?? null;
-        $default = $storage->template_defaults[$template_name] ?? null;
+        $holder = $storage instanceof FunctionLikeStorage ? $storage->details : $storage;
+        $lower_bound = $holder?->type_template_lower_bounds[$template_name] ?? null;
+        $default = $holder?->template_defaults[$template_name] ?? null;
 
         return $declaration
             . ($lower_bound ? ' super ' . $lower_bound->toNamespacedString($namespace_name, [], null, false) : '')
@@ -317,7 +319,7 @@ final class StubsGenerator
         foreach ($method_storage->params as $param) {
             $default_type = null;
 
-            if ($param->is_optional && !$param->is_variadic) {
+            if (($param->flags & FunctionLikeParameter::IS_OPTIONAL) !== 0 && ($param->flags & FunctionLikeParameter::IS_VARIADIC) === 0) {
                 $default_type = $param->default_type instanceof UnresolvedConstantComponent
                     ? self::resolveConstant($codebase, $param->default_type)
                     : $param->default_type ?? Type::getMixed();
@@ -329,8 +331,8 @@ final class StubsGenerator
                 $param->signature_type
                     ? self::getParserTypeFromPsalmType($param->signature_type)
                     : null,
-                $param->by_ref,
-                $param->is_variadic
+                ($param->flags & FunctionLikeParameter::BY_REF) !== 0,
+                ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0
             );
         }
 

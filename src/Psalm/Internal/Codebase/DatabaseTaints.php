@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAn
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\LiteralCast;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
@@ -135,8 +136,8 @@ final class DatabaseTaints
      */
     public static function getSpecs(string $function_id, ?FunctionLikeStorage $storage): array
     {
-        if ($storage !== null && $storage->database_calls !== []) {
-            return $storage->database_calls;
+        if ($storage !== null && ($storage->taints?->database_calls ?? []) !== []) {
+            return $storage->taints?->database_calls ?? [];
         }
 
         if (self::$map === null) {
@@ -255,7 +256,7 @@ final class DatabaseTaints
             $spec['readonly'] = true;
         }
 
-        $storage->database_calls[] = $spec;
+        $storage->ownTaints()->database_calls[] = $spec;
 
         return null;
     }
@@ -371,7 +372,7 @@ final class DatabaseTaints
         $source = $statements_analyzer->getSource();
 
         while ($source instanceof FunctionLikeAnalyzer) {
-            if ($source->getStorage()->database_calls !== []) {
+            if (($source->getStorage()->taints?->database_calls ?? []) !== []) {
                 return true;
             }
 
@@ -1560,7 +1561,7 @@ final class DatabaseTaints
             $offset ??= $index;
 
             if ($arg->unpack
-                && !(isset($params[$offset]) && $params[$offset]->is_variadic)
+                && !(isset($params[$offset]) && ($params[$offset]->flags & FunctionLikeParameter::IS_VARIADIC) !== 0)
                 && ($values_offset === null || $offset < $values_offset)
             ) {
                 if ($values_offset !== null) {

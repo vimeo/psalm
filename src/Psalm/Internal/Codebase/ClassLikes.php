@@ -61,6 +61,8 @@ use Psalm\StatementsSource;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
@@ -1301,7 +1303,7 @@ final class ClassLikes
                 // a used method means its class is used
                 $code_use_graph->addEdge($method_node, $class_node, CodeUseGraph::EDGE_METHOD);
 
-                if ($method_storage->public_api || $this->isPublicApiMember(
+                if (($method_storage->flags & FunctionLikeStorage::PUBLIC_API) !== 0 || $this->isPublicApiMember(
                     $classlike_storage,
                     $method_storage->visibility,
                     $method_storage->internal,
@@ -1361,7 +1363,7 @@ final class ClassLikes
                         ?->methods[$declaring_method_id->method_name] ?? null;
 
                     if ($method_storage !== null
-                        && ($method_storage->public_api || $this->isPublicApiMember(
+                        && (($method_storage->flags & FunctionLikeStorage::PUBLIC_API) !== 0 || $this->isPublicApiMember(
                             $classlike_storage,
                             $classlike_storage->trait_visibility_map[$method_name] ?? $method_storage->visibility,
                             $method_storage->internal,
@@ -1561,7 +1563,7 @@ final class ClassLikes
     private static function areAllMethodsAnnotated(ClassLikeStorage $storage): bool
     {
         foreach ($storage->methods as $method_storage) {
-            if (!$method_storage->has_mutations_annotation && $method_storage->purity_from_templates === []) {
+            if (($method_storage->flags & FunctionLikeStorage::HAS_MUTATIONS_ANNOTATION) === 0 && ($method_storage->details?->purity_from_templates ?? []) === []) {
                 return false;
             }
         }
@@ -2877,7 +2879,7 @@ final class ClassLikes
             [$method_id, $method_storage, $declaring_classlike_storage] = $own_method;
             $visibility = self::getWidestVisibility($classlike_storage, $method_name, $method_storage);
 
-            if ($method_storage->public_api
+            if (($method_storage->flags & FunctionLikeStorage::PUBLIC_API) !== 0
                 || $this->isPublicApiMember($classlike_storage, $visibility, $method_storage->internal)
             ) {
                 continue;
@@ -2962,7 +2964,7 @@ final class ClassLikes
                                 CodeUseGraph::functionLikeNode(strtolower((string) $parent_method_id)),
                             );
 
-                            if (!$parent_method_storage->abstract || $parent_method_referenced) {
+                            if (($parent_method_storage->flags & FunctionLikeStorage::ABSTRACT) === 0 || $parent_method_referenced) {
                                 $has_parent_references = true;
                                 break;
                             }
@@ -2999,7 +3001,7 @@ final class ClassLikes
                         // psalter never removes a constructor: it may initialize properties, or restrict `new`
                         self::reportOrRemoveUnused(
                             $issue,
-                            $method_storage->suppressed_issues,
+                            $method_storage->details?->suppressed_issues ?? [],
                             $method_storage->stmt_location,
                             !$declaring_classlike_storage->is_trait
                                 && !$has_variable_calls
@@ -3008,7 +3010,7 @@ final class ClassLikes
                         );
                     }
                 } elseif ($method_name === '__construct'
-                    && $method_storage->has_empty_body
+                    && ($method_storage->flags & FunctionLikeStorage::HAS_EMPTY_BODY) !== 0
                     && !$method_storage->params
                 ) {
                     // a private constructor that does nothing is there to forbid `new`: removing it changes the class
@@ -3028,7 +3030,7 @@ final class ClassLikes
                     // psalter never removes a private constructor: without it `new` works outside the class
                     self::reportOrRemoveUnused(
                         $issue,
-                        $method_storage->suppressed_issues,
+                        $method_storage->details?->suppressed_issues ?? [],
                         $method_storage->stmt_location,
                         !$declaring_classlike_storage->is_trait
                             && !$has_variable_calls
@@ -3051,8 +3053,8 @@ final class ClassLikes
                     && !$method_storage->return_type->isVoid()
                     && !$method_storage->return_type->isNever()
                     && $method_id->method_name !== '__tostring'
-                    && ($method_storage->is_static
-                        || !($method_storage->probably_fluent
+                    && (($method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0
+                        || !(($method_storage->flags & FunctionLikeStorage::PROBABLY_FLUENT) !== 0
                             || ReturnAnalyzer::mustReturnThis($codebase, $method_storage, $method_id)))
                 ) {
                     $method_return_referenced = $codebase->code_use_graph->isUsed(
@@ -3075,7 +3077,7 @@ final class ClassLikes
                                     'The return value for this method is never used',
                                     $method_storage->return_type_location,
                                 ),
-                            $method_storage->suppressed_issues,
+                            $method_storage->details?->suppressed_issues ?? [],
                         );
                     }
                 }
@@ -3125,7 +3127,7 @@ final class ClassLikes
             // FunctionLikeAnalyzer reports those of the private methods, and the body of a stubbed trait method is not
             // what runs
             if ($method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
-                || $method_storage->stubbed
+                || ($method_storage->flags & FunctionLikeStorage::STUBBED) !== 0
                 || ($classlike_storage->overridden_method_ids[$method_name] ?? []) !== []
             ) {
                 continue;
@@ -3133,7 +3135,7 @@ final class ClassLikes
 
             foreach ($method_storage->params as $offset => $param_storage) {
                 if ($param_storage->location === null
-                    || $param_storage->promoted_property
+                    || ($param_storage->flags & FunctionLikeParameter::PROMOTED_PROPERTY) !== 0
                     || $this->file_reference_provider->isMethodParamUsed(strtolower((string) $method_id), $offset)
                 ) {
                     continue;
@@ -3142,10 +3144,10 @@ final class ClassLikes
                 $message = 'Param #' . ($offset + 1) . ' is never referenced in this method';
 
                 IssueBuffer::maybeAdd(
-                    $method_storage->final
+                    ($method_storage->flags & FunctionLikeStorage::FINAL) !== 0
                         ? new UnusedParam($message, $param_storage->location)
                         : new PossiblyUnusedParam($message, $param_storage->location),
-                    $method_storage->suppressed_issues,
+                    $method_storage->details?->suppressed_issues ?? [],
                 );
             }
         }
@@ -3195,7 +3197,7 @@ final class ClassLikes
                 if (!$codebase->shouldFixIssueType(
                     'MissingParamType',
                     $method_storage->location->file_path,
-                    $method_storage->suppressed_issues,
+                    $method_storage->details?->suppressed_issues ?? [],
                 )) {
                     IssueBuffer::markIssueFixable('MissingParamType', $param->location);
                     continue;
@@ -3534,8 +3536,8 @@ final class ClassLikes
                     $constructor_storage = $codebase->methods->getStorage($constructor_id);
 
                     foreach ($constructor_storage->params as $param) {
-                        if ($param->name === $property_name && $param->promoted_property) {
-                            $suppressed_issues += $constructor_storage->suppressed_issues;
+                        if ($param->name === $property_name && ($param->flags & FunctionLikeParameter::PROMOTED_PROPERTY) !== 0) {
+                            $suppressed_issues += ($constructor_storage->details?->suppressed_issues ?? []);
                         }
                     }
                 }

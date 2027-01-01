@@ -18,6 +18,7 @@ use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TaintKind;
@@ -320,8 +321,8 @@ final class NativeClassTaintAnalyzer
         $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
         // the object may be one of a subclass whose override uses it
-        if ($method_storage->only_this_properties_used === null
-            || $method_storage->overridden_downstream
+        if ($method_storage->method_details?->only_this_properties_used === null
+            || ($method_storage->flags & FunctionLikeStorage::OVERRIDDEN_DOWNSTREAM) !== 0
             || $method_storage->location === null
             || !$codebase->analyzer->canReportIssues($method_storage->location->file_path)
         ) {
@@ -329,7 +330,7 @@ final class NativeClassTaintAnalyzer
         }
 
         // a SimpleXMLElement reads its XML under the names of declared properties too
-        if ($method_storage->only_this_properties_used !== []
+        if ($method_storage->method_details?->only_this_properties_used !== []
             && isset($codebase->classlike_storage_provider->get($method_id->fq_class_name)
                 ->parent_classes['simplexmlelement'])
         ) {
@@ -341,7 +342,7 @@ final class NativeClassTaintAnalyzer
         $class_storage = $codebase->classlike_storage_provider->get($body_class);
 
         return array_all(
-            $method_storage->only_this_properties_used,
+            $method_storage->method_details?->only_this_properties_used,
             static function (string $property_name) use ($codebase, $class_storage): bool {
                 $declaring_class = $class_storage->declaring_property_ids[$property_name] ?? null;
 

@@ -171,6 +171,6 @@ final class FunctionCallInfo
             return false;
         }
 
-        return array_any($this->function_params, static fn(FunctionLikeParameter $param): bool => $param->by_ref);
+        return array_any($this->function_params, static fn(FunctionLikeParameter $param): bool => ($param->flags & FunctionLikeParameter::BY_REF) !== 0);
     }
 }

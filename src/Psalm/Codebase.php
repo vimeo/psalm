@@ -2977,7 +2977,7 @@ final class Codebase
                             }
                             $had[$method_storage->cased_name] = true;
                         }
-                        if ($method_storage->is_static || $gap === '->') {
+                        if (($method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0 || $gap === '->') {
                             $completion_item = new CompletionItem(
                                 $method_storage->cased_name,
                                 CompletionItemKind::METHOD,
@@ -3784,7 +3784,7 @@ final class Codebase
         [$cased_function_id, $storage] = $body;
 
         $last_param = $storage->params === [] ? null : $storage->params[count($storage->params) - 1];
-        if ($offset < 0 || (!isset($storage->params[$offset]) && $last_param?->is_variadic !== true)) {
+        if ($offset < 0 || (!isset($storage->params[$offset]) && ((($last_param?->flags ?? 0) & FunctionLikeParameter::IS_VARIADIC) !== 0) !== true)) {
             return null;
         }
 
@@ -3813,7 +3813,7 @@ final class Codebase
         }
 
         $storage = $body[1];
-        if (!$storage instanceof MethodStorage || !$storage->specialize_call || $storage->location === null) {
+        if (!$storage instanceof MethodStorage || ($storage->flags & FunctionLikeStorage::SPECIALIZE_CALL) === 0 || $storage->location === null) {
             return null;
         }
 

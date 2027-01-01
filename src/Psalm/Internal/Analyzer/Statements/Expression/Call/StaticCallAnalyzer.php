@@ -38,6 +38,7 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
@@ -1061,7 +1062,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $specialization_location,
                 $method_source,
                 $codebase->getInputTaints(),
-                $method_storage->removed_taints | $removed_taints,
+                ($method_storage->taints?->removed_taints ?? 0) | $removed_taints,
                 $added_taints,
             );
 
@@ -1073,7 +1074,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $method_id,
                 $specialization_location,
                 $method_source,
-                $method_storage->removed_taints | $removed_taints,
+                ($method_storage->taints?->removed_taints ?? 0) | $removed_taints,
                 $added_taints,
             );
 
@@ -1117,7 +1118,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
             // a method of `$this` called through its class or a parent class (`parent::set()`): the receiver is
             // `$this`, of the class analyzed, whose properties may be kept per instance when its parent's aren't
-            if ($context !== null && !$method_storage->is_static && isset($context->vars_in_scope['$this'])) {
+            if ($context !== null && ($method_storage->flags & FunctionLikeStorage::IS_STATIC) === 0 && isset($context->vars_in_scope['$this'])) {
                 $return_type_candidate = ReceiverPropertyTaints::taintCall(
                     $statements_analyzer,
                     $taint_flow_graph,

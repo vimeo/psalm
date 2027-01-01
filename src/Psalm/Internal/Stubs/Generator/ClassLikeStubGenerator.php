@@ -21,6 +21,7 @@ use Psalm\Node\VirtualIdentifier;
 use Psalm\Node\VirtualPropertyItem;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Scanner\ParsedDocblock;
@@ -441,20 +442,20 @@ final class ClassLikeStubGenerator
                 $method_storage->cased_name,
                 [
                     'flags' => self::getVisibilityModifier($method_storage->visibility)
-                        | ($method_storage->is_static ? PhpParser\Modifiers::STATIC : 0)
-                        | ($method_storage->abstract ? PhpParser\Modifiers::ABSTRACT : 0)
+                        | (($method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0 ? PhpParser\Modifiers::STATIC : 0)
+                        | (($method_storage->flags & FunctionLikeStorage::ABSTRACT) !== 0 ? PhpParser\Modifiers::ABSTRACT : 0)
                         // the methods of a class written as final are final too
-                        | ($method_storage->final
+                        | (($method_storage->flags & FunctionLikeStorage::FINAL) !== 0
                             && !($storage->final && !$storage->final_from_docblock)
-                            && !$method_storage->final_from_docblock
+                            && ($method_storage->flags & FunctionLikeStorage::FINAL_FROM_DOCBLOCK) === 0
                             ? PhpParser\Modifiers::FINAL
                             : 0),
-                    'byRef' => $method_storage->returns_by_ref,
+                    'byRef' => ($method_storage->flags & FunctionLikeStorage::RETURNS_BY_REF) !== 0,
                     'params' => StubsGenerator::getFunctionParamNodes($codebase, $method_storage),
                     'returnType' => $method_storage->signature_return_type
                         ? StubsGenerator::getParserTypeFromPsalmType($method_storage->signature_return_type)
                         : null,
-                    'stmts' =>  $storage->is_interface || $method_storage->abstract ? null : [],
+                    'stmts' =>  $storage->is_interface || ($method_storage->flags & FunctionLikeStorage::ABSTRACT) !== 0 ? null : [],
                 ],
                 ['comments' => StubsGenerator::getDocblockComments($method_storage, $namespace_name)]
             );

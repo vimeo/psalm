@@ -308,8 +308,8 @@ final class PartialApplicationAnalyzer
             $has_variadic = false;
 
             foreach ($params as $param) {
-                $required += $param->is_optional || $param->is_variadic ? 0 : 1;
-                $has_variadic = $has_variadic || $param->is_variadic;
+                $required += ($param->flags & FunctionLikeParameter::IS_OPTIONAL) !== 0 || ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0 ? 0 : 1;
+                $has_variadic = $has_variadic || ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0;
             }
 
             if ($arg_count < $required || (!$has_variadic && $arg_count > count($params))) {
@@ -404,7 +404,7 @@ final class PartialApplicationAnalyzer
         bool $signature_chosen,
     ): array {
         $params = $closure->params ?? [];
-        $variadic = $params !== [] && end($params)->is_variadic ? array_pop($params) : null;
+        $variadic = $params !== [] && (end($params)->flags & FunctionLikeParameter::IS_VARIADIC) !== 0 ? array_pop($params) : null;
         $fixed_count = count($params);
 
         // a callmap function with several signatures, none of which the arguments single out (see
@@ -527,7 +527,7 @@ final class PartialApplicationAnalyzer
 
             if ($has_variadic_placeholder) {
                 $closure_params[] = $param;
-            } elseif (!$param->is_optional && !$failed) {
+            } elseif (($param->flags & FunctionLikeParameter::IS_OPTIONAL) === 0 && !$failed) {
                 $failed = true;
 
                 IssueBuffer::maybeAdd(
@@ -556,8 +556,8 @@ final class PartialApplicationAnalyzer
     {
         $param = clone $param;
         $param->name = $name ?? $param->name;
-        $param->is_optional = false;
-        $param->is_variadic = false;
+        $param->setFlag(FunctionLikeParameter::IS_OPTIONAL, false);
+        $param->setFlag(FunctionLikeParameter::IS_VARIADIC, false);
         $param->default_type = null;
 
         return $param;
@@ -605,7 +605,7 @@ final class PartialApplicationAnalyzer
         ?FunctionLikeParameter $param,
         Context $context,
     ): ?bool {
-        if ($param && $param->by_ref
+        if ($param && ($param->flags & FunctionLikeParameter::BY_REF) !== 0
             && ($arg->value instanceof Variable
                 || $arg->value instanceof ArrayDimFetch
                 || $arg->value instanceof PropertyFetch
@@ -664,7 +664,7 @@ final class PartialApplicationAnalyzer
         // what any later call of the closure may leave in it, whatever it is called with
         $out_type = TypeExpander::expandUnion(
             $statements_analyzer->codebase,
-            $param->out_type ?? $param_type,
+            $param->details?->out_type ?? $param_type,
             null,
             null,
             null,

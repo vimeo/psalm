@@ -2043,7 +2043,7 @@ final class AtomicStaticCallAnalyzer
         MethodStorage $pseudo_method_storage,
         bool $method_visible,
     ): int {
-        if ($pseudo_method_storage->purity_from_templates !== []) {
+        if (($pseudo_method_storage->details?->purity_from_templates ?? []) !== []) {
             return $pseudo_method_storage->capabilities;
         }
 
@@ -2059,8 +2059,8 @@ final class AtomicStaticCallAnalyzer
 
         // the closure can't tell that what the method does depends on its arguments
         return $method_storage !== null
-            && $method_storage->purity_from_templates === []
-            && $method_storage->conditional_capabilities === []
+            && ($method_storage->details?->purity_from_templates ?? []) === []
+            && ($method_storage->details?->conditional_capabilities ?? []) === []
                 ? $method_storage->capabilities
                 : $pseudo_method_storage->capabilities;
     }
@@ -2088,7 +2088,7 @@ final class AtomicStaticCallAnalyzer
         $method_storage = $codebase->methods->getStorage($declaring_method_id);
         $template_result = new TemplateResult($method_storage->template_types ?? [], []);
 
-        if ($method_storage->conditional_capabilities !== [] || $method_storage->purity_from_templates !== []) {
+        if (($method_storage->details?->conditional_capabilities ?? []) !== [] || ($method_storage->details?->purity_from_templates ?? []) !== []) {
             // binds the templates its capabilities depend on; the arguments are checked against the `@method`
             $edits_before = IssueBuffer::startDiscardedRecording();
 

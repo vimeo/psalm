@@ -498,9 +498,9 @@ final class FileReferenceProvider
         $types = [
             $declaration->return_type,
             $declaration->signature_return_type,
-            $declaration instanceof MethodStorage ? $declaration->self_out_type : null,
+            $declaration instanceof MethodStorage ? $declaration->method_details?->self_out_type : null,
             ...$declaration->params,
-            ...array_values($declaration->template_defaults),
+            ...array_values($declaration->details?->template_defaults ?? []),
         ];
 
         foreach ($declaration->template_types ?? [] as $template_types) {
@@ -508,16 +508,16 @@ final class FileReferenceProvider
         }
 
         foreach ([
-            ...$declaration->assertions,
-            ...$declaration->if_true_assertions,
-            ...$declaration->if_false_assertions,
+            ...($declaration->details?->assertions ?? []),
+            ...($declaration->details?->if_true_assertions ?? []),
+            ...($declaration->details?->if_false_assertions ?? []),
         ] as $possibilities) {
             foreach ($possibilities->rule as $assertion) {
                 $types[] = $assertion->getAtomicType();
             }
         }
 
-        foreach ($declaration->overloads as $overload) {
+        foreach ($declaration->details?->overloads ?? [] as $overload) {
             $types = [...$types, ...self::getDeclaredTypes($overload)];
         }
 

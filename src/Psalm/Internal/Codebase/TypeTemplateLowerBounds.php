@@ -65,7 +65,9 @@ final class TypeTemplateLowerBounds
 
     private function add(ClassLikeStorage|FunctionLikeStorage $storage, ?ClassLikeStorage $class_storage): void
     {
-        foreach ($storage->type_template_lower_bounds as $template_name => $lower_bound) {
+        $holder = $storage instanceof FunctionLikeStorage ? $storage->details : $storage;
+
+        foreach ($holder?->type_template_lower_bounds ?? [] as $template_name => $lower_bound) {
             $defining_id = array_key_first($storage->template_types[$template_name] ?? []);
 
             if ($defining_id !== null) {

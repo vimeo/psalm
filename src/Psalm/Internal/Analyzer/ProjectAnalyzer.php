@@ -69,6 +69,7 @@ use Psalm\Progress\VoidProgress;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use UnexpectedValueException;
 
@@ -1055,7 +1056,7 @@ final class ProjectAnalyzer
 
             $destination_class_storage = $this->codebase->classlike_storage_provider->get($destination_class);
 
-            if (!$this->codebase->methods->getStorage($source_method_id)->is_static
+            if (($this->codebase->methods->getStorage($source_method_id)->flags & FunctionLikeStorage::IS_STATIC) === 0
                 && !isset($destination_class_storage->parent_classes[strtolower($source_class)])
             ) {
                 throw new RefactorException(

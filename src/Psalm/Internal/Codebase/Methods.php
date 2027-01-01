@@ -34,6 +34,7 @@ use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -395,7 +396,7 @@ final class Methods
 
             $declaring_method_name = $declaring_method_id->method_name ?? $method_name;
 
-            if (!$class_storage->stubbed || empty($class_storage->methods[$declaring_method_name]->stubbed)) {
+            if (!$class_storage->stubbed || (($class_storage->methods[$declaring_method_name]->flags ?? 0) & FunctionLikeStorage::STUBBED) === 0) {
                 $function_callables = InternalCallMapHandler::getCallablesFromCallMap((string) $callmap_id);
 
                 if ($function_callables === null) {
@@ -572,7 +573,7 @@ final class Methods
             return false;
         }
 
-        return $this->getStorage($declaring_method_id)->variadic;
+        return ($this->getStorage($declaring_method_id)->flags & FunctionLikeStorage::VARIADIC) !== 0;
     }
 
     /**
@@ -757,13 +758,13 @@ final class Methods
             }
 
             $overridden_storage = $this->getStorage($overridden_method_id);
-            $overridden_return_type = $storage->inherited_return_types[(string) $overridden_method_id]
+            $overridden_return_type = $storage->method_details?->inherited_return_types[(string) $overridden_method_id]
                 ?? $overridden_storage->return_type;
 
             // a method that only documents its params says nothing more of the return type than its signature, which
             // the signature of the overriding method already fits
             if ($overridden_return_type
-                && ($overridden_storage->has_docblock_return_type || !$candidate_type)
+                && (($overridden_storage->flags & FunctionLikeStorage::HAS_DOCBLOCK_RETURN_TYPE) !== 0 || !$candidate_type)
             ) {
                 // a docblock `@return null` stands for void, a native `null` return type is a type of its own
                 if ($overridden_return_type->isNull()
@@ -795,7 +796,7 @@ final class Methods
                     $overridden_class_storage->parent_class,
                     true,
                     false,
-                    $storage->final,
+                    ($storage->flags & FunctionLikeStorage::FINAL) !== 0,
                 );
 
                 $old_contained_by_new = UnionTypeComparator::isContainedBy(
@@ -939,7 +940,7 @@ final class Methods
                 $overridden_class_storage =
                     $this->classlike_storage_provider->get($fq_overridden_class);
 
-                $overridden_return_type = $storage->inherited_return_types[(string) $overridden_method_id]
+                $overridden_return_type = $storage->method_details?->inherited_return_types[(string) $overridden_method_id]
                     ?? $overridden_storage->return_type;
 
                 $self_class = $overridden_class_storage->name;
@@ -1200,7 +1201,7 @@ final class Methods
             return false;
         }
 
-        return $this->getStorage($method_id)->returns_by_ref;
+        return ($this->getStorage($method_id)->flags & FunctionLikeStorage::RETURNS_BY_REF) !== 0;
     }
 
     /**
@@ -1224,7 +1225,7 @@ final class Methods
 
         // if function exists in stubs and in analyzed code
         // use the return type location of the analyzed code instead of the stubbed location
-        if ($storage->stubbed) {
+        if (($storage->flags & FunctionLikeStorage::STUBBED) !== 0) {
             return null;
         }
 
@@ -1234,7 +1235,7 @@ final class Methods
             foreach ($overridden_method_ids as $overridden_method_id) {
                 $overridden_storage = $this->getStorage($overridden_method_id);
 
-                if ($overridden_storage->return_type_location && !$overridden_storage->stubbed) {
+                if ($overridden_storage->return_type_location && ($overridden_storage->flags & FunctionLikeStorage::STUBBED) === 0) {
                     $defined_location = $overridden_storage->return_type_location;
                     $location_storage = $overridden_storage;
                     break;

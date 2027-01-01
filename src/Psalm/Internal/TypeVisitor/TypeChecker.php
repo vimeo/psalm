@@ -37,6 +37,7 @@ use Psalm\IssueBuffer;
 use Psalm\StatementsSource;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
@@ -1073,7 +1074,7 @@ final class TypeChecker extends TypeVisitor
             // a method that changes nothing may take a covariant template
             if ($method_storage instanceof MethodStorage
                 && $method_storage->isMutationFree()
-                && !$method_storage->mutation_free_assumed
+                && ($method_storage->flags & FunctionLikeStorage::MUTATION_FREE_ASSUMED) === 0
             ) {
                 return;
             }

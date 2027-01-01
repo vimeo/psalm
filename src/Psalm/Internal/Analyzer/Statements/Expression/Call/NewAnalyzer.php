@@ -63,6 +63,7 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
@@ -750,7 +751,7 @@ final class NewAnalyzer extends CallAnalyzer
         $codebase = $statements_analyzer->codebase;
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
         $declaring_storage = $declaring_method_id ? $codebase->methods->getStorage($declaring_method_id) : null;
-        $overloads = $declaring_storage ? $declaring_storage->overloads : [];
+        $overloads = $declaring_storage ? ($declaring_storage->details?->overloads ?? []) : [];
 
         return $overloads !== []
             ? OverloadSelector::selectOrReal(
@@ -827,7 +828,7 @@ final class NewAnalyzer extends CallAnalyzer
             $stmt->getArgs(),
         );
 
-        if (!$method_storage->assertions || !$stmt->class instanceof PhpParser\Node\Name) {
+        if (!($method_storage->details?->assertions ?? []) || !$stmt->class instanceof PhpParser\Node\Name) {
             return;
         }
 
@@ -844,7 +845,7 @@ final class NewAnalyzer extends CallAnalyzer
             null,
             self::resolveStaticPropertyAssertionClasses(
                 self::getAssertionsOnArgs(
-                    self::markUnknownClasses($method_storage->assertions, $template_result, $stmt, $method_storage),
+                    self::markUnknownClasses($method_storage->details?->assertions ?? [], $template_result, $stmt, $method_storage),
                     $method_storage,
                     $args,
                     $statements_analyzer->node_data,
@@ -940,7 +941,7 @@ final class NewAnalyzer extends CallAnalyzer
             // one inheriting the `@since` of its class is already reported with the class
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
             if ($declaring_method_id
-                && $codebase->methods->getStorage($declaring_method_id)->since_php_version_id !== null
+                && $codebase->methods->getStorage($declaring_method_id)->details?->since_php_version_id !== null
             ) {
                 MethodAnalyzer::checkMethodAvailability(
                     $codebase,
@@ -1244,14 +1245,14 @@ final class NewAnalyzer extends CallAnalyzer
                 static fn(): DataFlowNode => DataFlowNode::getForMethodReturn(
                     $cased_constructor_id,
                     $method_storage,
-                    $storage->isExternalMutationFree() || $method_storage->specialize_call ? $code_location : null,
+                    $storage->isExternalMutationFree() || ($method_storage->flags & FunctionLikeStorage::SPECIALIZE_CALL) !== 0 ? $code_location : null,
                 ),
             );
         }
 
         $statements_analyzer->taint_flow_graph->addNode($method_source);
 
-        if ($method_storage && $method_storage->return_source_params !== []) {
+        if ($method_storage && ($method_storage->taints?->return_source_params ?? []) !== []) {
             self::taintUsingConstructorFlows($statements_analyzer, $stmt, $method_storage, $method_source, $context);
         }
 
@@ -1269,7 +1270,7 @@ final class NewAnalyzer extends CallAnalyzer
         $parent_nodes = [$method_source->id => $method_source];
 
         // the object is what the constructor leaves in it (see FunctionLikeAnalyzer)
-        $constructor_location = $method_storage !== null && $method_storage->specialize_call
+        $constructor_location = $method_storage !== null && ($method_storage->flags & FunctionLikeStorage::SPECIALIZE_CALL) !== 0
             ? $method_storage->location
             : null;
         if ($constructor_location) {
@@ -1320,7 +1321,7 @@ final class NewAnalyzer extends CallAnalyzer
                 $method_id,
                 $specialization_location,
                 $method_source,
-                $method_storage->removed_taints,
+                $method_storage->taints?->removed_taints ?? 0,
             );
 
             $stmt_type = TaintStore::taintCall(
@@ -1383,9 +1384,9 @@ final class NewAnalyzer extends CallAnalyzer
 
         $args = $stmt->getArgs();
         $first_unpacked_index = array_find_key($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack);
-        $has_several_path_types = count(array_unique($method_storage->return_source_params)) > 1;
+        $has_several_path_types = count(array_unique($method_storage->taints?->return_source_params ?? [])) > 1;
 
-        foreach ($method_storage->return_source_params as $param_offset => $path_type) {
+        foreach ($method_storage->taints?->return_source_params ?? [] as $param_offset => $path_type) {
             $flow_node = $method_source;
 
             // two nodes have one path, and the same value may be given to parameters with other paths
@@ -1430,8 +1431,8 @@ final class NewAnalyzer extends CallAnalyzer
                         $parent_node,
                         $flow_node,
                         $path_type,
-                        $method_storage->added_taints,
-                        $method_storage->removed_taints,
+                        $method_storage->taints?->added_taints ?? 0,
+                        $method_storage->taints?->removed_taints ?? 0,
                         0,
                         FunctionCallReturnTypeFetcher::getRestoredTaints(
                             ($method_storage->defining_fqcln ?? '') . '::__construct',
@@ -1581,8 +1582,8 @@ final class NewAnalyzer extends CallAnalyzer
         string $fq_class_name,
         bool $can_extend,
     ): bool {
-        if ($method_storage->trivial_constructor_properties === null
-            || $method_storage->trivial_constructor_properties === []
+        if ($method_storage->method_details?->trivial_constructor_properties === null
+            || $method_storage->method_details?->trivial_constructor_properties === []
         ) {
             return false;
         }
@@ -1599,7 +1600,7 @@ final class NewAnalyzer extends CallAnalyzer
 
         $class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
 
-        foreach ($method_storage->trivial_constructor_properties as $property_name) {
+        foreach ($method_storage->method_details?->trivial_constructor_properties as $property_name) {
             $declaring_class = $class_storage->declaring_property_ids[$property_name] ?? null;
 
             if ($declaring_class === null
@@ -2188,8 +2189,8 @@ final class NewAnalyzer extends CallAnalyzer
     ): ?Union {
         $codebase = $statements_analyzer->codebase;
 
-        if ($method_storage && $method_storage->self_out_type) {
-            $self_out_candidate = $method_storage->self_out_type;
+        if ($method_storage && $method_storage->method_details?->self_out_type) {
+            $self_out_candidate = $method_storage->method_details?->self_out_type;
 
             if ($template_result->lower_bounds) {
                 $self_out_candidate = TypeExpander::expandUnion(
@@ -3015,7 +3016,7 @@ final class NewAnalyzer extends CallAnalyzer
     ): array {
         $defining_class = $method_storage->defining_fqcln;
 
-        if ($method_storage->purity_from_templates === []
+        if (($method_storage->details?->purity_from_templates ?? []) === []
             || $defining_class === null
             || !$codebase->classlike_storage_provider->has($fq_class_name)
         ) {
@@ -3033,7 +3034,7 @@ final class NewAnalyzer extends CallAnalyzer
             new TNamedObject($fq_class_name),
         ) ?? [];
 
-        foreach ($method_storage->purity_from_templates as $template_name) {
+        foreach ($method_storage->details?->purity_from_templates ?? [] as $template_name) {
             $bound = $defining_storage->template_types[$template_name][$defining_class] ?? null;
 
             if ($bound === null || isset($bound_by_arguments[$template_name])) {

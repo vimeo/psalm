@@ -13,6 +13,7 @@ use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\IssueBuffer;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
@@ -82,10 +83,10 @@ final class InheritedMethodTaints
         $declaring_class_storage = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name);
 
         // the taints of an object of a class specialized per instance already travel with the object
-        if ($method_storage->is_static
+        if (($method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0
             || $declaring_class_storage->specialize_instance
             || $class_storage->specialize_instance
-            || $method_storage->abstract
+            || ($method_storage->flags & FunctionLikeStorage::ABSTRACT) !== 0
             || $method_storage->location === null
             || !$declaring_class_storage->user_defined
             || $declaring_class_storage->is_trait

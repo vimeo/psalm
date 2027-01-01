@@ -556,7 +556,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     ): void {
         if ($node instanceof PhpParser\Node\Stmt\ClassMethod && $storage instanceof MethodStorage) {
             // the body of a stub is not what runs, and the caller may write through a reference the method returns
-            $may_write_only_this = $node->stmts !== null && !$storage->stubbed && !$storage->returns_by_ref;
+            $may_write_only_this = $node->stmts !== null && ($storage->flags & FunctionLikeStorage::STUBBED) === 0 && ($storage->flags & FunctionLikeStorage::RETURNS_BY_REF) === 0;
         } elseif (($node instanceof Expr\Closure || $node instanceof Expr\ArrowFunction)
             && $storage instanceof FunctionStorage
         ) {
@@ -570,9 +570,9 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         // an assignment to a variable captured or taken by reference writes the caller's variable
-        $storage->writes_only_this_properties = $this->scan_deep
+        $storage->setFlag(FunctionLikeStorage::WRITES_ONLY_THIS_PROPERTIES, $this->scan_deep
             && $may_write_only_this
-            && !array_any($storage->params, static fn(FunctionLikeParameter $param): bool => $param->by_ref);
+            && !array_any($storage->params, static fn(FunctionLikeParameter $param): bool => ($param->flags & FunctionLikeParameter::BY_REF) !== 0));
     }
 
     /**
@@ -635,7 +635,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
             $var_id = '$' . $var->name;
 
-            $storage->global_variables[$var_id] = true;
+            $storage->ownDetails()->global_variables[$var_id] = true;
 
             if (isset($this->codebase->config->globals[$var_id])) {
                 $var_type = Type::parseString($this->codebase->config->globals[$var_id]);
@@ -985,7 +985,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         );
 
         foreach ($this->functionlike_node_scanners as $functionlike_node_scanner) {
-            $suppressed_issues += $functionlike_node_scanner->storage->suppressed_issues ?? [];
+            $suppressed_issues += $functionlike_node_scanner->storage->details?->suppressed_issues ?? [];
         }
 
         if ($this->classlike_node_scanners) {
@@ -1044,7 +1044,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $storage = $this->getFunctionLikeStorage();
 
         if (!($storage instanceof MethodStorage || $storage instanceof FunctionStorage)
-            || !$storage->writes_only_this_properties
+            || ($storage->flags & FunctionLikeStorage::WRITES_ONLY_THIS_PROPERTIES) === 0
         ) {
             return;
         }
@@ -1111,7 +1111,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         if ($writes_outside) {
-            $storage->writes_only_this_properties = false;
+            $storage->setFlag(FunctionLikeStorage::WRITES_ONLY_THIS_PROPERTIES, false);
         }
     }
 
@@ -1225,7 +1225,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 && $target->dim->value !== 'argv'
                 && $target->dim->value !== 'argc'
             ) {
-                $storage->global_variables['$' . $target->dim->value] = true;
+                $storage->ownDetails()->global_variables['$' . $target->dim->value] = true;
             }
 
             $target = $target->var;
@@ -1276,15 +1276,15 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $var_name = $target->var->name;
 
         if (ExpressionScanner::isParamOrCapture($storage, $var_name)) {
-            $storage->param_property_mutations[$var_name][$name] = $writes_property
-                || ($storage->param_property_mutations[$var_name][$name] ?? false);
+            $storage->ownDetails()->param_property_mutations[$var_name][$name] = $writes_property
+                || ($storage->details?->param_property_mutations[$var_name][$name] ?? false);
         }
 
         if ($var_name !== 'this') {
             return;
         }
 
-        if ($storage instanceof FunctionStorage && $storage->writes_only_this_properties && $writes_property) {
+        if ($storage instanceof FunctionStorage && ($storage->flags & FunctionLikeStorage::WRITES_ONLY_THIS_PROPERTIES) !== 0 && $writes_property) {
             $storage->this_property_mutations[$name] = true;
 
             return;
@@ -1299,8 +1299,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
         if (!$writes_property) {
             $sub_path = implode('->', $path);
-            $storage->this_property_item_mutations[$name][$sub_path] = $writes_last
-                || ($storage->this_property_item_mutations[$name][$sub_path] ?? false);
+            $storage->ownMethodDetails()->this_property_item_mutations[$name][$sub_path] = $writes_last
+                || ($storage->method_details?->this_property_item_mutations[$name][$sub_path] ?? false);
         }
     }
 
@@ -1326,8 +1326,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         if ($static_property_id !== null
             && ($storage instanceof MethodStorage || $storage instanceof FunctionStorage)
         ) {
-            $storage->static_property_mutations[$static_property_id] = $writes_property
-                || ($storage->static_property_mutations[$static_property_id] ?? false);
+            $storage->ownDetails()->static_property_mutations[$static_property_id] = $writes_property
+                || ($storage->details?->static_property_mutations[$static_property_id] ?? false);
         }
     }
 
@@ -1562,12 +1562,12 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
         }
 
-        foreach ($storage->docblock_issues as $docblock_issue) {
+        foreach ($storage->details?->docblock_issues ?? [] as $docblock_issue) {
             if (strpos($docblock_issue->code_location->file_path, 'CoreGenericFunctions.phpstub')
                 || strpos($docblock_issue->code_location->file_path, 'CoreGenericClasses.phpstub')
                 || strpos($this->file_path, 'CoreGenericIterators.phpstub')
             ) {
-                $e = reset($storage->docblock_issues);
+                $e = reset($storage->details?->docblock_issues ?? []);
 
                 $message = $e instanceof TaintedInput
                     ? $e->getJourneyMessage()
@@ -1583,7 +1583,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
         }
 
-        if ($storage->has_visitor_issues) {
+        if (($storage->flags & FunctionLikeStorage::HAS_VISITOR_ISSUES) !== 0) {
             $this->file_storage->has_visitor_issues = true;
         }
 

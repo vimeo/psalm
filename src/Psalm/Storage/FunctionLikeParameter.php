@@ -23,75 +23,54 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     use CustomMetadataTrait;
     use UnserializeMemoryUsageSuppressionTrait;
 
-    public bool $has_docblock_type = false;
-
-    public ?CodeLocation $signature_type_location = null;
-
-    public int $sinks = 0;
-
-    /**
-     * The sinks of the values of the array given to the parameter, but not of its keys
-     * (`@psalm-taint-sink <taint-type> $param[*]`)
-     */
-    public int $value_sinks = 0;
-
-    /**
-     * The sinks of the values under literal keys of the array given to the parameter, by key
-     * (`@psalm-taint-sink <taint-type> $param['key']`): a value under another known key doesn't reach them
-     *
-     * @var array<array-key, int>
-     */
-    public array $key_sinks = [];
+    public const HAS_DOCBLOCK_TYPE = 1 << 0;
 
     /**
      * Whether `@psalm-taint-sink` names the parameter, `@psalm-taint-sink none $param` included: its sinks then replace
      * those of the parameter of the method it implements or overrides
      */
-    public bool $declares_sinks = false;
+    public const DECLARES_SINKS = 1 << 1;
 
-    /**
-     * The taints the value the body of the function-like gets in the parameter is a source of (`@psalm-taint-source`)
-     *
-     * @internal
-     */
-    public int $taint_source_types = 0;
+    public const ASSERT_UNTAINTED = 1 << 2;
 
-    public bool $assert_untainted = false;
+    public const TYPE_INFERRED = 1 << 3;
 
-    public bool $type_inferred = false;
+    public const EXPECT_VARIABLE = 1 << 4;
 
-    public bool $expect_variable = false;
-
-    public bool $promoted_property = false;
+    public const PROMOTED_PROPERTY = 1 << 5;
 
     /**
      * Whether the docblock in front of the parameter has `@deprecated`. That of a promoted one is about its property.
      */
-    public bool $deprecated = false;
+    public const DEPRECATED = 1 << 6;
 
     /**
      * Whether the function-like may still hold the reference of a by-reference parameter once it has returned
      * (`$this->foo = &$foo`): what the caller then assigns to its variable is written there too
      */
-    public bool $may_keep_reference = false;
+    public const MAY_KEEP_REFERENCE = 1 << 7;
+
+    public const BY_REF = 1 << 8;
+
+    public const IS_OPTIONAL = 1 << 9;
+
+    public const IS_NULLABLE = 1 << 10;
+
+    public const IS_VARIADIC = 1 << 11;
 
     /**
-     * The type the docblock gives to the whole array of a variadic parameter, if it only has int keys
-     * (`@param list<string> $args`)
-     *
-     * @internal
+     * Whether the docblock describes the parameter of a method whose native signature has none
      */
-    public ?string $int_keyed_docblock_type = null;
+    public const IS_DOCBLOCK_ONLY = 1 << 12;
 
-    /**
-     * @var list<AttributeStorage>
-     */
-    public array $attributes = [];
+    /** The constants above that hold */
+    public int $flags = self::IS_OPTIONAL;
+
+    public ?FunctionLikeParameterDetails $details = null;
+
+    public ?CodeLocation $signature_type_location = null;
 
     public ?string $description = null;
-
-    // declared apart from the constructor, as a promoted property has no default for __serialize() to leave out
-    public bool $by_ref = false;
 
     public ?Union $type = null;
 
@@ -101,24 +80,7 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
 
     public ?CodeLocation $type_location = null;
 
-    public bool $is_optional = true;
-
-    public bool $is_nullable = false;
-
-    public bool $is_variadic = false;
-
-    /**
-     * Whether the docblock describes the parameter of a method whose native signature has none
-     *
-     * @internal
-     */
-    public bool $is_docblock_only = false;
-
     public Union|UnresolvedConstantComponent|null $default_type = null;
-
-    public ?Union $out_type = null;
-
-    public ?Union $closure_this_type = null;
 
     /**
      * @param string $name parameter name, without the "$" prefix
@@ -138,18 +100,22 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
         ?Union $out_type = null,
         ?Union $closure_this_type = null,
     ) {
-        $this->by_ref = $by_ref;
+        $this->flags = ($by_ref ? self::BY_REF : 0)
+            | ($is_optional ? self::IS_OPTIONAL : 0)
+            | ($is_nullable ? self::IS_NULLABLE : 0)
+            | ($is_variadic ? self::IS_VARIADIC : 0);
         $this->type = $type;
         $this->signature_type = $signature_type;
         $this->location = $location;
         $this->type_location = $type_location;
         $this->signature_type_location = $type_location;
-        $this->is_optional = $is_optional;
-        $this->is_nullable = $is_nullable;
-        $this->is_variadic = $is_variadic;
         $this->default_type = $default_type;
-        $this->out_type = $out_type;
-        $this->closure_this_type = $closure_this_type;
+
+        if ($out_type !== null || $closure_this_type !== null) {
+            $details = $this->ownDetails();
+            $details->out_type = $out_type;
+            $details->closure_this_type = $closure_this_type;
+        }
     }
 
     /**
@@ -168,7 +134,7 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public function getId(): string
     {
         return ($this->type ? $this->type->getId() : 'mixed')
-            . ($this->is_variadic ? '...' : ($this->is_optional ? '=' : ''));
+            . (($this->flags & self::IS_VARIADIC) !== 0 ? '...' : (($this->flags & self::IS_OPTIONAL) !== 0 ? '=' : ''));
     }
 
     /** @psalm-mutation-free */
@@ -185,11 +151,11 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     /** @psalm-mutation-free */
     public function setOutType(Union $out_type): self
     {
-        if ($this->out_type === $out_type) {
+        if ($this->details?->out_type === $out_type) {
             return $this;
         }
         $cloned = clone $this;
-        $cloned->out_type = $out_type;
+        $cloned->setDetail('out_type', $out_type);
         return $cloned;
     }
 
@@ -206,10 +172,10 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
         if ($this->signature_type && !$visitor->traverse($this->signature_type)) {
             return false;
         }
-        if ($this->out_type && !$visitor->traverse($this->out_type)) {
+        if ($this->details?->out_type && !$visitor->traverse($this->details?->out_type)) {
             return false;
         }
-        if ($this->closure_this_type && !$visitor->traverse($this->closure_this_type)) {
+        if ($this->details?->closure_this_type && !$visitor->traverse($this->details?->closure_this_type)) {
             return false;
         }
         if ($this->default_type instanceof Union && !$visitor->traverse($this->default_type)) {
@@ -226,11 +192,13 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public static function visitMutable(MutableTypeVisitor $visitor, &$node, bool $cloned): bool
     {
         foreach (['type', 'signature_type', 'out_type', 'closure_this_type', 'default_type'] as $key) {
-            if (!$node->{$key} instanceof Union) {
+            $is_detail = $key === 'out_type' || $key === 'closure_this_type';
+            $value = $is_detail ? $node->details?->{$key} : $node->{$key};
+
+            if (!$value instanceof Union) {
                 continue;
             }
 
-            $value = $node->{$key};
             $value_orig = $value;
             $result = $visitor->traverse($value);
             if ($value !== $value_orig) {
@@ -238,7 +206,12 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
                     $node = clone $node;
                     $cloned = true;
                 }
-                $node->{$key} = $value;
+
+                if ($is_detail) {
+                    $node->ownDetails()->{$key} = $value;
+                } else {
+                    $node->{$key} = $value;
+                }
             }
 
             if (!$result) {
@@ -256,6 +229,51 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     #[Override]
     public function getAttributeStorages(): array
     {
-        return $this->attributes;
+        return $this->details?->attributes ?? [];
+    }
+
+    /**
+     * @param int $flag one of the constants of this class
+     * @psalm-external-mutation-free
+     */
+    public function setFlag(int $flag, bool $value): void
+    {
+        $this->flags = $value ? $this->flags | $flag : $this->flags & ~$flag;
+    }
+
+    /**
+     * $details, created if it isn't there yet: to write in it
+     *
+     * @psalm-external-mutation-free
+     */
+    public function ownDetails(): FunctionLikeParameterDetails
+    {
+        return $this->details ??= new FunctionLikeParameterDetails();
+    }
+
+    /**
+     * Writes a property of $details, which stays null as long as all of them hold their defaults
+     *
+     * @psalm-external-mutation-free
+     */
+    public function setDetail(string $name, mixed $value): void
+    {
+        if ($this->details === null) {
+            static $defaults = null;
+            $defaults ??= new FunctionLikeParameterDetails();
+
+            if ($defaults->{$name} === $value) {
+                return;
+            }
+        }
+
+        $this->ownDetails()->{$name} = $value;
+    }
+
+    public function __clone()
+    {
+        if ($this->details !== null) {
+            $this->details = clone $this->details;
+        }
     }
 }

@@ -1505,8 +1505,8 @@ final class TypeExpander
                         $param = $param->setType($this->expand($param->type));
                     }
 
-                    if ($param->out_type) {
-                        $param = $param->setOutType($this->expand($param->out_type));
+                    if ($param->details?->out_type) {
+                        $param = $param->setOutType($this->expand($param->details?->out_type));
                     }
                 }
                 unset($param);

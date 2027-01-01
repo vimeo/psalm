@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\IssueBuffer;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -191,7 +192,7 @@ final class OverloadSelector
     ): bool {
         $params = $overload->params;
         $last_offset = count($params) - 1;
-        $variadic = $last_offset >= 0 && $params[$last_offset]->is_variadic;
+        $variadic = $last_offset >= 0 && ($params[$last_offset]->flags & FunctionLikeParameter::IS_VARIADIC) !== 0;
 
         $bound = [];
         $has_unpack = false;
@@ -248,7 +249,7 @@ final class OverloadSelector
 
             if (!$arg->name) {
                 ++$position;
-            } elseif (isset($bound[$param_offset]) && !$params[$param_offset]->is_variadic) {
+            } elseif (isset($bound[$param_offset]) && ($params[$param_offset]->flags & FunctionLikeParameter::IS_VARIADIC) === 0) {
                 return false;
             }
 

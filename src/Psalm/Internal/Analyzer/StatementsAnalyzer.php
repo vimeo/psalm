@@ -81,6 +81,8 @@ use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterStatementAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeStatementAnalysisEvent;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TaintKind;
@@ -2021,7 +2023,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
                     if ($param->location
                         && ($original_location->raw_file_end === $param->location->raw_file_end
-                            || $param->by_ref)
+                            || ($param->flags & FunctionLikeParameter::BY_REF) !== 0)
                     ) {
                         continue;
                     }
@@ -2136,7 +2138,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
             $destructor = $codebase->methods->getStorage($destructor_id);
 
-            if ($destructor->has_mutations_annotation && $destructor->capabilities === Capabilities::ALL) {
+            if (($destructor->flags & FunctionLikeStorage::HAS_MUTATIONS_ANNOTATION) !== 0 && $destructor->capabilities === Capabilities::ALL) {
                 return true;
             }
         }

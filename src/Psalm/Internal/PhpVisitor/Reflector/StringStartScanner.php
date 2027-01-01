@@ -43,6 +43,7 @@ use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use ReflectionProperty;
 
@@ -1056,7 +1057,7 @@ final class StringStartScanner
         $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
         return self::getStorage($codebase, $self)?->final === true
-            || $method_storage->final
+            || ($method_storage->flags & FunctionLikeStorage::FINAL) !== 0
             || $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE;
     }
 

@@ -48,6 +48,8 @@ use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\VirtualNode;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -233,12 +235,12 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         $method_template_params = [];
         $if_this_is_type = null;
 
-        if ($method_storage && $method_storage->if_this_is_type) {
+        if ($method_storage && $method_storage->method_details?->if_this_is_type) {
             // in a trait, `self` is the class using it
             $self_class = $codebase->methods->getAppearingMethodId($method_id)->fq_class_name ?? $fq_class_name;
             $if_this_is_type = TypeExpander::expandUnion(
                 $codebase,
-                $method_storage->if_this_is_type,
+                $method_storage->method_details?->if_this_is_type,
                 $self_class,
                 $fq_class_name,
                 $codebase->classlike_storage_provider->get($self_class)->parent_class,
@@ -282,7 +284,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $static_class_is_final = $codebase->classlike_storage_provider->get($static_type->value)->final;
 
             // a static method has no instance: its `static` is the class of the receiver, as for the return type
-            if ($method_storage !== null && $method_storage->is_static) {
+            if ($method_storage !== null && ($method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0) {
                 $static_type = MethodCallReturnTypeFetcher::getStaticMethodReceiver($static_type);
             }
 
@@ -322,13 +324,13 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
         $overload = null;
 
-        if ($method_storage && $method_storage->overloads !== [] && !$is_first_class_callable) {
+        if ($method_storage && ($method_storage->details?->overloads ?? []) !== [] && !$is_first_class_callable) {
             $overload = OverloadSelector::selectOrReal(
                 $statements_analyzer,
                 $codebase,
                 $args,
                 $context,
-                $method_storage->overloads,
+                $method_storage->details?->overloads ?? [],
                 $method_storage,
                 $template_result->static_class_type ?? $method_id->fq_class_name,
                 $template_result->static_class_type !== null
@@ -407,7 +409,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             }
         }
 
-        if (($method_storage?->has_yield || $method_storage?->returns_fresh) && !$is_first_class_callable) {
+        if (((($method_storage?->flags ?? 0) & FunctionLikeStorage::HAS_YIELD) !== 0 || (($method_storage?->flags ?? 0) & FunctionLikeStorage::RETURNS_FRESH) !== 0) && !$is_first_class_callable) {
             // a generator method always returns a new generator, and `@psalm-return-fresh` a new object: nothing
             // else holds it
             $return_type_candidate = $return_type_candidate->setProperties(['reference_free' => true]);
@@ -491,10 +493,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            if ($method_storage->self_out_type && ($lhs_var_id !== null || $method_storage->returns_this)) {
+            if ($method_storage->method_details?->self_out_type && ($lhs_var_id !== null || ($method_storage->flags & FunctionLikeStorage::RETURNS_THIS) !== 0)) {
                 $self_out_type = self::getSelfOutType(
                     $codebase,
-                    $method_storage->self_out_type,
+                    $method_storage->method_details?->self_out_type,
                     $class_storage,
                     $fq_class_name,
                     $lhs_type_part,
@@ -511,7 +513,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 }
 
                 // the object returned is the one the method changed
-                if ($method_storage->returns_this) {
+                if (($method_storage->flags & FunctionLikeStorage::RETURNS_THIS) !== 0) {
                     $return_type_candidate = $self_out_type->setParentNodes($return_type_candidate->parent_nodes);
                 }
             }
@@ -528,7 +530,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             if ($magic_method_id !== null && $mixin_user_class !== null) {
                 $purity_method_storage = clone $codebase->methods->getStorage($magic_method_id);
                 $purity_method_storage->setParams($method_storage->params);
-                $purity_method_storage->purity_from_templates = $method_storage->purity_from_templates;
+                $purity_method_storage->setDetail('purity_from_templates', $method_storage->details?->purity_from_templates ?? []);
                 $purity_class_storage = $codebase->classlike_storage_provider->get($mixin_user_class);
                 $purity_receiver_type = $mixin_user_type_params !== null
                     ? new TGenericObject($purity_class_storage->name, $mixin_user_type_params)
@@ -583,10 +585,10 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             }
 
             if (!$has_packed_arg) {
-                $has_variadic_param = $method_storage->variadic;
+                $has_variadic_param = ($method_storage->flags & FunctionLikeStorage::VARIADIC) !== 0;
 
                 foreach ($method_storage->params as $param) {
-                    $has_variadic_param = $has_variadic_param || $param->is_variadic;
+                    $has_variadic_param = $has_variadic_param || ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0;
                 }
 
                 if ($has_variadic_param || count($method_storage->params) >= count($args) || $in_call_map) {
@@ -744,7 +746,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
             if ($other_method_id !== null
                 && $codebase->methods->hasStorage($other_method_id)
-                && $codebase->methods->getStorage($other_method_id)->self_out_type
+                && $codebase->methods->getStorage($other_method_id)->method_details?->self_out_type
             ) {
                 unset($others[$key]);
             }

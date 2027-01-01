@@ -26,6 +26,7 @@ use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
 use Psalm\PluginRegistrationSocket;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Type;
 use Psalm\Type\Union;
@@ -2290,7 +2291,7 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
         self::assertSame(
             7_00_00,
-            $codebase->functions->getAllStubbedFunctions()['versiondependentfunction']->since_php_version_id,
+            $codebase->functions->getAllStubbedFunctions()['versiondependentfunction']->details?->since_php_version_id,
         );
     }
 
@@ -6143,7 +6144,7 @@ final class StubTest extends DeferredAnalyzerTestCase
         $constructor = $codebase->methods->getStorage(
             new MethodIdentifier('StubDependency\TrivialConstructor', '__construct'),
         );
-        $this->assertFalse($constructor->stubbed);
+        $this->assertFalse(($constructor->flags & FunctionLikeStorage::STUBBED) !== 0);
         $this->assertSame(Capabilities::WRITE_THIS_PROPS, $constructor->capabilities);
     }
 

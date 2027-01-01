@@ -9,6 +9,7 @@ use Psalm\Codebase;
 use Psalm\Internal\Type\PurityWildcardPaths;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\TemplateVariance;
 use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Atomic\TMixed;
@@ -310,7 +311,7 @@ final class PurityWildcardInference
         if ($expr instanceof Expr\Variable && is_string($expr->name)) {
             foreach ($source->getStorage()->params as $param) {
                 if ($param->name === $expr->name) {
-                    return !$param->by_ref && $param->type !== null && !$source->isParamReassigned($param->name)
+                    return ($param->flags & FunctionLikeParameter::BY_REF) === 0 && $param->type !== null && !$source->isParamReassigned($param->name)
                         ? [$param->name, '']
                         : null;
                 }

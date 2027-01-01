@@ -261,11 +261,11 @@ final class GlobalAnalyzer
     ): ?Union {
         $codebase = $statements_analyzer->codebase;
 
-        if (isset($function_storage->global_types[$var_id])) {
+        if (isset($function_storage->details?->global_types[$var_id])) {
             // `self` and `static` are the class the function is in
             return TypeExpander::expandUnion(
                 $codebase,
-                $function_storage->global_types[$var_id],
+                ($function_storage->details?->global_types ?? [])[$var_id],
                 $context->self,
                 $context->self,
                 $statements_analyzer->getParentFQCLN(),
@@ -569,7 +569,7 @@ final class GlobalAnalyzer
         FunctionLikeStorage $storage,
     ): array {
         if (!$storage->called_function_like_ids) {
-            return $storage->global_variables;
+            return $storage->details?->global_variables ?? [];
         }
 
         $file_key = IncludedBodies::getMemoKey($statements_analyzer);
@@ -589,7 +589,7 @@ final class GlobalAnalyzer
         $global_variables = [];
 
         foreach ([$storage, ...self::getFunctionLikesCalledBy($statements_analyzer, $storage)] as $writing_storage) {
-            $global_variables += $writing_storage->global_variables
+            $global_variables += ($writing_storage->details?->global_variables ?? [])
                 + array_intersect_key(self::FUNCTIONS_RUNNING_HANDLERS, $writing_storage->called_function_like_ids);
         }
 

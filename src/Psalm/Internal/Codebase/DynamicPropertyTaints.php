@@ -23,6 +23,7 @@ use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
@@ -240,7 +241,7 @@ final class DynamicPropertyTaints
             $get_id = $class_storage->declaring_method_ids['__get'] ?? null;
 
             if (isset($class_storage->declaring_method_ids['__set'])
-                && (!$is_indirect || ($get_id !== null && $codebase->methods->getStorage($get_id)->returns_by_ref))
+                && (!$is_indirect || ($get_id !== null && ($codebase->methods->getStorage($get_id)->flags & FunctionLikeStorage::RETURNS_BY_REF) !== 0))
             ) {
                 self::callMagicMethod($statements_analyzer, $stmt, $atomic, '__set', $set_args, $context);
             }

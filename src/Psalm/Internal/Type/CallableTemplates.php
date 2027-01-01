@@ -382,7 +382,7 @@ final class CallableTemplates
                     continue;
                 }
 
-                $default = $storage->template_defaults[$name] ?? null;
+                $default = $storage->details?->template_defaults[$name] ?? null;
 
                 if ($default !== null && $erased !== null) {
                     $default = TemplateInferredTypeReplacer::replace($default, $erased, $codebase);
@@ -645,7 +645,7 @@ final class CallableTemplates
     {
         $last_param = $params[count($params) - 1] ?? null;
 
-        return $params[$offset] ?? ($last_param?->is_variadic ? $last_param : null);
+        return $params[$offset] ?? ((($last_param?->flags ?? 0) & FunctionLikeParameter::IS_VARIADIC) !== 0 ? $last_param : null);
     }
 
     /**
@@ -718,8 +718,8 @@ final class CallableTemplates
         $params = null;
 
         foreach ($callable->params ?? [] as $param) {
-            $params[] = $param->out_type
-                ? $param->setOutType(TemplateInferredTypeReplacer::replace($param->out_type, $result, $codebase))
+            $params[] = $param->details?->out_type
+                ? $param->setOutType(TemplateInferredTypeReplacer::replace($param->details?->out_type, $result, $codebase))
                 : $param;
         }
 

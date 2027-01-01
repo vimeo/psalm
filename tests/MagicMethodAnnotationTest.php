@@ -13,6 +13,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Plugin\EventHandler\AfterClassLikeVisitInterface;
 use Psalm\Plugin\EventHandler\Event\AfterClassLikeVisitEvent;
 use Psalm\PluginRegistrationSocket;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\InvalidCodeAnalysisWithIssuesTestTrait;
@@ -553,7 +554,7 @@ final class MagicMethodAnnotationTest extends TestCase
 
                     $static_method_storage = clone $method_storage;
                     $static_method_storage->cased_name = 'bar';
-                    $static_method_storage->is_static = true;
+                    $static_method_storage->setFlag(FunctionLikeStorage::IS_STATIC, true);
                     $storage->pseudo_static_methods['bar'] = $static_method_storage;
                 }
             }

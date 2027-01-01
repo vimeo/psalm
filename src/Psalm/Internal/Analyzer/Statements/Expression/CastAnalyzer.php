@@ -42,6 +42,7 @@ use Psalm\Issue\RiskyCast;
 use Psalm\Issue\UnrecognizedExpression;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
@@ -1288,7 +1289,7 @@ final class CastAnalyzer
             return false;
         }
 
-        return !$to_string_storage->specialize_call
+        return ($to_string_storage->flags & FunctionLikeStorage::SPECIALIZE_CALL) === 0
             || ($var_id !== null && isset($context->vars_in_scope[$var_id]));
     }
 
@@ -1821,7 +1822,7 @@ final class CastAnalyzer
      */
     private static function getDeclaredEscapes(Codebase $codebase, ?MethodIdentifier $to_string_id): int
     {
-        return $to_string_id === null ? 0 : $codebase->methods->getStorage($to_string_id)->removed_taints;
+        return $to_string_id === null ? 0 : ($codebase->methods->getStorage($to_string_id)->taints?->removed_taints ?? 0);
     }
 
     /**

@@ -27,6 +27,7 @@ use Psalm\Progress\Phase;
 use Psalm\Progress\Progress;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Type;
 use Psalm\Type\Union;
@@ -580,8 +581,8 @@ final class Scanner
                     ) {
                         foreach ($class_storage->methods as $method_name_lc => $method_storage) {
                             if (!isset($declared[$method_name_lc])
-                                && !$method_storage->is_static
-                                && !$method_storage->abstract
+                                && ($method_storage->flags & FunctionLikeStorage::IS_STATIC) === 0
+                                && ($method_storage->flags & FunctionLikeStorage::ABSTRACT) === 0
                             ) {
                                 $this->addFileToDeepScan($parent_file);
                                 $queued = true;

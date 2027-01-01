@@ -3669,14 +3669,14 @@ final class Context
         ?Codebase $codebase = null,
     ): void {
         $hash = $codelocation->getHash();
-        foreach ($function_storage->throws as $possibly_thrown_exception => $_) {
+        foreach ($function_storage->thrown?->throws ?? [] as $possibly_thrown_exception => $_) {
             // a thrown value of `A&Throwable` is caught or declared as the Throwable it is, not as `A`
             if ($codebase
-                && isset($function_storage->throw_intersections[$possibly_thrown_exception])
-                && !isset($function_storage->throws_alone[$possibly_thrown_exception])
+                && isset($function_storage->thrown?->throw_intersections[$possibly_thrown_exception])
+                && !isset($function_storage->thrown?->throws_alone[$possibly_thrown_exception])
                 && !self::isThrowable($codebase, $possibly_thrown_exception)
                 && array_any(
-                    $function_storage->throw_intersections[$possibly_thrown_exception],
+                    ($function_storage->thrown?->throw_intersections ?? [])[$possibly_thrown_exception],
                     static fn(array $group): bool => array_any(
                         $group,
                         static fn(string $member): bool => self::isThrowable($codebase, $member),

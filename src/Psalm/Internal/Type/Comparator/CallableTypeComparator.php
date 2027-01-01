@@ -27,6 +27,7 @@ use Psalm\Internal\Type\TypeExpander;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -189,9 +190,9 @@ final class CallableTypeComparator
             && $input_params !== null
             && $container_params !== null
             && $container_params !== []
-            && (end($container_params)->is_variadic
+            && ((end($container_params)->flags & FunctionLikeParameter::IS_VARIADIC) !== 0
                 || ($input_type_part instanceof TClosure && count($container_params) > count($input_params)))
-            && ($input_params === [] || !end($input_params)->is_variadic)
+            && ($input_params === [] || (end($input_params)->flags & FunctionLikeParameter::IS_VARIADIC) === 0)
             && self::shouldCheckBuiltinArity($codebase, $input_type_part->callable_id)
         ) {
             return false;
@@ -202,7 +203,7 @@ final class CallableTypeComparator
                 $container_param = CallableTemplates::getParamAt($container_params, $i);
 
                 if (!$container_param) {
-                    if ($input_param->is_variadic || $input_param->is_optional) {
+                    if (($input_param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0 || ($input_param->flags & FunctionLikeParameter::IS_OPTIONAL) !== 0) {
                         break;
                     }
 
@@ -211,21 +212,21 @@ final class CallableTypeComparator
 
                 // a callee that takes the argument by reference can't be called with a value: it is a subtype all the
                 // same, and reported where the type is checked
-                if ($input_param->by_ref && !$container_param->by_ref && $atomic_comparison_result) {
+                if (($input_param->flags & FunctionLikeParameter::BY_REF) !== 0 && ($container_param->flags & FunctionLikeParameter::BY_REF) === 0 && $atomic_comparison_result) {
                     $atomic_comparison_result->callable_by_reference_mismatch = true;
                 }
 
                 // a callable that may be called without the parameter must not require it
                 if ($codebase->config->strict_optional_callable_params
-                    && $container_param->is_optional
-                    && !$input_param->is_optional
-                    && !$input_param->is_variadic
+                    && ($container_param->flags & FunctionLikeParameter::IS_OPTIONAL) !== 0
+                    && ($input_param->flags & FunctionLikeParameter::IS_OPTIONAL) === 0
+                    && ($input_param->flags & FunctionLikeParameter::IS_VARIADIC) === 0
                 ) {
                     return false;
                 }
 
                 // a variadic parameter takes all the arguments left
-                $passed_params = $input_param->is_variadic
+                $passed_params = ($input_param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0
                     ? [$container_param, ...array_slice($container_params, $i + 1)]
                     : [$container_param];
 
@@ -291,7 +292,7 @@ final class CallableTypeComparator
 
         $class = $codebase->classlike_storage_provider->get($method->fq_class_name);
         $storage = $class->methods[$method->method_name] ?? null;
-        return $class->final || ($storage !== null && ($storage->final || $storage->is_static));
+        return $class->final || ($storage !== null && (($storage->flags & FunctionLikeStorage::FINAL) !== 0 || ($storage->flags & FunctionLikeStorage::IS_STATIC) !== 0));
     }
 
     /**
@@ -313,15 +314,15 @@ final class CallableTypeComparator
             $input_param = $input_type_part->params[$offset] ?? null;
 
             // a call may leave out an optional or variadic parameter, which the callable given must allow
-            if (($container_param->is_optional || $container_param->is_variadic)
+            if ((($container_param->flags & FunctionLikeParameter::IS_OPTIONAL) !== 0 || ($container_param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0)
                 && $input_param !== null
-                && !$input_param->is_optional
-                && !$input_param->is_variadic
+                && ($input_param->flags & FunctionLikeParameter::IS_OPTIONAL) === 0
+                && ($input_param->flags & FunctionLikeParameter::IS_VARIADIC) === 0
             ) {
                 return false;
             }
 
-            if ($offset === $required_count && !$container_param->is_optional && !$container_param->is_variadic) {
+            if ($offset === $required_count && ($container_param->flags & FunctionLikeParameter::IS_OPTIONAL) === 0 && ($container_param->flags & FunctionLikeParameter::IS_VARIADIC) === 0) {
                 $required_count++;
             }
         }
@@ -330,7 +331,7 @@ final class CallableTypeComparator
         $max_count = count($container_params);
 
         // a variadic parameter takes as many arguments as the callable given has parameters
-        if ($max_count > 0 && $container_params[$max_count - 1]->is_variadic) {
+        if ($max_count > 0 && ($container_params[$max_count - 1]->flags & FunctionLikeParameter::IS_VARIADIC) !== 0) {
             $max_count = max($max_count, count($input_type_part->params ?? []));
         }
 
@@ -1644,8 +1645,8 @@ final class CallableTypeComparator
 
         $left_last = $left !== [] ? $left[array_key_last($left)] : null;
         $right_last = $right !== [] ? $right[array_key_last($right)] : null;
-        $left_variadic = $left_last !== null && $left_last->is_variadic ? $left_last : null;
-        $right_variadic = $right_last !== null && $right_last->is_variadic ? $right_last : null;
+        $left_variadic = $left_last !== null && ($left_last->flags & FunctionLikeParameter::IS_VARIADIC) !== 0 ? $left_last : null;
+        $right_variadic = $right_last !== null && ($right_last->flags & FunctionLikeParameter::IS_VARIADIC) !== 0 ? $right_last : null;
 
         $combined = [];
         $max_count = max(count($left), count($right));
@@ -1667,8 +1668,8 @@ final class CallableTypeComparator
                     );
 
                     if ($type === null) {
-                        if (($p1->is_optional || $p1->is_variadic)
-                            && ($p2->is_optional || $p2->is_variadic)
+                        if ((($p1->flags & FunctionLikeParameter::IS_OPTIONAL) !== 0 || ($p1->flags & FunctionLikeParameter::IS_VARIADIC) !== 0)
+                            && (($p2->flags & FunctionLikeParameter::IS_OPTIONAL) !== 0 || ($p2->flags & FunctionLikeParameter::IS_VARIADIC) !== 0)
                         ) {
                             $type = Type::getNever();
                         } else {
@@ -1679,10 +1680,10 @@ final class CallableTypeComparator
 
                 $param = clone $p1;
                 $param->type = $type;
-                $param->is_variadic = $p1->is_variadic && $p2->is_variadic;
-                $param->is_optional = ($p1->is_optional || $p1->is_variadic)
-                    && ($p2->is_optional || $p2->is_variadic);
-                $param->by_ref = $p1->by_ref || $p2->by_ref;
+                $param->setFlag(FunctionLikeParameter::IS_VARIADIC, ($p1->flags & FunctionLikeParameter::IS_VARIADIC) !== 0 && ($p2->flags & FunctionLikeParameter::IS_VARIADIC) !== 0);
+                $param->setFlag(FunctionLikeParameter::IS_OPTIONAL, (($p1->flags & FunctionLikeParameter::IS_OPTIONAL) !== 0 || ($p1->flags & FunctionLikeParameter::IS_VARIADIC) !== 0)
+                    && (($p2->flags & FunctionLikeParameter::IS_OPTIONAL) !== 0 || ($p2->flags & FunctionLikeParameter::IS_VARIADIC) !== 0));
+                $param->setFlag(FunctionLikeParameter::BY_REF, ($p1->flags & FunctionLikeParameter::BY_REF) !== 0 || ($p2->flags & FunctionLikeParameter::BY_REF) !== 0);
                 $combined[] = $param;
                 continue;
             }
@@ -1694,7 +1695,7 @@ final class CallableTypeComparator
 
         $trailing_variadic = $left_variadic ?? $right_variadic;
         if ($trailing_variadic !== null
-            && ($combined === [] || !$combined[array_key_last($combined)]->is_variadic)
+            && ($combined === [] || ($combined[array_key_last($combined)]->flags & FunctionLikeParameter::IS_VARIADIC) === 0)
         ) {
             $combined[] = clone $trailing_variadic;
         }
@@ -1772,11 +1773,11 @@ final class CallableTypeComparator
 
         $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
-        if ($method_storage->is_static) {
+        if (($method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0) {
             return false;
         }
 
-        return ($method_storage->abstract && !$class_may_be_extended)
+        return (($method_storage->flags & FunctionLikeStorage::ABSTRACT) !== 0 && !$class_may_be_extended)
             || !$has_this
             // `static` of an abstract class is a class extending it, which PHP doesn't call from the abstract one
             || ($names_static

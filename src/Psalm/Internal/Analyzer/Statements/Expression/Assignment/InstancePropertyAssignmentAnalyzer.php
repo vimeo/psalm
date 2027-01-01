@@ -3191,10 +3191,10 @@ final class InstancePropertyAssignmentAnalyzer
         if ($lhs_var_id === '$this' && $source instanceof MethodAnalyzer) {
             $method_storage = $source->getFunctionLikeStorage($statements_analyzer);
 
-            if ($method_storage instanceof MethodStorage && $method_storage->self_out_type !== null) {
+            if ($method_storage instanceof MethodStorage && $method_storage->method_details?->self_out_type !== null) {
                 $self_out_type = TypeExpander::expandUnion(
                     $statements_analyzer->codebase,
-                    $method_storage->self_out_type,
+                    $method_storage->method_details?->self_out_type,
                     $context->self,
                     $context->self,
                     $context->parent,

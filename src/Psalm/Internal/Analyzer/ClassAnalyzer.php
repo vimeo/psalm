@@ -104,6 +104,7 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\PropertyStorage;
 use Psalm\Storage\TemplateVariance;
@@ -840,7 +841,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         if ($property_storage->is_promoted) {
             foreach ($storage->methods['__construct']->params ?? [] as $param) {
                 if ($param->name === $property_name) {
-                    $attributes = [...$attributes, ...$param->attributes];
+                    $attributes = [...$attributes, ...($param->details?->attributes ?? [])];
                 }
             }
         }
@@ -2219,7 +2220,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     public static function hasStubbedUserlandConstructor(ClassLikeStorage $storage, Config $config): bool
     {
         $constructor = $storage->methods['__construct'] ?? null;
-        if (!$storage->stubbed || !$constructor?->stubbed || $constructor->location === null) {
+        if (!$storage->stubbed || (($constructor?->flags ?? 0) & FunctionLikeStorage::STUBBED) === 0 || $constructor->location === null) {
             return false;
         }
 
@@ -2253,7 +2254,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         // abstract constructors do not have any code, therefore cannot set any properties either
-        if (isset($storage->methods['__construct']) && $storage->methods['__construct']->abstract) {
+        if (isset($storage->methods['__construct']) && ($storage->methods['__construct']->flags & FunctionLikeStorage::ABSTRACT) !== 0) {
             return;
         }
 
@@ -2624,7 +2625,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
                 if ($constructor_class_storage->stubbed
                     && $constructor_storage !== null
-                    && !$constructor_storage->stubbed
+                    && ($constructor_storage->flags & FunctionLikeStorage::STUBBED) === 0
                     && $constructor_storage->location !== null
                 ) {
                     return;
@@ -2747,7 +2748,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $args[] = new VirtualArg(
                 new VirtualVariable($inherited_param->name, $attributes),
                 false,
-                $inherited_param->is_variadic,
+                ($inherited_param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0,
                 $attributes,
             );
         }
@@ -3642,17 +3643,17 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 if ($declaring_method_id
                     && strtolower($declaring_method_id->fq_class_name) === strtolower($class_context->self)
                 ) {
-                    foreach ($declaring_method_storage->docblock_issues as $docblock_issue) {
+                    foreach ($declaring_method_storage->details?->docblock_issues ?? [] as $docblock_issue) {
                         IssueBuffer::maybeAdd(
                             $docblock_issue,
-                            $declaring_method_storage->suppressed_issues
+                            ($declaring_method_storage->details?->suppressed_issues ?? [])
                                 + $class_storage->suppressed_issues
                                 + $this->getSuppressedIssues(),
                         );
                     }
                 }
 
-                if ($declaring_method_id && $declaring_method_storage->abstract) {
+                if ($declaring_method_id && ($declaring_method_storage->flags & FunctionLikeStorage::ABSTRACT) !== 0) {
                     $implementer_method_storage = $codebase->methods->getStorage($declaring_method_id);
                     $declaring_storage = $codebase->classlike_storage_provider->get(
                         $actual_method_id->fq_class_name,
@@ -3668,7 +3669,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $this->fq_class_name,
                         $implementer_method_storage->visibility,
                         $implementer_method_storage->stmt_location ?? new CodeLocation($source, $stmt),
-                        $implementer_method_storage->suppressed_issues,
+                        $implementer_method_storage->details?->suppressed_issues ?? [],
                         false,
                     );
                 }
@@ -3679,7 +3680,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         // the body of a stubbed trait method is not what runs
         $method_storage = $method_analyzer->getFunctionLikeStorage();
-        if ($method_storage instanceof MethodStorage && $method_storage->stubbed) {
+        if ($method_storage instanceof MethodStorage && ($method_storage->flags & FunctionLikeStorage::STUBBED) !== 0) {
             return $method_analyzer;
         }
 
@@ -4093,7 +4094,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $overridden_method_ids,
         );
 
-        if ($actual_method_storage->overridden_downstream) {
+        if (($actual_method_storage->flags & FunctionLikeStorage::OVERRIDDEN_DOWNSTREAM) !== 0) {
             $overridden_method_ids['overridden::downstream'] = 'overridden::downstream';
         }
 
@@ -4160,7 +4161,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             // a class only gets a method declared by an interface from a stubbed class leaving it out, which
             // implements it
-            if ($method_storage->abstract
+            if (($method_storage->flags & FunctionLikeStorage::ABSTRACT) !== 0
                 && !$codebase->classlike_storage_provider->get($declaring_class_name)->is_interface
                 && IssueBuffer::accepts(
                     new UnimplementedAbstractMethod(
@@ -4485,7 +4486,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     return true;
                 }
 
-                if ($interface_method_storage->is_static && !$implementer_method_storage->is_static) {
+                if (($interface_method_storage->flags & FunctionLikeStorage::IS_STATIC) !== 0 && ($implementer_method_storage->flags & FunctionLikeStorage::IS_STATIC) === 0) {
                     IssueBuffer::maybeAdd(
                         new MethodSignatureMismatch(
                             'Method ' . $implementer_method_storage->cased_name
@@ -4493,7 +4494,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             . $storage->name . '::' . $interface_method_storage->cased_name,
                             $code_location,
                         ),
-                        $implementer_method_storage->suppressed_issues,
+                        $implementer_method_storage->details?->suppressed_issues ?? [],
                     );
 
                     return true;
@@ -4513,7 +4514,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $this->fq_class_name,
                     $implementer_visibility,
                     $code_location,
-                    $implementer_method_storage->suppressed_issues,
+                    $implementer_method_storage->details?->suppressed_issues ?? [],
                     false,
                 );
             }

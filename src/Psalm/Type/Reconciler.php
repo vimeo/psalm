@@ -3608,7 +3608,7 @@ class Reconciler
     ): Union {
         $method_storage = $codebase->methods->getStorage($declaring_method_id);
 
-        if ($method_storage->if_this_is_type !== null) {
+        if ($method_storage->method_details?->if_this_is_type !== null) {
             return $return_type;
         }
 

@@ -96,7 +96,7 @@ final class ReturnTypeAnalyzer
     ): bool {
         return $storage instanceof MethodStorage
             && $fq_class_name !== null
-            && !$storage->final
+            && ($storage->flags & FunctionLikeStorage::FINAL) === 0
             && $storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
             && (
                 // a return type declared in a trait also applies to the other classes using it, final or not
@@ -117,7 +117,7 @@ final class ReturnTypeAnalyzer
         Union $type,
     ): bool {
         if (!$storage instanceof MethodStorage
-            || !$storage->overridden_somewhere
+            || ($storage->flags & FunctionLikeStorage::OVERRIDDEN_SOMEWHERE) === 0
             || $storage->defining_fqcln === null
             || $storage->cased_name === null
         ) {
@@ -413,7 +413,7 @@ final class ReturnTypeAnalyzer
         // return_is_exit only tells a return from an exit, not whether the end is reached
         $end_is_reached = in_array(ScopeAnalyzer::ACTION_NONE, $control_actions, true);
 
-        $has_yield = $function_like_storage !== null && $function_like_storage->has_yield;
+        $has_yield = $function_like_storage !== null && ($function_like_storage->flags & FunctionLikeStorage::HAS_YIELD) !== 0;
 
         $yield_types = [];
 
@@ -626,7 +626,7 @@ final class ReturnTypeAnalyzer
             $parent_class = $classlike_storage->parent_class;
         }
 
-        $final = ($function_like_storage instanceof MethodStorage && $function_like_storage->final)
+        $final = ($function_like_storage instanceof MethodStorage && ($function_like_storage->flags & FunctionLikeStorage::FINAL) !== 0)
             || ($classlike_storage && $classlike_storage->final);
 
         $expand_declared = static fn(Union $type): Union => TypeExpander::expandUnion(
@@ -1126,7 +1126,7 @@ final class ReturnTypeAnalyzer
             $storage->return_type,
             $function_like_analyzer,
             $storage->return_type_location,
-            $storage->suppressed_issues,
+            $storage->details?->suppressed_issues ?? [],
             $context,
         );
 
@@ -1150,7 +1150,7 @@ final class ReturnTypeAnalyzer
                             'Cannot use parent as a return type when class has no parent',
                             $storage->return_type_location,
                         ),
-                        $storage->suppressed_issues,
+                        $storage->details?->suppressed_issues ?? [],
                     );
 
                     return;
@@ -1181,7 +1181,7 @@ final class ReturnTypeAnalyzer
                 $fleshed_out_return_type,
                 $function_like_analyzer,
                 $storage->return_type_location,
-                $storage->suppressed_issues,
+                $storage->details?->suppressed_issues ?? [],
                 false,
                 $context,
             );
@@ -1198,7 +1198,7 @@ final class ReturnTypeAnalyzer
         if ($fleshed_out_signature_type->check(
             $function_like_analyzer,
             $storage->signature_return_type_location ?: $storage->return_type_location,
-            $storage->suppressed_issues,
+            $storage->details?->suppressed_issues ?? [],
             [],
             false,
         ) === false) {
@@ -1217,7 +1217,7 @@ final class ReturnTypeAnalyzer
                     "Could not resolve constant {$e->class_name}::{$e->const_name}",
                     $storage->return_type_location,
                 ),
-                $storage->suppressed_issues,
+                $storage->details?->suppressed_issues ?? [],
             );
             $fleshed_out_return_type = $storage->return_type;
         }
@@ -1235,7 +1235,7 @@ final class ReturnTypeAnalyzer
             $fleshed_out_return_type,
             $function_like_analyzer,
             $storage->return_type_location,
-            $storage->suppressed_issues,
+            $storage->details?->suppressed_issues ?? [],
             $storage instanceof MethodStorage && $storage->inherited_return_type,
             null,
         ) || !$conditions_valid) {
@@ -1255,7 +1255,7 @@ final class ReturnTypeAnalyzer
             if ($codebase->shouldFixIssueType(
                 'MismatchingDocblockReturnType',
                 $function_like_analyzer->getFilePath(),
-                $storage->suppressed_issues,
+                $storage->details?->suppressed_issues ?? [],
             )
             ) {
                 self::addOrUpdateReturnType(
@@ -1275,7 +1275,7 @@ final class ReturnTypeAnalyzer
                         '\', should be \'' . $storage->signature_return_type->getId() . '\'',
                     $storage->return_type_location,
                 ),
-                $storage->suppressed_issues,
+                $storage->details?->suppressed_issues ?? [],
                 true,
             );
         }
@@ -1450,9 +1450,9 @@ final class ReturnTypeAnalyzer
     {
         return !CallAnalyzer::isInTrait($source)
             && !($function_like_storage instanceof MethodStorage
-                && ($function_like_storage->inheritdoc
+                && (($function_like_storage->flags & FunctionLikeStorage::INHERITDOC) !== 0
                     // an override may return any value of the declared type
-                    || $function_like_storage->overridden_somewhere));
+                    || ($function_like_storage->flags & FunctionLikeStorage::OVERRIDDEN_SOMEWHERE) !== 0));
     }
 
     /**
@@ -1490,7 +1490,7 @@ final class ReturnTypeAnalyzer
 
         return ($compatible_method_ids === []
                 && self::cannotBeOverridden($codebase, $function, $function_like_storage))
-            || ($source instanceof StatementsAnalyzer && !$function_like_storage->overridden_somewhere);
+            || ($source instanceof StatementsAnalyzer && ($function_like_storage->flags & FunctionLikeStorage::OVERRIDDEN_SOMEWHERE) === 0);
     }
 
     /**
@@ -1666,7 +1666,7 @@ final class ReturnTypeAnalyzer
                 ),
                 $function_like_analyzer,
                 $storage->return_type_location,
-                $storage->suppressed_issues,
+                $storage->details?->suppressed_issues ?? [],
                 false,
                 $context,
             )) {

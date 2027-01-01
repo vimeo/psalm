@@ -11,6 +11,7 @@ use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\Possibilities;
 use Psalm\Type;
@@ -82,9 +83,9 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
     public function addAssertions(array $assertions, string $kind): array
     {
         $overridden_assertions = match ($kind) {
-            'assertions' => $this->overridden_storage->assertions,
-            'if_true_assertions' => $this->overridden_storage->if_true_assertions,
-            'if_false_assertions' => $this->overridden_storage->if_false_assertions,
+            'assertions' => ($this->overridden_storage->details?->assertions ?? []),
+            'if_true_assertions' => ($this->overridden_storage->details?->if_true_assertions ?? []),
+            'if_false_assertions' => ($this->overridden_storage->details?->if_false_assertions ?? []),
         };
 
         $replaced_assertions = [];
@@ -159,11 +160,11 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
         $template_types[$name][$new_defining_class] = $bound;
         $this->storage->template_types = $template_types;
 
-        if (isset($this->overridden_storage->template_defaults[$name])
-            && !isset($this->storage->template_defaults[$name])
+        if (isset($this->overridden_storage->details?->template_defaults[$name])
+            && !isset($this->storage->details?->template_defaults[$name])
         ) {
-            $this->storage->template_defaults[$name]
-                = $this->replace($this->localize($this->overridden_storage->template_defaults[$name]));
+            $this->storage->ownDetails()->template_defaults[$name]
+                = $this->replace($this->localize(($this->overridden_storage->details?->template_defaults ?? [])[$name]));
         }
 
         return $this->replacements[$name] = [$new_defining_class, $bound];
@@ -220,7 +221,7 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
         [$defining_class, $bound] = $this->addTemplate($name, $type->defining_class, $overridden_bound);
 
         if ($defining_class === $type->defining_class) {
-            $lower_bound = $this->overridden_storage->type_template_lower_bounds[$name] ?? null;
+            $lower_bound = $this->overridden_storage->details?->type_template_lower_bounds[$name] ?? null;
 
             // `super E` of an interface is what the class gives `E`
             if ($type instanceof TTemplateParam && $lower_bound !== null) {
@@ -307,7 +308,7 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
     {
         foreach ($this->own_signature->params as $i => $param) {
             if ($param->type !== null
-                && $param->has_docblock_type
+                && ($param->flags & FunctionLikeParameter::HAS_DOCBLOCK_TYPE) !== 0
                 && $this->namesTemplate($param->type, $this->own_signature, $name)
                 && !$this->namesTemplate(
                     $this->overridden_storage->params[$i]->type ?? Type::getMixed(),

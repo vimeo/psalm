@@ -386,8 +386,8 @@ final class TemplateStandinTypeReplacer
             $input_type->getAtomicTypes(),
             static fn(Atomic $atomic): bool => ($atomic instanceof TClosure || $atomic instanceof TCallable)
                 && isset($atomic->params[$param_count])
-                && !$atomic->params[$param_count]->is_optional
-                && !$atomic->params[$param_count]->is_variadic,
+                && ($atomic->params[$param_count]->flags & FunctionLikeParameter::IS_OPTIONAL) === 0
+                && ($atomic->params[$param_count]->flags & FunctionLikeParameter::IS_VARIADIC) === 0,
         );
     }
 
@@ -1735,7 +1735,7 @@ final class TemplateStandinTypeReplacer
 
             $template_types = $param->type->getTemplateTypes();
 
-            if ($input_param->type_inferred && $input_param->signature_type === null) {
+            if (($input_param->flags & FunctionLikeParameter::TYPE_INFERRED) !== 0 && $input_param->signature_type === null) {
                 if ($template_types !== []) {
                     $untyped_params_templates[] = $template_types;
                 }

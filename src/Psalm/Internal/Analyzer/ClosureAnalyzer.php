@@ -33,6 +33,7 @@ use Psalm\Issue\UndefinedVariable;
 use Psalm\IssueBuffer;
 use Psalm\StatementsSource;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
@@ -1011,7 +1012,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $param_node = DataFlowNode::getForMethodArgument($closure_analyzer->closure_id, $offset, $storage);
             $graph->addNode($param_node);
             FunctionCallReturnTypeFetcher::addParamSinks($graph, $param, $param_node);
-            $params[$offset] = [$param_node->id, $param->name, $param->is_variadic];
+            $params[$offset] = [$param_node->id, $param->name, ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0];
         }
 
         if ($params !== []) {
@@ -1027,16 +1028,16 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     public static function resetInferredParamTypes(FunctionLikeStorage $closure_storage): void
     {
         foreach ($closure_storage->params as $param_storage) {
-            if ($param_storage->type_inferred) {
+            if (($param_storage->flags & FunctionLikeParameter::TYPE_INFERRED) !== 0) {
                 $param_storage->type = $param_storage->signature_type;
-                $param_storage->type_inferred = false;
+                $param_storage->setFlag(FunctionLikeParameter::TYPE_INFERRED, false);
             }
         }
 
-        if ($closure_storage->template_types_inferred) {
+        if (($closure_storage->flags & FunctionLikeStorage::TEMPLATE_TYPES_INFERRED) !== 0) {
             $closure_storage->template_types = null;
-            $closure_storage->template_defaults = [];
-            $closure_storage->template_types_inferred = false;
+            $closure_storage->setDetail('template_defaults', []);
+            $closure_storage->setFlag(FunctionLikeStorage::TEMPLATE_TYPES_INFERRED, false);
         }
     }
 

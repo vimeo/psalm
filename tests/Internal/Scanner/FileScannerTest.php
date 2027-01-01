@@ -12,6 +12,7 @@ use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Storage\FileStorage;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
@@ -146,7 +147,7 @@ final class FileScannerTest extends TestCase
             $file_storage = new FileStorage('/dir/file.php');
             $file_scanner->scan($codebase, $file_storage);
 
-            self::assertSame($is_variadic, $file_storage->functions['foo\\some_function']->variadic);
+            self::assertSame($is_variadic, ($file_storage->functions['foo\\some_function']->flags & FunctionLikeStorage::VARIADIC) !== 0);
         }
     }
 
@@ -328,7 +329,7 @@ final class FileScannerTest extends TestCase
         $function_storage_some_function = new FunctionStorage();
         $function_storage_some_function->cased_name = 'some_function';
         $function_storage_some_function->required_param_count = 0;
-        $function_storage_some_function->global_variables = [
+        $function_storage_some_function->ownDetails()->global_variables = [
             '$global' => true,
         ];
 

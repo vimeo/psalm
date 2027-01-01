@@ -28,6 +28,7 @@ use Psalm\Node\VirtualArrayItem;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -266,7 +267,7 @@ final class MissingMethodCallHandler
             // whatever `__call()` is said to return; the `$this` of the `@method` of a mixin is the mixin
             $returns_this = $mixin === null
                 && !$runs_on_mixin
-                && $pseudo_method_storage->returns_this
+                && ($pseudo_method_storage->flags & FunctionLikeStorage::RETURNS_THIS) !== 0
                 && ReturnsThisAnalyzer::mayReturnThis($stmt);
 
             self::analyzePseudoMethodPurity(
@@ -504,7 +505,7 @@ final class MissingMethodCallHandler
                     $pseudo_method_storage->params,
                     $pseudo_method_storage->return_type,
                     // calling the closure runs `__call`, and what the purity templates of the `@method` stand for
-                    $call_storage === null || $pseudo_method_storage->purity_from_templates !== []
+                    $call_storage === null || ($pseudo_method_storage->details?->purity_from_templates ?? []) !== []
                         ? $pseudo_method_storage->capabilities
                         : $call_storage->capabilities,
                 ),
@@ -597,7 +598,7 @@ final class MissingMethodCallHandler
                 $lhs_type_part,
                 $lhs_var_id === '$this',
             ),
-            $pseudo_method_storage->purity_from_templates,
+            $pseudo_method_storage->details?->purity_from_templates ?? [],
             $runs_on_mixin,
         );
     }
@@ -636,7 +637,7 @@ final class MissingMethodCallHandler
 
         $call_storage = clone $codebase->methods->getStorage($magic_method_id);
         $call_storage->setParams($params);
-        $call_storage->purity_from_templates = $purity_from_templates;
+        $call_storage->setDetail('purity_from_templates', $purity_from_templates);
 
         MethodCallPurityAnalyzer::analyze(
             $statements_analyzer,

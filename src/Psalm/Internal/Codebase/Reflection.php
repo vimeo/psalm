@@ -256,10 +256,10 @@ final class Reflection
 
         $storage->cased_name = $method->name;
         $storage->defining_fqcln = $method->class;
-        $storage->builtin = $method->isInternal();
-        $storage->is_static = $method->isStatic();
-        $storage->abstract = $method->isAbstract();
-        $storage->final = $method->isFinal() || $method->getDeclaringClass()->isFinal();
+        $storage->setFlag(FunctionLikeStorage::BUILTIN, $method->isInternal());
+        $storage->setFlag(FunctionLikeStorage::IS_STATIC, $method->isStatic());
+        $storage->setFlag(FunctionLikeStorage::ABSTRACT, $method->isAbstract());
+        $storage->setFlag(FunctionLikeStorage::FINAL, $method->isFinal() || $method->getDeclaringClass()->isFinal());
         $storage->visibility = self::getVisibility($method);
         $storage->capabilities = isset(self::PURE_METHODS[strtolower($method_id)])
             ? Capabilities::NONE
@@ -339,7 +339,7 @@ final class Reflection
         $storage->required_param_count = 0;
 
         foreach ($storage->params as $i => $param) {
-            if (!$param->is_optional && !$param->is_variadic) {
+            if (($param->flags & FunctionLikeParameter::IS_OPTIONAL) === 0 && ($param->flags & FunctionLikeParameter::IS_VARIADIC) === 0) {
                 $storage->required_param_count = $i + 1;
             }
         }
@@ -377,7 +377,7 @@ final class Reflection
             : null;
 
         $storage = new FunctionStorage();
-        $storage->builtin = $reflection_function?->isInternal() ?? true;
+        $storage->setFlag(FunctionLikeStorage::BUILTIN, $reflection_function?->isInternal() ?? true);
         $storage->capabilities = Capabilities::NONE;
         $storage->cased_name = $reflection_function?->getName() ?? $function_id;
         $this->setSignatureReturnType($storage, $reflection_function, $function_id);
@@ -411,7 +411,7 @@ final class Reflection
     ): void {
         $kind = InternalCallMapHandler::getReturnTypeKind($id);
         $storage->signature_return_type = InternalCallMapHandler::getSignatureReturnType($id);
-        $storage->has_tentative_return_type = $kind === 'tentative';
+        $storage->setFlag(FunctionLikeStorage::HAS_TENTATIVE_RETURN_TYPE, $kind === 'tentative');
         // An installed extension can provide APIs absent from the generator images. Its reflection
         // describes the running PHP version, so do not use it to infer contracts of another version.
         if ($kind !== null
@@ -428,7 +428,7 @@ final class Reflection
         $storage->signature_return_type = $return_type === null
             ? null
             : self::getPsalmTypeFromReflectionType($return_type);
-        $storage->has_tentative_return_type = $tentative !== null;
+        $storage->setFlag(FunctionLikeStorage::HAS_TENTATIVE_RETURN_TYPE, $tentative !== null);
     }
 
     public static function getPsalmTypeFromReflectionType(?ReflectionType $reflection_type = null): Union

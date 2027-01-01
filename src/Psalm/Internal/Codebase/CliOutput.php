@@ -33,6 +33,7 @@ use Psalm\Issue\CliOnlyCall;
 use Psalm\Issue\CliOnlyInstancesUnguarded;
 use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
@@ -119,7 +120,7 @@ final class CliOutput
         // a closure runs in the process of the code creating it
         while ($source instanceof ClosureAnalyzer) {
             $closure_storage = $source->getFunctionLikeStorage($statements_analyzer);
-            if ($closure_storage->cli_only || self::requiresCliOnlyInstance($codebase, $closure_storage)) {
+            if (($closure_storage->flags & FunctionLikeStorage::CLI_ONLY) !== 0 || self::requiresCliOnlyInstance($codebase, $closure_storage)) {
                 return true;
             }
 
@@ -138,12 +139,12 @@ final class CliOutput
         }
 
         $storage = $source->getFunctionLikeStorage($statements_analyzer);
-        if ($storage->cli_only || self::requiresCliOnlyInstance($codebase, $storage)) {
+        if (($storage->flags & FunctionLikeStorage::CLI_ONLY) !== 0 || self::requiresCliOnlyInstance($codebase, $storage)) {
             return true;
         }
 
         if (!$source instanceof MethodAnalyzer) {
-            return $storage instanceof FunctionStorage && $storage->cli_only_loaded;
+            return $storage instanceof FunctionStorage && ($storage->flags & FunctionLikeStorage::CLI_ONLY_LOADED) !== 0;
         }
 
         $class = $context->self; // For a trait method, this is the class that uses the trait.
@@ -202,7 +203,7 @@ final class CliOutput
             }
 
             foreach ($class_storage->methods as $method_storage) {
-                if ($method_storage->cli_only) {
+                if (($method_storage->flags & FunctionLikeStorage::CLI_ONLY) !== 0) {
                     return true;
                 }
             }
@@ -295,7 +296,7 @@ final class CliOutput
 
                 $method_id = strtolower($class_storage->name . '::' . $method_name);
                 if ($class_storage->cli_only
-                    || $method_storage->cli_only
+                    || ($method_storage->flags & FunctionLikeStorage::CLI_ONLY) !== 0
                     || self::requiresCliOnlyInstance($codebase, $method_storage)
                     || self::runsOnCliOnlyInstance($codebase, $method_storage, $class_storage->name)
                 ) {
@@ -403,8 +404,8 @@ final class CliOutput
     public static function requiresCliOnlyInstance(Codebase $codebase, FunctionLikeStorage $storage): bool
     {
         foreach ($storage->params as $param) {
-            if ($param->is_optional
-                || $param->is_variadic
+            if (($param->flags & FunctionLikeParameter::IS_OPTIONAL) !== 0
+                || ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0
                 || $param->signature_type === null
                 || !$param->signature_type->isSingleAtomic()
             ) {
@@ -439,7 +440,7 @@ final class CliOutput
         string $fq_class_name,
     ): bool {
         return $storage instanceof MethodStorage
-            && !$storage->is_static
+            && ($storage->flags & FunctionLikeStorage::IS_STATIC) === 0
             && $storage->cased_name !== null
             && !in_array(strtolower($storage->cased_name), self::INSTANCE_GUARDS, true)
             && self::hasCliOnlyInstances($codebase, $fq_class_name);
@@ -506,7 +507,7 @@ final class CliOutput
             return false;
         }
 
-        if ($codebase->methods->getStorage($declaring_method_id)->cli_only) {
+        if (($codebase->methods->getStorage($declaring_method_id)->flags & FunctionLikeStorage::CLI_ONLY) !== 0) {
             return true;
         }
 

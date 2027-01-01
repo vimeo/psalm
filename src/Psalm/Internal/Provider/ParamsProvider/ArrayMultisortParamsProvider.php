@@ -275,10 +275,10 @@ final class ArrayMultisortParamsProvider implements FunctionParamsProviderInterf
         );
 
         if ($variable_type !== null) {
-            $param->out_type = self::getSortedType(
+            $param->setDetail('out_type', self::getSortedType(
                 $variable_type,
                 Config::getInstance()->max_shaped_array_size,
-            );
+            ));
         }
 
         return $param;

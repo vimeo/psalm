@@ -621,14 +621,14 @@ final class TaintFlowGraph extends DataFlowGraph
         FunctionLikeStorage $storage,
         CodeLocation $call_location,
     ): bool {
-        if ($storage->specialize_call) {
+        if (($storage->flags & FunctionLikeStorage::SPECIALIZE_CALL) !== 0) {
             return true;
         }
 
         // a builtin has no body: the taints flow through each of its calls as its declaration says, whether it is
         // pure or not (`reset()` moves the pointer of the array it returns an element of), unless its calls return
         // what was given to the others
-        if ($storage->builtin) {
+        if (($storage->flags & FunctionLikeStorage::BUILTIN) !== 0) {
             return $storage instanceof MethodStorage
                 || $storage->cased_name === null
                 || !InternalCallMapHandler::keepsStateBetweenCalls($storage->cased_name);
@@ -656,9 +656,9 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public static function getSpeculativelySpecializedCallee(Codebase $codebase, FunctionLikeStorage $storage): ?string
     {
-        if ($storage->specialize_call
-            || $storage->builtin
-            || $storage->has_mutations_annotation
+        if (($storage->flags & FunctionLikeStorage::SPECIALIZE_CALL) !== 0
+            || ($storage->flags & FunctionLikeStorage::BUILTIN) !== 0
+            || ($storage->flags & FunctionLikeStorage::HAS_MUTATIONS_ANNOTATION) !== 0
             || $storage->location === null
         ) {
             return null;
@@ -675,7 +675,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
             // an override could have side effects even if this implementation doesn't
             if ($storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE
-                && !$storage->final
+                && ($storage->flags & FunctionLikeStorage::FINAL) === 0
                 && !$codebase->classlike_storage_provider->get($storage->defining_fqcln)->final
             ) {
                 return null;

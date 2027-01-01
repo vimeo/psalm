@@ -101,7 +101,7 @@ final class ReceiverPropertyTaints
     public static function addFlow(MethodStorage $storage, TaintFlowAnnotation $flow): void
     {
         if ($flow->into_return) {
-            $storage->taint_property_writes_into_return = true;
+            $storage->setFlag(FunctionLikeStorage::TAINT_PROPERTY_WRITES_INTO_RETURN, true);
         }
 
         if ($flow->property !== null) {
@@ -111,7 +111,7 @@ final class ReceiverPropertyTaints
         }
 
         if ($flow->property_by_key && $flow->kind === TaintFlowAnnotation::PROPERTY_READ) {
-            $storage->taint_keyed_property_read = true;
+            $storage->setFlag(FunctionLikeStorage::TAINT_KEYED_PROPERTY_READ, true);
 
             return;
         }
@@ -126,7 +126,7 @@ final class ReceiverPropertyTaints
         }
 
         if ($flow->kind === TaintFlowAnnotation::PROPERTY_READ) {
-            $storage->taint_property_reads[] = ['name' => $name, 'path_type' => $flow->path_type];
+            $storage->ownTaints()->taint_property_reads[] = ['name' => $name, 'path_type' => $flow->path_type];
 
             return;
         }
@@ -138,9 +138,9 @@ final class ReceiverPropertyTaints
         }
 
         if ($flow->property_by_key) {
-            $storage->taint_keyed_property_writes[] = $params;
+            $storage->ownTaints()->taint_keyed_property_writes[] = $params;
         } else {
-            $storage->taint_property_writes[] = ['name' => $name, 'params' => $params, 'path_type' => $flow->path_type];
+            $storage->ownTaints()->taint_property_writes[] = ['name' => $name, 'params' => $params, 'path_type' => $flow->path_type];
         }
     }
 
@@ -165,7 +165,7 @@ final class ReceiverPropertyTaints
         }
 
         if ($flow->kind === TaintFlowAnnotation::PROPERTY_READ) {
-            $storage->taint_named_property_reads[] = [
+            $storage->ownTaints()->taint_named_property_reads[] = [
                 'property' => $property,
                 'element' => $element,
                 'path_type' => $flow->path_type,
@@ -177,7 +177,7 @@ final class ReceiverPropertyTaints
         $params = self::getSourceParams($storage, $flow);
 
         if ($params !== []) {
-            $storage->taint_named_property_writes[] = [
+            $storage->ownTaints()->taint_named_property_writes[] = [
                 'property' => $property,
                 'element' => $element,
                 'params' => $params,
@@ -227,12 +227,12 @@ final class ReceiverPropertyTaints
         CodeLocation $call_location,
         Union $return_type,
     ): Union {
-        if ($storage->taint_property_writes === []
-            && $storage->taint_property_reads === []
-            && $storage->taint_keyed_property_writes === []
-            && !$storage->taint_keyed_property_read
-            && $storage->taint_named_property_writes === []
-            && $storage->taint_named_property_reads === []
+        if (($storage->taints?->taint_property_writes ?? []) === []
+            && ($storage->taints?->taint_property_reads ?? []) === []
+            && ($storage->taints?->taint_keyed_property_writes ?? []) === []
+            && ($storage->flags & FunctionLikeStorage::TAINT_KEYED_PROPERTY_READ) === 0
+            && ($storage->taints?->taint_named_property_writes ?? []) === []
+            && ($storage->taints?->taint_named_property_reads ?? []) === []
         ) {
             return $return_type;
         }
@@ -248,7 +248,7 @@ final class ReceiverPropertyTaints
         // name may be any
         $args_by_param = TaintStore::getArgsByParam($storage, $args);
 
-        foreach ($storage->taint_named_property_reads as $index => $read) {
+        foreach ($storage->taints?->taint_named_property_reads ?? [] as $index => $read) {
             $fetch_node = DataFlowNode::getForAssignment(
                 '$this->' . $read['property'] . ' fetch ' . $index,
                 $call_location,
@@ -319,7 +319,7 @@ final class ReceiverPropertyTaints
             $return_type = $return_type->addParentNodes([$read_node->id => $read_node]);
         }
 
-        foreach ($storage->taint_property_reads as $index => $read) {
+        foreach ($storage->taints?->taint_property_reads ?? [] as $index => $read) {
             $fetch_node = DataFlowNode::getForAssignment('$this->property fetch ' . $index, $call_location);
             $read_node = DataFlowNode::getForAssignment('$this->property read ' . $index, $call_location);
 
@@ -347,7 +347,7 @@ final class ReceiverPropertyTaints
             $return_type = $return_type->addParentNodes([$read_node->id => $read_node]);
         }
 
-        if ($storage->taint_keyed_property_read) {
+        if (($storage->flags & FunctionLikeStorage::TAINT_KEYED_PROPERTY_READ) !== 0) {
             $read_node = DataFlowNode::getForAssignment('$this->properties read', $call_location);
             $graph->addNode($read_node);
 
@@ -367,7 +367,7 @@ final class ReceiverPropertyTaints
         }
 
         $copy_node = null;
-        if ($storage->taint_property_writes_into_return) {
+        if (($storage->flags & FunctionLikeStorage::TAINT_PROPERTY_WRITES_INTO_RETURN) !== 0) {
             // the copy of the object the method returns: what the object holds, with the properties the call sets
             $copy_node = DataFlowNode::getForAssignment('returned copy with properties', $call_location);
             $graph->addNode($copy_node);
@@ -430,7 +430,7 @@ final class ReceiverPropertyTaints
         $storage = $source->getFunctionLikeStorage($statements_analyzer);
         $key_type = $statements_analyzer->node_data->getType($assignment->dim);
 
-        if (!$storage->taint_property_writes_into_return
+        if (($storage->flags & FunctionLikeStorage::TAINT_PROPERTY_WRITES_INTO_RETURN) === 0
             || $key_type === null
             || !self::isParameterAsGiven($storage, $assignment->dim->name, $key_type)
             || !self::isParameterAsGiven($storage, $value->name, $value_type)
@@ -442,7 +442,7 @@ final class ReceiverPropertyTaints
         $value_offset = $storage->getParamOffset($value->name);
         $property = $assignment->var->name->name;
 
-        foreach ($storage->taint_named_property_writes as $write) {
+        foreach ($storage->taints?->taint_named_property_writes ?? [] as $write) {
             if ($write['property'] === $property
                 && $write['element'] === $key_offset
                 && $write['path_type'] === 'arg'
@@ -568,9 +568,9 @@ final class ReceiverPropertyTaints
         CodeLocation $call_location,
         Union $object_type,
     ): Union {
-        if ($storage->taint_property_writes === []
-            && $storage->taint_keyed_property_writes === []
-            && $storage->taint_named_property_writes === []
+        if (($storage->taints?->taint_property_writes ?? []) === []
+            && ($storage->taints?->taint_keyed_property_writes ?? []) === []
+            && ($storage->taints?->taint_named_property_writes ?? []) === []
         ) {
             return $object_type;
         }
@@ -624,7 +624,7 @@ final class ReceiverPropertyTaints
         $codebase = $statements_analyzer->codebase;
         $sets_any = false;
 
-        foreach ($storage->taint_named_property_writes as $index => $write) {
+        foreach ($storage->taints?->taint_named_property_writes ?? [] as $index => $write) {
             $sets_any = self::taintNamedWrite(
                 $statements_analyzer,
                 $graph,
@@ -640,7 +640,7 @@ final class ReceiverPropertyTaints
             ) || $sets_any;
         }
 
-        foreach ($storage->taint_property_writes as $index => $write) {
+        foreach ($storage->taints?->taint_property_writes ?? [] as $index => $write) {
             $write_node = DataFlowNode::getForAssignment('$this->property write ' . $index, $call_location);
 
             // `foreach ($values as $name => $value) $object->set($name, $value)`: each element of $values is set to
@@ -687,7 +687,7 @@ final class ReceiverPropertyTaints
             }
         }
 
-        foreach ($storage->taint_keyed_property_writes as $index => $params) {
+        foreach ($storage->taints?->taint_keyed_property_writes ?? [] as $index => $params) {
             $write_node = DataFlowNode::getForAssignment('$this->properties write ' . $index, $call_location);
 
             if (!self::addValuePaths(

@@ -75,6 +75,7 @@ use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use Psalm\StatementsSource;
 use Psalm\Storage\FunctionLikeParameter;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Tests\Config\Plugin\AfterAnalysisPlugin;
 use Psalm\Tests\Config\Plugin\FilePlugin;
 use Psalm\Tests\Config\Plugin\FixableIssuePlugin;
@@ -757,7 +758,7 @@ final class PluginTest extends DeferredAnalyzerTestCase
                 foreach ($codebase->file_storage_provider->getAll() as $file_storage) {
                     if (basename($file_storage->file_path) === 'tests.php') {
                         foreach ($file_storage->functions as $function_storage) {
-                            $function_storage->cli_only_loaded = true;
+                            $function_storage->setFlag(FunctionLikeStorage::CLI_ONLY_LOADED, true);
                         }
                     }
                 }

@@ -29,9 +29,9 @@ final class AssertionsFromInheritanceResolver
         MethodStorage $method_storage,
         ClassLikeStorage $called_class,
     ): array {
-        $assertions = $method_storage->assertions;
-        $if_true_assertions = $method_storage->if_true_assertions;
-        $if_false_assertions = $method_storage->if_false_assertions;
+        $assertions = $method_storage->details?->assertions ?? [];
+        $if_true_assertions = $method_storage->details?->if_true_assertions ?? [];
+        $if_false_assertions = $method_storage->details?->if_false_assertions ?? [];
 
         $method_name_lc = strtolower($method_storage->cased_name ?? '');
 
@@ -41,14 +41,14 @@ final class AssertionsFromInheritanceResolver
             $ancestor_method_storage = $ancestor_storage->methods[$ancestor_method_id->method_name] ?? null;
 
             if ($ancestor_method_storage !== null) {
-                $assertions = self::addInherited($assertions, $ancestor_method_storage->assertions);
+                $assertions = self::addInherited($assertions, $ancestor_method_storage->details?->assertions ?? []);
                 $if_true_assertions = self::addInherited(
                     $if_true_assertions,
-                    $ancestor_method_storage->if_true_assertions,
+                    $ancestor_method_storage->details?->if_true_assertions ?? [],
                 );
                 $if_false_assertions = self::addInherited(
                     $if_false_assertions,
-                    $ancestor_method_storage->if_false_assertions,
+                    $ancestor_method_storage->details?->if_false_assertions ?? [],
                 );
             }
         }

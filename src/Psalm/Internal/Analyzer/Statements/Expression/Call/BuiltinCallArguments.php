@@ -16,6 +16,7 @@ use Psalm\Node\Scalar\VirtualInt;
 use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TCallable;
@@ -200,7 +201,7 @@ final class BuiltinCallArguments
             foreach ($callable->params ?? [] as $offset => $param) {
                 $names[$offset] ??= $param->name;
 
-                if ($param->is_variadic || $names[$offset] !== $param->name) {
+                if (($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0 || $names[$offset] !== $param->name) {
                     $agreed_count = min($agreed_count, $offset);
                 }
             }
@@ -226,7 +227,7 @@ final class BuiltinCallArguments
 
                 if ($arg->getAttribute(self::FROM_LITERAL) === true
                     && $param !== null
-                    && ($param->by_ref && ($param === ($params[$position] ?? null) || $param->is_variadic))
+                    && (($param->flags & FunctionLikeParameter::BY_REF) !== 0 && ($param === ($params[$position] ?? null) || ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0))
                 ) {
                     return true;
                 }
@@ -299,7 +300,7 @@ final class BuiltinCallArguments
 
         foreach (InternalCallMapHandler::getCallablesFromCallMap($function_id) ?? [] as $callable) {
             foreach ($callable->params ?? [] as $param) {
-                if ($param->by_ref
+                if (($param->flags & FunctionLikeParameter::BY_REF) !== 0
                     || $param->type === null
                     || !array_all(
                         $param->type->getAtomicTypes(),

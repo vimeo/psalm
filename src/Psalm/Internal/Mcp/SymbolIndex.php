@@ -449,7 +449,7 @@ final readonly class SymbolIndex
         $method = $class->methods[$method_id->method_name] ?? null;
 
         return $class->name . '::' . ($method->cased_name ?? $method_id->method_name)
-            . ($method !== null && $method->abstract ? ' (abstract' : ' (' . $class->getKind())
+            . ($method !== null && ($method->flags & FunctionLikeStorage::ABSTRACT) !== 0 ? ' (abstract' : ' (' . $class->getKind())
             . $this->formatLocation($method?->location, ', ') . ')';
     }
 
@@ -477,10 +477,10 @@ final readonly class SymbolIndex
         $method_name = strtolower($name);
         $return_type = $method->return_type ?? $method->signature_return_type;
 
-        return ($method->abstract ? 'abstract ' : '')
-            . ($method->final ? 'final ' : '')
+        return (($method->flags & FunctionLikeStorage::ABSTRACT) !== 0 ? 'abstract ' : '')
+            . (($method->flags & FunctionLikeStorage::FINAL) !== 0 ? 'final ' : '')
             . PropertyStorage::getVisibilityText($method->visibility)
-            . ($method->is_static ? ' static' : '')
+            . (($method->flags & FunctionLikeStorage::IS_STATIC) !== 0 ? ' static' : '')
             . ' function ' . ($method->cased_name ?? $name)
             . '(' . implode(', ', $this->formatParams($method, $declaring_class, $type, $method_name)) . ')'
             . ($return_type === null ? '' : ': ' . $this->resolve($return_type, $declaring_class, $type, $method_name));
@@ -503,7 +503,7 @@ final readonly class SymbolIndex
             $params[] = ($param_type === null
                 ? ''
                 : $this->resolve($param_type, $declaring_class, $type, $method_name) . ' ')
-                . ($param->by_ref ? '&' : '') . ($param->is_variadic ? '...' : '') . '$' . $param->name
+                . (($param->flags & FunctionLikeParameter::BY_REF) !== 0 ? '&' : '') . (($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0 ? '...' : '') . '$' . $param->name
                 . self::formatDefault($param);
         }
 
@@ -513,7 +513,7 @@ final readonly class SymbolIndex
     /** @psalm-capabilities read-props */
     private static function formatDefault(FunctionLikeParameter $param): string
     {
-        if (!$param->is_optional || $param->is_variadic) {
+        if (($param->flags & FunctionLikeParameter::IS_OPTIONAL) === 0 || ($param->flags & FunctionLikeParameter::IS_VARIADIC) !== 0) {
             return '';
         }
 
