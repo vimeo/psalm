@@ -545,9 +545,11 @@ final class UnusedCodeTest extends TestCase
                 }
 
                 final class F {
-                    public function __construct(int $x) { echo $x; }
+                    public function __construct(int $x) { echo $x, $this->calledByConstructor(); }
 
                     public static function make(): void {}
+
+                    public function calledByConstructor(): int { return 1; }
                 }
 
                 new A();
@@ -569,6 +571,7 @@ final class UnusedCodeTest extends TestCase
         $this->assertSame(
             [
                 'PossiblyUnusedMethod __construct' => false,
+                'PossiblyUnusedMethod calledByConstructor' => false,
                 'PossiblyUnusedMethod publicMethod' => true,
                 'PossiblyUnusedProperty $fetched_property' => false,
                 'PossiblyUnusedProperty $one_line' => false,
