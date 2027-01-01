@@ -155,7 +155,8 @@ final class ArrayAnalyzer
         }
 
         // a pair naming a method that a method_exists() or is_callable() check holding here proves is callable
-        if ($array_type instanceof TKeyedArray
+        if ($context->phantom_functions !== []
+            && $array_type instanceof TKeyedArray
             && isset($array_type->properties[1])
             && CallableTypeComparator::isLiteralPairOfNoMethod($codebase, $array_type)
             && isset($context->phantom_functions[

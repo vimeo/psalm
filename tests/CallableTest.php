@@ -873,6 +873,23 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callableArrayOfAMethodInTheElseOfANegatedMethodExistsCheck' => [
+                'code' => '<?php
+                    final class Open {}
+
+                    function takesCallable(callable $c): void {
+                        $c();
+                    }
+
+                    function f(): void {
+                        if (!method_exists(Open::class, "missing")) {
+                            echo "missing";
+                        } else {
+                            takesCallable([Open::class, "missing"]);
+                            Open::missing();
+                        }
+                    }',
+            ],
             'arrayCallableOnAnUnknownClassString' => [
                 'code' => '<?php
                     /**
@@ -11417,6 +11434,32 @@ final class CallableTest extends TestCase
                         takesCallable([Open::class, "missing"]);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'callableArrayOfAMethodInTheBodyOfANegatedMethodExistsCheck' => [
+                'code' => '<?php
+                    final class Open {}
+
+                    function takesCallable(callable $c): void {
+                        $c();
+                    }
+
+                    function f(): void {
+                        if (!method_exists(Open::class, "missing")) {
+                            takesCallable([Open::class, "missing"]);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'staticCallOfAMethodInTheBodyOfANegatedMethodExistsCheck' => [
+                'code' => '<?php
+                    final class Open {}
+
+                    function f(): void {
+                        if (!method_exists(Open::class, "missing")) {
+                            Open::missing();
+                        }
+                    }',
+                'error_message' => 'UndefinedMethod',
             ],
             'literalArrayOfAnObjectOfAFinalClassWithoutTheMethodIsNotACallableArray' => [
                 'code' => '<?php
