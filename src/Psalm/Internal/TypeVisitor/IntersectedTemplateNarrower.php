@@ -57,7 +57,8 @@ final class IntersectedTemplateNarrower extends MutableTypeVisitor
                     $atomic_types[] = $value;
                 }
 
-                $changed = $read_offset = true;
+                $changed = true;
+                $read_offset = true;
 
                 continue;
             }

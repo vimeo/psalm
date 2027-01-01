@@ -476,13 +476,13 @@ final class Clause implements Stringable
     ): ?self {
         $possibilities = $this->possibilities;
 
-        if ($var_possibilities) {
+        if ($var_possibilities !== []) {
             $possibilities[$var_id] = $var_possibilities;
         } else {
             unset($possibilities[$var_id]);
         }
 
-        if (!$possibilities) {
+        if ($possibilities === []) {
             return null;
         }
 
@@ -544,7 +544,7 @@ final class Clause implements Stringable
                 }
             }
 
-            if ($impossibility) {
+            if ($impossibility !== []) {
                 $impossibilities[$var_id] = $impossibility;
             }
         }

@@ -124,7 +124,7 @@ final class Algebra
                 $new_orred_types[] = [$negation];
             }
 
-            if ($new_orred_types) {
+            if ($new_orred_types !== []) {
                 $negated_types[$key] = $new_orred_types;
             }
         }
@@ -1359,7 +1359,7 @@ final class Algebra
             $clauses_with_impossibilities[] = $negated_clause;
         }
 
-        $negated = $clauses_with_impossibilities
+        $negated = $clauses_with_impossibilities !== []
             ? self::groupImpossibilities($clauses_with_impossibilities)
             : [];
 

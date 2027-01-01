@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer;
 
 use InvalidArgumentException;
+use PhpParser\Node;
 use PhpParser\Node\Stmt;
 use PhpParser\Node\Stmt\Namespace_;
+use PhpParser\NodeFinder;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
@@ -163,6 +165,12 @@ final class ProjectAnalyzer
 
     public bool $only_replace_php_types_with_non_docblock_types = false;
 
+    /**
+     * Whether Psalter replaces the loose comparisons of docblock types too: a wrong docblock changes their result
+     * without an error, unlike a wrong native type
+     */
+    public bool $replace_loose_comparisons_of_docblock_types = false;
+
     public ?int $onchange_line_limit = null;
 
     /**
@@ -253,17 +261,13 @@ final class ProjectAnalyzer
         ?Progress $progress = null,
         ?Codebase $codebase = null,
     ) {
-        if ($progress === null) {
-            $progress = new VoidProgress();
-        }
+        $progress ??= new VoidProgress();
 
-        if ($codebase === null) {
-            $codebase = new Codebase(
-                $config,
-                $providers,
-                $progress,
-            );
-        }
+        $codebase ??= new Codebase(
+            $config,
+            $providers,
+            $progress,
+        );
 
         $this->parser_cache_provider = $providers->parser_cache_provider;
         $this->project_cache_provider = $providers->project_cache_provider;
@@ -552,16 +556,25 @@ final class ProjectAnalyzer
         );
     }
 
-    public function check(string $base_dir, bool $is_diff = false): void
+    /**
+     * @param ?array<string, string> $selected_files the project files of this run if not all: the others are not
+     *                                               scanned either, unless a file of the run needs them
+     */
+    public function check(string $base_dir, bool $is_diff = false, ?array $selected_files = null): void
     {
         if (!$base_dir) {
             throw new InvalidArgumentException('Cannot work with empty base_dir');
         }
 
         // in diff mode, the files that didn't change keep their results instead of being analysed
-        $this->codebase->analyzer->analyzes_part_of_the_project = $is_diff;
+        $this->codebase->analyzer->analyzes_part_of_the_project = $is_diff || $selected_files !== null;
 
         $this->startScan();
+
+        if ($selected_files !== null) {
+            $this->project_files = $selected_files;
+            $this->project_files_initialized = true;
+        }
         $project_files = $this->initProjectFiles();
         $this->initExtraFiles();
 
@@ -609,7 +622,7 @@ final class ProjectAnalyzer
             || $deleted_files === null
             || count($diff_files) > 200
         ) {
-            $this->full_run = true;
+            $this->full_run = $selected_files === null;
 
             $this->preloadForAnalysisWorkers(count($project_files));
 
@@ -639,7 +652,7 @@ final class ProjectAnalyzer
             }
             $this->codebase->analyzer->setFilesChangedSincePreviousRun($changed_files);
 
-            if ($diff_files) {
+            if ($diff_files !== []) {
                 // read before a scan replaces them
                 $previous_classlikes = $this->file_reference_provider->getClassLikesOfFiles(
                     array_diff($diff_files, $deleted_files),
@@ -654,7 +667,7 @@ final class ProjectAnalyzer
                         $this->file_reference_provider->getClassLikesOfFiles($deleted_files),
                     );
 
-                if ($deleted_file_referencing_nodes) {
+                if ($deleted_file_referencing_nodes !== []) {
                     $this->codebase->analyzer->invalidateNodes($deleted_file_referencing_nodes);
 
                     $file_list += $this->file_reference_provider->getFilesOfNodes(
@@ -666,7 +679,7 @@ final class ProjectAnalyzer
                 // strip out deleted files
                 $file_list = array_diff($file_list, $deleted_files);
 
-                if ($file_list) {
+                if ($file_list !== []) {
                     $this->preloadForAnalysisWorkers(count($file_list));
 
                     $this->loadSetup();
@@ -677,7 +690,7 @@ final class ProjectAnalyzer
                     $redeclared_referencing_nodes = $this->file_reference_provider
                         ->getNodesReferencingRedeclaredClassLikes($this->codebase, $previous_classlikes);
 
-                    if ($redeclared_referencing_nodes) {
+                    if ($redeclared_referencing_nodes !== []) {
                         $this->codebase->analyzer->invalidateNodes($redeclared_referencing_nodes);
 
                         // the code referencing a class-like missing in the previous run is in no file that references
@@ -690,7 +703,7 @@ final class ProjectAnalyzer
                             $file_list,
                         );
 
-                        if ($more_files) {
+                        if ($more_files !== []) {
                             $this->checkDiffFilesWithConfig($this->config, $more_files);
 
                             $this->codebase->scanFiles($this->scanThreads, 'scan.project');
@@ -714,7 +727,7 @@ final class ProjectAnalyzer
             $this,
             $this->threads,
             $this->codebase->alter_code,
-            true,
+            $selected_files === null,
         );
     }
 
@@ -820,8 +833,16 @@ final class ProjectAnalyzer
                 );
             }
         }
+
+        // what else moves is known only now
+        foreach ($this->codebase->classes_to_move as $source => $destination) {
+            $this->requireNothingElseMovesWith($source, $destination);
+        }
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     private function expandWildcards(): void
     {
         foreach ($this->to_refactor as $source => $destination) {
@@ -931,6 +952,71 @@ final class ProjectAnalyzer
         $destination_class_storage->populated = true;
 
         $this->codebase->class_transforms[strtolower($source)] = $destination;
+    }
+
+    /**
+     * A class is moved by renaming the namespace its file declares, which moves everything declared there
+     *
+     * @param string $source the lower-cased name
+     * @throws RefactorException when something would move that no refactoring moves to the same namespace
+     */
+    private function requireNothingElseMovesWith(string $source, string $destination): void
+    {
+        $storage = $this->codebase->classlike_storage_provider->get($source);
+        $source_ns = implode('\\', explode('\\', $storage->name, -1));
+        $destination_ns = implode('\\', explode('\\', $destination, -1));
+
+        if ($storage->location === null || strtolower($source_ns) === strtolower($destination_ns)) {
+            return;
+        }
+
+        $stmts = $this->codebase->getStatementsForFile($storage->location->file_path);
+
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof Namespace_
+                && $stmt->name?->getStartFilePos() === $storage->namespace_name_location?->raw_file_start
+            ) {
+                $stmts = $stmt->stmts;
+                break;
+            }
+        }
+
+        $prefix = $source_ns === '' ? '' : $source_ns . '\\';
+        $declarations = (new NodeFinder())->find(
+            $stmts,
+            static fn(Node $node): bool => $node instanceof Stmt\ClassLike
+                || $node instanceof Stmt\Function_
+                || $node instanceof Stmt\Const_,
+        );
+
+        foreach ($declarations as $declaration) {
+            $name = match (true) {
+                $declaration instanceof Stmt\ClassLike => $declaration->name?->name,
+                $declaration instanceof Stmt\Function_ => $declaration->name->name . '()',
+                $declaration instanceof Stmt\Const_ && isset($declaration->consts[0])
+                    => $declaration->consts[0]->name->name,
+                default => null,
+            };
+
+            // an anonymous class has no name to change
+            if ($name === null) {
+                continue;
+            }
+
+            $name = $prefix . $name;
+            $new_name = $declaration instanceof Stmt\ClassLike
+                ? $this->codebase->classes_to_move[strtolower($name)] ?? null
+                : null;
+
+            if ($new_name !== null && implode('\\', explode('\\', $new_name, -1)) === $destination_ns) {
+                continue;
+            }
+
+            throw new RefactorException(
+                'Cannot rename ' . $storage->name . ' into ' . $destination . ': ' . $name
+                    . ' is declared next to it and would move too',
+            );
+        }
     }
 
     /**
@@ -1277,6 +1363,7 @@ final class ProjectAnalyzer
      * methods that no longer override or implement it
      *
      * @return list<MethodIdentifier>
+     * @psalm-capabilities read-props
      */
     private function getMethodsToRenameWith(MethodIdentifier $method_id, string $new_name): array
     {
@@ -1326,6 +1413,7 @@ final class ProjectAnalyzer
      * The class and those whose declaration of the property overrides its own, or is overridden by it
      *
      * @return array<lowercase-string, ClassLikeStorage>
+     * @psalm-capabilities read-props
      */
     private function getClassesToRenamePropertyIn(string $fq_class_name, string $property_name): array
     {
@@ -1363,6 +1451,7 @@ final class ProjectAnalyzer
      * The class and those whose declaration of the constant overrides its own, or is overridden by it
      *
      * @return array<lowercase-string, ClassLikeStorage>
+     * @psalm-capabilities read-props
      */
     private function getClassesToRenameConstantIn(string $fq_class_name, string $constant_name): array
     {
@@ -1765,7 +1854,7 @@ final class ProjectAnalyzer
     /**
      * @param array<string>  $diff_files
      * @return array<string, string>
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs|read-globals
      */
     public function getReferencedFilesFromDiff(array $diff_files, bool $include_referencing_files = true): array
     {
@@ -1802,9 +1891,12 @@ final class ProjectAnalyzer
         return $this->file_provider->isDirectory($file_path);
     }
 
+    /**
+     * @param bool|null $safe_types whether not to trust docblock types, null for the default of each fix
+     */
     public function alterCodeAfterCompletion(
         bool $dry_run = false,
-        bool $safe_types = false,
+        ?bool $safe_types = null,
         bool $show_diff = false,
     ): void {
         $this->codebase->alter_code = true;
@@ -1812,7 +1904,8 @@ final class ProjectAnalyzer
         $this->show_issues = false;
         $this->dry_run = $dry_run;
         $this->show_diff = $show_diff;
-        $this->only_replace_php_types_with_non_docblock_types = $safe_types;
+        $this->only_replace_php_types_with_non_docblock_types = $safe_types === true;
+        $this->replace_loose_comparisons_of_docblock_types = $safe_types === false;
     }
 
     /**
@@ -1826,9 +1919,10 @@ final class ProjectAnalyzer
     }
 
     /**
-     * @param 'cli'|'config'|'composer'|'tests' $source
+     * @throws UnexpectedValueException if Psalm can't analyse code for this version
+     * @psalm-pure
      */
-    public function setPhpVersion(string $version, string $source): void
+    public static function checkPhpVersion(string $version): void
     {
         if (!preg_match('/' . self::PHP_VERSION_REGEX . '/', $version)) {
             throw new UnexpectedValueException('Expecting a version number in the format x.y or x.y.z');
@@ -1841,6 +1935,14 @@ final class ProjectAnalyzer
                 . " is either not supported or doesn't exist.",
             );
         }
+    }
+
+    /**
+     * @param 'cli'|'config'|'composer'|'tests' $source
+     */
+    public function setPhpVersion(string $version, string $source): void
+    {
+        self::checkPhpVersion($version);
 
         [$php_major_version, $php_minor_version] = explode('.', $version);
 
@@ -1965,6 +2067,14 @@ final class ProjectAnalyzer
     private int $mutation_statements_bytes = 0;
 
     /**
+     * The last file whose statements alone take more than the budget, kept in addition to $mutation_statements: the
+     * larger the file, the longer it takes to read its statements again.
+     *
+     * @var array{string, list<Stmt>}|null
+     */
+    private ?array $large_mutation_statements = null;
+
+    /**
      * Files fetched once already. A file is only retained from its second fetch,
      * so files needed once never push out the ones needed again and again.
      *
@@ -1980,6 +2090,7 @@ final class ProjectAnalyzer
     {
         $this->mutation_statements = [];
         $this->mutation_statements_bytes = 0;
+        $this->large_mutation_statements = null;
         $this->mutation_statements_seen = [];
     }
 
@@ -2001,6 +2112,10 @@ final class ProjectAnalyzer
             return $entry[0];
         }
 
+        if ($this->large_mutation_statements !== null && $this->large_mutation_statements[0] === $file_path) {
+            return $this->large_mutation_statements[1];
+        }
+
         $memory_before = memory_get_usage();
         $stmts = $this->codebase->getStatementsForFile($file_path);
 
@@ -2018,6 +2133,8 @@ final class ProjectAnalyzer
         $bytes = max(1024, memory_get_usage() - $memory_before);
 
         if ($bytes > self::MUTATION_STATEMENTS_BUDGET) {
+            $this->large_mutation_statements = [$file_path, $stmts];
+
             return $stmts;
         }
 

@@ -14,6 +14,7 @@ use Psalm\Type\Union;
 use function array_column;
 use function array_slice;
 use function count;
+use function in_array;
 use function is_int;
 
 use const SORT_ASC;
@@ -57,6 +58,8 @@ final class BuiltinStringConversionAnalyzer
         'array_intersect_uassoc' => 1,
         'array_fill_keys' => [[0, 'keys']],
         'strtr' => [[1, 'from']],
+        'collator_sort' => [[1, 'array']],
+        'collator_asort' => [[1, 'array']],
     ];
 
     /**
@@ -164,11 +167,7 @@ final class BuiltinStringConversionAnalyzer
                     : SORT_STRING;
             }
 
-            if ($flags !== SORT_STRING
-                && $flags !== self::SORT_LOCALE_STRING
-                && $flags !== SORT_NATURAL
-                && $flags !== SORT_REGULAR
-            ) {
+            if (!in_array($flags, [SORT_STRING, self::SORT_LOCALE_STRING, SORT_NATURAL, SORT_REGULAR], true)) {
                 return;
             }
 
@@ -300,7 +299,7 @@ final class BuiltinStringConversionAnalyzer
 
             if ($value_type) {
                 $arrays[] = [$arg, $value_type, [SORT_REGULAR]];
-            } elseif ($arrays) {
+            } elseif ($arrays !== []) {
                 $last = count($arrays) - 1;
 
                 if (!$type->allIntLiterals()) {
@@ -320,7 +319,7 @@ final class BuiltinStringConversionAnalyzer
                     }
                 }
 
-                if ($possible_flags) {
+                if ($possible_flags !== []) {
                     $arrays[$last][2] = $possible_flags;
                 }
             }
@@ -334,7 +333,7 @@ final class BuiltinStringConversionAnalyzer
             foreach ($possible_flags as $flags) {
                 if ($flags === SORT_REGULAR
                     ? CastAnalyzer::mayBeString($value_type)
-                    : $flags === SORT_STRING || $flags === self::SORT_LOCALE_STRING || $flags === SORT_NATURAL
+                    : in_array($flags, [SORT_STRING, self::SORT_LOCALE_STRING, SORT_NATURAL], true)
                 ) {
                     self::chargeToString($statements_analyzer, $context, $value_type, $arg->value);
                     break;

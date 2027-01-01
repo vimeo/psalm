@@ -31,12 +31,13 @@ use Psalm\Tests\Config\Plugin\ReportabilityExpandingHook;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\LanguageServer\MockProtocolStream;
 use Psalm\Tests\Progress\EchoProgress;
+use Psalm\Tests\fixtures\ScanHookAndAutoloadFiles\ReachableFromAutoloadFile;
+use Psalm\Tests\fixtures\ScanHookAndAutoloadFiles\ScanHookPlugin;
 use Psalm\Type\Union;
 
 use function array_map;
 use function explode;
 use function file_put_contents;
-use function get_class;
 use function getcwd;
 use function ksort;
 use function microtime;
@@ -57,7 +58,7 @@ use const DIRECTORY_SEPARATOR;
 
 final class ProjectCheckerTest extends DeferredAnalyzerTestCase
 {
-    private const AUTOLOAD_FILE_CLASS = 'Psalm\Tests\fixtures\ScanHookAndAutoloadFiles\ReachableFromAutoloadFile';
+    private const AUTOLOAD_FILE_CLASS = ReachableFromAutoloadFile::class;
 
     protected ProjectAnalyzer $project_analyzer;
 
@@ -116,7 +117,7 @@ final class ProjectCheckerTest extends DeferredAnalyzerTestCase
                     <directory name="tests/fixtures/DummyProject" />
                 </projectFiles>
                 <plugins>
-                    <pluginClass class="Psalm\Tests\fixtures\ScanHookAndAutoloadFiles\ScanHookPlugin" />
+                    <pluginClass class="' . ScanHookPlugin::class . '" />
                 </plugins>
             </psalm>',
         );
@@ -799,7 +800,7 @@ function checkDirRegression(): int
                     <directory name="tests/fixtures/DummyProject" />
                 </projectFiles>
                 <plugins>
-                    <pluginClass class="Psalm\Tests\fixtures\ScanHookAndAutoloadFiles\ScanHookPlugin" />
+                    <pluginClass class="' . ScanHookPlugin::class . '" />
                     <plugin filename="examples/plugins/StringChecker.php" />
                 </plugins>
             </psalm>',
@@ -892,7 +893,7 @@ function checkDirRegression(): int
             /**
              * @return void
              * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint
-             * @psalm-external-mutation-free
+             * @psalm-capabilities write-globals
              */
             #[Override]
             public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event)
@@ -913,7 +914,7 @@ function checkDirRegression(): int
             ),
         );
 
-        $hook_class = get_class($hook);
+        $hook_class = $hook::class;
 
         $this->project_analyzer->getCodebase()->config->eventDispatcher->after_codebase_populated[] = $hook_class;
         $hook::$called = false;
@@ -958,7 +959,7 @@ function checkDirRegression(): int
             ),
         );
 
-        $this->assertNotNull($this->project_analyzer->stdout_report_options);
+        $this->assertInstanceOf(ReportOptions::class, $this->project_analyzer->stdout_report_options);
 
         $this->project_analyzer->stdout_report_options->format = Report::TYPE_JSON;
 
@@ -1002,7 +1003,7 @@ function checkDirRegression(): int
             ),
         );
 
-        $this->assertNotNull($this->project_analyzer->stdout_report_options);
+        $this->assertInstanceOf(ReportOptions::class, $this->project_analyzer->stdout_report_options);
 
         $this->project_analyzer->stdout_report_options->format = Report::TYPE_JSON;
 

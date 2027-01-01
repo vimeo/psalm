@@ -173,6 +173,23 @@ $c = publicVars(new C());
 /** @psalm-trace $c */; // array{baz: float}
 ```
 
+`key-of` and `value-of` of `properties-of<T>` are those of the class `T` is at the call:
+
+```php
+<?php
+/**
+ * @template T of object
+ * @param T $object
+ * @param key-of<properties-of<T>> $name
+ */
+function read(object $object, string $name): mixed {
+    return $object->$name;
+}
+
+read(new C(), 'baz'); // no issue
+read(new C(), 'qux'); // InvalidArgument
+```
+
 ## class-string-map&lt;T of Foo, T&gt;
 
 `class-string-map<T of Foo, T>` is an array with class strings of `Foo` (or its subclasses) as keys. The value at a key `class-string<T>` is a `T`:

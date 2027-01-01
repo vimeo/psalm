@@ -75,6 +75,11 @@ final class MatchAnalyzer
      */
     public const FORGOTTEN_FROM_ARM = 'forgottenFromArm';
 
+    /**
+     * On the body of the default arm of a match, the id of the variable holding its subject
+     */
+    public const DEFAULT_OF_SUBJECT = 'defaultOfSubject';
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Match_ $stmt,
@@ -129,6 +134,12 @@ final class MatchAnalyzer
         }
 
         $has_default = $ternary !== null;
+
+        // a default that runs for no value of the subject throws nothing, as the default of a switch
+        if ($ternary !== null && $switch_var_id !== null) {
+            $ternary->setAttribute(self::DEFAULT_OF_SUBJECT, $switch_var_id);
+        }
+
         $unhandled_throw = null;
         $ternary ??= $unhandled_throw = new VirtualThrow(
             new VirtualNew(
@@ -329,7 +340,7 @@ final class MatchAnalyzer
         );
 
         // if the if has an || in the conditional, we cannot easily reason about it
-        if ($reconcilable_types) {
+        if ($reconcilable_types !== []) {
             $changed_var_ids = [];
 
             $vars_in_scope = $context->vars_in_scope;

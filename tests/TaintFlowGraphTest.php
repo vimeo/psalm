@@ -11,8 +11,10 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Codebase\TaintFlowResolution;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\DataFlow\Path;
+use Psalm\Internal\Perf;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Type\TaintKind;
@@ -22,19 +24,26 @@ use ReflectionMethod;
 use ReflectionNamedType;
 use ReflectionProperty;
 
+use function array_column;
 use function array_diff;
+use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_reverse;
+use function explode;
 use function hrtime;
 use function implode;
 use function in_array;
+use function is_array;
+use function is_object;
+use function json_decode;
 use function json_encode;
 use function ksort;
 use function memory_get_usage;
 use function range;
 use function serialize;
 use function sort;
+use function str_contains;
 use function str_repeat;
 use function str_starts_with;
 use function substr_count;
@@ -75,6 +84,7 @@ final class TaintFlowGraphTest extends TestCase
         array $files,
         bool $reverse_merge_order,
         bool $serialize = false,
+        int $max_filter_states = TaintFlowResolution::MAX_FILTER_STATES,
     ): array {
         IssueBuffer::clear();
 
@@ -125,7 +135,7 @@ final class TaintFlowGraphTest extends TestCase
             $merged->addGraph($partial);
         }
         $codebase->taint_flow_graph = $merged;
-        $merged->connectSinksAndSources($codebase->progress);
+        $merged->connectSinksAndSources($codebase->progress, $max_filter_states);
 
         $issues = [];
         foreach (IssueBuffer::getIssuesData() as $file_issues) {
@@ -197,16 +207,32 @@ final class TaintFlowGraphTest extends TestCase
      *
      * @param array<string, string> $files
      * @param list<list<string>> $workers the names of the files each worker analyzes
+     * @param array<string, string> $stub_files
      * @return list<string>
      */
-    private function analyzeInWorkers(array $files, array $workers): array
-    {
+    private function analyzeInWorkers(
+        array $files,
+        array $workers,
+        bool $track_unused_variables = false,
+        bool $all_functions_global = false,
+        ?int $analysis_php_version_id = null,
+        array $stub_files = [],
+    ): array {
         $this->setUp();
         IssueBuffer::clear();
 
         $this->project_analyzer->trackTaintedInputs();
         $codebase = $this->project_analyzer->getCodebase();
         $codebase->config->throw_exception = false;
+        $codebase->find_unused_variables = $track_unused_variables;
+        $codebase->all_functions_global = $all_functions_global;
+        if ($analysis_php_version_id !== null) {
+            $codebase->analysis_php_version_id = $analysis_php_version_id;
+        }
+
+        foreach ($stub_files as $name => $contents) {
+            $this->addStubFile($name, $contents);
+        }
 
         $paths = [];
         foreach ($files as $name => $contents) {
@@ -222,7 +248,8 @@ final class TaintFlowGraphTest extends TestCase
         $merged = new TaintFlowGraph();
 
         foreach ($workers as $worker_files) {
-            $codebase->taint_flow_graph = $graph = new TaintFlowGraph();
+            $codebase->taint_flow_graph = new TaintFlowGraph();
+            $graph = $codebase->taint_flow_graph;
 
             foreach ($worker_files as $name) {
                 $path = self::$src_dir_path . $name;
@@ -404,6 +431,569 @@ final class TaintFlowGraphTest extends TestCase
         ];
 
         $this->assertSame([], $this->analyzeInWorkers($files, [['ShowsId.php', 'Article.php', 'Comment.php']]));
+    }
+
+    /**
+     * A file is analyzed again in each file including it, with the variables it has there.
+     */
+    public function testIncludedFilesDoNotDependOnTheFilesOfAWorker(): void
+    {
+        $files = [
+            'title.php' => '<?php
+                echo strtoupper($title);',
+            'page.php' => '<?php
+                $title = (string) $_GET["title"];
+                require __DIR__ . "/title.php";',
+            'counter.php' => '<?php
+                $title = (string) (int) $_GET["count"];
+                require __DIR__ . "/title.php";',
+        ];
+
+        $this->assertSameIssuesInAnyWorkers(
+            $files,
+            [
+                ['title.php', 'page.php', 'counter.php'],
+                ['title.php', 'counter.php', 'page.php'],
+                ['page.php', 'counter.php', 'title.php'],
+            ],
+            'TaintedHtml src' . DIRECTORY_SEPARATOR . 'title.php:2',
+        );
+    }
+
+    /**
+     * The bodies of an included file read the constants of the file including it.
+     */
+    public function testBodiesOfIncludedFilesDoNotDependOnTheFilesOfAWorker(): void
+    {
+        $files = [
+            'jobs.php' => '<?php
+                function readJob(string $id): string { return (string) file_get_contents(ROOT . $id); }
+                final class Jobs {
+                    public function read(string $id): string { return (string) file_get_contents(ROOT . $id); }
+                }
+                readJob((string) $_GET["id"]);
+                (new Jobs())->read((string) $_GET["id"]);',
+            'fixed.php' => '<?php
+                define("ROOT", "/var/www/");
+                require_once __DIR__ . "/jobs.php";',
+            'computed.php' => '<?php
+                define("ROOT", str_repeat("a", rand(0, 1)));
+                require_once __DIR__ . "/jobs.php";',
+        ];
+
+        foreach ([2, 4] as $line) {
+            $this->assertSameIssuesInAnyWorkers(
+                $files,
+                [['jobs.php', 'computed.php', 'fixed.php'], ['fixed.php', 'jobs.php', 'computed.php']],
+                'TaintedSSRF src' . DIRECTORY_SEPARATOR . 'jobs.php:' . $line,
+            );
+        }
+    }
+
+    public function testFileIncludedTwiceByAFileKeepsTheTaintsOfBothIncludes(): void
+    {
+        $files = [
+            'title.php' => '<?php
+                echo strtoupper($title);',
+            'page.php' => '<?php
+                $title = (string) $_GET["title"];
+                require __DIR__ . "/title.php";
+                $title = (string) (int) $_GET["count"];
+                require __DIR__ . "/title.php";',
+        ];
+
+        $this->assertContains(
+            'TaintedHtml src' . DIRECTORY_SEPARATOR . 'title.php:2',
+            $this->analyzeInWorkers($files, [['page.php']]),
+        );
+    }
+
+    /**
+     * What a call of an included file hashes is what each file including it gives it.
+     */
+    public function testHashesOfIncludedFilesDoNotDependOnTheFilesOfAWorker(): void
+    {
+        $files = [
+            'fixed.php' => '<?php
+                $data = "fixed" . (string) phpversion();
+                require __DIR__ . "/check.php";',
+            'page.php' => '<?php
+                $data = (string) $_GET["data"];
+                require __DIR__ . "/check.php";',
+            'check.php' => '<?php
+                if (md5($data) === (string) phpversion()) { echo "ok"; }',
+        ];
+
+        $this->assertSameIssuesInAnyWorkers(
+            $files,
+            [['check.php', 'page.php', 'fixed.php'], ['check.php', 'fixed.php', 'page.php']],
+            'TaintedTimingComparison src' . DIRECTORY_SEPARATOR . 'check.php:2',
+        );
+    }
+
+    /**
+     * A hash is a secret if a file including the one computing it gives it a key.
+     */
+    public function testKeyedHashesOfIncludedFilesDoNotDependOnTheFilesOfAWorker(): void
+    {
+        $files = [
+            'plain.php' => '<?php
+                $key = "";
+                require __DIR__ . "/check.php";',
+            'keyed.php' => '<?php
+                $key = (string) getenv("APP_KEY");
+                require __DIR__ . "/check.php";',
+            'check.php' => '<?php
+                $hash = sodium_crypto_generichash("data", $key);
+                if ($hash === (string) phpversion()) { echo "ok"; }',
+        ];
+
+        $this->assertSameIssuesInAnyWorkers(
+            $files,
+            [['check.php', 'keyed.php', 'plain.php'], ['check.php', 'plain.php', 'keyed.php']],
+            'TaintedTimingComparison src' . DIRECTORY_SEPARATOR . 'check.php:3',
+        );
+    }
+
+    /**
+     * The paths of an analysis of a file replace each other, as those of what a call escapes.
+     */
+    public function testIncludedFilesKeepWhatACallEscapes(): void
+    {
+        $files = [
+            'title.php' => '<?php
+                function showId(): void { echo filter_var($_GET["id"], FILTER_SANITIZE_NUMBER_INT); }
+                echo filter_var($_GET["title"], FILTER_SANITIZE_NUMBER_INT);',
+            'page.php' => '<?php
+                require __DIR__ . "/title.php";',
+            'counter.php' => '<?php
+                require __DIR__ . "/title.php";
+                require __DIR__ . "/title.php";',
+        ];
+
+        $this->assertSame([], $this->analyzeInWorkers($files, [['title.php', 'page.php', 'counter.php']]));
+    }
+
+    /**
+     * Separate files declaring a function with the same name do not share taint or purity nodes.
+     */
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testSameNameFunctionsInSeparateFilesDoNotShareTaint(bool $track_unused_variables): void
+    {
+        // Impure same-name functions (#18658)
+        $impure_files = [
+            'hello.php' => '<?php
+                function show(string $text): void
+                {
+                    echo $text;
+                }
+                show("Hello");',
+            'length.php' => '<?php
+                function show(string $text): void
+                {
+                    echo strlen($text);
+                }
+                if (isset($_GET["name"]) && is_string($_GET["name"])) {
+                    show($_GET["name"]);
+                }',
+        ];
+
+        $this->assertSame(
+            [],
+            $this->analyzeInWorkers(
+                $impure_files,
+                [['hello.php'], ['length.php']],
+                track_unused_variables: $track_unused_variables,
+            ),
+        );
+
+        // Pure same-name functions
+        $pure_files = [
+            'echo.php' => '<?php
+                function format(string $text): string { return $text; }
+                echo format("Hello");',
+            'count.php' => '<?php
+                function format(string $text): string { return (string) strlen($text); }
+                echo format((string) $_GET["name"]);',
+        ];
+        $this->assertSame(
+            [],
+            $this->analyzeInWorkers(
+                $pure_files,
+                [['echo.php', 'count.php']],
+                track_unused_variables: $track_unused_variables,
+            ),
+        );
+
+        // Pure function in one file must not be despecialized by an impure same-name function in another
+        $mixed_purity_files = [
+            'pure.php' => '<?php
+                function helper(string $text): string { return $text; }
+                helper((string) $_GET["a"]);
+                echo helper("safe");',
+            'impure.php' => '<?php
+                function helper(string $text): string { echo "log"; return $text; }
+                helper("x");',
+        ];
+        $this->assertSame(
+            [],
+            $this->analyzeInWorkers(
+                $mixed_purity_files,
+                [['pure.php', 'impure.php']],
+                track_unused_variables: $track_unused_variables,
+            ),
+        );
+
+        // Namespaced same-name functions and first-class callables
+        $namespaced_files = [
+            'a.php' => '<?php
+                namespace App;
+                function show(string $text): void { echo $text; }
+                $f = show(...);
+                $f("Hello");',
+            'b.php' => '<?php
+                namespace App;
+                function show(string $text): void { echo strlen($text); }
+                $f = show(...);
+                $f((string) $_GET["name"]);',
+        ];
+        $this->assertSame(
+            [],
+            $this->analyzeInWorkers(
+                $namespaced_files,
+                [['a.php', 'b.php']],
+                track_unused_variables: $track_unused_variables,
+                analysis_php_version_id: 8_01_00,
+            ),
+        );
+    }
+
+    /**
+     * By-reference parameters, static variables, callable parameters, generator sends, and hardcoded secrets stay
+     * isolated between same-name functions declared in separate files.
+     */
+    public function testSameNameFunctionsInSeparateFilesIsolateAllFunctionNodes(): void
+    {
+        $byref_files = [
+            'a.php' => '<?php
+                function fill(string &$out): void { $out = (string) $_GET["x"]; }
+                $a = "";
+                fill($a);',
+            'b.php' => '<?php
+                function fill(string &$out): void { $out = "safe"; }
+                $b = "";
+                fill($b);
+                echo $b;',
+        ];
+        $this->assertSame([], $this->analyzeInWorkers($byref_files, [['a.php', 'b.php']]));
+
+        $static_files = [
+            'a.php' => '<?php
+                function cache(string $x): string { static $v = ""; $v = $x; return $v; }
+                cache((string) $_GET["x"]);',
+            'b.php' => '<?php
+                function cache(string $x): string { static $v = ""; echo $v; return $x; }
+                cache("safe");',
+        ];
+        $this->assertSame([], $this->analyzeInWorkers($static_files, [['a.php', 'b.php']]));
+
+        $callable_param_files = [
+            'a.php' => '<?php
+                /** @param callable(string): void $cb */
+                function apply(callable $cb): void { $cb((string) $_GET["x"]); }
+                apply(static function (string $s): void { strlen($s); });',
+            'b.php' => '<?php
+                /** @param callable(string): void $cb */
+                function apply(callable $cb): void { $cb("safe"); }
+                apply(static function (string $s): void { echo $s; });',
+        ];
+        $this->assertSame([], $this->analyzeInWorkers($callable_param_files, [['a.php', 'b.php']]));
+
+        $callable_return_files = [
+            'a.php' => '<?php
+                /** @param callable(): string $cb */
+                function invoke(callable $cb): void { echo $cb(); }
+                invoke(static fn(): string => "safe");',
+            'b.php' => '<?php
+                /** @param callable(): string $cb */
+                function invoke(callable $cb): void { strlen($cb()); }
+                invoke(static fn(): string => (string) $_GET["x"]);',
+        ];
+        $this->assertSame([], $this->analyzeInWorkers($callable_return_files, [['a.php', 'b.php']]));
+
+        $generator_files = [
+            'a.php' => '<?php
+                /** @return Generator<int, string, string, void> */
+                function gen(): Generator { $v = yield "a"; echo $v; }
+                $g = gen();
+                $g->send("safe");',
+            'b.php' => '<?php
+                /** @return Generator<int, string, string, void> */
+                function gen(): Generator { $v = yield "b"; strlen($v); }
+                $g = gen();
+                $g->send((string) $_GET["x"]);',
+        ];
+        $this->assertSame([], $this->analyzeInWorkers($generator_files, [['a.php', 'b.php']]));
+
+        $secret_files = [
+            'secret_a.php' => '<?php
+                function signing_key(): string { return "0123456789abcdef"; }
+                hash_hmac("sha256", "msg", signing_key());',
+            'secret_b.php' => '<?php
+                function signing_key(): string { return (string) $_GET["k"]; }
+                hash_hmac("sha256", "msg", signing_key());',
+        ];
+        $this->assertSame(
+            ['TaintedHardcodedSecret src' . DIRECTORY_SEPARATOR . 'secret_a.php:3'],
+            $this->analyzeInWorkers($secret_files, [['secret_a.php', 'secret_b.php']]),
+        );
+
+        $secret_arg_files = [
+            'wrap_a.php' => '<?php
+                function wrap_key(string $k): string { return trim($k); }
+                hash_hmac("sha256", "msg", wrap_key("0123456789abcdef"));',
+            'wrap_b.php' => '<?php
+                function wrap_key(string $k): string { return (string) strlen($k); }
+                hash_hmac("sha256", "msg", wrap_key((string) $_GET["k"]));',
+        ];
+        $this->assertSame(
+            ['TaintedHardcodedSecret src' . DIRECTORY_SEPARATOR . 'wrap_a.php:3'],
+            $this->analyzeInWorkers($secret_arg_files, [['wrap_a.php', 'wrap_b.php']]),
+        );
+
+        $func_get_args_files = [
+            'a.php' => '<?php
+                function collect(): void { $args = func_get_args(); echo (string) ($args[0] ?? ""); }
+                collect("safe");',
+            'b.php' => '<?php
+                function collect(): void { $args = func_get_args(); strlen((string) ($args[0] ?? "")); }
+                collect((string) $_GET["x"]);',
+        ];
+        $this->assertSame([], $this->analyzeInWorkers($func_get_args_files, [['a.php', 'b.php']]));
+
+        $store_files = [
+            'a.php' => '<?php
+                /** @psalm-flow ($v) -> Store::$data["a"] */
+                function put_a(string $v): void {}
+                /**
+                 * @param callable(string): void $cb
+                 * @psalm-flow Store::$data["a"] -> $cb()
+                 */
+                function watch(callable $cb): void {}
+                put_a((string) $_GET["x"]);
+                watch(static function (string $s): void { strlen($s); });',
+            'b.php' => '<?php
+                /**
+                 * @param callable(string): void $cb
+                 * @psalm-flow Store::$data["b"] -> $cb()
+                 */
+                function watch(callable $cb): void {}
+                watch(static function (string $s): void { echo $s; });',
+        ];
+        $this->assertSame([], $this->analyzeInWorkers($store_files, [['a.php', 'b.php']]));
+    }
+
+    /**
+     * Cross-file calls via require or allFunctionsGlobal still flow taint into the resolved function, and traces keep
+     * the readable function name without internal file hashes.
+     */
+    public function testSameNameFunctionFlowsAcrossFilesWhenResolvedToSameDeclaration(): void
+    {
+        $require_files = [
+            'helpers.php' => '<?php
+                function show(string $text): void { echo $text; }',
+            'page.php' => '<?php
+                require_once __DIR__ . "/helpers.php";
+                show((string) $_GET["name"]);',
+        ];
+
+        $issues = $this->analyzeInWorkers($require_files, [['helpers.php', 'page.php']]);
+        $this->assertContains('TaintedHtml src' . DIRECTORY_SEPARATOR . 'helpers.php:2', $issues);
+
+        $trace_labels = [];
+        foreach (IssueBuffer::getIssuesData() as $file_issues) {
+            foreach ($file_issues as $issue) {
+                if ($issue->type === 'TaintedHtml') {
+                    foreach ($issue->taint_trace ?? [] as $step) {
+                        $trace_labels[] = is_array($step) ? $step['label'] : $step->label;
+                    }
+                }
+            }
+        }
+        $this->assertContains('show#1', $trace_labels);
+        foreach ($trace_labels as $label) {
+            $this->assertStringNotContainsString('@', $label);
+        }
+
+        $global_files = [
+            'helpers.php' => '<?php
+                function render_global(string $text): void { echo $text; }',
+            'page.php' => '<?php
+                render_global((string) $_GET["name"]);',
+        ];
+        $global_issues = $this->analyzeInWorkers(
+            $global_files,
+            [['helpers.php', 'page.php']],
+            all_functions_global: true,
+        );
+        $this->assertContains('TaintedHtml src' . DIRECTORY_SEPARATOR . 'helpers.php:2', $global_issues);
+
+        // Two files declaring the same function with allFunctionsGlobal="true"
+        $global_same_name_files = [
+            'a.php' => '<?php
+                function show(string $text): void { echo strlen($text); }
+                show("Hello");',
+            'b.php' => '<?php
+                function show(string $text): void { echo $text; }
+                if (isset($_GET["t"]) && is_string($_GET["t"])) { show($_GET["t"]); }',
+        ];
+        $global_same_name_issues = $this->analyzeInWorkers(
+            $global_same_name_files,
+            [['a.php', 'b.php']],
+            all_functions_global: true,
+        );
+        $this->assertContains('TaintedHtml src' . DIRECTORY_SEPARATOR . 'b.php:2', $global_same_name_issues);
+
+        // Project function that also has a configured stub
+        $stubbed_project_files = [
+            'render.php' => '<?php
+                function render(string $text): void { echo $text; }
+                render((string) $_GET["t"]);',
+        ];
+        $stubbed_issues = $this->analyzeInWorkers(
+            $stubbed_project_files,
+            [['render.php']],
+            stub_files: [
+                'stubs.php' => '<?php
+                    function render(string $text): void {}',
+            ],
+        );
+        $this->assertContains('TaintedHtml src' . DIRECTORY_SEPARATOR . 'render.php:2', $stubbed_issues);
+
+        // Hardcoded secret flowing through a function declared in a required file
+        $secret_require_files = [
+            'helpers.php' => '<?php
+                function get_key(): string { return "super-secret-api-key-1234567890"; }',
+            'page.php' => '<?php
+                require_once __DIR__ . "/helpers.php";
+                hash_hmac("sha256", "data", get_key());',
+        ];
+        $secret_issues = $this->analyzeInWorkers($secret_require_files, [['helpers.php', 'page.php']]);
+        $this->assertContains('TaintedHardcodedSecret src' . DIRECTORY_SEPARATOR . 'page.php:3', $secret_issues);
+    }
+
+    /**
+     * @return iterable<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function providerTrackUnusedVariables(): iterable
+    {
+        yield 'taint only' => [false];
+        yield 'tracking unused variables' => [true];
+    }
+
+    /**
+     * A path of a file replaces those the file has added, also around the analysis of a file it includes, but not one
+     * of an earlier analysis of the file, of the same type or not.
+     */
+    public function testPathsOfAnEarlierAnalysisOfAFileAreKept(): void
+    {
+        $location = new Raw('$a = 1;', self::$src_dir_path . 'somefile.php', 'somefile.php', 0, 4);
+        $a = DataFlowNode::getForAssignment('$a', $location);
+        $b = DataFlowNode::getForAssignment('$b', $location);
+        $graph = new TaintFlowGraph();
+        $graph->addNode($a);
+
+        $outer_paths = $graph->startFile('a.php');
+        $graph->addPath($a, $b, '=');
+        $graph->addPath($a, $b, '=', 0, TaintKind::INPUT_HTML | TaintKind::INPUT_SQL);
+        $graph->endAnalysis($outer_paths);
+        $this->assertSame(
+            ['=' => TaintKind::INPUT_HTML | TaintKind::INPUT_SQL],
+            $this->getRemovedTaints($graph, $a, $b),
+        );
+
+        $outer_paths = $graph->startFile('a.php');
+        $graph->addPath($a, $b, '=');
+        $included_outer_paths = $graph->startFile('b.php');
+        $graph->endAnalysis($included_outer_paths);
+        $graph->addPath($a, $b, '=', 0, TaintKind::INPUT_HTML | TaintKind::INPUT_SHELL);
+        $graph->endAnalysis($outer_paths);
+        $this->assertSame(['=' => TaintKind::INPUT_HTML], $this->getRemovedTaints($graph, $a, $b));
+
+        $outer_paths = $graph->startFile('a.php');
+        $graph->addPath($a, $b, 'arg', 0, TaintKind::INPUT_FILE);
+        $graph->endAnalysis($outer_paths);
+        $this->assertSame(
+            ['=' => TaintKind::INPUT_HTML, 'arg' => TaintKind::INPUT_FILE],
+            $this->getRemovedTaints($graph, $a, $b),
+        );
+
+        // the last step of a path removes its taints
+        $c = DataFlowNode::getForAssignment('$c', $location);
+        foreach ([TaintKind::INPUT_SQL, TaintKind::INPUT_SHELL] as $other_taint) {
+            $outer_paths = $graph->startFile('a.php');
+            $graph->addPath($a, $c, 'arraykey-fetch+arrayvalue-fetch', 0, TaintKind::INPUT_HTML | $other_taint);
+            $graph->endAnalysis($outer_paths);
+        }
+        $step = DataFlowNode::getForPathVariant($a->id, $a, 'arraykey-fetch');
+        $step = DataFlowNode::getForPathVariant($step->id, $step, 'arrayvalue-fetch');
+        $this->assertSame(['=' => TaintKind::INPUT_HTML], $this->getRemovedTaints($graph, $step, $c));
+    }
+
+    /**
+     * An analysis of statements from another state replaces the paths it has added, but not those of the analyses
+     * before it, also inside another one.
+     */
+    public function testPathsOfTheAnalysesFromEachStateAreKept(): void
+    {
+        $location = new Raw('$a = 1;', self::$src_dir_path . 'somefile.php', 'somefile.php', 0, 4);
+        $a = DataFlowNode::getForAssignment('$a', $location);
+        $b = DataFlowNode::getForAssignment('$b', $location);
+        $graph = new TaintFlowGraph();
+        $graph->addNode($a);
+        $all = TaintKind::INPUT_HTML | TaintKind::INPUT_SQL | TaintKind::INPUT_SHELL | TaintKind::INPUT_FILE;
+
+        $graph->addPath($a, $b, '=', 0, $all);
+        $outer_paths = $graph->startOtherState();
+        $graph->addPath($a, $b, '=');
+        $graph->addPath($a, $b, '=', 0, $all & ~TaintKind::INPUT_FILE);
+        $inner_paths = $graph->startOtherState();
+        $graph->addPath($a, $b, '=', 0, $all & ~TaintKind::INPUT_SHELL);
+        $graph->endAnalysis($inner_paths);
+        $this->assertSame(
+            ['=' => TaintKind::INPUT_HTML | TaintKind::INPUT_SQL],
+            $this->getRemovedTaints($graph, $a, $b),
+        );
+
+        $graph->addPath($a, $b, '=', 0, TaintKind::INPUT_HTML);
+        $graph->endAnalysis($outer_paths);
+        $this->assertSame(['=' => TaintKind::INPUT_HTML], $this->getRemovedTaints($graph, $a, $b));
+
+        $graph->addPath($a, $b, '=', 0, $all);
+        $this->assertSame(['=' => $all], $this->getRemovedTaints($graph, $a, $b));
+    }
+
+    /**
+     * The taints that the paths from $from to $to remove, by type, without their shadows
+     *
+     * @return array<string, int>
+     */
+    private function getRemovedTaints(TaintFlowGraph $graph, DataFlowNode $from, DataFlowNode $to): array
+    {
+        /** @var array<string, array<string, Path>> $edges */
+        $edges = (new ReflectionProperty(DataFlowGraph::class, 'forward_edges'))->getValue($graph);
+        $removed_taints = [];
+
+        foreach ($edges[$from->id] as $to_id => $path) {
+            // the path to $to, or to a node of its own leading there
+            if ($to_id === $to->id || isset($edges[$to_id][$to->id])) {
+                $removed_taints[$path->type] = $path->removed_taints & TaintKind::ALL_INPUT;
+            }
+        }
+        ksort($removed_taints);
+
+        return $removed_taints;
     }
 
     /**
@@ -636,11 +1226,12 @@ final class TaintFlowGraphTest extends TestCase
         $graph = new TaintFlowGraph();
 
         foreach ($taints_of_the_workers as $taints) {
-            $codebase->taint_flow_graph = $worker = new TaintFlowGraph();
+            $codebase->taint_flow_graph = new TaintFlowGraph();
+            $worker = $codebase->taint_flow_graph;
             $source = DataFlowNode::getForTaint('source', $location, TaintKind::INPUT_HTML | TaintKind::INPUT_SQL);
             $worker->addSource($source);
             $sink = $codebase->addTaintSink('sink', $location, $taints);
-            self::assertNotNull($sink);
+            self::assertInstanceOf(DataFlowNode::class, $sink);
             $worker->addPath($source, $sink, '=');
 
             /** @var TaintFlowGraph $unserialized */
@@ -689,11 +1280,12 @@ final class TaintFlowGraphTest extends TestCase
         ];
 
         foreach ($reversed ? array_reverse($sinks_of_the_workers) : $sinks_of_the_workers as [$taints, $message]) {
-            $codebase->taint_flow_graph = $worker = new TaintFlowGraph();
+            $codebase->taint_flow_graph = new TaintFlowGraph();
+            $worker = $codebase->taint_flow_graph;
             $source = DataFlowNode::getForTaint('source', $location, TaintKind::INPUT_HTML | TaintKind::INPUT_SQL);
             $worker->addSource($source);
             $sink = $codebase->addTaintSink('sink', $location, $taints, $message);
-            self::assertNotNull($sink);
+            self::assertInstanceOf(DataFlowNode::class, $sink);
             $worker->addPath($source, $sink, '=');
 
             /** @var TaintFlowGraph $unserialized */
@@ -903,6 +1495,40 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * The nodes added while a file is analysed, by it or by a file it includes, don't keep their locations past its end
+     */
+    public function testNodesAreEncodedAtTheEndOfTheirFile(): void
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $location = new Raw('$a = 1;', $file_path, 'somefile.php', 0, 4);
+        $a = DataFlowNode::getForAssignment('$a', $location);
+        $b = DataFlowNode::getForAssignment('$b', $location);
+        $c = DataFlowNode::getForAssignment('$c', $location);
+
+        $graph = new TaintFlowGraph();
+        $outer_paths = $graph->startFile('a.php');
+        $graph->addNode($a);
+        $graph->addNode($b);
+        $included_outer_paths = $graph->startFile('b.php');
+        $graph->addNode($b);
+        $graph->endAnalysis($included_outer_paths);
+        $graph->addNode($a);
+        $graph->addNode($c);
+
+        $property = new ReflectionProperty(TaintFlowGraph::class, 'nodes');
+        /** @var array<string, string|DataFlowNode> $nodes */
+        $nodes = $property->getValue($graph);
+        $this->assertSame([$a->id => $a, $c->id => $c], array_filter($nodes, is_object(...)));
+
+        $graph->endAnalysis($outer_paths);
+
+        /** @var array<string, string|DataFlowNode> $nodes */
+        $nodes = $property->getValue($graph);
+        $this->assertSame([$a->id, $b->id, $c->id], array_keys($nodes));
+        $this->assertSame([], array_filter($nodes, is_object(...)));
+    }
+
+    /**
      * A path `=` without taints doesn't have to be added again, unless another path has replaced it since
      */
     public function testPlainPathsAreMissingOnceAnotherPathReplacesOne(): void
@@ -962,7 +1588,7 @@ final class TaintFlowGraphTest extends TestCase
         $unserialized = unserialize($serialized);
         $this->assertEquals($graph, $unserialized);
 
-        $read = fn(string $property): array => (array) (fn(): mixed => $this->$property)->call($unserialized);
+        $read = fn(string $property): array => (array) (fn(): mixed => $this->{$property})->call($unserialized);
         $nodes = $read('nodes');
 
         $this->assertSame($nodes[$source->id], $read('sources')[$source->id]);
@@ -1478,5 +2104,621 @@ final class TaintFlowGraphTest extends TestCase
         $this->assertSame([$sink_line, $sink_line], $html_lines);
         $this->assertSame(2 * 21, $taint_issues);
         $this->assertLessThan(2_000_000_000, $nanoseconds);
+    }
+
+    /**
+     * Each key fetched from the parameter of a specialized function is followed on its own (see
+     * TaintFlowResolution::getFilter()). Past MAX_FILTER_STATES, what they reach is walked once for all of them, and
+     * still reported with the sources of each call.
+     */
+    public function testManyKeysFetchedFromAParameterKeepTheSourcesOfEachCall(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 60; $i++) {
+            $body .= "        if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+        }
+
+        $steps = '';
+        for ($i = 1; $i <= 300; $i++) {
+            // two ways to go on, or the walk would skip the nodes
+            $steps .= "        \$s = rand(0, 1) ? \$s . 'a' : \$s . 'b';\n";
+        }
+
+        Perf\Collector::start(null, []);
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            class Page {
+                public int $shown = 0;
+                public function show(string $s): void {
+                    $this->shown++;
+' . $steps . '
+                    echo $s;
+                }
+            }
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function render(Page $page, array $a): void {
+                $html = "";
+' . $body . '
+                $page->show($html);
+            }
+            render(new Page(), ["k1" => (string) $_GET["a"]]);
+            render(new Page(), ["k60" => (string) $_POST["b"]]);
+            render(new Page(), ["k30" => (string) $_COOKIE["c"]]);
+            render(new Page(), ["other" => (string) $_REQUEST["d"]]);'], false, max_filter_states: 5_000);
+        $caps = array_column(Perf\Collector::finish(0, 0)['caps'] ?? [], 'count', 'name');
+        Perf\Collector::reset();
+
+        $sources = [];
+
+        foreach ($issues as $issue) {
+            foreach (['$_GET', '$_POST', '$_COOKIE', '$_REQUEST'] as $source) {
+                if (str_starts_with($issue, '["TaintedHtml"') && str_contains($issue, $source)) {
+                    $sources[$source] = true;
+                }
+            }
+        }
+
+        ksort($sources);
+        $this->assertSame(['$_COOKIE', '$_GET', '$_POST'], array_keys($sources));
+        $this->assertArrayHasKey('taint.filter_states', $caps);
+    }
+
+    /**
+     * A fetch of a key set before the flows converged asks which key they were set under: each call keeps its sources
+     * past that fetch too.
+     */
+    public function testManyKeysFetchedFromAParameterKeepTheSourcesPastAnotherFetch(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 60; $i++) {
+            $body .= "        if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+        }
+
+        $steps = '';
+        for ($i = 1; $i <= 300; $i++) {
+            $steps .= "        \$s = rand(0, 1) ? \$s . 'a' : \$s . 'b';\n";
+        }
+
+        $array_steps = '';
+        for ($i = 1; $i <= 13; $i++) {
+            $array_steps .= "        if (rand(0, 1)) { \$row = ['outer' => ['n$i' => \$s]]; }\n";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            class Page {
+                public int $shown = 0;
+                public function show(string $s): void {
+                    $this->shown++;
+' . $steps . '
+                    $row = ["outer" => ["title" => "t"]];
+' . $array_steps . '
+                    $row = rand(0, 1) ? $row : $row;
+                    $row = rand(0, 1) ? $row : $row;
+                    echo $row["outer"]["n3"];
+                    echo $row["outer"]["title"];
+                }
+            }
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function render(Page $page, array $a): void {
+                $html = "";
+' . $body . '
+                $page->show($html);
+            }
+            render(new Page(), ["k1" => (string) $_GET["a"]]);
+            render(new Page(), ["k60" => (string) $_POST["b"]]);
+            render(new Page(), ["k30" => (string) $_COOKIE["c"]]);
+            render(new Page(), ["other" => (string) $_REQUEST["d"]]);'], false, max_filter_states: 5_000);
+
+        $sources = [];
+
+        foreach ($issues as $issue) {
+            foreach (['$_GET', '$_POST', '$_COOKIE', '$_REQUEST'] as $source) {
+                if (str_starts_with($issue, '["TaintedHtml"') && str_contains($issue, $source)) {
+                    $sources[$source] = ($sources[$source] ?? 0) + 1;
+                }
+            }
+        }
+
+        ksort($sources);
+        $this->assertSame(['$_COOKIE' => 1, '$_GET' => 1, '$_POST' => 1], $sources);
+    }
+
+    /**
+     * What a call gives a function changing global state, called in a specialized one, leaves through that call only.
+     */
+    public function testManyKeysFetchedInAnImpureFunctionLeaveThroughTheirCall(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 60; $i++) {
+            $body .= "        if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+        }
+
+        $steps = '';
+        for ($i = 1; $i <= 100; $i++) {
+            $steps .= "        \$html = rand(0, 1) ? \$html . 'a' : \$html . 'b';\n";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            /** @param array<string, string> $a */
+            function build(array $a): string {
+                global $n;
+                $n = 1;
+                $html = "";
+' . $body . $steps . '
+                return $html;
+            }
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function render(array $a): string {
+                return build($a);
+            }
+            echo render(["k1" => (string) $_GET["a"]]);
+            echo render(["k2" => "safe"]);'], false, max_filter_states: 1_000);
+
+        $this->assertCount(
+            1,
+            array_filter($issues, static fn(string $issue): bool => str_starts_with($issue, '["TaintedHtml"')),
+        );
+    }
+
+    /**
+     * However many keys a specialized function sets, a fetch of one doesn't take the values of the others.
+     */
+    public function testManyKeysFetchedFromAParameterKeepTheManyKeysTheFunctionSets(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 20; $i++) {
+            $body .= "        if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+        }
+
+        $keys = '';
+        for ($i = 1; $i <= 9; $i++) {
+            $keys .= "'r$i' => \$html, ";
+        }
+
+        $steps = '';
+        for ($i = 1; $i <= 100; $i++) {
+            $steps .= "        \$row = rand(0, 1) ? \$row + ['p' => 'a'] : \$row + ['q' => 'b'];\n";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function render(array $a): void {
+                $html = "";
+' . $body . '
+                $row = [' . $keys . '"safe" => str_repeat("a", rand(1, 2))];
+' . $steps . '
+                echo $row["safe"];
+            }
+            render(["k1" => (string) $_GET["a"]]);'], false, max_filter_states: 1_000);
+
+        $this->assertSame([], $issues);
+    }
+
+    /**
+     * What a place in a string removed stays removed: only the path of the URL is tainted.
+     */
+    public function testManyKeysFetchedFromAParameterKeepWhatAPlaceInAStringRemoves(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 60; $i++) {
+            $body .= "        if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+        }
+
+        $steps = '';
+        for ($i = 1; $i <= 100; $i++) {
+            $steps .= "        \$url = rand(0, 1) ? \$url . 'a' : \$url . 'b';\n";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function render(array $a): void {
+                $html = "";
+' . $body . '
+                $url = "https://example.com/" . $html;
+' . $steps . '
+                file_get_contents($url);
+            }
+            render(["k1" => (string) $_GET["a"]]);'], false, max_filter_states: 1_000);
+
+        $this->assertSame(
+            ['TaintedUrlComponent'],
+            array_map(static fn(string $issue): string => explode('"', $issue)[1], $issues),
+        );
+    }
+
+    /**
+     * A function called past the limit of another one keeps its own calls apart.
+     */
+    public function testManyKeysFetchedFromAParameterKeepTheCallsOfOtherFunctions(): void
+    {
+        $fetches =
+            /** @psalm-pure */
+            static function (int $count): string {
+                $body = '';
+                for ($i = 1; $i <= $count; $i++) {
+                    $body .= "        if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+                }
+
+                return $body;
+            };
+
+        $steps = static fn(string $var, int $count): string
+            => str_repeat("        \$$var = rand(0, 1) ? \$$var . 'a' : \$$var . 'b';\n", $count);
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            function wrap(string $s): string {
+                global $n;
+                $n = 1;
+                return $s;
+            }
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function big(array $a): void {
+                $html = "";
+' . $fetches(60) . $steps('html', 100) . '
+                echo wrap(htmlspecialchars($html, ENT_QUOTES));
+            }
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function small(array $a): string {
+                $html = wrap("x");
+' . $fetches(14) . $steps('html', 30) . '
+                return $html;
+            }
+            big(["k1" => (string) $_GET["a"]]);
+            $q = (string) $_POST["b"];
+' . $steps('q', 200) . '
+            echo small(["k1" => $q]);
+            echo small(["k2" => "safe"]);'], false, max_filter_states: 1_000);
+
+        $last_issues = array_filter(
+            $issues,
+            static fn(string $issue): bool => str_contains($issue, 'echo small([\"k2\" => \"safe\"]);'),
+        );
+
+        $this->assertNotSame([], $last_issues);
+        $this->assertSame([], array_filter($last_issues, static fn(string $issue): bool => str_contains($issue, '$_POST')));
+    }
+
+    /**
+     * The flows a filter gets from a walk that went on before they converged do converge.
+     */
+    public function testManyCallsKeepTheSinksOfEachKeyFetched(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 20; $i++) {
+            $body .= "\necho \$a['k$i'];";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             * @return array<string, string>
+             * @psalm-flow ($a) -> return
+             */
+            function h(array $a): array {' . $body . '
+                return $a;
+            }
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function r(array $a): void {
+                ' . str_repeat("h(\$a);\n", 100) . '
+                $b = h($a);
+                echo $b["k13"];
+            }
+            r(["k13" => (string) $_GET["a"]]);
+            r(["k1" => "x"]);'], false, max_filter_states: 500);
+
+        $lines = [];
+
+        foreach ($issues as $issue) {
+            if (str_starts_with($issue, '["TaintedHtml"')) {
+                /** @var array{string, string, int} $decoded */
+                $decoded = json_decode($issue, true, 512, JSON_THROW_ON_ERROR);
+                $lines[$decoded[2]] = true;
+            }
+        }
+
+        $this->assertCount(21, $lines);
+    }
+
+    /**
+     * Past nodes where flows from outside of the calls converged before those of the calls came, each call keeps its
+     * sources too.
+     */
+    public function testManyKeysFetchedFromAParameterKeepTheSourcesPastEarlierFlows(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 60; $i++) {
+            $body .= "        if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+        }
+
+        $steps = '';
+        for ($i = 1; $i <= 300; $i++) {
+            $steps .= "        \$html = rand(0, 1) ? \$html . 'a' : \$html . 'b';\n";
+        }
+
+        $array_steps = '';
+        for ($i = 1; $i <= 5; $i++) {
+            $array_steps .= "        \$row = rand(0, 1) ? \$row : \$row;\n";
+        }
+
+        $earlier = '';
+        for ($i = 1; $i <= 14; $i++) {
+            $earlier .= "        \$page->show(['outer' => ['n$i' => (string) \$_POST['s']]]);\n";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            class Page {
+                public int $shown = 0;
+                /** @param array<string, array<string, string>> $row */
+                public function show(array $row): void {
+                    $this->shown++;
+' . $array_steps . '
+                    echo $row["outer"]["n1"];
+                }
+            }
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function render(Page $page, array $a): void {
+                $html = "";
+' . $body . $steps . '
+                $page->show(["outer" => ["n1" => $html]]);
+            }
+            $page = new Page();
+' . $earlier . '
+            render($page, ["k1" => (string) $_GET["a"]]);
+            render($page, ["k60" => (string) $_REQUEST["b"]]);
+            render($page, ["k30" => (string) $_COOKIE["c"]]);'], false, max_filter_states: 5_000);
+
+        $sources = [];
+
+        foreach ($issues as $issue) {
+            foreach (['$_GET', '$_POST', '$_COOKIE', '$_REQUEST'] as $source) {
+                if (str_starts_with($issue, '["TaintedHtml"') && str_contains($issue, $source)) {
+                    $sources[$source] = true;
+                }
+            }
+        }
+
+        ksort($sources);
+        $this->assertSame(['$_COOKIE', '$_GET', '$_POST', '$_REQUEST'], array_keys($sources));
+    }
+
+    /**
+     * Past MAX_FILTER_STATES too, what a call of a specialized function gives it leaves through that call only.
+     */
+    public function testManyKeysFetchedFromAParameterLeaveThroughTheirCall(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 60; $i++) {
+            $body .= "        if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+        }
+
+        $steps = '';
+        for ($i = 1; $i <= 300; $i++) {
+            $steps .= "        \$html = rand(0, 1) ? \$html . 'a' : \$html . 'b';\n";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function render(array $a): string {
+                $html = "";
+' . $body . $steps . '
+                return $html;
+            }
+            echo render(["k1" => (string) $_GET["a"]]);
+            echo render(["k2" => "safe"]);'], false, max_filter_states: 5_000);
+
+        $lines = [];
+
+        foreach ($issues as $issue) {
+            /** @var array{string, string, int} $data */
+            $data = json_decode($issue, true, 512, JSON_THROW_ON_ERROR);
+            [$type, , $line] = $data;
+
+            if ($type === 'TaintedHtml') {
+                $lines[$line] = true;
+            }
+        }
+
+        // the line of the first call
+        $this->assertSame([371 => true], $lines);
+    }
+
+    /**
+     * Past MAX_FILTER_STATES too, a fetch of a key the specialized function sets, in it or from what it returns, doesn't
+     * take the values of the others.
+     */
+    public function testManyKeysFetchedFromAParameterKeepTheKeysTheFunctionSets(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 60; $i++) {
+            $body .= "                if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+        }
+
+        $step = "                \$b = rand(0, 1) ? \$b + ['p' => 'a'] : \$b + ['q' => 'b'];\n";
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             * @return array<string, string>
+             */
+            function render(array $a): array {
+                $html = "";
+' . $body . '
+                $b = ["tainted" => $html, "safe" => str_repeat("a", rand(1, 2))];
+' . str_repeat($step, 300) . '
+                echo $b["safe"];
+                echo $b["tainted"];
+
+                return $b;
+            }
+            echo render(["k1" => (string) $_GET["a"]])["safe"];
+            echo render(["k1" => (string) $_GET["a"]])["tainted"];'], false, max_filter_states: 5_000);
+
+        $lines = [];
+
+        foreach ($issues as $issue) {
+            /** @var array{string, string, int} $data */
+            $data = json_decode($issue, true, 512, JSON_THROW_ON_ERROR);
+            [$type, , $line] = $data;
+
+            if ($type === 'TaintedHtml') {
+                $lines[$line] = true;
+            }
+        }
+
+        ksort($lines);
+        // the lines of the two "tainted" keys
+        $this->assertSame([373 => true, 378 => true], $lines);
+    }
+
+    /**
+     * Past MAX_FILTER_STATES too, a call made in a specialized function gets the taint of the key it is given under, and
+     * its fetches of the other keys don't take it.
+     */
+    public function testManyCallsFetchingKeysOfAParameterTakeTheTaintOfItsKey(): void
+    {
+        $fetches = '';
+        for ($i = 1; $i <= 13; $i++) {
+            $fetches .= "                echo \$a['k$i'];\n";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             * @return array<string, string>
+             * @psalm-flow ($a) -> return
+             */
+            function show(array $a): array {
+' . $fetches . '
+                return $a;
+            }
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function render(array $a): void {
+' . str_repeat("                show(\$a);\n", 400) . '
+            }
+            render(["k13" => (string) $_GET["a"]]);
+            render(["k1" => "safe"]);'], false, max_filter_states: 5_000);
+
+        $lines = [];
+
+        foreach ($issues as $issue) {
+            /** @var array{string, string, int} $data */
+            $data = json_decode($issue, true, 512, JSON_THROW_ON_ERROR);
+            [$type, , $line] = $data;
+
+            if ($type === 'TaintedHtml') {
+                $lines[$line] = true;
+            }
+        }
+
+        // the line fetching the last key
+        $this->assertSame([21 => true], $lines);
+    }
+
+    /**
+     * Past MAX_FILTER_STATES too, what the calls of a specialized function leave in a static property is reported once
+     */
+    public function testManyKeysFetchedFromAParameterLeaveTheCallsInSharedState(): void
+    {
+        $body = '';
+        for ($i = 1; $i <= 60; $i++) {
+            $body .= "                if (rand(0, 1)) { \$html = \$html . \$a['k$i']; }\n";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            final class Page {
+                public static string $html = "";
+            }
+            /**
+             * @psalm-taint-specialize
+             * @param array<string, string> $a
+             */
+            function fill(array $a): void {
+                $html = "";
+' . $body . str_repeat("                \$html = rand(0, 1) ? \$html . 'a' : \$html . 'b';\n", 200) . '
+                Page::$html = $html;
+            }
+            fill(["k1" => (string) $_GET["a"]]);
+            fill(["k2" => (string) $_POST["b"]]);
+            fill(["k3" => (string) $_COOKIE["c"]]);
+            echo Page::$html;'], false, max_filter_states: 5_000);
+
+        $this->assertCount(
+            1,
+            array_filter($issues, static fn(string $issue): bool => str_starts_with($issue, '["TaintedHtml"')),
+        );
+    }
+
+    /**
+     * MAX_FILTER_STATES only bounds the walks of calls: a property many arrays are set in is a convergence already, and
+     * reports the first flow giving it each taint
+     */
+    public function testManyKeysFetchedFromAPropertyKeepTheSourcesTheyHad(): void
+    {
+        $sets = '';
+        foreach (range(1, 14) as $i) {
+            $sets .= "                if (rand(0, 1)) { Store::\$a['x'] = ['k$i' => (string) \$_GET['a']]; }\n";
+        }
+
+        $fetches = '';
+        foreach (range(1, 60) as $i) {
+            $fetches .= "                if (rand(0, 1)) { \$html = \$html . \$a['x']['k$i']; }\n";
+        }
+
+        $issues = $this->analyzeWithMergeOrder(['page.php' => '<?php
+            final class Store {
+                /** @var array<string, array<string, string>> */
+                public static array $a = [];
+            }
+            function fill(): void {
+' . $sets . '
+            }
+            function show(): void {
+                $a = Store::$a;
+                $html = "";
+' . $fetches . str_repeat("                \$html = rand(0, 1) ? \$html . 'a' : \$html . 'b';\n", 300) . '
+                echo $html;
+            }
+            fill();
+            show();'], false, max_filter_states: 5_000);
+
+        $this->assertCount(
+            12,
+            array_filter($issues, static fn(string $issue): bool => str_starts_with($issue, '["TaintedHtml"')),
+        );
     }
 }

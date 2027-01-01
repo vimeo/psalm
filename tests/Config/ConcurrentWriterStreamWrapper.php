@@ -40,7 +40,7 @@ final class ConcurrentWriterStreamWrapper
     public $context;
 
     /** @var resource|null */
-    private $handle = null;
+    private $handle;
 
     public static function register(): void
     {

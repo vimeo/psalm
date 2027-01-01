@@ -23,6 +23,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
+use Psalm\Internal\Analyzer\Statements\UnusedAssignmentRemover;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\TemplateResult;
@@ -181,11 +182,20 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $result = new AtomicMethodCallAnalysisResult();
 
-        $method_var_id = $stmt->args === []
-            && $lhs_var_id
-            && $stmt->name instanceof PhpParser\Node\Identifier
-            ? $lhs_var_id . '->' . strtolower($stmt->name->name) . '()'
+        $method_arguments_id = $lhs_var_id && $stmt->name instanceof PhpParser\Node\Identifier
+            ? ExpressionIdentifier::getRememberedMethodCallArgumentsId($stmt, $context, $codebase)
             : null;
+        $method_var_id = $method_arguments_id !== null && $stmt->name instanceof PhpParser\Node\Identifier
+            ? $lhs_var_id . '->' . strtolower($stmt->name->name) . $method_arguments_id
+            : null;
+
+        if ($method_var_id !== null && $lhs_var_id !== null && $stmt->name instanceof PhpParser\Node\Identifier) {
+            ExpressionIdentifier::recordMethodName(
+                $lhs_var_id,
+                $stmt->name->name,
+                $statements_analyzer->getFilePath(),
+            );
+        }
 
         // a memoized call returns what the same call returned before, even if it may change what it returns next
         $memoized_type = $method_var_id !== null ? $context->vars_in_scope[$method_var_id] ?? null : null;
@@ -202,7 +212,15 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $literal_method_names,
         );
 
-        MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType($codebase, $context, $result);
+        UnusedAssignmentRemover::markCall($statements_analyzer, $context, $stmt, $result->may_have_effect);
+
+        MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType(
+            $statements_analyzer,
+            $stmt,
+            $codebase,
+            $context,
+            $result,
+        );
 
         AttributesAnalyzer::analyzeGetAttributesCall($statements_analyzer, $result, $stmt);
 
@@ -496,12 +514,26 @@ final class MethodCallAnalyzer extends CallAnalyzer
     ): void {
         $can_memoize = $result->can_memoize && !$result->has_unmemoizable_call;
 
-        if (!$codebase->config->memoize_method_calls && !$can_memoize) {
+        // only a call that can be memoized is remembered with its arguments
+        if (($stmt->args !== [] || !$codebase->config->memoize_method_calls) && !$can_memoize) {
             return;
         }
 
         // the call itself may have made the context forget it
         $known_type = $context->vars_in_scope[$method_var_id] ?? $memoized_type;
+
+        if ($known_type !== null && $result->return_type !== null) {
+            if ($stmt->args !== []) {
+                // the arguments may have been narrowed since: the call returns what both types allow, and its data
+                // flows from the arguments as they are now
+                $known_type = (Type::intersectUnionTypes($known_type, $result->return_type, $codebase) ?? $known_type)
+                    ->setProperties(['has_mutations' => $known_type->has_mutations])
+                    ->setParentNodes($result->return_type->parent_nodes);
+            } elseif ($known_type->parent_nodes === []) {
+                // an assertion on the call (`@psalm-assert-if-true T $this->first()`) gives its type, not its flows
+                $known_type = $known_type->setParentNodes($result->return_type->parent_nodes);
+            }
+        }
 
         if ($known_type !== null) {
             $result->return_type = $known_type;
@@ -780,6 +812,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
      *
      * @param array<Atomic> $lhs_types
      * @param non-empty-list<PhpParser\Node\Identifier|PhpParser\Node\Expr>|null $literal_method_names
+     * @param non-falsy-string|null $lhs_var_id
      * @return list<Union> the types the receiver may have after the call
      */
     private static function analyzeAtomicCalls(
@@ -940,7 +973,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
         $union_receiver_assertions?->endCall($context, $codebase);
 
         self::setCommonAssertions(
-            $statements_analyzer->node_data,
+            $statements_analyzer,
             $stmt,
             $targets_if_true_assertions,
             $targets_if_false_assertions,

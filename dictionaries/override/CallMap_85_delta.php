@@ -54,14 +54,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -90,14 +90,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -108,14 +108,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -126,14 +126,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'haystack' => 'string',
         'needle' => 'string',
         'offset=' => 'int',
@@ -271,7 +271,7 @@ return array (
       array (
         0 => 'bool',
         'image' => 'GdImage',
-        'font' => 'int',
+        'font' => 'GdFont|int',
         'x' => 'int',
         'y' => 'int',
         'char' => 'string',
@@ -281,7 +281,7 @@ return array (
       array (
         0 => 'true',
         'image' => 'GdImage',
-        'font' => 'int',
+        'font' => 'GdFont|int',
         'x' => 'int',
         'y' => 'int',
         'char' => 'string',
@@ -294,7 +294,7 @@ return array (
       array (
         0 => 'bool',
         'image' => 'GdImage',
-        'font' => 'int',
+        'font' => 'GdFont|int',
         'x' => 'int',
         'y' => 'int',
         'char' => 'string',
@@ -304,7 +304,7 @@ return array (
       array (
         0 => 'true',
         'image' => 'GdImage',
-        'font' => 'int',
+        'font' => 'GdFont|int',
         'x' => 'int',
         'y' => 'int',
         'char' => 'string',
@@ -878,7 +878,7 @@ return array (
       array (
         0 => 'bool',
         'image' => 'GdImage',
-        'font' => 'int',
+        'font' => 'GdFont|int',
         'x' => 'int',
         'y' => 'int',
         'string' => 'string',
@@ -888,7 +888,7 @@ return array (
       array (
         0 => 'true',
         'image' => 'GdImage',
-        'font' => 'int',
+        'font' => 'GdFont|int',
         'x' => 'int',
         'y' => 'int',
         'string' => 'string',
@@ -901,7 +901,7 @@ return array (
       array (
         0 => 'bool',
         'image' => 'GdImage',
-        'font' => 'int',
+        'font' => 'GdFont|int',
         'x' => 'int',
         'y' => 'int',
         'string' => 'string',
@@ -911,7 +911,7 @@ return array (
       array (
         0 => 'true',
         'image' => 'GdImage',
-        'font' => 'int',
+        'font' => 'GdFont|int',
         'x' => 'int',
         'y' => 'int',
         'string' => 'string',
@@ -1223,13 +1223,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'data' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'data' => 'string',
         'length=' => 'int|null',
       ),
@@ -1238,13 +1238,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'data' => 'string',
         'length=' => 'int',
       ),
       'new' => 
       array (
-        0 => 'false|int',
+        0 => 'false|int<0, max>',
         'data' => 'string',
         'length=' => 'int|null',
       ),
