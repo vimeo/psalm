@@ -3973,7 +3973,7 @@ final class SwitchTypeTest extends TestCase
                                 echo substr($type, $pos + 1, -1);
                                 break;
                             case false !== $pos = strrpos($type, "["):
-                                /** @psalm-check-type-exact $pos = int */
+                                /** @psalm-check-type-exact $pos = int<0, max> */
                                 echo substr($type, 0, $pos);
                                 break;
                         }
