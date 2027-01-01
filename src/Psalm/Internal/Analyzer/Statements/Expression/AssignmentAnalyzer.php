@@ -1734,6 +1734,7 @@ final class AssignmentAnalyzer
             && $existing_var_type !== null
             // a possibly undefined variable is defined by the annotation
             && !$existing_var_type->possibly_undefined
+            && !$existing_var_type->possibly_undefined_from_try
             && $existing_var_type->getId() === $var_comment_type->getId()
             && !$var_comment_type->isMixed(true)
         ) {
