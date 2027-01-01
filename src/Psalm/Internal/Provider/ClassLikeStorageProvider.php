@@ -23,6 +23,7 @@ final class ClassLikeStorageProvider
 {
     /**
      * The PHP version of the classes that replaced a resource: they have no method the callmaps would date, and no stub
+     * of PhpVersionedClasses.phpstub
      */
     private const VERSIONS_OF_CLASSES_WITHOUT_METHODS = [
         'addressinfo' => 8_00_00,
@@ -36,6 +37,8 @@ final class ClassLikeStorageProvider
         'opensslcertificate' => 8_00_00,
         'opensslcertificatesigningrequest' => 8_00_00,
         'shmop' => 8_00_00,
+        'soap\sdl' => 8_04_00,
+        'soap\url' => 8_04_00,
         'sysvmessagequeue' => 8_00_00,
         'sysvsemaphore' => 8_00_00,
         'sysvsharedmemory' => 8_00_00,

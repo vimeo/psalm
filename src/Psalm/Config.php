@@ -3752,10 +3752,6 @@ final class Config
 
         $stub_files = array_merge($core_generic_files, $this->preloaded_stub_files);
 
-        if ($stub_files === []) {
-            return;
-        }
-
         // what a preloaded stub overrides is scanned first, as it is before the other stubs: the original isn't scanned
         // once the stub declared it
         $overridden = false;
