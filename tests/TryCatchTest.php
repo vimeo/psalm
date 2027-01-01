@@ -1501,6 +1501,111 @@ final class TryCatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'variableNarrowedInFinallyIsNarrowedAfterTheTry' => [
+                'code' => '<?php
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    function narrowedByFinally(?string $v): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            if ($v === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString($v);
+                    }
+
+                    function provedSetByFinally(): void {
+                        if (rand(0, 1)) {
+                            $v = "a";
+                        }
+                        try {
+                            echo "x";
+                        } finally {
+                            if (!isset($v)) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString($v);
+                    }
+
+                    function narrowedAfterACatch(?string $v): void {
+                        try {
+                            $v = rand(0, 1) ? "a" : $v;
+                        } catch (RuntimeException) {
+                            $v = null;
+                        } finally {
+                            assert($v !== null);
+                        }
+                        takesString($v);
+                    }
+
+                    function narrowedByTheFinallyOfAnInnerTry(?string $v, ?int $i): void {
+                        try {
+                            try {
+                                echo "x";
+                            } finally {
+                                if ($v === null) {
+                                    throw new Exception();
+                                }
+                            }
+                            takesString($v);
+                        } finally {
+                            if ($i === null) {
+                                throw new Exception();
+                            }
+                        }
+                        takesString($v);
+                        echo $i + 1;
+                    }
+
+                    final class A {
+                        public ?string $p = null;
+
+                        public function propertyNarrowedByFinally(): void {
+                            try {
+                                echo "x";
+                            } finally {
+                                if ($this->p === null) {
+                                    throw new Exception();
+                                }
+                            }
+                            takesString($this->p);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variableNarrowedOnlyInsideAnIfOfTheFinallyKeepsItsTypeAfterTheTry' => [
+                'code' => '<?php
+                    function f(?string $v): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            if ($v !== null) {
+                                echo $v;
+                            }
+                        }
+                        /** @psalm-check-type-exact $v = null|string */;
+                    }
+
+                    function g(?string $v): void {
+                        try {
+                            echo "x";
+                        } finally {
+                            assert($v !== null);
+                            $v = rand(0, 1) ? $v : null;
+                        }
+                        /** @psalm-check-type-exact $v = null|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'loopVariableStaysDefinedInCatchOfTryNestedInTheBodyOfATryWithFinally' => [
                 'code' => '<?php
                     /** @param list<string> $stores */
