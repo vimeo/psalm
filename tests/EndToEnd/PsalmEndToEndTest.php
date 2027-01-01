@@ -28,6 +28,7 @@ use function fwrite;
 use function getenv;
 use function getmypid;
 use function glob;
+use function implode;
 use function intval;
 use function is_link;
 use function json_decode;
@@ -1046,6 +1047,53 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
             ['--force', '--', '-legacy'],
             '--init --error-level=4 --force -- -legacy',
         ];
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideRunsWithoutConfig')]
+    public function testMissingConfigSuggestsTheCommandThatCreatesIt(
+        string $script,
+        array $args,
+        bool $started_outside,
+    ): void {
+        $project_dir = (string) realpath(self::createNestedProject('return $loader;'));
+        $cwd = $started_outside ? dirname($project_dir) : $project_dir;
+        $root = $started_outside ? ['--root=' . $project_dir] : [];
+
+        $process = self::newProcess(
+            [PHP_BINARY, dirname($this->psalm) . '/' . $script, ...$args, ...$root],
+            $cwd,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(1, $process->getExitCode(), $process->getErrorOutput());
+        $arguments = implode(' ', array_map(CliUtils::escapeArgument(...), ['--init', ...$root]));
+        $this->assertStringEndsWith(
+            'To create one, run: ' . CliUtils::getCommand($this->psalm, $cwd) . ' ' . $arguments . PHP_EOL,
+            $process->getErrorOutput(),
+        );
+
+        $init = Process::fromShellCommandline(
+            escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($this->psalm) . ' ' . $arguments . ' --error-level=4',
+            $cwd,
+            self::agentEnvVarsToUnset(),
+        );
+        $init->mustRun();
+        $this->assertFileExists($project_dir . '/psalm.xml');
+    }
+
+    /**
+     * @return iterable<string, array{string, list<string>, bool}>
+     * @psalm-pure
+     */
+    public static function provideRunsWithoutConfig(): iterable
+    {
+        yield 'init without dashes' => ['psalm', ['init'], false];
+        yield 'another project' => ['psalm', [], true];
+        yield 'a command without --init' => ['psalter', ['--issues=all', '--dry-run'], false];
     }
 
     public function testInitReplacesAConfigAtOnce(): void

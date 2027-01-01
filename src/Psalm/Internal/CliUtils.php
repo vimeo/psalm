@@ -80,6 +80,7 @@ use function json_decode;
 use function min;
 use function preg_last_error_msg;
 use function preg_match;
+use function preg_replace;
 use function preg_split;
 use function realpath;
 use function restore_error_handler;
@@ -747,6 +748,25 @@ final class CliUtils
     }
 
     /**
+     * The command that creates the config of $project_dir, also if the user started another command than psalm
+     */
+    private static function getInitCommand(string $project_dir): string
+    {
+        global $argv;
+
+        $cwd = (string) getcwd();
+        // Composer installs the commands side by side, and only psalm has --init
+        $script = (string) preg_replace(
+            '~(?<=^|[/\\\\])(psalter|psalm-(language-server|mcp|refactor|review))\z~',
+            'psalm',
+            $argv[0] ?? '',
+        );
+
+        return self::getCommand($script, $cwd) . ' --init'
+            . ($project_dir === $cwd ? '' : ' ' . self::escapeArgument('--root=' . $project_dir));
+    }
+
+    /**
      * An argument for a POSIX shell or cmd.exe, in quotes only if it needs them
      *
      * @psalm-pure
@@ -1235,7 +1255,7 @@ final class CliUtils
                         ) {
                             self::rejectUsage(
                                 'Could not locate a config XML file in path ' . $current_dir
-                                    . '. Have you run \'psalm --init\' ?',
+                                    . '. To create one, run: ' . self::getInitCommand($current_dir),
                             );
                         }
 
