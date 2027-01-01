@@ -1486,14 +1486,34 @@ final class AnnotationTest extends TestCase
                 'code' => '<?php
                     final class Number {}
 
-                    /** @param Number|object $a */
-                    function f($a): void {
+                    /**
+                     * @param Number|object $a
+                     * @param list<Number|object> $b
+                     */
+                    function f($a, $b): void {
                         /** @psalm-check-type-exact $a = object */
-                        echo get_class($a);
+                        /** @psalm-check-type-exact $b = list<object> */
+                        echo get_class($a), count($b);
                     }
 
-                    f(new Number());
-                    f(new stdClass());',
+                    f(new Number(), []);
+                    f(new stdClass(), [new Number()]);
+
+                    abstract class Q {
+                        /** @var object */
+                        public $z;
+
+                        public function __construct() {
+                            $this->z = new stdClass();
+                        }
+                    }
+
+                    final class R extends Q {
+                        /** @var Number|object */
+                        public $z;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
             ],
             'numberAndCallbackNextToTheNativeTypes' => [
                 'code' => '<?php

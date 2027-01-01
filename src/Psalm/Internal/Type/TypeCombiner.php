@@ -186,8 +186,9 @@ final class TypeCombiner
         foreach ($types as $type) {
             if ((($type instanceof TTypeVariable && $type->isNeverBound())
                     || $type instanceof TTemplateParamClass
-                    // `object` holds the class `Number`, but not the `int|float` the name is if no class has it
-                    || ($type instanceof TNamedObject && $type->scalar !== null))
+                    // `object` holds the class `Number`, but not the `int|float` the name is if no class has it,
+                    // known once TypeExpander combines the types with the codebase
+                    || ($codebase === null && $type instanceof TNamedObject && $type->scalar !== null))
                 && !$combined->hasType($type->getKey())
             ) {
                 $combined = $combined->getBuilder()->addType($type)->freeze();
