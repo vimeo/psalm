@@ -24,6 +24,7 @@ use function sort;
 abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
 {
     use CustomMetadataTrait;
+    use PackedPropertiesCompat;
     use UnserializeMemoryUsageSuppressionTrait;
 
     public const HAS_TENTATIVE_RETURN_TYPE = 1 << 0;

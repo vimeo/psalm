@@ -2084,6 +2084,8 @@ final class PreloaderList {
         \Psalm\Storage\FunctionLikeStorage::class,
         \Psalm\Storage\FunctionLikeTaints::class,
         \Psalm\Storage\FunctionLikeThrows::class,
+        \Psalm\Storage\PackedPropertiesCompat::class,
+        \Psalm\Storage\PackedPropertiesMap::class,
         \Psalm\Storage\FunctionStorage::class,
         \Psalm\Storage\HasAttributesInterface::class,
         \Psalm\Storage\ImmutableNonCloneableTrait::class,

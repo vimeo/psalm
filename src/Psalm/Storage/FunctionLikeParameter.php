@@ -21,6 +21,7 @@ use Psalm\Type\Union;
 final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
 {
     use CustomMetadataTrait;
+    use PackedPropertiesCompat;
     use UnserializeMemoryUsageSuppressionTrait;
 
     public const HAS_DOCBLOCK_TYPE = 1 << 0;
