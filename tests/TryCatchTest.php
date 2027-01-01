@@ -4289,6 +4289,65 @@ final class TryCatchTest extends TestCase
                     echo $var;
                     echo $a;',
             ],
+            'catchThatAssignsAVariableOfTheTryIfItIsNotSetDefinesIt' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        return random_int(0, 5);
+                    }
+
+                    function assigned(): int {
+                        try {
+                            $x = mayThrow();
+                            mayThrow();
+                        } catch (Exception) {
+                            if (!isset($x)) {
+                                $x = 3;
+                            }
+                        }
+
+                        return $x;
+                    }
+
+                    function assignedBeforeAFinally(): int {
+                        try {
+                            $x = mayThrow();
+                            mayThrow();
+                        } catch (Exception) {
+                            if (!isset($x)) {
+                                $x = 3;
+                            }
+                        } finally {
+                            echo "done";
+                        }
+
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'catchThatThrowsIfAVariableOfTheTryIsNotSetDefinesIt' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        return random_int(0, 5);
+                    }
+
+                    function thrown(): int {
+                        try {
+                            $x = mayThrow();
+                            mayThrow();
+                        } catch (Exception) {
+                            if (!isset($x)) {
+                                throw new LogicException();
+                            }
+                        }
+
+                        return $x;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'issetAfterTryCatchWithIfInCatch' => [
                 'code' => '<?php
                     function test(): string {
@@ -5442,6 +5501,73 @@ final class TryCatchTest extends TestCase
                         unset($x["a"]);
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'catchThatReadsAVariableOfTheTryOnlyIfItIsSetLeavesItPossiblyUndefined' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        return random_int(0, 5);
+                    }
+
+                    function onlyRead(): void {
+                        try {
+                            $x = mayThrow();
+                            mayThrow();
+                        } catch (Exception) {
+                            if (isset($x)) {
+                                echo $x;
+                            }
+                        }
+
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:30',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'catchThatAssignsAVariableOfTheTryInOneBranchLeavesItPossiblyUndefined' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        return random_int(0, 5);
+                    }
+
+                    function sometimes(): void {
+                        try {
+                            $x = mayThrow();
+                            mayThrow();
+                        } catch (Exception) {
+                            if (rand(0, 1)) {
+                                $x = 3;
+                            }
+                        }
+
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:30',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'anotherCatchThatDoesNotSetAVariableOfTheTryLeavesItPossiblyUndefined' => [
+                'code' => '<?php
+                    function mayThrow(): int {
+                        return random_int(0, 5);
+                    }
+
+                    function twoCatches(): void {
+                        try {
+                            $x = mayThrow();
+                            mayThrow();
+                        } catch (RuntimeException) {
+                            if (!isset($x)) {
+                                $x = 3;
+                            }
+                        } catch (Exception) {
+                        }
+
+                        echo $x;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:30',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'possiblyUndefinedVariableInArrayItemIsStillReported' => [
                 'code' => '<?php

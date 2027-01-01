@@ -668,8 +668,33 @@ abstract class Atomic implements TypeNode, Stringable
             || $this instanceof TKeyedArray
             || $this instanceof TClassStringMap
             || $this->hasArrayAccessInterface($codebase)
+            || $this->hasUnknownClassLike($codebase)
             || $this->isSimpleXmlElement($codebase)
             || $this->hasNativeReadOffset(true);
+    }
+
+    /**
+     * Whether the type is, or is intersected with, a class-like Psalm doesn't know, or one with an ancestor Psalm
+     * doesn't know: it may implement any interface, ArrayAccess included
+     *
+     * @internal
+     */
+    final public function hasUnknownClassLike(Codebase $codebase): bool
+    {
+        if (!$this instanceof TNamedObject) {
+            return false;
+        }
+
+        foreach ([$this, ...$this->extra_types] as $part) {
+            if ($part instanceof TNamedObject
+                && (!$codebase->classlike_storage_provider->has($part->value)
+                    || $codebase->classlike_storage_provider->get($part->value)->invalid_dependencies !== [])
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
