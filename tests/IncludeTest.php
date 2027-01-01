@@ -51,6 +51,7 @@ use function set_time_limit;
 use function sort;
 use function str_contains;
 use function str_replace;
+use function str_starts_with;
 use function strtoupper;
 use function sys_get_temp_dir;
 use function tempnam;
@@ -4242,6 +4243,283 @@ final class IncludeTest extends TestCase
                     include_once __DIR__ . "/inc.php";
                 }',
             'expected_issues' => ['inc.php: UnusedVariable@4'],
+        ];
+    }
+
+    /**
+     * @param array<string, string> $files the first one is the included one
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerVariablesLeftToTheIncluder')]
+    public function testVariablesAnIncludedFileLeavesMayBeUsed(array $files, array $expected_issues): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->reportUnusedVariables();
+        $codebase->config->throw_exception = false;
+        $file_paths = [];
+
+        foreach ($files as $file_name => $contents) {
+            $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . $file_name;
+            $this->addFile($file_path, $contents);
+            $file_paths[$file_path] = $file_path;
+        }
+
+        $codebase->addFilesToAnalyze($file_paths);
+        $codebase->scanFiles();
+
+        foreach ($file_paths as $file_path) {
+            $file_name = $codebase->config->shortenFileName($file_path);
+            (new FileAnalyzer($this->project_analyzer, $file_path, $file_name))->analyze();
+        }
+
+        $issues = [];
+
+        foreach ($files as $file_name => $_) {
+            foreach (IssueBuffer::getIssuesDataForFile((string) getcwd() . DIRECTORY_SEPARATOR . $file_name) as $issue) {
+                if (str_starts_with($issue->type, 'Unused')) {
+                    $issues[$file_name . ': ' . $issue->type . '@' . $issue->line_from] = true;
+                }
+            }
+        }
+
+        $this->assertSame($expected_issues, array_keys($issues));
+    }
+
+    /**
+     * @return iterable<string, array{files: array<string, string>, expected_issues: list<string>}>
+     * @psalm-pure
+     */
+    public static function providerVariablesLeftToTheIncluder(): iterable
+    {
+        yield 'read by the including file' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";
+                    $unused = "b";',
+                'main.php' => '<?php
+                    $other = 1;
+                    require __DIR__ . "/inc.php";
+                    echo $title;',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@3', 'main.php: UnusedVariable@2'],
+        ];
+
+        yield 'only the last value is left' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";
+                    $title = "b";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    echo $title;',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@2'],
+        ];
+
+        yield 'only written by the including file' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    $title = "b";
+                    echo "c";',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@2', 'main.php: UnusedVariable@3'],
+        ];
+
+        yield 'value the one left is made of' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $name = "a";
+                    $title = [$name];',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    print_r($title);',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'assigned in a branch' => [
+            'files' => [
+                'inc.php' => '<?php
+                    if (rand(0, 1)) {
+                        $title = "a";
+                        $unused = "b";
+                    }',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    echo $title ?? "";',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@4'],
+        ];
+
+        yield 'item of an array' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $config = [];
+                    $config["a"] = 1;',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    print_r($config);',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'left by a return' => [
+            'files' => [
+                'inc.php' => '<?php
+                    if (rand(0, 1)) {
+                        $title = "a";
+                        $unused = "b";
+                        return;
+                    }
+                    $title = "c";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    echo $title;',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@4'],
+        ];
+
+        yield 'nothing is left by an exit' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";
+                    exit;',
+                'main.php' => '<?php
+                    if (rand(0, 1)) {
+                        require __DIR__ . "/inc.php";
+                    }
+                    $title = "b";
+                    echo $title;',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@2'],
+        ];
+
+        yield 'included in a namespace' => [
+            'files' => [
+                'inc.php' => '<?php
+                    namespace Config;
+                    $title = "a";
+                    $unused = "b";',
+                'main.php' => '<?php
+                    namespace App;
+                    require __DIR__ . "/inc.php";
+                    echo $title;',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@4'],
+        ];
+
+        yield 'read by the function including it' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";
+                    $local = "b";',
+                'main.php' => '<?php
+                    final class Page {
+                        public function load(): void {
+                            require __DIR__ . "/inc.php";
+                            echo $title;
+                        }
+                        public function other(string $local): void {
+                            echo $local;
+                        }
+                    }',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@3'],
+        ];
+
+        yield 'read by a function as a global' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";
+                    $subtitle = "b";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    function title(): void {
+                        global $title;
+                        echo $title;
+                        echo $GLOBALS["subtitle"];
+                    }',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'read by another file the including one includes' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";
+                    $unused = "b";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    require __DIR__ . "/template.php";',
+                'template.php' => '<?php
+                    echo $title;',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@3'],
+        ];
+
+        yield 'read by a file including the including one' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";
+                    $unused = "b";',
+                'main.php' => '<?php
+                    require_once __DIR__ . "/inc.php";',
+                'page.php' => '<?php
+                    require __DIR__ . "/main.php";
+                    echo $title;',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@3'],
+        ];
+
+        yield 'read by one of the including files' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";',
+                'page.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    echo $title;',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'may be read by any code' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    print_r(get_defined_vars());',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'may be read by a file psalm does not know' => [
+            'files' => [
+                'inc.php' => '<?php
+                    $title = "a";',
+                'main.php' => '<?php
+                    require __DIR__ . "/inc.php";
+                    require (string) getenv("TEMPLATE");',
+            ],
+            'expected_issues' => [],
+        ];
+
+        yield 'read by a file that only uses the class' => [
+            'files' => [
+                'inc.php' => '<?php
+                    class A {}
+                    $title = "a";',
+                'main.php' => '<?php
+                    final class B extends A {}
+                    $title = "b";
+                    echo $title;',
+            ],
+            'expected_issues' => ['inc.php: UnusedVariable@3'],
         ];
     }
 

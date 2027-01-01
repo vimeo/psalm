@@ -168,6 +168,8 @@ final class ReturnAnalyzer
         $source = $statements_analyzer->getSource();
 
         if (!$source instanceof FunctionLikeAnalyzer) {
+            $statements_analyzer->markVariablesLeftToIncludersUsed($context);
+
             return;
         }
 
