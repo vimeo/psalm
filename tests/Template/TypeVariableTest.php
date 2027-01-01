@@ -1210,6 +1210,121 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nullableVariableGivenToAParamOfATypeVariableKeepsItsNull' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    function enqueue(?string $name): void {
+                        $names = new SplQueue();
+                        $names->enqueue($name);
+                        if ($name === null) {
+                            echo "no name";
+                        }
+                    }',
+            ],
+            'nullVariableGivenToObjectsBuiltBeforeAndInALoopKeepsItsNull' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     */
+                    final class Box {
+                        /**
+                         * @param T $value
+                         */
+                        public function __construct(public mixed $value) {}
+
+                        /**
+                         * @param T $value
+                         */
+                        public function set(mixed $value): void {
+                            $this->value = $value;
+                        }
+                    }
+
+                    $box = new Box(2);
+                    $value = null;
+                    foreach ([1, 2] as $_) {
+                        $box->set($value);
+                        $box = new Box(null);
+                    }',
+                'assertions' => [
+                    '$value===' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullableVariableGivenToANativeIntParamOfATypeVariableLosesItsNull' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     */
+                    final class Box {
+                        /**
+                         * @param T $value
+                         */
+                        public function __construct(public int $value) {}
+
+                        /**
+                         * @param T $value
+                         */
+                        public function set(int $value): void {
+                            $this->value = $value;
+                        }
+                    }
+
+                    /** @var ?int */
+                    $value = 1;
+                    $box = new Box(2);
+                    $box->set($value);',
+                'assertions' => [
+                    '$value===' => 'int',
+                ],
+                'ignored_issues' => ['IncompatibleTypeParameters'],
+                'php_version' => '8.0',
+            ],
+            'nullableVariableGivenToATypeVariableWhoseConstraintRejectsNullLosesItsNull' => [
+                'code' => '<?php
+                    declare(strict_types=1);
+
+                    function add(?DateTime $object): void {
+                        $storage = new SplObjectStorage();
+                        $storage->offsetSet($object);
+                        echo $object->format("c");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['IncompatibleTypeParameters'],
+            ],
+            'nullVariableGivenToAParamOfATypeVariableThatRejectsNullKeepsItsNull' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     */
+                    final class Box {
+                        /**
+                         * @param T $value
+                         */
+                        public function __construct(public int $value) {}
+
+                        /**
+                         * @param T $value
+                         */
+                        public function set(int $value): void {
+                            $this->value = $value;
+                        }
+                    }
+
+                    $box = new Box(2);
+                    $value = null;
+                    foreach ([1, 2] as $_) {
+                        $box->set($value);
+                        $box = new Box(3);
+                    }',
+                'assertions' => [
+                    '$value===' => 'null',
+                ],
+                'ignored_issues' => ['IncompatibleTypeParameters'],
+                'php_version' => '8.0',
+            ],
             'aBoundRecordedAfterTheTypeWasPrintedIsInItsId' => [
                 'code' => '<?php
                     /**
