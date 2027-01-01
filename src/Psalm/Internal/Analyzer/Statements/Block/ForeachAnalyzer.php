@@ -366,6 +366,8 @@ final class ForeachAnalyzer
 
         self::applyVarCommentsOfAssignedVars($statements_analyzer, $var_comments, $foreach_context);
 
+        self::rememberItemAtKey($statements_analyzer, $stmt, $var_id, $iterator_type, $value_type, $foreach_context);
+
         self::trackKeyAndValueNodes(
             $stmt,
             $iterator_type,
@@ -724,6 +726,119 @@ final class ForeachAnalyzer
             true, // inside loop ?
             $statements_analyzer->getTemplateTypeMap() ?? [],
         );
+    }
+
+    /**
+     * Each iteration starts with an item in the array at its key, unless an earlier one may have removed it: reading it
+     * is not reported, although the array may not have each of its keys
+     */
+    private static function rememberItemAtKey(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+        ?string $array_var_id,
+        ?Union $iterator_type,
+        Union $value_type,
+        Context $foreach_context,
+    ): void {
+        $key_var_id = self::getPlainVarId($stmt->keyVar);
+
+        if ($key_var_id === null
+            || $array_var_id === null
+            || $iterator_type === null
+            || $stmt->byRef
+            || !self::mayMissAKey($statements_analyzer->codebase, $iterator_type)
+        ) {
+            return;
+        }
+
+        $target_var_ids = AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar)
+            + [$key_var_id => true];
+
+        // `foreach ($a as $k => $a)`
+        if (isset($target_var_ids['$' . (self::getRootVariableName($stmt->expr) ?? '')])) {
+            return;
+        }
+
+        $item_var_id = $array_var_id . '[' . $key_var_id . ']';
+
+        $writes_key = isset(FormulaGenerator::getRootVarIds(
+            FormulaGenerator::getWrittenExprs($stmt->stmts, false),
+            $statements_analyzer->getFQCLN(),
+        )[$key_var_id]);
+
+        // what an iteration does to its own item leaves the ones of the next iterations as they are
+        $written_exprs = array_values(array_filter(
+            FormulaGenerator::getWrittenExprs($stmt->stmts, true),
+            static function (PhpParser\Node\Expr|string $target) use (
+                $statements_analyzer,
+                $item_var_id,
+                $writes_key,
+            ): bool {
+                while (!$writes_key && $target instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                    if (ExpressionIdentifier::getExtendedVarId(
+                        $target,
+                        $statements_analyzer->getFQCLN(),
+                        $statements_analyzer,
+                    ) === $item_var_id) {
+                        return false;
+                    }
+
+                    $target = $target->var;
+                }
+
+                return true;
+            },
+        ));
+
+        if (self::mayWriteTheArrayOtherwise(
+            $statements_analyzer,
+            $stmt,
+            $written_exprs,
+            $array_var_id,
+            $key_var_id,
+            $foreach_context,
+        ) || (new NodeFinder())->findFirst(
+            $stmt->stmts,
+            ExpressionIdentifier::mayWriteAnyVariable(...),
+        ) !== null) {
+            return;
+        }
+
+        $foreach_context->vars_in_scope[$item_var_id] = $value_type->setProperties([
+            'by_ref' => false,
+            'parent_nodes' => [],
+            'offset_asserted_set' => true,
+            // so that checking it is not reported as redundant
+            'possibly_missing_offset' => true,
+        ]);
+    }
+
+    /**
+     * Whether reading an item at a key the array can have may be reported, as the array may not have that key
+     *
+     * @psalm-mutation-free
+     */
+    private static function mayMissAKey(Codebase $codebase, Union $array_type): bool
+    {
+        $may_miss_a_key = false;
+
+        foreach ($array_type->getAtomicTypes() as $type) {
+            if ($type instanceof TKeyedArray) {
+                $may_miss_a_key = $may_miss_a_key
+                    || array_any($type->properties, static fn(Union $item): bool => $item->possibly_undefined);
+                $unlisted_key_type = $type->fallback_params[0] ?? null;
+            } elseif ($type instanceof TArray) {
+                $unlisted_key_type = $type->type_params[0];
+            } else {
+                return false;
+            }
+
+            $may_miss_a_key = $may_miss_a_key
+                || ($codebase->config->ensure_array_string_offsets_exist && $unlisted_key_type?->hasLiteralString())
+                || ($codebase->config->ensure_array_int_offsets_exist && $unlisted_key_type?->hasLiteralInt());
+        }
+
+        return $may_miss_a_key;
     }
 
     /**

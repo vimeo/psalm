@@ -285,6 +285,37 @@ final class ArrayAccessTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testEnsureArrayOffsetsExistAtTheKeyOfAForeach(): void
+    {
+        Config::getInstance()->ensure_array_string_offsets_exist = true;
+        Config::getInstance()->ensure_array_int_offsets_exist = true;
+
+        $this->addFile(
+            'somefile.php',
+            <<<'PHP'
+                <?php
+                /**
+                 * @param array<'a'|'b', string> $by_name
+                 * @param array<1|2, string> $by_number
+                 * @param array{a: string, ...<'x'|'y', string>} $shape
+                 */
+                function f(array $by_name, array $by_number, array $shape): void {
+                    foreach ($by_name as $k => $_) {
+                        echo $by_name[$k];
+                    }
+                    foreach ($by_number as $k => $_) {
+                        echo $by_number[$k];
+                    }
+                    foreach ($shape as $k => $_) {
+                        echo $shape[$k];
+                    }
+                }
+            PHP,
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testEnsureArrayOffsetsExistWithIssetCheck(): void
     {
         Config::getInstance()->ensure_array_string_offsets_exist = true;
