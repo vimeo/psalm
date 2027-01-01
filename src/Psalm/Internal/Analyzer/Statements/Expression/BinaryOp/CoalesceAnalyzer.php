@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Provider\ReturnTypeProvider\ArrayMapReturnTypeProvider;
 use Psalm\Node\Expr\BinaryOp\VirtualNotIdentical;
 use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\Expr\VirtualIsset;
@@ -109,7 +110,10 @@ final class CoalesceAnalyzer
         if ($var_id === null || !str_starts_with($var_id, self::TEMPORARY_VAR_PREFIX)) {
             $name = NullsafeAnalyzer::getDisplayName($var_id, $code_location->file_path);
 
-            return $name === null ? null : self::nameTraitOfMembers($name, $code_location);
+            return $name === null ? null : self::nameTraitOfMembers(
+                ArrayMapReturnTypeProvider::getDisplayName($name, $code_location->file_path),
+                $code_location,
+            );
         }
 
         $offset = (int) substr($var_id, strlen(self::TEMPORARY_VAR_PREFIX));
