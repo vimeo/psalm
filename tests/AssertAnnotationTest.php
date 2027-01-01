@@ -7584,6 +7584,33 @@ final class AssertAnnotationTest extends TestCase
                         return hasValue($a) ? $a->maybe : "";
                     }',
             ],
+            'assertionOnAPropertyTheCallerSeesOrReadsThroughAMutationFreeGet' => [
+                'code' => '<?php
+                    /** @property ?string $maybe */
+                    class Bag {
+                        protected ?string $maybe = null;
+
+                        /** @psalm-capabilities read-props */
+                        public function __get(string $key): ?string { return null; }
+
+                        /** @psalm-assert-if-true !null $a->maybe */
+                        public static function hasValue(Bag $a): bool { return $a->maybe !== null; }
+
+                        public function readInside(Bag $a): string {
+                            return self::hasValue($a) ? $a->maybe : "";
+                        }
+                    }
+
+                    final class ChildBag extends Bag {
+                        public function readInChild(Bag $a): string {
+                            return self::hasValue($a) ? $a->maybe : "";
+                        }
+                    }
+
+                    function readOutside(Bag $a): string {
+                        return Bag::hasValue($a) ? $a->maybe : "";
+                    }',
+            ],
             'assertionOnMagicPropertyWithTraitMutationFreeGet' => [
                 'code' => '<?php
                     trait BagGetter {
@@ -12922,6 +12949,68 @@ final class AssertAnnotationTest extends TestCase
                 'error_message' => 'Getter::__get needs more than read-props, so the assertion cannot be applied',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'assertionOnAProtectedPropertyReadThroughAnImpureGet' => [
+                'code' => '<?php
+                    /** @property ?string $p */
+                    final class Own {
+                        protected ?string $p = null;
+
+                        public function __get(string $name): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+                    }
+
+                    /** @psalm-assert-if-true !null $a->p */
+                    function has(Own $a): bool {
+                        return $a->p !== null;
+                    }
+
+                    function f(Own $a): string {
+                        return has($a) ? $a->p : "";
+                    }',
+                'error_message' => 'Own::__get needs more than read-props, so the assertion cannot be applied',
+            ],
+            'assertionOnAPrivatePropertyOfAParentReadFromAChildThroughAnImpureGet' => [
+                'code' => '<?php
+                    /** @property ?string $p */
+                    class Own {
+                        private ?string $p = null;
+
+                        public function __get(string $name): ?string {
+                            return rand(0, 1) ? "a" : null;
+                        }
+
+                        /** @psalm-assert-if-true !null $a->p */
+                        public static function has(Own $a): bool {
+                            return $a->p !== null;
+                        }
+                    }
+
+                    final class Child extends Own {
+                        public function read(Own $a): string {
+                            return self::has($a) ? $a->p : "";
+                        }
+                    }',
+                'error_message' => 'Own::__get needs more than read-props, so the assertion cannot be applied',
+            ],
+            'assertionOnAProtectedPropertyWithoutGetFromOutside' => [
+                'code' => '<?php
+                    /** @property ?string $p */
+                    final class Own {
+                        protected ?string $p = null;
+
+                        /** @psalm-assert-if-true !null $a->p */
+                        public static function has(Own $a): bool {
+                            return $a->p !== null;
+                        }
+                    }
+
+                    function f(Own $a): ?string {
+                        return Own::has($a) ? $a->p : null;
+                    }',
+                'error_message' => 'Property Own::$p is not visible here and Own has no __get(), so the assertion cannot'
+                    . ' be applied',
             ],
             'assertionOnPhpDocPropertyWithoutGetterOrPermission' => [
                 'code' => '<?php

@@ -2326,6 +2326,7 @@ final class AssertionFinder
                 $source->getNodeTypeProvider()->getType($arg_value),
                 $source->getCodebase(),
                 $arg_var_id,
+                $this_class_name,
             );
 
             if (null !== $failedMessage) {
@@ -7235,6 +7236,7 @@ final class AssertionFinder
         ?Union                       $type,
         Codebase                     $codebase,
         string                       $arg_var_id,
+        ?string                      $calling_class = null,
     ): ?string {
         $name = ltrim($arg_var_id, '$');
 
@@ -7266,9 +7268,19 @@ final class AssertionFinder
 
             $property_definition = $class_definition->properties[$property] ?? null;
 
-            if (!$property_definition instanceof PropertyStorage) {
+            // a property the caller can't see is read through __get(), as PHP does
+            $read_through_getter = $property_definition instanceof PropertyStorage
+                && !self::isPropertyVisibleFrom(
+                    $codebase,
+                    $class_definition->name,
+                    $property,
+                    $property_definition,
+                    $calling_class,
+                );
+
+            if (!$property_definition instanceof PropertyStorage || $read_through_getter) {
                 $magic_type = $class_definition->pseudo_property_get_types['$' . $property] ?? null;
-                if ($magic_type === null) {
+                if ($magic_type === null && !$read_through_getter) {
                     return sprintf(
                         'Property %s is not defined on variable %s so the assertion cannot be applied',
                         $property,
@@ -7311,6 +7323,11 @@ final class AssertionFinder
                     }
                 }
 
+                if (!$has_magic_getter && $read_through_getter) {
+                    return "Property {$class_definition->name}::\${$property} is not visible here and"
+                        . " {$class_definition->name} has no __get(), so the assertion cannot be applied";
+                }
+
                 if (!$has_magic_getter
                     && !PropertyAccessAnalyzer::hasPseudoPropertiesWithoutMagicMethod($codebase, $class_definition)
                 ) {
@@ -7321,5 +7338,33 @@ final class AssertionFinder
         }
 
         return null;
+    }
+
+    /**
+     * Whether the code of $calling_class reads the property itself rather than through __get()
+     *
+     * @psalm-mutation-free
+     */
+    private static function isPropertyVisibleFrom(
+        Codebase $codebase,
+        string $class_name,
+        string $property_name,
+        PropertyStorage $property,
+        ?string $calling_class,
+    ): bool {
+        if ($property->visibility === ClassLikeAnalyzer::VISIBILITY_PUBLIC) {
+            return true;
+        }
+
+        if ($calling_class === null) {
+            return false;
+        }
+
+        if (strtolower($calling_class) === strtolower($class_name)) {
+            return true;
+        }
+
+        return $property->visibility === ClassLikeAnalyzer::VISIBILITY_PROTECTED
+            && ClassLikeAnalyzer::isProtectedPropertyVisible($codebase, $class_name, $property_name, $calling_class);
     }
 }
