@@ -3434,6 +3434,60 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callCallableArrayOfAStaticMethodTagUsingATemplateOfItsClassOnAChildClass' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @method static void put(T $v)
+                     */
+                    abstract class Model {
+                        /** @param array<mixed> $a */
+                        public static function __callStatic(string $n, array $a): void {}
+                    }
+
+                    /** @extends Model<int> */
+                    final class User extends Model {}
+
+                    User::put(1);
+                    call_user_func([User::class, "put"], 1);
+                    call_user_func("User::put", 1);
+                    $f = [User::class, "put"];
+                    $f(1);',
+            ],
+            'callCallableArrayOfAStaticMethodTagDeclaredSeveralTimes' => [
+                'code' => '<?php
+                    /**
+                     * @method static int make(int $i)
+                     * @method static int make(string $s, int $n)
+                     */
+                    final class Model {
+                        /** @param array<mixed> $a */
+                        public static function __callStatic(string $n, array $a): int { return count($a); }
+                    }
+
+                    echo Model::make(1);
+                    echo Model::make("a", 1);
+                    echo call_user_func("Model::make", 1);
+                    echo call_user_func([Model::class, "make"], "a", 1);',
+            ],
+            'callCallableArrayOfAMethodTagDeclaredSeveralTimes' => [
+                'code' => '<?php
+                    /**
+                     * @method int make(int $i)
+                     * @method int make(string $s, int $n)
+                     */
+                    final class Model {
+                        /** @param array<mixed> $a */
+                        public function __call(string $n, array $a): int { return count($a); }
+                    }
+
+                    function f(Model $m): void {
+                        echo $m->make(1);
+                        echo $m->make("a", 1);
+                        echo call_user_func([$m, "make"], 1);
+                        echo call_user_func([$m, "make"], "a", 1);
+                    }',
+            ],
             'callableOfAMagicStaticMethodOfAClassWithoutMagicCall' => [
                 'code' => '<?php
                     /** @method static int make(string $x) */

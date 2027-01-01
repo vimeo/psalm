@@ -25,6 +25,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ExistingAtomicMethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MissingMethodCallHandler;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
@@ -85,6 +86,7 @@ use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
 use Psalm\Plugin\EventHandler\Event\AfterEveryFunctionCallAnalysisEvent;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
@@ -1614,11 +1616,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             }
         }
 
+        // a `@method` has no method storage: its own, and the class whose docblock declares it, stand for them
+        $pseudo = $method_storage === null ? self::findPseudoMethod($codebase, $class_storage, $method_id) : null;
+
         $class_template_params = ClassTemplateParamCollector::collect(
             $codebase,
-            $declaring_method_id !== null && $method_storage !== null
-                ? $codebase->methods->getClassLikeStorageForMethod($declaring_method_id)
-                : $class_storage,
+            $pseudo[1]
+                ?? ($declaring_method_id !== null && $method_storage !== null
+                    ? $codebase->methods->getClassLikeStorageForMethod($declaring_method_id)
+                    : $class_storage),
             $class_storage,
             $method_id->method_name,
             $object ?? new TNamedObject($method_id->fq_class_name),
@@ -1627,14 +1633,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $template_result = new TemplateResult([], $class_template_params);
         $template_result->receiver_bindings = $class_template_params;
 
+        $static_receiver = null;
+
         if ($names_class) {
             $template_result->static_class_type = $method_id->fq_class_name;
             $template_result->static_class_is_final = true;
-            $static_receiver = null;
         } elseif ($object !== null && $object === $receiver && $siblings === []) {
-            $static_receiver = $object;
-        } else {
-            $static_receiver = null;
+            // a static method has no instance: its `static` is the class of the receiver, as for the return type
+            $static_receiver = ($method_storage ?? $pseudo[0] ?? null)?->is_static === true
+                ? MethodCallReturnTypeFetcher::getStaticMethodReceiver($object)
+                : $object;
         }
 
         $overload = self::prepareMethodCallArgs(
@@ -1648,9 +1656,20 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $class_template_params,
             $object,
             $static_receiver,
-            $class_storage->final,
             $args,
         );
+
+        // the call picks the signature of a `@method` declared several times, as a direct call does
+        if ($pseudo !== null) {
+            $overload = MissingMethodCallHandler::selectOverload(
+                $statements_analyzer,
+                $codebase,
+                $args,
+                $context,
+                $pseudo[2],
+                $pseudo[0],
+            );
+        }
 
         $intersection_method_ids = AtomicMethodCallAnalyzer::getIntersectionMethodIds($codebase, $method_id, $siblings);
 
@@ -1695,6 +1714,53 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * The `@method` a call through a callable names: its storage, the class whose docblock declares it and the
+     * overloads it has there (as for a direct call)
+     *
+     * @return array{MethodStorage, ClassLikeStorage, non-empty-list<MethodStorage>|null}|null
+     */
+    private static function findPseudoMethod(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        MethodIdentifier $method_id,
+    ): ?array {
+        $name = $method_id->method_name;
+
+        $found = MissingMethodCallHandler::findPseudoMethodAndClassStorages($codebase, $class_storage, $name);
+
+        if ($found !== null) {
+            return [$found[0], $found[1], $found[1]->pseudo_method_overloads[$name] ?? null];
+        }
+
+        $storages = [$class_storage];
+
+        foreach ($class_storage->class_implements as $fq_class_name => $_) {
+            $interface_storage = $codebase->classlikes->getStorageFor($fq_class_name);
+
+            if ($interface_storage !== null) {
+                $storages[] = $interface_storage;
+            }
+        }
+
+        foreach ($storages as $storage) {
+            if (isset($storage->pseudo_static_methods[$name])) {
+                $declaring_id = $storage->declaring_pseudo_static_method_ids[$name] ?? null;
+                $declaring = $declaring_id !== null
+                    ? $codebase->classlike_storage_provider->get($declaring_id->fq_class_name)
+                    : $storage;
+
+                return [
+                    $storage->pseudo_static_methods[$name],
+                    $declaring,
+                    $declaring->pseudo_static_method_overloads[$name] ?? null,
+                ];
+            }
+        }
+
+        return null;
     }
 
     /**

@@ -276,14 +276,16 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         // a template (or intersection) receiver keeps `static` as declared, which the return type expansion resolves,
         // and so does the class using a trait the call is in, whose closures every class using it shares
         $static_receiver = null;
-        $static_receiver_is_final = false;
         if ($static_type instanceof TNamedObject
             && !$static_type->extra_types
             && (strtolower($static_type->value) === strtolower($method_id->fq_class_name)
                 || $codebase->classExtendsOrImplements($static_type->value, $method_id->fq_class_name))
         ) {
-            $static_receiver = $static_type;
-            $static_receiver_is_final = $codebase->classlike_storage_provider->get($static_type->value)->final;
+            // a static method has no instance: its `static` is the class of the receiver, as for the return type
+            $static_receiver = $method_storage?->is_static === true
+                ? MethodCallReturnTypeFetcher::getStaticMethodReceiver($static_type)
+                : $static_type;
+            $static_type = $static_receiver;
         } elseif ($mixin_user_class !== null) {
             // what a closure argument is given is an object of the mixin, whether __call() forwards the call to one or
             // the object runs the method as the mixin
@@ -302,14 +304,9 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $class_template_params,
             $lhs_type_part,
             $static_receiver,
-            $static_receiver_is_final,
             $args,
             !$is_first_class_callable,
         );
-
-        if ($static_receiver !== null) {
-            $static_type = $static_receiver;
-        }
 
         $args_checked = $is_first_class_callable || self::checkMethodArgs(
             $method_id,

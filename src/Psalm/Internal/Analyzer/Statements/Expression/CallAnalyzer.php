@@ -19,7 +19,6 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
@@ -388,8 +387,7 @@ abstract class CallAnalyzer
         TemplateResult $template_result,
         ?array $class_template_params,
         ?Atomic $receiver_type,
-        ?TNamedObject &$static_receiver,
-        bool $static_receiver_is_final,
+        ?TNamedObject $static_receiver,
         array $args,
         bool $select_overload = true,
     ): ?MethodStorage {
@@ -401,11 +399,6 @@ abstract class CallAnalyzer
         }
 
         if ($static_receiver !== null) {
-            // a static method has no instance: its `static` is the class of the receiver, as for the return type
-            if ($method_storage?->is_static === true) {
-                $static_receiver = MethodCallReturnTypeFetcher::getStaticMethodReceiver($static_receiver);
-            }
-
             if (self::isStaticOfTraitUser(
                 $statements_analyzer,
                 $context,
@@ -417,7 +410,8 @@ abstract class CallAnalyzer
                 $template_result->static_class_type = $static_receiver;
             }
 
-            $template_result->static_class_is_final = $static_receiver_is_final;
+            $template_result->static_class_is_final = $codebase->classlike_storage_provider
+                ->get($static_receiver->value)->final;
         }
 
         // what is read from a `*` receiver is as unknown as the receiver, and what is written to it is never

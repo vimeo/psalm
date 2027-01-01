@@ -445,19 +445,10 @@ final class Methods
             return $storage->params;
         }
 
-        $class_storage = $this->classlike_storage_provider->get(
-            $this->classlikes->getUnAliasedName($fq_class_name),
-        );
-
-        $pseudo_method = $class_storage->pseudo_methods[$method_name]
-            ?? $class_storage->pseudo_static_methods[$method_name]
-            ?? null;
-
-        if ($pseudo_method !== null) {
-            return $pseudo_method->params;
-        }
-
-        throw new UnexpectedValueException('Cannot get method params for ' . $method_id);
+        return $this->getStorage(
+            new MethodIdentifier($this->classlikes->getUnAliasedName($fq_class_name), $method_name),
+            true,
+        )->params;
     }
 
     public static function localizeType(
