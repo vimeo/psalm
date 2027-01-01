@@ -90,6 +90,7 @@ abstract class FileManipulationTestCase extends DeferredAnalyzerTestCase
 
         if (strpos(static::class, 'Unused') || strpos(static::class, 'Unnecessary')) {
             $this->project_analyzer->getCodebase()->reportUnusedCode();
+            $this->project_analyzer->getCodebase()->addReportableFiles([$file_path]);
         }
 
         if (isset($keyed_issues_to_fix['UnusedPsalmSuppress'])) {
