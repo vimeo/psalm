@@ -931,7 +931,50 @@ final class MatchTest extends TestCase
                         };
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['PossiblyUnhandledMatchCondition'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'exhaustiveMatchOnTheTypeOfAVariableKeptInAnother' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    function a(A|B $v): int {
+                        $class = get_class($v);
+                        return match ($class) { A::class => 1, B::class => 2 };
+                    }
+
+                    function b(A|B $v): int {
+                        $class = $v::class;
+                        return match ($class) { A::class => 1, B::class => 2 };
+                    }
+
+                    function c(int|string $v): int {
+                        $type = gettype($v);
+                        return match ($type) { "integer" => 1, "string" => 2 };
+                    }
+
+                    function d(int|string|null $v): int {
+                        $type = get_debug_type($v);
+                        return match ($type) { "int" => 1, "string" => 2, "null" => 3 };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringOfAFinalClassThatIsNotItsNameHasNoValue' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    function f(A|B $v): void {
+                        $class = $v::class;
+                        if ($class !== A::class) {
+                            /** @psalm-check-type-exact $class = class-string<B> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
             'matchWithAFunctionOfTheNamespaceNamedAsABuiltin' => [

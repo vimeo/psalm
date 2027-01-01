@@ -41,6 +41,7 @@ use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\DependentType;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TNull;
@@ -366,6 +367,17 @@ final class MatchAnalyzer
             );
 
             $unhandled_type = $vars_in_scope_reconciled[$switch_var_id] ?? null;
+
+            // a type read from another variable (`$class = get_class($v)`) is handled when that variable has no value
+            // left
+            $subject_type = $context->vars_in_scope[$switch_var_id] ?? null;
+            $dependent_type = $subject_type?->isSingleAtomic() ? $subject_type->getSingleAtomic() : null;
+
+            if ($dependent_type instanceof DependentType
+                && ($vars_in_scope_reconciled[$dependent_type->getVarId()] ?? null)?->isNever() === true
+            ) {
+                return;
+            }
 
             if ($unhandled_type !== null
                 && self::isUnhandledTypeReported($statements_analyzer, $unhandled_type, $all_conds)
