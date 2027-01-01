@@ -1948,7 +1948,8 @@ final class ArrayFetchAnalyzer
 
     /**
      * The key a write gives the array: PHP casts a float or resource offset to an int and null to an empty string, and
-     * throws for an object or an array, so those are not keys the array can get
+     * throws for an object or an array, so those are not keys the array can get. Neither is the false that
+     * replaceOffsetTypeWithInts() leaves, whose issues are ignored
      *
      * @psalm-pure
      */
@@ -1977,7 +1978,8 @@ final class ArrayFetchAnalyzer
             } elseif ($atomic_type instanceof TNull) {
                 $atomic_type = TLiteralString::make('', $atomic_type->from_docblock);
                 $changed = true;
-            } elseif ($atomic_type instanceof TObject
+            } elseif ($atomic_type instanceof TFalse
+                || $atomic_type instanceof TObject
                 || $atomic_type instanceof TNamedObject
                 || $atomic_type instanceof TArray
                 || $atomic_type instanceof TKeyedArray
