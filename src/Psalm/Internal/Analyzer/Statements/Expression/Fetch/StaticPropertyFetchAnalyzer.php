@@ -422,11 +422,6 @@ final class StaticPropertyFetchAnalyzer
             false,
         );
 
-        // reading a static property that isn't initialised yet throws, so the value read is set (`self::$default`)
-        if (!$stmt_type->initialized) {
-            $stmt_type = $stmt_type->setProperties(['initialized' => true]);
-        }
-
         // the type in scope keeps where the value came from, the read itself is still a source
         $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
             $statements_analyzer,
@@ -437,7 +432,12 @@ final class StaticPropertyFetchAnalyzer
             $context,
         );
 
-        $statements_analyzer->node_data->setType($stmt, $stmt_type);
+        // the value read is set: a static property with a native type throws while it isn't initialised, one with
+        // only `@var` starts as `null`; the property itself keeps its mark in scope
+        $statements_analyzer->node_data->setType(
+            $stmt,
+            $stmt_type->initialized ? $stmt_type : $stmt_type->setProperties(['initialized' => true]),
+        );
 
         if ($var_id !== null) {
             $context->vars_in_scope[$var_id] = $stmt_type;

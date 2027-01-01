@@ -2779,6 +2779,34 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticPropertyWithoutDefaultInitializedLazilyInTheConstructorIsNotRedundant' => [
+                'code' => '<?php
+                    final class A {
+                        private static \\Closure $create;
+                        /** @var array<string, int> */
+                        private static $keys;
+                        private static string $prefix;
+
+                        public function __construct() {
+                            self::$create ??= static fn(string $s): string => $s . "x";
+                            if (!isset(self::$keys)) {
+                                self::$keys = ["a" => 1];
+                            }
+                            echo self::$prefix ?? "default";
+                        }
+
+                        public function get(): \\Closure {
+                            return self::$create;
+                        }
+
+                        public static function has(string $k): bool {
+                            return isset(self::$keys[$k]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'offsetWriteInitializesAnUninitializedArrayProperty' => [
                 'code' => '<?php
                     final class Bag
