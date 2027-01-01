@@ -236,7 +236,7 @@ final class GuardedClasses
     }
 
     /**
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function isBoolLiteral(PhpParser\Node\Expr $expr, bool $value): bool
     {
