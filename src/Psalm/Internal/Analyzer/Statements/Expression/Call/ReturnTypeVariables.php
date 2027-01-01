@@ -19,6 +19,7 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\TemplateVariance;
+use Psalm\Type;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
@@ -32,6 +33,7 @@ use function array_map;
 use function array_slice;
 use function count;
 use function implode;
+use function in_array;
 use function min;
 use function str_starts_with;
 use function strtolower;
@@ -135,6 +137,139 @@ final class ReturnTypeVariables
         }
 
         return $opened ? $return_type->setTypes($atomic_types) : $return_type;
+    }
+
+    /**
+     * The receiver of a method call whose result shares an inferred type argument (TypeArgumentProjection::Inferred)
+     * with it (`Deck<TKey, R>` for a `Deck<TKey, TValue>`): a type variable stands for the argument in both, so that
+     * widening the one widens the other, which may hold the same objects. An immutable receiver keeps its own.
+     *
+     * @param list<string> $method_names
+     * @return array{Union, Union}|null the receiver the method is called on and the one known after the call, null if
+     *                                  the result shares nothing with it
+     */
+    public static function openReceiver(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Union $receiver_type,
+        array $method_names,
+    ): ?array {
+        $codebase = $statements_analyzer->codebase;
+        $called_types = [];
+        $known_types = [];
+        $opened = false;
+
+        foreach ($receiver_type->getAtomicTypes() as $atomic_type) {
+            $known_type = $atomic_type;
+
+            if ($atomic_type instanceof TGenericObject
+                && in_array(TypeArgumentProjection::Inferred, $atomic_type->getProjections(), true)
+                && $codebase->classlike_storage_provider->has($atomic_type->value)
+            ) {
+                $storage = $codebase->classlike_storage_provider->get($atomic_type->value);
+                $shared_templates = self::getTemplatesSharedWithResult($codebase, $storage, $method_names);
+                $type_params = $atomic_type->type_params;
+                $projections = $atomic_type->getProjections();
+                $template_result = new TemplateResult([], []);
+
+                foreach (array_keys($storage->template_types ?? []) as $offset => $template_name) {
+                    if (!isset($type_params[$offset])) {
+                        break;
+                    }
+
+                    if (isset($shared_templates[$template_name])
+                        && ($projections[$offset] ?? null) === TypeArgumentProjection::Inferred
+                    ) {
+                        $constraint = TemplateInferredTypeReplacer::replace(
+                            $storage->template_types[$template_name][$storage->name] ?? Type::getMixed(),
+                            $template_result,
+                            $codebase,
+                        );
+                        // the same variable each time the call is analysed, as for the templates of the method
+                        $key = $stmt->getStartFilePos() . ':' . $stmt->getEndFilePos()
+                            . ':' . $storage->name . ':' . $template_name
+                            . ':' . $type_params[$offset]->getId() . ':' . $constraint->getId();
+
+                        $type_params[$offset]
+                            = $statements_analyzer->type_variable_tracker->call_variables[$key]
+                            ??= NewAnalyzer::mintTypeVariable(
+                                $statements_analyzer,
+                                $stmt,
+                                [new TemplateBound($type_params[$offset])],
+                                null,
+                                $constraint,
+                                bound_through_class_string: false,
+                                from_call: true,
+                            );
+                        unset($projections[$offset]);
+                        $opened = true;
+                    }
+
+                    $template_result->lower_bounds[$template_name][$storage->name]
+                        = [new TemplateBound($type_params[$offset])];
+                }
+
+                $atomic_type = $atomic_type->setTypeParams($type_params)->setProjections($projections);
+
+                if (!$storage->isMutationFree()) {
+                    $known_type = $atomic_type;
+                }
+            }
+
+            $called_types[] = $atomic_type;
+            $known_types[] = $known_type;
+        }
+
+        return $opened ? [$receiver_type->setTypes($called_types), $receiver_type->setTypes($known_types)] : null;
+    }
+
+    /**
+     * The templates of the class that an invariant type argument of an object one of its methods returns names
+     *
+     * @param list<string> $method_names
+     * @return array<string, true>
+     */
+    private static function getTemplatesSharedWithResult(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        array $method_names,
+    ): array {
+        $shared_templates = [];
+
+        foreach ($method_names as $method_name) {
+            $self_class = $storage->name;
+            $return_type = $codebase->methods->getMethodReturnType(
+                $codebase,
+                new MethodIdentifier($storage->name, strtolower($method_name)),
+                $self_class,
+            );
+
+            foreach ($return_type?->getAtomicTypes() ?? [] as $atomic_type) {
+                if (!$atomic_type instanceof TGenericObject) {
+                    continue;
+                }
+
+                $returned_class = in_array($atomic_type->value, ['static', 'self'], true)
+                    ? $storage->name
+                    : $atomic_type->value;
+
+                if (!$codebase->classlike_storage_provider->has($returned_class)) {
+                    continue;
+                }
+
+                $returned_storage = $codebase->classlike_storage_provider->get($returned_class);
+
+                foreach ($atomic_type->type_params as $offset => $type_param) {
+                    if ($returned_storage->getTemplateVariance($offset) === TemplateVariance::Invariant
+                        && $atomic_type->getProjection($offset) === null
+                    ) {
+                        $shared_templates += NewAnalyzer::getMentionedClassTemplates($type_param, $storage);
+                    }
+                }
+            }
+        }
+
+        return $shared_templates;
     }
 
     /**

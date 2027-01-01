@@ -3259,6 +3259,199 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'typeArgumentThatAMethodTakesFromANewObjectIsWidened' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    class Deck {
+                        /** @param array<TKey, TValue> $cards */
+                        final public function __construct(private array $cards) {}
+
+                        /**
+                         * @template TResult
+                         * @param callable(TValue): TResult $convert
+                         * @return self<TKey, TResult>
+                         */
+                        public function convert(callable $convert): self {
+                            return new self(array_map($convert, $this->cards));
+                        }
+
+                        /** @return array<TKey, TValue> */
+                        public function cards(): array {
+                            return $this->cards;
+                        }
+                    }
+
+                    /**
+                     * @template K of array-key
+                     * @template V
+                     * @extends Deck<K, V>
+                     */
+                    final class Hand extends Deck {}
+
+                    /** @param Deck<int, string> $deck */
+                    function display(Deck $deck): void {
+                        echo implode(", ", $deck->cards());
+                    }
+
+                    $suits = new Deck(["spade", "heart"]);
+                    $labels = $suits->convert(static fn (string $suit): string => $suit . "!");
+                    display($labels);
+
+                    display((new Deck(["spade"]))->convert(static fn (string $suit): string => $suit . "!"));
+
+                    $hand = new Hand(["spade", "heart"]);
+                    $handLabels = $hand->convert(static fn (string $suit): string => $suit . "!");
+                    display($handLabels);',
+                'assertions' => [
+                    '$suits' => 'Deck<int, string>',
+                    '$labels' => 'Deck<int, string>',
+                    '$handLabels' => 'Deck<int, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'typeArgumentThatAMethodTakesFromANewObjectIsWidenedInALoop' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    class Deck {
+                        /** @param array<TKey, TValue> $cards */
+                        final public function __construct(private array $cards) {}
+
+                        /**
+                         * @template TResult
+                         * @param callable(TValue): TResult $convert
+                         * @return self<TKey, TResult>
+                         */
+                        public function convert(callable $convert): self {
+                            return new self(array_map($convert, $this->cards));
+                        }
+
+                        /** @return array<TKey, TValue> */
+                        public function cards(): array {
+                            return $this->cards;
+                        }
+                    }
+
+                    /** @param Deck<int, string> $deck */
+                    function display(Deck $deck): void {
+                        echo implode(", ", $deck->cards());
+                    }
+
+                    function displayAll(int $times): void {
+                        $suits = new Deck(["spade", "heart"]);
+
+                        for ($i = 0; $i < $times; $i++) {
+                            display($suits->convert(static fn (string $suit): string => $suit . "!"));
+                        }
+
+                        display($suits);
+
+                        for ($i = 0; $i < $times; $i++) {
+                            $suits = $suits->convert(static fn (string $suit): string => $suit . "!");
+                        }
+
+                        display($suits);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectIsWidenedWithTheObjectItsMethodReturns' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /** @template T */
+                    final class Holder {
+                        /** @var Box<T> */
+                        private readonly Box $box;
+
+                        /** @param T $value */
+                        public function __construct(mixed $value) {
+                            $this->box = new Box($value);
+                        }
+
+                        /** @return Box<T> */
+                        public function box(): Box {
+                            return $this->box;
+                        }
+
+                        /** @return T */
+                        public function value(): mixed {
+                            return $this->box->value;
+                        }
+                    }
+
+                    /** @return non-empty-string */
+                    function name(): string {
+                        return "a";
+                    }
+
+                    /** @param Box<string> $box */
+                    function clear(Box $box): void {
+                        $box->value = "";
+                    }
+
+                    $holder = new Holder(name());
+                    $box = $holder->box();
+                    clear($box);
+                    $value = $holder->value();
+
+                    $untouched = new Holder(name());
+                    $untouched->box();
+                    $untouchedValue = $untouched->value();',
+                'assertions' => [
+                    '$value===' => 'string',
+                    '$untouchedValue===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'newImmutableObjectKeepsItsTypeArgumentWhenTheObjectItsMethodReturnsIsWidened' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-immutable
+                     */
+                    final class Setting {
+                        /** @param T $value */
+                        public function __construct(public readonly mixed $value) {}
+
+                        /** @return self<T> */
+                        public function copy(): self {
+                            return new self($this->value);
+                        }
+                    }
+
+                    /** @param Setting<string> $setting */
+                    function save(Setting $setting): void {}
+
+                    /** @param Setting<non-empty-string> $setting */
+                    function saveNonEmpty(Setting $setting): void {}
+
+                    /** @return non-empty-string */
+                    function locale(): string {
+                        return "fr";
+                    }
+
+                    $setting = new Setting(locale());
+                    save($setting->copy());
+                    saveNonEmpty($setting);',
+                'assertions' => [
+                    '$setting===' => 'Setting<non-empty-string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'newObjectWidenedAsAParentOfItsSecondTemplateKeepsTheFirst' => [
                 'code' => '<?php
                     /** @template T */
@@ -8931,6 +9124,124 @@ final class TypeVariableTest extends TestCase
                         return save($known ? new Setting($locale) : $setting);
                     }',
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'typeArgumentThatAMethodTakesFromANewObjectIsNotAnotherType' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    class Deck {
+                        /** @param array<TKey, TValue> $cards */
+                        final public function __construct(private array $cards) {}
+
+                        /**
+                         * @template TResult
+                         * @param callable(TValue): TResult $convert
+                         * @return self<TKey, TResult>
+                         */
+                        public function convert(callable $convert): self {
+                            return new self(array_map($convert, $this->cards));
+                        }
+
+                        /** @return array<TKey, TValue> */
+                        public function cards(): array {
+                            return $this->cards;
+                        }
+                    }
+
+                    /** @param Deck<string, string> $deck */
+                    function display(Deck $deck): void {
+                        echo implode(", ", $deck->cards());
+                    }
+
+                    $suits = new Deck(["spade", "heart"]);
+                    display($suits->convert(static fn (string $suit): string => $suit . "!"));',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'typeArgumentThatAMethodTakesFromADeclaredObjectIsNotWidened' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    class Deck {
+                        /** @param array<TKey, TValue> $cards */
+                        final public function __construct(private array $cards) {}
+
+                        /**
+                         * @template TResult
+                         * @param callable(TValue): TResult $convert
+                         * @return self<TKey, TResult>
+                         */
+                        public function convert(callable $convert): self {
+                            return new self(array_map($convert, $this->cards));
+                        }
+
+                        /** @return array<TKey, TValue> */
+                        public function cards(): array {
+                            return $this->cards;
+                        }
+                    }
+
+                    /** @param Deck<int, string> $deck */
+                    function display(Deck $deck): void {
+                        echo implode(", ", $deck->cards());
+                    }
+
+                    /** @param Deck<int<0, 1>, string> $suits */
+                    function displayLabels(Deck $suits): void {
+                        display($suits->convert(static fn (string $suit): string => $suit . "!"));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'newObjectIsNotNarrowedAfterTheObjectItsMethodReturnsWasWidened' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @template TValue
+                     */
+                    class Deck {
+                        /** @param array<TKey, TValue> $cards */
+                        final public function __construct(private array $cards) {}
+
+                        /**
+                         * @template TResult
+                         * @param callable(TValue): TResult $convert
+                         * @return self<TKey, TResult>
+                         */
+                        public function convert(callable $convert): self {
+                            return new self(array_map($convert, $this->cards));
+                        }
+
+                        /** @return array<TKey, TValue> */
+                        public function cards(): array {
+                            return $this->cards;
+                        }
+                    }
+
+                    /** @param Deck<int, string> $deck */
+                    function display(Deck $deck): void {
+                        echo implode(", ", $deck->cards());
+                    }
+
+                    /** @param Deck<int<0, 1>, string> $deck */
+                    function displayPair(Deck $deck): void {
+                        echo implode(", ", $deck->cards());
+                    }
+
+                    function displayLabels(): void {
+                        $suits = new Deck(["spade", "heart"]);
+                        display($suits->convert(static fn (string $suit): string => $suit . "!"));
+                        displayPair($suits);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

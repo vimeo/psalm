@@ -178,7 +178,24 @@ final class MethodCallAnalyzer extends CallAnalyzer
         // calls can still constrain it.
         $class_type = TypeVariableResolver::resolveTopLevel($class_type, $codebase);
 
-        $lhs_types = self::getReceiverAtomicTypes($codebase, $class_type, $called_method_names);
+        $called_type = $class_type;
+
+        // another receiver may be known elsewhere (`$decks[$i]`), where its type would not be widened
+        $opened_types = ($scope_type || $stmt->var instanceof PhpParser\Node\Expr\CallLike)
+            && $called_method_names !== null
+            && !$stmt->isFirstClassCallable()
+            ? ReturnTypeVariables::openReceiver($statements_analyzer, $stmt, $class_type, $called_method_names)
+            : null;
+
+        if ($opened_types) {
+            [$called_type, $class_type] = $opened_types;
+
+            if ($scope_type && $lhs_var_id) {
+                $context->vars_in_scope[$lhs_var_id] = $class_type;
+            }
+        }
+
+        $lhs_types = self::getReceiverAtomicTypes($codebase, $called_type, $called_method_names);
 
         $result = new AtomicMethodCallAnalysisResult();
 
