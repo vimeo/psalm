@@ -892,7 +892,11 @@ final class ArrayFetchAnalyzer
                     );
                 }
 
-                if ($stmt_type->by_ref) {
+                // only taking the item by reference can write through it into the array it was fetched from
+                if ($stmt_type->by_ref
+                    && $context !== null
+                    && $context->inside_by_ref_offset
+                ) {
                     $graph->addPath(
                         $new_parent_node,
                         $parent_node,
