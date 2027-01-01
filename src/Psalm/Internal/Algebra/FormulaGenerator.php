@@ -380,18 +380,22 @@ final class FormulaGenerator
                 }
             }
 
-            return Algebra::negateFormula(
-                self::getFormula(
-                    $conditional_object_id,
-                    spl_object_id($conditional->expr),
-                    $conditional->expr,
-                    $this_class_name,
-                    $source,
-                    $codebase,
-                    !$inside_negation,
-                    $cache,
-                ),
-            );
+            try {
+                return Algebra::negateFormula(
+                    self::getFormula(
+                        $conditional_object_id,
+                        spl_object_id($conditional->expr),
+                        $conditional->expr,
+                        $this_class_name,
+                        $source,
+                        $codebase,
+                        !$inside_negation,
+                        $cache,
+                    ),
+                );
+            } catch (ComplicatedExpressionException) {
+                // a condition whose formula is too complicated is handled as an opaque condition below
+            }
         }
 
         $conditional_ref = ExpressionIdentifier::getPositionId($conditional);
