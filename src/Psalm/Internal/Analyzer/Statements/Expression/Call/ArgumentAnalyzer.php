@@ -2642,13 +2642,21 @@ final class ArgumentAnalyzer
             return true;
         }
 
-        $accepts_null = static fn(?Union $type): bool => $type === null || $type->isNullable() || $type->hasMixed();
-
         return array_any(
             $param_type->getAtomicTypes(),
             static fn(Atomic $atomic_type): bool => $atomic_type instanceof TTypeVariable
-                && $accepts_null($atomic_type->bounds->upper_bounds[0]->type ?? null),
-        ) && $accepts_null($signature_param_type ? $signature_param_type() : null);
+                && self::acceptsNull($atomic_type->bounds->upper_bounds[0]->type ?? null),
+        ) && self::acceptsNull($signature_param_type ? $signature_param_type() : null);
+    }
+
+    /**
+     * Whether a type, or a missing one, lets a value be null
+     *
+     * @psalm-pure
+     */
+    private static function acceptsNull(?Union $type): bool
+    {
+        return $type === null || $type->isNullable() || $type->hasMixed();
     }
 
     /**
@@ -2660,13 +2668,9 @@ final class ArgumentAnalyzer
      */
     private static function nativeTypeRejectsNull(Union $input_type, ?Closure $signature_param_type): bool
     {
-        if ($signature_param_type === null || !$input_type->isNullable()) {
-            return false;
-        }
-
-        $signature_type = $signature_param_type();
-
-        return !$signature_type->isNullable() && !$signature_type->hasMixed();
+        return $signature_param_type !== null
+            && $input_type->isNullable()
+            && !self::acceptsNull($signature_param_type());
     }
 
     /**
@@ -2760,7 +2764,8 @@ final class ArgumentAnalyzer
         }
 
         if ($input_type->getId() === $param_type->getId()) {
-            if ($input_type->from_docblock) {
+            // PHP doesn't check the type of a param that only a docblock gives, as `int<1, 10>`
+            if ($input_type->from_docblock && !$param_type->from_docblock) {
                 $input_type = $input_type->setFromDocblock(false);
             }
         } elseif ($input_type->hasMixed() && $signature_param_type) {

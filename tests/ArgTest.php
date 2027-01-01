@@ -4229,6 +4229,41 @@ final class ArgTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32 - Tried to unpack non-iterable',
             ],
+            'nullRemovedFromADocblockRangeKeepsItFromTheDocblock' => [
+                'code' => '<?php
+                    /** @param int<1, 10> $i */
+                    function takesRange(int $i): void { echo $i; }
+
+                    /** @param int<1, 10>|null $i */
+                    function f(?int $i): void {
+                        takesRange($i);
+                        if ($i < 1) {
+                            throw new InvalidArgumentException("bad");
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+                'error_levels' => ['PossiblyNullArgument'],
+                'php_version' => '8.0',
+            ],
+            'nullRemovedFromADocblockLiteralUnionKeepsItFromTheDocblock' => [
+                'code' => '<?php
+                    /** @param "a"|"b" $m */
+                    function takesMode(string $m): void { echo $m; }
+
+                    /** @param "a"|"b"|null $m */
+                    function f(?string $m): void {
+                        takesMode($m);
+                        if ($m === "a") {
+                            return;
+                        }
+                        if ($m === "b") {
+                            echo "b";
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:29',
+                'error_levels' => ['PossiblyNullArgument'],
+                'php_version' => '8.0',
+            ],
             'unpackTemplateBoundToAnArrayOfAnotherType' => [
                 'code' => '<?php
                     function foo(int ...$a): void {}
