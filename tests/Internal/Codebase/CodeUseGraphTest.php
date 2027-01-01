@@ -231,7 +231,7 @@ final class CodeUseGraphTest extends TestCase
 
             self::assertSame(
                 $escapes === [false] ? [$show => true] : [],
-                $graph->getOnlyReachableThrough([$run => true], self::notExternal(), []),
+                $graph->getOnlyReachableThrough([$run => true], static fn(string $_): bool => false, []),
             );
         }
     }

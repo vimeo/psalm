@@ -1347,7 +1347,7 @@ final class ClassLikes
                 );
 
                 $constructor_storage = $this->getStorageFor($constructor_id->fq_class_name)
-                    ?->methods['__construct'] ?? null;
+                    ->methods['__construct'] ?? null;
 
                 if ($constructor_storage !== null && $this->isPublicApiMember(
                     $classlike_storage,
