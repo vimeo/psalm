@@ -3425,6 +3425,31 @@ final class StubTest extends DeferredAnalyzerTestCase
                     }',
                 'expected_issues' => [],
             ],
+            'usesTheTypeAliasesItImports' => [
+                'library' => '<?php
+                    namespace Lib;
+
+                    /** @psalm-type Row = array{old: int} */
+                    class Old {}
+
+                    /** @psalm-type Row = array{fresh: int} */
+                    class Fresh {}
+
+                    /** @psalm-import-type Row from Old */
+                    class Client {}',
+                'stubs' => ['<?php
+                    namespace Lib;
+
+                    /** @psalm-import-type Row from Fresh */
+                    class Client {}'],
+                'code' => '<?php
+                    /** @psalm-import-type Row from \Lib\Client */
+                    final class Api {
+                        /** @param Row $row */
+                        public function fresh(array $row): int { return $row["fresh"]; }
+                    }',
+                'expected_issues' => [],
+            ],
             'keepsDeprecated' => [
                 'library' => '<?php
                     namespace Lib;

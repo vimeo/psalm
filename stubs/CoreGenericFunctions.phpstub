@@ -638,6 +638,17 @@ function show_source($filename, bool $return = false) {}
 function php_strip_whitespace(string $filename) : string {}
 
 /**
+ * @psalm-pure
+ * @return non-empty-string
+ */
+function zend_version(): string {}
+
+/**
+ * @return ($zend_extensions is true ? list<non-empty-string> : non-empty-list<non-empty-string>)
+ */
+function get_loaded_extensions(bool $zend_extensions = false): array {}
+
+/**
  * @param mixed $string
  * @return ($return is true ? string : bool)
  *

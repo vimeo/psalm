@@ -300,7 +300,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         ?CodeLocation $code_location,
         array $suppressed_issues,
     ): Union {
-        if ($existing_var_type->possibly_undefined) {
+        if ($existing_var_type->possibly_undefined || $existing_var_type->possibly_undefined_from_try) {
             // a variable that is not set reads as null (and may still be undefined), an offset or a property
             // that is not set has no value unless it can hold an explicit null
             return ($key !== null && str_starts_with($key, '$') && strpbrk($key, '[-:') === false)

@@ -1456,6 +1456,44 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidArrayAccess'],
             ],
+            'issetOfAnOffsetOfAnObjectOfAnUnknownClassLikeKeepsTheObject' => [
+                'code' => '<?php
+                    final class Container extends Vendor\Container {}
+
+                    /** @param array<string, int>|Container $c */
+                    function f($c, string $k): void {
+                        if (isset($c[$k])) {
+                            /** @psalm-check-type-exact $c = Container|non-empty-array<string, int> */
+                            echo 1;
+                        }
+                    }
+
+                    /** @param array<string, int>|Vendor\Unknown $c */
+                    function g($c, int $k): void {
+                        if (isset($c[$k])) {
+                            /** @psalm-check-type-exact $c = Vendor\Unknown|non-empty-array<string, int> */
+                            echo 1;
+                        }
+                    }
+
+                    /** @return array<string, int|null>|Container */
+                    function container() {
+                        return [];
+                    }
+
+                    $c = container();
+                    $item = isset($c["k"]) ? $c["k"] : 0;',
+                'assertions' => [
+                    '$item===' => 'int|mixed',
+                ],
+                'ignored_issues' => [
+                    'UndefinedClass',
+                    'UndefinedDocblockClass',
+                    'MissingDependency',
+                    'PossiblyInvalidArrayAccess',
+                    'MixedAssignment',
+                ],
+            ],
             'offsetOfAStringAssertedSetIsReadAgainFromTheString' => [
                 'code' => '<?php
                     function ofAString(string $s): void {

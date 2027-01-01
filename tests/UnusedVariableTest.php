@@ -410,6 +410,20 @@ final class UnusedVariableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'varAnnotationInACatchOnAVariableOfTheTryIsNotUnnecessary' => [
+                'code' => '<?php
+                    function parse(): int { return 1; }
+
+                    function convert(): void {
+                        try {
+                            $input = parse();
+                            parse();
+                        } catch (Exception $_) {
+                            /** @var int $input */
+                            echo $input;
+                        }
+                    }',
+            ],
             'varAnnotationOnNestedDestructuringForeachNarrowsPreviousDefinition' => [
                 'code' => '<?php
                     /** @param list<array{0: array{0: string|null}}> $rows */
@@ -2143,6 +2157,22 @@ final class UnusedVariableTest extends TestCase
                         $n = $s;
                         $n++;
                         return $n;
+                    }',
+            ],
+            'prefixIncrementInTheFirstOperandOfAndIsUsedThroughItsResult' => [
+                'code' => '<?php
+                    function f(int $a): void {
+                        if (++$a && rand(0, 1) === 1) {
+                            echo "a";
+                        }
+                    }',
+            ],
+            'prefixDecrementInALaterOperandOfAndIsUsedThroughItsResult' => [
+                'code' => '<?php
+                    function f(int $a): void {
+                        if (rand(0, 1) === 1 && --$a) {
+                            echo "a";
+                        }
                     }',
             ],
             'prefixIncrementOfAStringIsUsedThroughItsResult' => [
@@ -5482,6 +5512,19 @@ final class UnusedVariableTest extends TestCase
                             continue;
                         }
                         echo "";
+                    } while (rand(0, 1));
+                    echo $a;',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:21',
+            ],
+            'doWhileOverwrittenBeforeABreakAndABodyThatThrows' => [
+                'code' => '<?php
+                    $a = 5;
+                    do {
+                        if (rand(0, 1)) {
+                            $a = 6;
+                            break;
+                        }
+                        throw new Exception();
                     } while (rand(0, 1));
                     echo $a;',
                 'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:21',

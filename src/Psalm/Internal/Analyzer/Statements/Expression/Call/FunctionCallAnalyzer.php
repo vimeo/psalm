@@ -27,6 +27,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\ReturnsThisAnalyze
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CloneAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IntMaskComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
@@ -225,13 +226,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 return CloneAnalyzer::analyzeFuncCall($statements_analyzer, $stmt, $context);
             }
 
-            $builtin_caller = $codebase->functions->getCalledFunctionAmong(
+            $builtin_function = $codebase->functions->getCalledFunctionAmong(
                 $function_name,
                 $statements_analyzer,
-                ['call_user_func', 'call_user_func_array'],
+                ['call_user_func', 'call_user_func_array', 'is_null'],
             );
 
-            if ($builtin_caller === 'call_user_func') {
+            if ($builtin_function === 'is_null' && $args[0]->value instanceof PhpParser\Node\Expr\PropertyFetch) {
+                $args[0]->value->setAttribute(InstancePropertyFetchAnalyzer::COMPARED_TO_NULL, true);
+            }
+
+            if ($builtin_function === 'call_user_func') {
                 $other_args = array_slice($args, 1);
 
                 $function_name = $args[0]->value;
@@ -243,7 +248,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            if ($builtin_caller === 'call_user_func_array' && isset($args[1])) {
+            if ($builtin_function === 'call_user_func_array' && isset($args[1])) {
                 $function_name = $args[0]->value;
 
                 $list = $args[1]->value;
@@ -1991,9 +1996,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
     /**
      * The types a part of the type of a callee is called as, before and after the other parts: those a template
-     * stands for, the arrays of each method a callable array may name, the generic callable of an object of that
-     * type, which infers its templates, the member an object shape or an iterable is called as. Null if it is
-     * called as it is.
+     * stands for, the arrays of each method a callable array may name, the callable arrays a shape may be, the generic
+     * callable of an object of that type, which infers its templates, the member an object shape or an iterable is
+     * called as. Null if it is called as it is.
      *
      * @return array{list<Atomic>, list<Atomic>}|null
      */
@@ -2008,7 +2013,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         if ($type instanceof TKeyedArray) {
-            $callable_arrays = self::splitCallableArrayByMethodName($type);
+            $callable_arrays = count($type->properties) === 2
+                ? self::splitCallableArrayByMethodName($type)
+                : (CallableTypeComparator::getPossibleCallableArrays($statements_analyzer->codebase, $type) ?: null);
 
             return $callable_arrays === null ? null : [$callable_arrays, []];
         }

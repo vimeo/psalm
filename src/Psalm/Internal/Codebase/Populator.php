@@ -55,17 +55,23 @@ use Psalm\Type\Union;
 use UnitEnum;
 
 use function array_any;
+use function array_diff_assoc;
 use function array_diff_key;
+use function array_fill_keys;
 use function array_filter;
+use function array_intersect_key;
+use function array_key_last;
 use function array_keys;
 use function array_merge;
 use function array_pop;
 use function array_replace_recursive;
+use function array_reverse;
 use function array_search;
 use function count;
 use function explode;
 use function implode;
 use function in_array;
+use function min;
 use function reset;
 use function serialize;
 use function spl_object_id;
@@ -73,6 +79,8 @@ use function str_starts_with;
 use function strpos;
 use function strtolower;
 use function substr;
+
+use const ARRAY_FILTER_USE_BOTH;
 
 /**
  * @internal
@@ -195,6 +203,9 @@ final class Populator
         Perf\Collector::step('populate.files');
 
         $all_file_storage = $this->file_storage_provider->getNew();
+
+        // before populateFileStorage() adds the indirect includes to required_file_paths
+        $this->completeDeclaringTables($all_file_storage);
 
         foreach ($all_file_storage as $file_storage) {
             $this->populateFileStorage($file_storage);
@@ -2667,44 +2678,6 @@ final class Populator
             $all_required_file_paths = $all_required_file_paths + $included_file_storage->required_file_paths;
         }
 
-        foreach ($all_required_file_paths as $included_file_path => $_) {
-            try {
-                $included_file_storage = $this->file_storage_provider->get($included_file_path);
-            } catch (InvalidArgumentException) {
-                continue;
-            }
-
-            $storage->declaring_function_ids += $included_file_storage->declaring_function_ids;
-            $storage->declaring_constants += $included_file_storage->declaring_constants;
-        }
-
-        foreach ($storage->referenced_classlikes as $fq_class_name) {
-            try {
-                $classlike_storage = $this->classlike_storage_provider->get($fq_class_name);
-            } catch (InvalidArgumentException) {
-                continue;
-            }
-
-            $included_file_storage = $this->getFileStorageOf($classlike_storage);
-
-            if ($included_file_storage === null) {
-                continue;
-            }
-
-            foreach ($classlike_storage->used_traits as $used_trait) {
-                try {
-                    $trait_storage = $this->classlike_storage_provider->get($used_trait);
-                } catch (InvalidArgumentException) {
-                    continue;
-                }
-
-                $storage->declaring_function_ids
-                    += $this->getFileStorageOf($trait_storage)->declaring_function_ids ?? [];
-            }
-
-            $storage->declaring_function_ids += $included_file_storage->declaring_function_ids;
-        }
-
         $storage->required_file_paths = $all_required_file_paths;
 
         foreach ($all_required_file_paths as $required_file_path) {
@@ -2732,6 +2705,259 @@ final class Populator
         }
 
         $storage->populated = true;
+    }
+
+    /**
+     * Gives each file the functions and constants of every file it reaches through includes and through the
+     * class-likes it references, whatever the order of the files.
+     *
+     * @param array<string, FileStorage> $file_storages
+     */
+    private function completeDeclaringTables(array $file_storages): void
+    {
+        $indexes = [];
+        $open = [];
+        $functions = [];
+        $constants = [];
+
+        foreach ($file_storages as $path => $storage) {
+            if (!isset($indexes[$path])) {
+                $this->completeDeclaringTablesFrom($path, $storage, $indexes, $open, $functions, $constants);
+            }
+        }
+
+        // written last: until then, a storage has to tell what its own file declares
+        foreach ($file_storages as $path => $storage) {
+            $storage->declaring_function_ids = $functions[$path];
+            $storage->declaring_constants = $constants[$path];
+        }
+    }
+
+    /**
+     * Tarjan's strongly connected components algorithm: the files that reach each other are completed together,
+     * after all the other files they reach.
+     *
+     * @param array<string, int> $indexes the rank of each visited file
+     * @param array<string, array{FileStorage, array<string, FileStorage>}> $open the visited files that are not
+     *        completed yet, with the files they reach directly
+     * @param array<string, array<string, string>> $functions the completed tables, by file
+     * @param array<string, array<string, string>> $constants the completed tables, by file
+     * @return int the lowest rank among the open files this one reaches
+     */
+    private function completeDeclaringTablesFrom(
+        string $path,
+        FileStorage $storage,
+        array &$indexes,
+        array &$open,
+        array &$functions,
+        array &$constants,
+    ): int {
+        $index = count($indexes);
+        $lowest = $index;
+        $indexes[$path] = $index;
+        $reached = $this->getDirectlyReachedFiles($storage);
+        $open[$path] = [$storage, $reached];
+
+        foreach ($reached as $next_path => $next_storage) {
+            if (!isset($indexes[$next_path])) {
+                $lowest = min($lowest, $this->completeDeclaringTablesFrom(
+                    $next_path,
+                    $next_storage,
+                    $indexes,
+                    $open,
+                    $functions,
+                    $constants,
+                ));
+            } elseif (isset($open[$next_path])) {
+                $lowest = min($lowest, $indexes[$next_path]);
+            }
+        }
+
+        if ($lowest !== $index) {
+            return $lowest;
+        }
+
+        $own_functions = [];
+        $own_constants = [];
+        $included_by = [];
+        $reached_by = [];
+
+        do {
+            $member_path = (string) array_key_last($open);
+            [$member_storage, $reached_by[$member_path]] = $open[$member_path];
+            unset($open[$member_path]);
+            $included_by[$member_path] = array_intersect_key(
+                $reached_by[$member_path],
+                $member_storage->required_file_paths,
+            );
+
+            // a file populated earlier also has what the files it reached then declared, and may have lost since
+            $own_functions[$member_path] = array_filter(
+                $member_storage->declaring_function_ids,
+                fn(string $declaring_path, string $function_id): bool
+                    => isset($this->file_storage_provider->find($declaring_path)->functions[$function_id]),
+                ARRAY_FILTER_USE_BOTH,
+            );
+            $own_constants[$member_path] = array_filter(
+                $member_storage->declaring_constants,
+                fn(string $declaring_path, string $const_name): bool
+                    => isset($this->file_storage_provider->find($declaring_path)->constants[$const_name]),
+                ARRAY_FILTER_USE_BOTH,
+            );
+        } while ($member_path !== $path);
+
+        $functions += self::mergeDeclaringTables($own_functions, $included_by, $reached_by, $functions);
+        $constants += self::mergeDeclaringTables($own_constants, $included_by, $reached_by, $constants);
+
+        return $lowest;
+    }
+
+    /**
+     * Completes the tables of files that all reach each other. If several files declare the same name, each file
+     * gets its own declaration, else the first one its includes reach, in their order, else the one of the class-likes
+     * the fewest of these files away.
+     *
+     * @param array<string, array<string, string>> $tables what each of the files declares, and what one populated
+     *        earlier knew then
+     * @param array<string, array<string, FileStorage>> $included_by the files each of them includes
+     * @param array<string, array<string, FileStorage>> $reached_by those and the other ones it reaches directly
+     * @param array<string, array<string, string>> $completed the tables of the files completed earlier
+     * @return array<string, array<string, string>>
+     * @psalm-pure
+     */
+    private static function mergeDeclaringTables(
+        array $tables,
+        array $included_by,
+        array $reached_by,
+        array $completed,
+    ): array {
+        $sources = $tables;
+        foreach ($reached_by as $reached) {
+            foreach ($reached as $next_path => $_) {
+                if (isset($completed[$next_path])) {
+                    $sources[$next_path] = $completed[$next_path];
+                }
+            }
+        }
+
+        $all = [];
+        $ambiguous = [];
+        foreach ($sources as $source) {
+            $ambiguous += array_diff_assoc(array_intersect_key($source, $all), $all);
+            $all += $source;
+        }
+
+        if ($ambiguous === []) {
+            return array_fill_keys(array_keys($tables), $all);
+        }
+
+        $own = [];
+        foreach ($sources as $path => $source) {
+            $sources[$path] = array_intersect_key($source, $ambiguous);
+            $own[$path] = isset($tables[$path])
+                ? array_filter(
+                    $sources[$path],
+                    static fn(string $declaring_path): bool => strtolower($declaring_path) === $path,
+                )
+                : $sources[$path];
+        }
+
+        $nearest = $sources;
+        foreach ($tables as $path => $_) {
+            $nearest[$path] = self::getFirstIncludedDeclarations($path, $own, $included_by) + $sources[$path];
+        }
+
+        // each round goes one step further
+        do {
+            $previous = $nearest;
+            foreach ($reached_by as $path => $reached) {
+                foreach ($reached as $next_path => $_) {
+                    $nearest[$path] += $previous[$next_path];
+                }
+            }
+        } while ($nearest !== $previous);
+
+        foreach ($tables as $path => $_) {
+            $tables[$path] = $nearest[$path] + $all;
+        }
+
+        return $tables;
+    }
+
+    /**
+     * @param array<string, array<string, string>> $own what each file declares
+     * @param array<string, array<string, FileStorage>> $included_by the files each of them includes, in their order
+     * @return array<string, string>
+     * @psalm-pure
+     */
+    private static function getFirstIncludedDeclarations(string $path, array $own, array $included_by): array
+    {
+        $declarations = [];
+        $visited = [];
+        $stack = [$path];
+
+        while ($stack !== []) {
+            $next_path = array_pop($stack);
+
+            if (isset($visited[$next_path])) {
+                continue;
+            }
+
+            $visited[$next_path] = true;
+            $declarations += $own[$next_path];
+
+            foreach (array_reverse(array_keys($included_by[$next_path] ?? [])) as $included_path) {
+                $stack[] = $included_path;
+            }
+        }
+
+        return $declarations;
+    }
+
+    /**
+     * The files it includes, then those of the class-likes it references and of the traits these use. A file populated
+     * earlier already has what its class-likes reach, except through the files scanned since.
+     *
+     * @return array<lowercase-string, FileStorage>
+     */
+    private function getDirectlyReachedFiles(FileStorage $storage): array
+    {
+        $reached = [];
+
+        foreach ($storage->required_file_paths as $file_path_lc => $_) {
+            $included_storage = $this->file_storage_provider->find($file_path_lc);
+
+            if ($included_storage !== null) {
+                $reached[$file_path_lc] = $included_storage;
+            }
+        }
+
+        foreach ($storage->referenced_classlikes as $fq_class_name) {
+            try {
+                $classlike_storage = $this->classlike_storage_provider->get($fq_class_name);
+            } catch (InvalidArgumentException) {
+                continue;
+            }
+
+            $classlike_storages = [$classlike_storage];
+            foreach ($classlike_storage->used_traits as $used_trait) {
+                try {
+                    $classlike_storages[] = $this->classlike_storage_provider->get($used_trait);
+                } catch (InvalidArgumentException) {
+                    continue;
+                }
+            }
+
+            foreach ($classlike_storages as $reached_classlike_storage) {
+                $file_storage = $this->getFileStorageOf($reached_classlike_storage);
+
+                if ($file_storage !== null && !($storage->populated && $file_storage->populated)) {
+                    $reached[strtolower($file_storage->file_path)] = $file_storage;
+                }
+            }
+        }
+
+        return $reached;
     }
 
     /**
@@ -2933,9 +3159,13 @@ final class Populator
         $fq_class_name = $storage->name;
         $parent_name_lc = strtolower($parent_storage->name);
 
-        // `@no-seal-methods` of the class wins; its sealing may only come from a `@method`
-        if ($parent_storage->sealed_methods !== null && $storage->sealed_methods !== false) {
+        // Sealing from `@method` alone can be overridden by the parent.
+        if ($parent_storage->sealed_methods !== null
+            && ($storage->sealed_methods === null
+                || ($storage->sealed_methods && !$storage->explicitly_sealed_methods))
+        ) {
             $storage->sealed_methods = $parent_storage->sealed_methods;
+            $storage->explicitly_sealed_methods = false;
         }
 
         // register where they appear (can never be in a trait)
@@ -3105,8 +3335,12 @@ final class Populator
         ClassLikeStorage $storage,
         ClassLikeStorage $parent_storage,
     ): void {
-        if ($parent_storage->sealed_properties !== null && $storage->sealed_properties !== false) {
+        if ($parent_storage->sealed_properties !== null
+            && ($storage->sealed_properties === null
+                || ($storage->sealed_properties && !$storage->explicitly_sealed_properties))
+        ) {
             $storage->sealed_properties = $parent_storage->sealed_properties;
+            $storage->explicitly_sealed_properties = false;
         }
 
         // register where they appear (can never be in a trait)
