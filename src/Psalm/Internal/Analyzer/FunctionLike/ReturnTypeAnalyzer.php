@@ -606,7 +606,9 @@ final class ReturnTypeAnalyzer
 
                     IssueBuffer::maybeAdd(
                         new MissingClosureReturnType(
-                            'Closure does not have a return type, expecting ' . $inferred_return_type->getId(),
+                            'Closure does not have a return type, expecting '
+                                . TypeVariableResolver::resolveForMessage($inferred_return_type, $codebase, null)
+                                    ->getId(),
                             new CodeLocation($function_like_analyzer, $function, null, true),
                         ),
                         $suppressed_issues,
@@ -636,7 +638,10 @@ final class ReturnTypeAnalyzer
             IssueBuffer::maybeAdd(
                 new MissingReturnType(
                     'Method ' . $cased_method_id . ' does not have a return type' .
-                      (!$inferred_return_type->hasMixed() ? ', expecting ' . $inferred_return_type->getId() : ''),
+                      (!$inferred_return_type->hasMixed()
+                          ? ', expecting '
+                              . TypeVariableResolver::resolveForMessage($inferred_return_type, $codebase, null)->getId()
+                          : ''),
                     new CodeLocation($function_like_analyzer, $function->name, null, true),
                 ),
                 $suppressed_issues,
@@ -937,7 +942,7 @@ final class ReturnTypeAnalyzer
                 if (IssueBuffer::accepts(
                     new LessSpecificReturnType(
                         'The inferred return type \''
-                            . $inferred_return_type->getId()
+                            . TypeVariableResolver::resolveForMessage($inferred_return_type, $codebase, null)->getId()
                             . '\' for ' . $cased_method_id
                             . ' is more specific than the declared return type \''
                             . $declared_return_type->getId() . '\'',

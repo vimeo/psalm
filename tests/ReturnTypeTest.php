@@ -5688,6 +5688,135 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'MissingReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:30 - Method foo does not have a return type, expecting \'x',
             ],
+            'missingReturnTypeShowsTheTypeArgumentsOfANewObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) { $this->items = array_values($items); }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    function box() {
+                        return new Box(1);
+                    }',
+                'error_message' => 'Method box does not have a return type, expecting Box<1',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'missingReturnTypeShowsTheValuesAnObjectWasGivenLater' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) { $this->items = array_values($items); }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    function box() {
+                        $box = new Box(1);
+                        $box->add("a");
+                        return $box;
+                    }',
+                'error_message' => 'Method box does not have a return type, expecting Box<\'a\'|1',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'missingReturnTypeShowsTheTypeArgumentsOfTheResultOfACall' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) { $this->items = array_values($items); }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    /**
+                     * @template V
+                     * @param V $item
+                     * @return Box<V>
+                     */
+                    function make(mixed $item): Box { return new Box($item); }
+
+                    function box() {
+                        return make(1);
+                    }',
+                'error_message' => 'Method box does not have a return type, expecting Box<1',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'missingReturnTypeShowsTheTypeArgumentsOfAnObjectInAnArray' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) { $this->items = array_values($items); }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    function box() {
+                        return ["box" => new Box(new Box(1))];
+                    }',
+                'error_message' => 'Method box does not have a return type, expecting array{box: Box<Box<1',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'lessSpecificReturnTypeShowsTheTypeArgumentsOfANewObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T ...$items */
+                        public function __construct(mixed ...$items) { $this->items = array_values($items); }
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    function box(): ?object {
+                        return new Box(1);
+                    }',
+                'error_message' => 'The inferred return type \'Box<1>\' for box is more specific than the declared return type',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'missingReturnTypeOfAGeneratorYieldingAfterACallThatMayNotReturn' => [
                 'code' => '<?php
                     /** @return void|never */
