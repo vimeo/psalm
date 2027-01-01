@@ -717,7 +717,7 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                         }
                     }
                     class Report {
-                        private $title;;
+                        private $title;
 
                         public function __construct(bool $is_set) {
                             if ($is_set) {
@@ -801,7 +801,7 @@ final class MissingPropertyTypeTest extends FileManipulationTestCase
                         }
                     }
                     class Report {
-                        private ?int $title = null;;
+                        private ?int $title = null;
 
                         public function __construct(bool $is_set) {
                             if ($is_set) {
